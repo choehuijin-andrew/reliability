@@ -19,6 +19,9 @@ import {
   fmtInt,
   fmtCI,
   labelWithHelp,
+  termHelp,
+  renderBetaBadge,
+  downloadCSV,
   renderMetricStrip,
   renderInsightCard,
   initSegmentTabs,
@@ -168,6 +171,16 @@ export function restoreSessionSnapshot(snap) {
 export function mountAccelerationView(container, ctx, subTab = null, payload = null) {
   if (subTab === 'design' || subTab === 'analysis') localState.subTab = subTab;
   if (payload?.model) localState.model = payload.model;
+  if (payload?.fromADT) {
+    const f = payload.fromADT;
+    localState.model = 'arrhenius';
+    if (Number.isFinite(f.ea) && f.ea > 0) localState.ea = parseFloat(f.ea.toFixed(4));
+    if (Number.isFinite(f.beta) && f.beta > 0) localState.beta = parseFloat(f.beta.toFixed(2));
+    if (Number.isFinite(f.useTemp)) localState.tUse = f.useTemp;
+    if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.targetLife = Math.round(f.targetLife);
+    localState.subTab = 'design';
+    showToast('ADT 추정 Ea·β를 가속 시험 설계에 적용했습니다.');
+  }
   renderShell(container, ctx);
 }
 
@@ -429,7 +442,7 @@ function renderDesign(body, ctx) {
         <span style="font-size:0.82rem;font-weight:600;color:var(--text-secondary)">입증 시험 설계 목표</span>
       </div>
       <select id="acc-goal">
-        <option value="test_time"${localState.goal === 'test_time' ? ' selected' : ''}>필요 시험 시간 계산</option>
+        <option value="test_time"${localState.goal === 'test_time' ? ' selected' : ''}>${isCycleModel ? '필요 시험 사이클 계산' : '필요 시험 시간 계산'}</option>
         <option value="sample_size"${localState.goal === 'sample_size' ? ' selected' : ''}>필요 시료 수 계산</option>
         <option value="life"${localState.goal === 'life' ? ' selected' : ''}>보증 가능 수명 역산</option>
       </select>
@@ -598,6 +611,7 @@ function renderDesign(body, ctx) {
       const activePane = localState.designPane === 'formula' ? 'formula' : 'charts';
       detailArea.innerHTML = `
         ${renderInsightCard(insight, 'acc-design')}
+        ${isCycleModel ? `<div class="muted-text" style="font-size:0.75rem;margin-top:0.5rem">참고: ${termHelp('AF_cycles', '열사이클 모델(Coffin-Manson, Norris-Landzberg)은 시험 시간 대신 사이클 수 기준으로 가속계수를 계산합니다.')} 적용됨</div>` : ''}
         <div class="seg-tabs">
           <button type="button" class="seg-btn${activePane === 'charts' ? ' active' : ''}" data-pane="charts">트레이드오프 · AF 차트</button>
           <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">단계별 수식</button>
@@ -609,7 +623,7 @@ function renderDesign(body, ctx) {
               <div class="chart-container" style="height:240px"><canvas id="acc-af-chart"></canvas></div>
             </div>
             <div>
-              <h4 class="chart-title">시료수(n) vs 필요 시험시간</h4>
+              <h4 class="chart-title">${isCycleModel ? '시료수(n) vs 필요 시험 사이클' : '시료수(n) vs 필요 시험시간'}</h4>
               <div class="chart-container" style="height:240px"><canvas id="acc-trade-chart"></canvas></div>
             </div>
           </div>
@@ -637,7 +651,16 @@ function renderDesign(body, ctx) {
         highlightPoint: dRes.goal === 'test_time' ? { x: dRes.n, y: dRes.requiredTestTime } : null,
       });
     } catch (e) {
-      renderInlineError(errEl, e.message);
+      renderInlineError(errEl, e.message, {
+        resetLabel: '문헌 기본값 복원',
+        onReset: () => {
+          const ref = REFERENCE_DATA[localState.model] || REFERENCE_DATA.arrhenius;
+          Object.assign(localState, ref.inputs);
+          if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
+          if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
+          renderDesign(body, ctx);
+        },
+      });
     }
   };
 
@@ -685,7 +708,7 @@ function renderALTAnalysis(body, ctx) {
     <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
       <input type="text" class="js-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
       <select class="js-sp-type" data-idx="${idx}">
-        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1000/T)</option>
+        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1/T)</option>
         <option value="log"${s.type === 'log' ? ' selected' : ''}>IPL (ln S)</option>
         <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
         <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
@@ -737,6 +760,7 @@ function renderALTAnalysis(body, ctx) {
           <div class="menu-popover">
             <button type="button" id="alt-paste" class="menu-item">클립보드 붙여넣기</button>
             <label class="menu-item">Excel / CSV 파일<input type="file" id="alt-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+            <button type="button" id="alt-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
           </div>
         </details>
         <button type="button" id="alt-load-sample" class="btn btn-secondary btn-xs">샘플 복원</button>
@@ -870,18 +894,21 @@ function renderALTAnalysis(body, ctx) {
       const resEl = body.querySelector('#alt-result');
       resEl.innerHTML = `
         ${renderMetricStrip(stripItems)}
+        ${result.distribution === 'weibull' && Number.isFinite(result.beta) ? `<div style="margin:-0.35rem 0 0.65rem">${renderBetaBadge(result.beta)}</div>` : ''}
         ${renderInsightCard(insight, 'alt-mle')}
         <div class="seg-tabs">
           <button type="button" class="seg-btn active" data-pane="plot">ALT 관계 플롯</button>
-          <button type="button" class="seg-btn" data-pane="formula">수식 · 설계 적용</button>
+          <button type="button" class="seg-btn" data-pane="formula">수식</button>
         </div>
         <div class="seg-pane active" data-pane="plot">
           <div class="chart-container" style="height:280px"><canvas id="alt-plot-chart"></canvas></div>
         </div>
         <div class="seg-pane" data-pane="formula">
           <div class="formula-section">${formulaHtml}</div>
-          <button type="button" id="alt-apply-design" class="btn btn-secondary btn-sm" style="margin-top:0.85rem">
-            추정 파라미터를 가속 시험 설계 계산기에 적용 →
+        </div>
+        <div style="margin-top:0.85rem;display:flex;justify-content:flex-end">
+          <button type="button" id="alt-apply-design" class="btn btn-secondary btn-sm">
+            추정 파라미터를 가속 시험 설계에 적용 →
           </button>
         </div>
       `;
@@ -916,9 +943,23 @@ function renderALTAnalysis(body, ctx) {
         renderShell(body.parentElement, ctx);
       });
     } catch (e) {
-      renderInlineError(errEl, e.message);
+      renderInlineError(errEl, e.message, {
+        resetLabel: '기본 샘플로 초기화',
+        onReset: () => {
+          localState.altStresses = ALT_PRESETS[localState.altPreset].stresses.map(s => ({ ...s }));
+          localState.altRows = cloneAltPresetRows(localState.altPreset);
+          renderALTAnalysis(body, ctx);
+        },
+      });
     }
   };
+
+  body.querySelector('#alt-csv-tpl').addEventListener('click', () => {
+    const cols = [...localState.altStresses.map(s => s.name), '시간', 'F/C', '수량'];
+    const rows = _altHot ? _altHot.getData().filter(r => r[0] !== null && r[0] !== '') : cloneAltPresetRows(localState.altPreset);
+    downloadCSV('rea-alt-template.csv', cols, rows);
+    showToast('ALT CSV 샘플 양식을 다운로드했습니다.');
+  });
 
   body.querySelector('#alt-preset').addEventListener('change', (e) => {
     localState.altPreset = e.target.value;

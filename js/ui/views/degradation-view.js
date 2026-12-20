@@ -15,6 +15,7 @@ import {
   fmtInt,
   fmtCI,
   labelWithHelp,
+  downloadCSV,
   renderMetricStrip,
   renderInsightCard,
   initSegmentTabs,
@@ -226,6 +227,7 @@ function renderGeneral(body, ctx) {
           <div class="menu-popover">
             <button type="button" id="deg-paste" class="menu-item">클립보드 붙여넣기</button>
             <label class="menu-item">Excel / CSV 파일<input type="file" id="deg-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+            <button type="button" id="deg-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
           </div>
         </details>
         <div class="btn-group-inline">
@@ -364,9 +366,28 @@ function renderGeneral(body, ctx) {
         });
       });
     } catch (e) {
-      renderInlineError(errEl, e.message);
+      renderInlineError(errEl, e.message, {
+        resetLabel: '기본 샘플로 초기화',
+        onReset: () => {
+          const s = GENERAL_SAMPLES.linear;
+          localState.sampleKey = 'linear';
+          localState.threshold = s.threshold;
+          localState.direction = s.direction;
+          localState.generalRows = s.rows.map(r => r.slice());
+          body.querySelector('#deg-thr').value = s.threshold;
+          body.querySelector('#deg-dir').value = s.direction;
+          initGrid(localState.generalRows);
+          run();
+        },
+      });
     }
   };
+
+  body.querySelector('#deg-csv-tpl').addEventListener('click', () => {
+    const unitShort = unit === '시간' ? 'h' : unit;
+    downloadCSV('rea-degradation-template.csv', ['시료ID', `시간(${unitShort})`, '측정값'], GENERAL_SAMPLES[localState.sampleKey].rows);
+    showToast('일반 열화 CSV 샘플 양식을 다운로드했습니다.');
+  });
 
   body.querySelector('#deg-load-sample').addEventListener('click', () => {
     localState.sampleKey = body.querySelector('#deg-sample-sel').value;
@@ -470,6 +491,7 @@ function renderADT(body, ctx) {
           <div class="menu-popover">
             <button type="button" id="adt-paste" class="menu-item">클립보드 붙여넣기</button>
             <label class="menu-item">Excel / CSV 파일<input type="file" id="adt-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+            <button type="button" id="adt-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
           </div>
         </details>
         <button type="button" id="adt-sample" class="btn btn-secondary btn-xs">샘플 복원</button>
@@ -588,11 +610,26 @@ function renderADT(body, ctx) {
           </div>
           <div class="formula-section">${adtFormula}</div>
         </div>
+        <div style="margin-top:0.85rem;display:flex;justify-content:flex-end">
+          <button type="button" id="adt-to-acc" class="btn btn-secondary btn-sm">
+            추정 Ea·β로 가속 시험 설계 →
+          </button>
+        </div>
       `;
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
         if (paneId === 'charts') Charts.resizeAll();
         if (paneId === 'table') renderKaTeX(resEl);
+      });
+      resEl.querySelector('#adt-to-acc')?.addEventListener('click', () => {
+        ctx.navigateTo('acceleration', 'design', {
+          fromADT: {
+            ea: res.Ea,
+            beta: res.distributionFit?.params?.beta,
+            useTemp: res.useTemp,
+            targetLife: b10?.estimate,
+          },
+        });
       });
       Charts.drawADTRawPaths('adt-raw-chart', res, unit);
       Charts.drawADTArrhenius('adt-arr-chart', res);
@@ -601,9 +638,22 @@ function renderADT(body, ctx) {
         Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.confidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)' });
       }
     } catch (e) {
-      renderInlineError(errEl, e.message);
+      renderInlineError(errEl, e.message, {
+        resetLabel: '기본 샘플로 초기화',
+        onReset: () => {
+          localState.adtRows = makeADTSample();
+          if (_hot) _hot.loadData(localState.adtRows.map(r => r.slice()));
+          run();
+        },
+      });
     }
   };
+
+  body.querySelector('#adt-csv-tpl').addEventListener('click', () => {
+    const unitShort = unit === '시간' ? 'h' : unit;
+    downloadCSV('rea-adt-template.csv', ['시료ID', '온도(°C)', `시간(${unitShort})`, '열화량'], makeADTSample());
+    showToast('ADT CSV 샘플 양식을 다운로드했습니다.');
+  });
 
   body.querySelector('#adt-sample').addEventListener('click', () => {
     localState.adtRows = makeADTSample();

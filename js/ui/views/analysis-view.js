@@ -13,6 +13,9 @@ import {
   fmtPct,
   fmtCI,
   labelWithHelp,
+  termHelp,
+  renderBetaBadge,
+  downloadCSV,
   renderMetricStrip,
   renderInsightCard,
   initSegmentTabs,
@@ -96,6 +99,7 @@ const localState = {
   confidence: 95,
   ciMethod: 'wald',
   selectedDist: 'auto',
+  targetB10: '',
   showProbCI: true,
   rawRows: SAMPLES.electronic.rows.map(r => r.slice()),
   result: null,
@@ -338,6 +342,7 @@ function buildLifeDerivationLatex(r) {
 
 function renderInputTab(body, shellContainer, ctx) {
   const unit = ctx.state.unit;
+  const unitShort = unit === '시간' ? 'h' : unit;
   const modeTxt = localState.dataMode === 'interval' ? '구간 중단' : '일반 F/C';
   const ciTxt = localState.ciMethod === 'likelihood' ? 'Profile LR' : 'Wald';
   const advSummary = `${modeTxt} · ${localState.confidence}% · ${ciTxt}${localState.useGroups ? ' · A/B 비교' : ''}`;
@@ -355,6 +360,7 @@ function renderInputTab(body, shellContainer, ctx) {
           <div class="menu-popover">
             <button type="button" id="ana-paste" class="menu-item">클립보드 붙여넣기</button>
             <label class="menu-item">Excel / CSV 파일<input type="file" id="ana-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+            <button type="button" id="ana-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
           </div>
         </details>
         <div class="btn-group-inline">
@@ -394,6 +400,10 @@ function renderInputTab(body, shellContainer, ctx) {
               </label>
             </div>
           </div>
+          <div style="margin-top:0.65rem">
+            ${labelWithHelp('목표 B10 수명 (선택 판정)', '값을 입력하면 추정 B10 및 하한 기준으로 충족/주의/미달 배지를 표시합니다.', 'ana-target-b10')}
+            <div class="input-with-unit"><input type="number" id="ana-target-b10" value="${escHtml(localState.targetB10)}" min="0.01" step="10" placeholder="비워두면 미판정"><span class="input-unit">${escHtml(unitShort)}</span></div>
+          </div>
         </div>
       </details>
 
@@ -419,8 +429,8 @@ function renderInputTab(body, shellContainer, ctx) {
     }
     const isInt = localState.dataMode === 'interval';
     const headers = isInt
-      ? [`시작(${unit})`, `종료(${unit}, *=중단)`, '개수']
-      : [`시간(${unit})`, '이벤트(F/C)', '개수'];
+      ? [`시작 (${unitShort})`, `종료 (${unitShort}, *=중단)`, '개수']
+      : [`시간 (${unitShort})`, '이벤트(F/C)', '개수'];
     const cols = isInt
       ? [{ type: 'numeric' }, { type: 'text' }, { type: 'numeric' }]
       : [{ type: 'numeric' }, { type: 'dropdown', source: ['F', 'C'] }, { type: 'numeric' }];
@@ -517,6 +527,22 @@ function renderInputTab(body, shellContainer, ctx) {
       </tr>`;
     }).join('');
 
+    const targetVal = parseFloat(localState.targetB10);
+    let goalBadge = '';
+    if (b10 && Number.isFinite(targetVal) && targetVal > 0) {
+      if (Number.isFinite(b10.lower) && b10.lower >= targetVal) {
+        goalBadge = `<span class="goal-badge goal-pass">목표 B10 충족 (Pass)</span>`;
+      } else if (b10.estimate >= targetVal) {
+        goalBadge = `<span class="goal-badge goal-warn">추정치 충족 · 하한 미달 (주의)</span>`;
+      } else {
+        goalBadge = `<span class="goal-badge goal-fail">목표 B10 미달 (Fail)</span>`;
+      }
+    }
+    const betaBadge = r.distribution === 'weibull' ? renderBetaBadge(r.params?.beta) : '';
+    const badgesBar = (betaBadge || goalBadge)
+      ? `<div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin:-0.35rem 0 0.65rem">${betaBadge}${goalBadge}</div>`
+      : '';
+
     sumEl.innerHTML = `
       ${renderMetricStrip([
         { label: '선택 분포', value: DIST_LABELS[r.distribution] || r.distribution, tone: 'accent' },
@@ -529,6 +555,7 @@ function renderInputTab(body, shellContainer, ctx) {
         { label: 'MTTF', value: fmtNum(r.mttf, 1), sub: `F(MTTF) = ${fmtPct(r.mttfF, 1)}` },
         { label: '데이터 구성', value: `${r.dataSummary.nFailures}F / ${r.dataSummary.nCensored}C` },
       ])}
+      ${badgesBar}
       ${renderInsightCard(insight, 'life')}
       <div class="seg-tabs">
         <button type="button" class="seg-btn active" data-pane="comp">분포 적합도 비교</button>
@@ -537,7 +564,7 @@ function renderInputTab(body, shellContainer, ctx) {
       <div class="seg-pane active" data-pane="comp">
         <div class="table-wrapper">
           <table>
-            <thead><tr><th>분포 (행 클릭으로 변경)</th><th>AICc ↓</th><th>BIC ↓</th><th>수정 AD ↓</th><th>-2LL</th></tr></thead>
+            <thead><tr><th>분포 (행 클릭으로 변경)</th><th>${termHelp('AICc ↓', '표본 크기를 보정한 정보량 기준입니다. 값이 작을수록 적합도가 높습니다.')}</th><th>BIC ↓</th><th>${termHelp('수정 AD ↓', 'Anderson-Darling 적합도 통계량(꼬리 가중). 작을수록 적합합니다.')}</th><th>-2LL</th></tr></thead>
             <tbody>${compRows}</tbody>
           </table>
         </div>
@@ -549,6 +576,7 @@ function renderInputTab(body, shellContainer, ctx) {
         <button type="button" id="ana-go-charts" class="btn btn-primary btn-sm" style="flex:1">곡선 및 확률지 →</button>
         <button type="button" id="ana-go-adv" class="btn btn-secondary btn-sm" style="flex:1">JMP CI · Contour →</button>
         <button type="button" id="ana-go-calc" class="btn btn-secondary btn-sm" style="flex:1">Bx 계산기 →</button>
+        ${r.distribution === 'weibull' ? `<button type="button" id="ana-to-wbx" class="btn btn-secondary btn-sm" style="flex:1">추정 β로 Bx 계획 →</button>` : ''}
       </div>
     `;
     bindCommonInteractions(sumEl);
@@ -579,6 +607,14 @@ function renderInputTab(body, shellContainer, ctx) {
       if (ctx.syncSubTab) ctx.syncSubTab('analysis', localState.subTab);
       renderShell(shellContainer, ctx);
     });
+    sumEl.querySelector('#ana-to-wbx')?.addEventListener('click', () => {
+      ctx.navigateTo('planning', 'weibull_bx', {
+        fromLife: {
+          beta: r.params?.beta,
+          targetLife: b10?.estimate,
+        },
+      });
+    });
   };
 
   const run = (readGrid = true) => {
@@ -588,6 +624,7 @@ function renderInputTab(body, shellContainer, ctx) {
       if (readGrid) localState.rawRows = readRowsFromGrid();
       localState.confidence = parseFloat(body.querySelector('#ana-conf').value) || 95;
       localState.ciMethod = body.querySelector('#ana-cimethod').value;
+      localState.targetB10 = (body.querySelector('#ana-target-b10')?.value ?? '').trim();
       const { single, groups } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
 
       if (localState.useGroups && Object.keys(groups).length >= 2) {
@@ -607,7 +644,20 @@ function renderInputTab(body, shellContainer, ctx) {
       }
       renderSummary();
     } catch (e) {
-      renderInlineError(errEl, e.message);
+      renderInlineError(errEl, e.message, {
+        resetLabel: '기본 샘플로 초기화',
+        onReset: () => {
+          localState.sampleKey = 'electronic';
+          localState.dataMode = 'standard';
+          localState.useGroups = false;
+          localState.selectedDist = 'auto';
+          localState.rawRows = SAMPLES.electronic.rows.map(r => r.slice());
+          body.querySelector('#ana-mode').value = 'standard';
+          body.querySelector('#ana-use-groups').checked = false;
+          initGrid(localState.rawRows);
+          run(false);
+        },
+      });
     }
   };
 
@@ -628,6 +678,19 @@ function renderInputTab(body, shellContainer, ctx) {
   });
   body.querySelector('#ana-cimethod').addEventListener('change', () => run(false));
   body.querySelector('#ana-conf').addEventListener('change', () => run(false));
+  body.querySelector('#ana-target-b10').addEventListener('change', () => run(false));
+  body.querySelector('#ana-csv-tpl').addEventListener('click', () => {
+    const isInt = localState.dataMode === 'interval';
+    const headers = isInt
+      ? [`시작(${unitShort})`, `종료(${unitShort})`, '개수']
+      : [`시간(${unitShort})`, '이벤트(F/C)', '개수'];
+    if (localState.useGroups) headers.push('그룹');
+    const sampleRows = isInt
+      ? SAMPLES.interval.rows
+      : (localState.useGroups ? SAMPLES.ab_compare.rows : SAMPLES.electronic.rows);
+    downloadCSV('rea-life-data-template.csv', headers, sampleRows);
+    showToast('수명 분석 CSV 샘플 양식을 다운로드했습니다.');
+  });
   body.querySelector('#ana-load-sample').addEventListener('click', () => {
     const key = body.querySelector('#ana-sample-sel').value;
     localState.sampleKey = key;
@@ -719,7 +782,7 @@ function renderChartsTab(body, ctx) {
       </div>
       <div class="seg-pane active" data-pane="primary">
         <div style="margin-bottom:1rem">
-          <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — Median Ranks${localState.showProbCI ? ` · ${cPct}% CI` : ''})</h4>
+          <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${localState.showProbCI ? ` · ${cPct}% CI` : ''})</h4>
           <div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>
         </div>
         <div class="grid-2">
@@ -806,7 +869,7 @@ function renderAdvancedTab(body, ctx) {
       <p class="muted-text" style="margin-bottom:0.75rem">표본이 적을수록(15건 이하) 대칭 근사(Wald)보다 우도비 기반 <strong>Profile LR CI</strong>가 정확합니다.</p>
       <div class="table-wrapper">
         <table class="compact-ci-table">
-          <thead><tr><th>모수</th><th>MLE 추정치</th><th>Wald CI</th><th>Profile LR CI</th></tr></thead>
+          <thead><tr><th>모수</th><th>MLE 추정치</th><th>${termHelp('Wald CI', 'Fisher 정보행렬 기반 점근 정규 근사 신뢰구간(JMP 기본값).')}</th><th>${termHelp('Profile LR CI', '우도비(Likelihood Ratio) 기반 정밀 신뢰구간으로 소표본·고중단율에서 더 정확합니다.')}</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -864,6 +927,7 @@ function renderCalculatorTab(body, ctx) {
     return;
   }
   const unit = ctx.state.unit;
+  const unitShort = unit === '시간' ? 'h' : unit;
   const cPct = Math.round((r.confidence ?? localState.confidence / 100) * 100);
   body.innerHTML = `
     <div class="glass-card" style="margin-bottom:1rem;display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap">
@@ -887,15 +951,15 @@ function renderCalculatorTab(body, ctx) {
       </div>
       <div class="glass-card">
         <h3 class="section-title">시점별 불신뢰도 F(t)</h3>
-        ${labelWithHelp(`시간 t (${unit})`, '해당 시점까지 누적 고장 확률을 계산합니다.', 'calc-ft')}
-        <div class="input-with-unit"><input type="number" id="calc-ft" value="${Math.round(r.mttf)}" min="0.01" step="10"><span class="input-unit">${escHtml(unit)}</span></div>
+        ${labelWithHelp(`시간 t (${unitShort})`, '해당 시점까지 누적 고장 확률을 계산합니다.', 'calc-ft')}
+        <div class="input-with-unit"><input type="number" id="calc-ft" value="${Math.round(r.mttf)}" min="0.01" step="10"><span class="input-unit">${escHtml(unitShort)}</span></div>
         <button type="button" id="btn-calc-ft" class="btn btn-primary" style="width:100%;margin-top:0.85rem">계산</button>
         <div id="out-calc-ft" style="margin-top:0.85rem"></div>
       </div>
       <div class="glass-card">
         <h3 class="section-title">시점별 신뢰도 R(t)</h3>
-        ${labelWithHelp(`시간 t (${unit})`, '해당 시점까지 생존할 확률을 계산합니다.', 'calc-rt')}
-        <div class="input-with-unit"><input type="number" id="calc-rt" value="${Math.round(r.bxLife?.B10?.estimate || r.mttf * 0.5)}" min="0.01" step="10"><span class="input-unit">${escHtml(unit)}</span></div>
+        ${labelWithHelp(`시간 t (${unitShort})`, '해당 시점까지 생존할 확률을 계산합니다.', 'calc-rt')}
+        <div class="input-with-unit"><input type="number" id="calc-rt" value="${Math.round(r.bxLife?.B10?.estimate || r.mttf * 0.5)}" min="0.01" step="10"><span class="input-unit">${escHtml(unitShort)}</span></div>
         <button type="button" id="btn-calc-rt" class="btn btn-primary" style="width:100%;margin-top:0.85rem">계산</button>
         <div id="out-calc-rt" style="margin-top:0.85rem"></div>
       </div>

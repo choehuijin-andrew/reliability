@@ -291,7 +291,7 @@ export const Charts = {
     });
   },
 
-  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, verticalMarker = null }) {
+  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, verticalMarker = null, yMaxAuto = false }) {
     const p = themePalette();
     const scaleY = yAsPercent ? 100 : 1;
     const pts = (arr) => x.map((xv, i) => ({ x: xv, y: arr[i] === null ? null : arr[i] * scaleY })).filter(pt => pt.y !== null && Number.isFinite(pt.y));
@@ -355,12 +355,23 @@ export const Charts = {
       });
     }
 
+    let yScaleCfg = yAsPercent ? { min: 0, max: 100 } : { beginAtZero: true };
+    if (yAsPercent && yMaxAuto) {
+      const vals = [
+        ...pts(y).map(pt => pt.y),
+        ...(hasCI ? pts(upper).map(pt => pt.y) : []),
+        ...(Array.isArray(empiricalPoints) ? empiricalPoints.map(pt => pt.y * scaleY) : []),
+      ].filter(v => Number.isFinite(v) && v >= 0);
+      const maxVal = vals.length > 0 ? Math.max(...vals) : 100;
+      yScaleCfg = { min: 0, max: Math.min(100, Math.max(1, maxVal * 1.25)) };
+    }
+
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
       options: baseOptions(formatTimeAxis(unit), yTitle || label, {
         xScale: { type: 'logarithmic' },
-        yScale: yAsPercent ? { min: 0, max: 100 } : { beginAtZero: true },
+        yScale: yScaleCfg,
       }),
     });
   },

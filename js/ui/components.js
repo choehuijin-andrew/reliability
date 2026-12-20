@@ -51,6 +51,46 @@ export function labelWithHelp(labelText, helpText, forId = '') {
 }
 
 /**
+ * 인라인 용어 점선 밑줄 툴팁 (표 헤더/라벨 내부용, ? 아이콘 없이 미니멀 표시)
+ */
+export function termHelp(labelText, tipText) {
+  return `<span class="tooltip-container term-tip-wrap" tabindex="0"><span class="term-tip-trigger">${escHtml(labelText)}</span><div class="tooltip-popup">${escHtml(tipText)}</div></span>`;
+}
+
+/**
+ * Weibull 형상모수(β) 기반 고장 유형 직관 배지
+ */
+export function renderBetaBadge(beta) {
+  if (!Number.isFinite(beta)) return '';
+  if (beta < 0.9) return `<span class="mech-badge mech-infant">초기고장형 (β=${beta.toFixed(2)} &lt; 1)</span>`;
+  if (beta <= 1.1) return `<span class="mech-badge mech-random">우발고장형 (β=${beta.toFixed(2)} ≈ 1)</span>`;
+  return `<span class="mech-badge mech-wearout">마모고장형 (β=${beta.toFixed(2)} &gt; 1)</span>`;
+}
+
+/**
+ * UTF-8 BOM 포함 CSV 샘플 양식 다운로드 (Excel 한글 호환)
+ */
+export function downloadCSV(filename, headers = [], rows = []) {
+  const escCell = (v) => {
+    const s = v === null || v === undefined ? '' : String(v);
+    if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  };
+  const lines = [];
+  if (Array.isArray(headers) && headers.length > 0) lines.push(headers.map(escCell).join(','));
+  for (const r of rows || []) lines.push(r.map(escCell).join(','));
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
  * 단일 가로 KPI 요약 바 (얇은 1px 세로 구분선)
  * @param {Array<{label:string, value:string, sub?:string, tone?:string}>} items
  */
@@ -214,10 +254,17 @@ export function renderKaTeX(el) {
   }
 }
 
-export function renderInlineError(el, msg) {
+export function renderInlineError(el, msg, { onReset = null, resetLabel = '기본값으로 초기화' } = {}) {
   if (!el) return;
-  el.innerHTML = `<div class="field-error" role="alert"><strong>입력 오류:</strong> ${escHtml(msg)}</div>`;
+  const resetHtml = typeof onReset === 'function'
+    ? `<button type="button" class="btn btn-secondary btn-xs js-err-reset">${escHtml(resetLabel)}</button>`
+    : '';
+  el.innerHTML = `<div class="field-error" role="alert"><span class="field-error-text"><strong>입력 오류:</strong> ${escHtml(msg)}</span>${resetHtml}</div>`;
   el.style.display = 'block';
+  if (typeof onReset === 'function') {
+    const btn = el.querySelector('.js-err-reset');
+    if (btn) btn.addEventListener('click', onReset);
+  }
 }
 
 export function clearInlineError(el) {

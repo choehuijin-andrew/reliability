@@ -656,8 +656,8 @@ table { width: 100%; border-collapse: collapse; }
   font-weight: 600;
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border-color);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  text-transform: none;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
@@ -2063,10 +2063,94 @@ body[data-theme="black"] .logo-icon-sm {
   font-weight: 700;
 }
 
-.nevada-disabled-cell {
-  background: var(--bg-tertiary) !important;
+.handsontable td.nevada-disabled-cell,
+.handsontable td.nevada-disabled-cell.htDimmed {
+  background-color: var(--bg-tertiary) !important;
   color: var(--text-muted) !important;
   cursor: not-allowed;
+}
+
+.term-tip-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.term-tip-trigger {
+  border-bottom: 1px dotted var(--text-muted);
+  cursor: help;
+}
+
+.term-tip-trigger:hover {
+  color: var(--accent-color);
+  border-bottom-color: var(--accent-color);
+}
+
+.mech-badge,
+.goal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.mech-infant,
+.goal-warn {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border-color: rgba(217, 119, 6, 0.28);
+}
+
+.mech-random {
+  background: var(--accent-subtle);
+  color: var(--accent-color);
+  border-color: var(--border-color-hover);
+}
+
+.mech-wearout {
+  background: var(--purple-bg);
+  color: var(--purple);
+  border-color: rgba(124, 58, 237, 0.25);
+}
+
+.goal-pass {
+  background: var(--success-bg);
+  color: var(--success);
+  border-color: rgba(22, 163, 74, 0.28);
+}
+
+.goal-fail {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.28);
+}
+
+.stale-badge {
+  margin-bottom: 0.65rem;
+  padding: 0.42rem 0.75rem;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+}
+
+.field-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.field-error-text {
+  flex: 1;
+  min-width: 180px;
 }
 
 .btn-dirty {

@@ -19,6 +19,7 @@ import {
   explainGroupComparison,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
+import { renderBetaBadge, termHelp } from '../js/ui/components.js';
 
 let passed = 0;
 let failed = 0;
@@ -246,6 +247,21 @@ check('Degradation view isolates general/ADT grid state via _hotTab',
   degSrc.includes('if (!_hot || !_hotTab) return;') &&
   degSrc.includes("_hotTab = 'general';") &&
   degSrc.includes("_hotTab = 'adt';")
+);
+
+const cssSrc = fs.readFileSync('css/main.css', 'utf8');
+check('CSS nevada-disabled-cell overrides Handsontable white cell background',
+  cssSrc.includes('.handsontable td.nevada-disabled-cell')
+);
+const thBlockMatch = cssSrc.match(/\.table-header,\s*th\s*\{[^}]*\}/);
+check('Global table header th no longer forces uppercase symbols',
+  Boolean(thBlockMatch) && !/text-transform\s*:\s*uppercase/i.test(thBlockMatch[0])
+);
+check('renderBetaBadge and termHelp return valid HTML badges/tooltips',
+  renderBetaBadge(0.6).includes('초기고장형') &&
+  renderBetaBadge(1.0).includes('우발고장형') &&
+  renderBetaBadge(2.1).includes('마모고장형') &&
+  termHelp('AICc', '설명').includes('term-tip-trigger')
 );
 
 check('Obsolete js/app.js and js/modules/ removed',

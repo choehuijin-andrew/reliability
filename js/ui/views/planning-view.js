@@ -80,6 +80,12 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
     localState.ltpd.c = payload.ltpdFromAql.c;
     localState.subTab = 'ltpd';
   }
+  if (payload?.fromLife) {
+    const f = payload.fromLife;
+    if (Number.isFinite(f.beta) && f.beta > 0) localState.wbx.beta = parseFloat(f.beta.toFixed(2));
+    if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.wbx.life = Math.round(f.targetLife);
+    localState.subTab = 'weibull_bx';
+  }
   renderShell(container, ctx);
 }
 
@@ -114,14 +120,28 @@ function renderShell(container, ctx) {
   else if (localState.subTab === 'ltfr') renderLTFR(body, ctx);
   else renderAQL(body, ctx);
 
-  // AQL 외 4개 하위 탭: 입력 변경 시 계산 버튼 강조 + Enter 키 실행
+  // AQL 외 4개 하위 탭: 입력 변경 시 계산 버튼 강조 + 미계산 배지 + Enter 키 실행
   if (localState.subTab !== 'aql') {
     const runBtn = body.querySelector('#sr-run, #ltpd-run, #wbx-run, #ltfr-run');
+    const resCard = body.querySelector('#sr-result, #ltpd-result, #wbx-result, #ltfr-result');
+    const clearStale = () => {
+      if (runBtn) runBtn.classList.remove('btn-dirty');
+      if (resCard) resCard.querySelectorAll('.stale-badge').forEach(b => b.remove());
+    };
+    const markStale = () => {
+      if (runBtn) runBtn.classList.add('btn-dirty');
+      if (resCard && !resCard.querySelector('.stale-badge')) {
+        const badge = document.createElement('div');
+        badge.className = 'stale-badge';
+        badge.textContent = '입력값이 변경되었습니다 — 계산 버튼을 눌러 결과를 갱신하세요.';
+        resCard.prepend(badge);
+      }
+    };
     if (runBtn) {
-      runBtn.addEventListener('click', () => runBtn.classList.remove('btn-dirty'));
+      runBtn.addEventListener('click', clearStale);
       body.querySelectorAll('input, select').forEach(el => {
-        el.addEventListener('input', () => runBtn.classList.add('btn-dirty'));
-        el.addEventListener('change', () => runBtn.classList.add('btn-dirty'));
+        el.addEventListener('input', markStale);
+        el.addEventListener('change', markStale);
         el.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') {
             e.preventDefault();

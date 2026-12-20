@@ -20,6 +20,9 @@ import {
   fmtNum,
   fmtInt,
   labelWithHelp,
+  termHelp,
+  renderBetaBadge,
+  downloadCSV,
   renderMetricStrip,
   renderInsightCard,
   initSegmentTabs,
@@ -69,6 +72,7 @@ const localState = {
   intervalType: 'prediction',
   usePoissonApprox: false,
   applySeasonality: false,
+  cdfAutoZoom: true,
   seed: '',
   matrix: makeSampleNevada(),
   preprocessed: null,
@@ -184,6 +188,7 @@ function renderInputStep(body, shellContainer, ctx) {
             <div class="menu-popover">
               <button type="button" id="war-paste" class="menu-item">클립보드 붙여넣기</button>
               <label class="menu-item">Excel / CSV 파일<input type="file" id="war-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+              <button type="button" id="war-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
             </div>
           </details>
           <div class="btn-group-inline">
@@ -251,6 +256,12 @@ function renderInputStep(body, shellContainer, ctx) {
   initGrid(localState.matrix);
 
   body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); initGrid(localState.matrix); });
+  body.querySelector('#war-csv-tpl').addEventListener('click', () => {
+    const sample = makeSampleNevada();
+    const cols = ['출하량', ...Array.from({ length: sample[0].length - 1 }, (_, i) => `M${i + 1}`)];
+    downloadCSV('rea-warranty-nevada-template.csv', cols, sample);
+    showToast('Nevada CSV 샘플 양식을 다운로드했습니다.');
+  });
   body.querySelector('#war-agemode').addEventListener('change', (e) => {
     localState.ageMode = e.target.value;
     if (_hot) {
@@ -349,7 +360,14 @@ function renderInputStep(body, shellContainer, ctx) {
       if (ctx.syncSubTab) ctx.syncSubTab('warranty', localState.step);
       renderShell(shellContainer, ctx);
     } catch (e) {
-      renderInlineError(errEl, e.message);
+      renderInlineError(errEl, e.message, {
+        resetLabel: '기본 샘플로 초기화',
+        onReset: () => {
+          localState.matrix = makeSampleNevada();
+          initGrid(localState.matrix);
+          clearInlineError(errEl);
+        },
+      });
     }
   });
   bindCommonInteractions(body);
@@ -396,17 +414,24 @@ function renderFittedStep(body, shellContainer, ctx) {
         <h3 class="section-title">분포 적합도 비교 (${prep.ageMode === 'jmp_next_month' ? 'JMP 표준 Nevada' : '단순 기준'})</h3>
         <div class="table-wrapper">
           <table class="compact-ci-table">
-            <thead><tr><th class="nowrap-cell">분포</th><th class="nowrap-cell">AICc ↓</th><th class="nowrap-cell">MTTF</th><th class="nowrap-cell">B10</th></tr></thead>
+            <thead><tr><th class="nowrap-cell">분포</th><th class="nowrap-cell">${termHelp('AICc ↓', '표본 크기를 보정한 정보량 기준입니다. 값이 작을수록 데이터에 더 잘 적합합니다.')}</th><th class="nowrap-cell">MTTF</th><th class="nowrap-cell">B10</th></tr></thead>
             <tbody>${compRows}</tbody>
           </table>
         </div>
-        <div class="muted-text" style="margin-top:0.75rem;font-size:0.8rem">
-          <strong>선택 분포 모수 (${escHtml(fit.displayName)}):</strong> ${escHtml(formatFitParams(fit))}
+        <div class="muted-text" style="margin-top:0.75rem;font-size:0.8rem;display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap">
+          <span><strong>선택 분포 모수 (${escHtml(fit.displayName)}):</strong> ${escHtml(formatFitParams(fit))}</span>
+          ${fit.name === 'weibull' ? renderBetaBadge(fit.params?.beta) : ''}
         </div>
         <button type="button" id="war-go-fc" class="btn btn-primary" style="width:100%;margin-top:0.9rem">JMP 예측 시뮬레이션 →</button>
       </div>
       <div class="glass-card">
-        <h4 class="chart-title">누적 불신뢰도 F(t) — ${escHtml(fit.displayName)} (${Math.round(localState.confidence)}% CI)</h4>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.45rem">
+          <h4 class="chart-title" style="margin:0">누적 불신뢰도 F(t) — ${escHtml(fit.displayName)} (${Math.round(localState.confidence)}% CI)</h4>
+          <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.75rem;cursor:pointer;margin:0;white-space:nowrap">
+            <input type="checkbox" id="war-cdf-zoom"${localState.cdfAutoZoom ? ' checked' : ''} style="width:auto">
+            Y축 자동 확대
+          </label>
+        </div>
         <div class="chart-container" style="height:260px"><canvas id="war-cdf"></canvas></div>
       </div>
     </div>
@@ -416,10 +441,18 @@ function renderFittedStep(body, shellContainer, ctx) {
   const pd = fit.analysisResult?.plotData;
   const empPts = (prep.empiricalCDF || []).map(pt => ({ x: pt.age, y: pt.f }));
   const vMarker = localState.warrantyMonths ? { x: localState.warrantyMonths, label: `보증 기간 (${localState.warrantyMonths}개월)` } : null;
-  if (pd) Charts.drawLifeCurve('war-cdf', {
-    x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper,
-    label: 'F(t) 누적 고장률', color: '#ef4444', unit: '개월', yAsPercent: true, yTitle: 'F(t) (%)',
-    empiricalPoints: empPts, verticalMarker: vMarker,
+  const drawWarCdf = () => {
+    if (!pd) return;
+    Charts.drawLifeCurve('war-cdf', {
+      x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper,
+      label: 'F(t) 누적 고장률', color: '#ef4444', unit: '개월', yAsPercent: true, yTitle: 'F(t) (%)',
+      empiricalPoints: empPts, verticalMarker: vMarker, yMaxAuto: localState.cdfAutoZoom,
+    });
+  };
+  drawWarCdf();
+  body.querySelector('#war-cdf-zoom')?.addEventListener('change', (e) => {
+    localState.cdfAutoZoom = Boolean(e.target.checked);
+    drawWarCdf();
   });
 
   body.querySelectorAll('.js-war-dist').forEach(tr => {
@@ -590,7 +623,7 @@ function renderForecastStep(body) {
 
         <div class="seg-pane active" data-pane="trend">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem">
-            <h4 class="chart-title" style="margin:0">예측 추이 (${bandName} / 기대값 CI)</h4>
+            <h4 class="chart-title" style="margin:0">예측 추이 (${bandName === 'PI' ? termHelp('PI', 'Prediction Interval: 모수 추정 불확실성과 미래 우발 변동을 모두 반영한 실제 발생 범위입니다.') : bandName === 'Plug-in' ? termHelp('Plug-in', '분포 모수를 고정한 상태에서 미래 고장수의 우발 변동만 반영한 구간입니다.') : termHelp('CI', 'Expected CI: 모수 추정 불확실성만 반영한 기대값 범위입니다.')} / 기대값 ${termHelp('CI', '모수 추정 불확실성만 반영한 기대 고장수 범위입니다.')})</h4>
             <select id="fc-mode" style="width:auto">
               <option value="failures"${localState.chartMode === 'failures' ? ' selected' : ''}>월별 고장 건수</option>
               <option value="cost"${localState.chartMode === 'cost' ? ' selected' : ''}>월별 비용</option>
@@ -622,7 +655,7 @@ function renderForecastStep(body) {
         </div>
 
         <div class="seg-pane" data-pane="heatmap">
-          <h4 class="chart-title">배치(Cohort)별 누적 고장률 (빨강: 평균+2σ 초과)</h4>
+          <h4 class="chart-title">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · 빨간 강조: 평균+2σ 이상치)</h4>
           ${hmHtml}
         </div>
       </div>
