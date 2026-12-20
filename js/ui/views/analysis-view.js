@@ -96,10 +96,68 @@ const localState = {
   confidence: 95,
   ciMethod: 'wald',
   selectedDist: 'auto',
+  showProbCI: true,
   rawRows: SAMPLES.electronic.rows.map(r => r.slice()),
   result: null,
   groupResult: null,
 };
+
+function recomputeFromState() {
+  const { single, groups } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
+  if (localState.useGroups && Object.keys(groups).length >= 2) {
+    localState.groupResult = compareGroups(groups, {
+      distribution: localState.selectedDist === 'auto' ? 'weibull' : localState.selectedDist,
+      confidence: localState.confidence / 100,
+      ciMethod: localState.ciMethod,
+    });
+    localState.result = localState.groupResult.groups[0].result;
+  } else {
+    localState.groupResult = null;
+    localState.result = analyze(single, {
+      distribution: localState.selectedDist,
+      confidence: localState.confidence / 100,
+      ciMethod: localState.ciMethod,
+    });
+  }
+}
+
+function renderConfControlHtml(idPrefix, currentConf) {
+  return `<div class="conf-inline-bar">
+    <span class="muted-text" style="font-size:0.78rem">신뢰수준:</span>
+    <div class="btn-group-inline">
+      ${[90, 95, 99].map(v => `<button type="button" class="btn btn-secondary btn-xs js-conf-preset${Math.abs(currentConf - v) < 0.01 ? ' active-preset' : ''}" data-conf="${v}">${v}%</button>`).join('')}
+    </div>
+    <div class="input-with-unit" style="width:82px">
+      <input type="number" id="${idPrefix}-conf" value="${currentConf}" min="50" max="99.9" step="0.5" style="height:30px;padding:0.2rem 1.7rem 0.2rem 0.45rem;font-size:0.8rem">
+      <span class="input-unit" style="font-size:0.75rem;right:0.4rem">%</span>
+    </div>
+  </div>`;
+}
+
+function bindConfControl(root, idPrefix, onUpdate) {
+  const input = root.querySelector(`#${idPrefix}-conf`);
+  const apply = (val) => {
+    const num = parseFloat(val);
+    if (!Number.isFinite(num) || num < 50 || num > 99.9) return;
+    localState.confidence = num;
+    if (input) input.value = String(num);
+    try {
+      recomputeFromState();
+      onUpdate();
+    } catch (e) {
+      showToast(`신뢰수준 재계산 오류: ${e.message}`);
+    }
+  };
+  root.querySelectorAll('.js-conf-preset').forEach(btn => {
+    btn.addEventListener('click', () => apply(btn.dataset.conf));
+  });
+  if (input) {
+    input.addEventListener('change', () => apply(input.value));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') apply(input.value);
+    });
+  }
+}
 
 function flushGrid() {
   if (_hot) {
@@ -339,7 +397,10 @@ function renderInputTab(body, shellContainer, ctx) {
         </div>
       </details>
 
-      <div id="ana-hot" style="margin-top:0.7rem;max-width:100%;overflow:hidden"></div>
+      ${localState.dataMode === 'interval'
+        ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.55rem">※ <code>Start = 0</code> 입력 시 좌측 관측중단(<code>[0, End]</code>), <code>End = *</code> 또는 빈칸은 우측 관측중단으로 처리됩니다.</div>`
+        : ''}
+      <div id="ana-hot" style="margin-top:0.55rem;max-width:100%;overflow:hidden"></div>
       <div id="ana-err" style="display:none;margin-top:0.75rem"></div>
       <button type="button" id="ana-run" class="btn btn-primary" style="width:100%;margin-top:0.9rem">신뢰성 분포 적합 분석 실행</button>
     </div>
@@ -566,6 +627,7 @@ function renderInputTab(body, shellContainer, ctx) {
     run(false);
   });
   body.querySelector('#ana-cimethod').addEventListener('change', () => run(false));
+  body.querySelector('#ana-conf').addEventListener('change', () => run(false));
   body.querySelector('#ana-load-sample').addEventListener('click', () => {
     const key = body.querySelector('#ana-sample-sel').value;
     localState.sampleKey = key;
@@ -637,11 +699,19 @@ function renderChartsTab(body, ctx) {
   }
   const unit = ctx.state.unit;
   const distName = DIST_LABELS[r.distribution] || r.distribution;
+  const cPct = Math.round(r.confidence * 100);
   body.innerHTML = `
     <div class="glass-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem">
         <h3 class="section-title" style="margin:0">${escHtml(distName)} — 신뢰성 곡선 &amp; 확률지</h3>
-        ${renderGroupSwitcherHtml()}
+        <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap">
+          <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
+            <input type="checkbox" id="charts-show-ci"${localState.showProbCI ? ' checked' : ''} style="width:auto">
+            확률지 ${cPct}% CI 밴드
+          </label>
+          ${renderConfControlHtml('charts', localState.confidence)}
+          ${renderGroupSwitcherHtml()}
+        </div>
       </div>
       <div class="seg-tabs">
         <button type="button" class="seg-btn active" data-pane="primary">확률지 · F(t) / R(t)</button>
@@ -649,7 +719,7 @@ function renderChartsTab(body, ctx) {
       </div>
       <div class="seg-pane active" data-pane="primary">
         <div style="margin-bottom:1rem">
-          <h4 class="chart-title">확률지 (실제 시간 · 누적고장 % 눈금 — Median Ranks)</h4>
+          <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — Median Ranks${localState.showProbCI ? ` · ${cPct}% CI` : ''})</h4>
           <div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>
         </div>
         <div class="grid-2">
@@ -667,13 +737,22 @@ function renderChartsTab(body, ctx) {
   `;
 
   bindGroupSwitcher(body, () => renderChartsTab(body, ctx));
+  bindConfControl(body, 'charts', () => renderChartsTab(body, ctx));
+  body.querySelector('#charts-show-ci')?.addEventListener('change', (e) => {
+    localState.showProbCI = Boolean(e.target.checked);
+    renderChartsTab(body, ctx);
+  });
   initSegmentTabs(body.querySelector('.glass-card'), () => Charts.resizeAll());
   const pd = r.plotData;
-  Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: 'F(t) 불신뢰도', color: '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)' });
-  Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: 'R(t) 신뢰도', color: '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)' });
+  Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도 (${cPct}% CI)`, color: '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)' });
+  Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도 (${cPct}% CI)`, color: '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)' });
   Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: '#d97706', unit, yTitle: 'f(t)' });
-  Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: 'h(t) 고장률', color: '#7c3aed', unit, yTitle: 'h(t)' });
-  Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit);
+  Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률 (${cPct}% CI)`, color: '#7c3aed', unit, yTitle: 'h(t)' });
+  Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit, {
+    plotData: pd,
+    showCI: localState.showProbCI,
+    confidence: r.confidence,
+  });
 }
 
 function renderAdvancedTab(body, ctx) {
@@ -717,7 +796,10 @@ function renderAdvancedTab(body, ctx) {
   const canSwitchWeibull = !r.contourData && r.distribution !== 'weibull';
   const groupBar = renderGroupSwitcherHtml();
   body.innerHTML = `
-    ${groupBar ? `<div class="glass-card" style="margin-bottom:1rem;padding:0.75rem 1.25rem">${groupBar}</div>` : ''}
+    <div class="glass-card" style="margin-bottom:1rem;padding:0.75rem 1.25rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap">
+      ${renderConfControlHtml('adv', localState.confidence)}
+      ${groupBar}
+    </div>
     <div class="grid-2">
     <div class="glass-card">
       <h3 class="section-title">JMP Wald vs Profile LR 신뢰구간 (${cPct}%)</h3>
@@ -731,9 +813,10 @@ function renderAdvancedTab(body, ctx) {
       ${evRows}
     </div>
     <div class="glass-card">
-      <h3 class="section-title">공동 신뢰영역 Contour Plot (${escHtml(DIST_LABELS[r.distribution] || r.distribution)})</h3>
+      <h3 class="section-title">공동 신뢰영역 Contour Plot (${escHtml(DIST_LABELS[r.distribution] || r.distribution)} · ${cPct}%)</h3>
+      <p class="muted-text" style="margin-bottom:0.65rem;font-size:0.78rem">신뢰영역이 좁을수록 모수 추정이 정밀하며, 두 설계의 영역이 겹치지 않으면 유의차가 있습니다.</p>
       ${r.contourData
-        ? `<div class="chart-container" style="height:320px"><canvas id="ana-contour"></canvas></div>`
+        ? `<div class="chart-container" style="height:310px"><canvas id="ana-contour"></canvas></div>`
         : `<div class="empty-state">
             <div>현재 분포는 2모수 Contour Plot을 지원하지 않거나 데이터가 부족합니다.</div>
             ${canSwitchWeibull ? `<button type="button" id="ana-switch-weibull" class="btn btn-secondary btn-sm" style="margin-top:0.75rem">Weibull 2P로 전환하여 Contour 보기</button>` : ''}
@@ -742,6 +825,7 @@ function renderAdvancedTab(body, ctx) {
   </div>`;
 
   bindGroupSwitcher(body, () => renderAdvancedTab(body, ctx));
+  bindConfControl(body, 'adv', () => renderAdvancedTab(body, ctx));
   const swBtn = body.querySelector('#ana-switch-weibull');
   if (swBtn) {
     swBtn.addEventListener('click', () => {
@@ -780,14 +864,16 @@ function renderCalculatorTab(body, ctx) {
     return;
   }
   const unit = ctx.state.unit;
+  const cPct = Math.round((r.confidence ?? localState.confidence / 100) * 100);
   body.innerHTML = `
     <div class="glass-card" style="margin-bottom:1rem;display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap">
       <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap">
-        <span class="muted-text">계산기 신뢰구간 방식 (JMP 기준):</span>
+        <span class="muted-text">신뢰구간 방식:</span>
         <select id="calc-method" style="width:auto">
           <option value="wald"${localState.ciMethod === 'wald' ? ' selected' : ''}>Wald (변환 Wald, JMP 기본)</option>
           <option value="likelihood"${localState.ciMethod === 'likelihood' ? ' selected' : ''}>Likelihood (Profile LR 정밀)</option>
         </select>
+        ${renderConfControlHtml('calc', localState.confidence)}
       </div>
       ${renderGroupSwitcherHtml()}
     </div>
@@ -800,7 +886,7 @@ function renderCalculatorTab(body, ctx) {
         <div id="out-calc-bx" style="margin-top:0.85rem"></div>
       </div>
       <div class="glass-card">
-        <h3 class="section-title">시점별 고장률 F(t)</h3>
+        <h3 class="section-title">시점별 불신뢰도 F(t)</h3>
         ${labelWithHelp(`시간 t (${unit})`, '해당 시점까지 누적 고장 확률을 계산합니다.', 'calc-ft')}
         <div class="input-with-unit"><input type="number" id="calc-ft" value="${Math.round(r.mttf)}" min="0.01" step="10"><span class="input-unit">${escHtml(unit)}</span></div>
         <button type="button" id="btn-calc-ft" class="btn btn-primary" style="width:100%;margin-top:0.85rem">계산</button>
@@ -816,9 +902,10 @@ function renderCalculatorTab(body, ctx) {
     </div>`;
 
   bindGroupSwitcher(body, () => renderCalculatorTab(body, ctx));
+  bindConfControl(body, 'calc', () => renderCalculatorTab(body, ctx));
   const methodSel = body.querySelector('#calc-method');
   const getOpt = () => ({ ciMethod: methodSel.value });
-  const tag = () => (methodSel.value === 'likelihood' ? 'Profile LR' : 'Wald');
+  const tag = () => `${cPct}% ${methodSel.value === 'likelihood' ? 'Profile LR' : 'Wald'}`;
 
   const runBx = () => {
     const v = parseFloat(body.querySelector('#calc-bx').value);

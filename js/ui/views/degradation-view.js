@@ -54,6 +54,17 @@ const GENERAL_SAMPLES = {
       ['U4', 10, 76], ['U4', 20, 98], ['U4', 40, 109], ['U4', 80, 114.5], ['U4', 120, 116.3],
     ],
   },
+  battery: {
+    label: '배터리 용량 열화 (감소형)',
+    threshold: 80,
+    direction: 'decreasing',
+    rows: [
+      ['B1', 0, 100], ['B1', 200, 96.4], ['B1', 400, 92.6], ['B1', 600, 88.9], ['B1', 800, 85.2],
+      ['B2', 0, 100], ['B2', 200, 95.8], ['B2', 400, 91.5], ['B2', 600, 87.1], ['B2', 800, 82.9],
+      ['B3', 0, 100], ['B3', 200, 96.9], ['B3', 400, 93.8], ['B3', 600, 90.6], ['B3', 800, 87.5],
+      ['B4', 0, 100], ['B4', 200, 95.3], ['B4', 400, 90.7], ['B4', 600, 86.2], ['B4', 800, 81.6],
+    ],
+  },
 };
 
 function makeADTSample() {
@@ -182,7 +193,7 @@ function renderGeneral(body, ctx) {
           <div class="grid-3">
             <div>${labelWithHelp('경로 모델', '자동(R² 최고) 또는 특정 모델 선택', 'deg-mod')}
               <select id="deg-mod">
-                <option value="auto"${localState.model === 'auto' ? ' selected' : ''}>자동 (최적 R²)</option>
+                <option value="auto"${localState.model === 'auto' ? ' selected' : ''}>자동 (공통 최적 AICc)</option>
                 <option value="linear"${localState.model === 'linear' ? ' selected' : ''}>Linear</option>
                 <option value="sqrt"${localState.model === 'sqrt' ? ' selected' : ''}>Square Root</option>
                 <option value="log"${localState.model === 'log' ? ' selected' : ''}>Logarithmic</option>
@@ -236,7 +247,7 @@ function renderGeneral(body, ctx) {
     if (typeof window.Handsontable === 'undefined') return;
     _hot = new window.Handsontable(el, {
       data: rows.map(r => r.slice()),
-      colHeaders: ['시료ID', `시간(${unit})`, '측정값'],
+      colHeaders: ['시료ID', unit === '시간' ? '시간 (h)' : `시간(${unit})`, '측정값'],
       rowHeaders: true,
       height: 270,
       width: '100%',
@@ -305,28 +316,29 @@ function renderGeneral(body, ctx) {
         </div>
 
         <div class="seg-pane" data-pane="models">
-          <h4 class="chart-title">7개 열화 경로 모델 비교 (행 클릭으로 전환)</h4>
-          <div class="table-wrapper" style="margin-bottom:0.9rem"><table>
-            <thead><tr><th>모델</th><th>절편 (a)</th><th>기울기 (b)</th><th>R² ↓</th></tr></thead>
+          <h4 class="chart-title">7개 열화 경로 모델 비교 (동일 로트 공통 적용 · 행 클릭으로 전환)</h4>
+          <div class="table-wrapper" style="margin-bottom:0.9rem"><table class="compact-ci-table">
+            <thead><tr><th>모델</th><th>절편 (a)</th><th>기울기 (b)</th><th>R²</th><th>수정 R²</th></tr></thead>
             <tbody>${res.globalModels.map(m => {
-              const active = m.model === localState.model || (localState.model === 'auto' && m.best);
+              const active = m.model === (localState.model === 'auto' ? res.selectedCommonModel : localState.model);
               return `<tr class="js-deg-model${active ? ' row-selected' : ''}" data-model="${escHtml(m.model)}" style="cursor:pointer">
                 <td><strong>${escHtml(m.label)}</strong>${m.best ? ' <span class="badge-star">최적</span>' : ''}</td>
                 <td>${fmtNum(m.a, 3)}</td>
                 <td>${fmtNum(m.b, 4)}</td>
-                <td><strong>${m.r2.toFixed(4)}</strong></td>
+                <td>${(m.meanR2 ?? m.r2).toFixed(4)}</td>
+                <td><strong>${Number.isFinite(m.meanAdjR2 ?? m.adjR2) ? (m.meanAdjR2 ?? m.adjR2).toFixed(4) : '—'}</strong></td>
               </tr>`;
             }).join('')}</tbody>
           </table></div>
-          <h4 class="chart-title">시료별 적합 모델 및 추정 수명</h4>
+          <h4 class="chart-title">시료별 적합 결과 및 추정 수명 (공통 모델: ${escHtml(res.selectedCommonModel || localState.model)})</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
-            <table>
-              <thead><tr><th>시료</th><th>적합 모델</th><th>R²</th><th>추정 수명 (${escHtml(unit)})</th></tr></thead>
+            <table class="compact-ci-table">
+              <thead><tr><th>시료</th><th>적용 모델</th><th>R²</th><th>추정 수명 (${escHtml(unit === '시간' ? 'h' : unit)})</th></tr></thead>
               <tbody>${res.units.map(u => `<tr>
                 <td><strong>${escHtml(u.id)}</strong></td>
                 <td>${escHtml(u.bestModel?.label || '—')}</td>
                 <td>${u.bestModel ? u.bestModel.r2.toFixed(4) : '—'}</td>
-                <td>${u.lifetime !== null ? fmtNum(u.lifetime, 1) : '미도달 (중단)'}</td>
+                <td>${u.lifetime !== null ? fmtNum(u.lifetime, 1) : (u.status === 'already_failed' ? '초기 고장' : '미도달 (중단)')}</td>
               </tr>`).join('')}</tbody>
             </table>
           </div>
@@ -479,7 +491,7 @@ function renderADT(body, ctx) {
   if (typeof window.Handsontable !== 'undefined') {
     _hot = new window.Handsontable(body.querySelector('#adt-hot'), {
       data: localState.adtRows.map(r => r.slice()),
-      colHeaders: ['시료ID', '온도(°C)', `시간(${unit})`, '열화량'],
+      colHeaders: ['시료ID', '온도(°C)', unit === '시간' ? '시간 (h)' : `시간(${unit})`, '열화량'],
       rowHeaders: true,
       height: 280,
       width: '100%',
@@ -528,39 +540,47 @@ function renderADT(body, ctx) {
           formulaStep(`사용 온도(${res.useTemp}°C) 외삽`, `b_{\\text{use}} = ${res.b_use.toExponential(4)}/\\text{${escHtml(unit)}},\\quad b_{\\text{use},i} = \\frac{b_i}{AF(T_i \\to ${res.useTemp}^\\circ\\text{C})}`);
 
       const resEl = body.querySelector('#adt-result');
+      const unitShort = unit === '시간' ? 'h' : unit;
       resEl.innerHTML = `
         ${renderMetricStrip([
-          { label: '활성화 에너지 (Ea)', value: `${res.Ea.toFixed(4)} eV`, tone: 'accent', sub: `CI ${fmtCI(res.EaCI[0], res.EaCI[1], 3)}` },
+          { label: '활성화 에너지 (Ea)', value: `${res.Ea.toFixed(3)} eV`, tone: 'accent', sub: `CI ${fmtCI(res.EaCI[0], res.EaCI[1], 3)}` },
           { label: 'Arrhenius R²', value: res.altR2.toFixed(4) },
-          { label: `사용조건 B10 (${res.useTemp}°C)`, value: b10 ? `${fmtInt(b10.estimate)} ${unit}` : '—', tone: 'success' },
+          { label: `B10 / B50 (${res.useTemp}°C)`, value: b10 ? `${fmtInt(b10.estimate)} ${unitShort}` : '—', tone: 'success', sub: res.medianLifetime ? `중앙수명(B50): ${fmtInt(res.medianLifetime)} ${unitShort}` : '' },
+          { label: '보수적 B10 (Ea 하한)', value: res.conservativeB10 ? `${fmtInt(res.conservativeB10)} ${unitShort}` : '—', tone: 'warning', sub: Number.isFinite(res.conservativeEa) ? `Ea 하한 ${res.conservativeEa.toFixed(3)} eV` : '' },
         ])}
         ${renderInsightCard(insight, 'adt')}
 
         <div class="seg-tabs">
-          <button type="button" class="seg-btn active" data-pane="charts">Arrhenius · 사용조건 F(t)</button>
+          <button type="button" class="seg-btn active" data-pane="charts">3단계 분석 차트</button>
           <button type="button" class="seg-btn" data-pane="table">시료별 외삽 수명 · 수식</button>
         </div>
 
         <div class="seg-pane active" data-pane="charts">
+          <div style="margin-bottom:1rem">
+            <h4 class="chart-title">① 온도별 원본 열화 경로 (시간 vs 열화량)</h4>
+            <div class="chart-container" style="height:230px"><canvas id="adt-raw-chart"></canvas></div>
+          </div>
           <div class="grid-2">
             <div>
-              <h4 class="chart-title">Arrhenius 적합선 (1000/T vs ln|b|)</h4>
-              <div class="chart-container" style="height:260px"><canvas id="adt-arr-chart"></canvas></div>
+              <h4 class="chart-title">② Arrhenius 적합선 (1000/T vs ln|b|)</h4>
+              <div class="chart-container" style="height:240px"><canvas id="adt-arr-chart"></canvas></div>
             </div>
             <div>
-              <h4 class="chart-title">사용 조건(${res.useTemp}°C) F(t) (${escHtml(localState.adtDist)})</h4>
-              <div class="chart-container" style="height:260px"><canvas id="adt-cdf-chart"></canvas></div>
+              <h4 class="chart-title">③ 사용 조건(${res.useTemp}°C) F(t) (${escHtml(localState.adtDist)})</h4>
+              <div class="chart-container" style="height:240px"><canvas id="adt-cdf-chart"></canvas></div>
             </div>
           </div>
+          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 <code>Ea</code> 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 보수적 설계 시 상단의 <strong>Ea 하한 기준 보수적 B10</strong>을 함께 참고하세요.</p>
         </div>
 
         <div class="seg-pane" data-pane="table">
           <div class="table-wrapper" style="margin-bottom:0.85rem">
-            <table>
-              <thead><tr><th>시료</th><th>온도</th><th>AF</th><th>예측 가상 수명 (${escHtml(unit)})</th></tr></thead>
+            <table class="compact-ci-table">
+              <thead><tr><th>시료</th><th>온도</th><th>열화 속도 (bᵢ)</th><th>AF</th><th>예측 가상 수명 (${escHtml(unitShort)})</th></tr></thead>
               <tbody>${res.unitsWithLifetimes.map(u => `<tr>
                 <td><strong>${escHtml(u.id)}</strong></td>
                 <td>${u.stress}°C</td>
+                <td>${u.b_est.toExponential(3)}</td>
                 <td>${fmtNum(u.af, 1)}×</td>
                 <td>${fmtInt(u.tPseudo)}</td>
               </tr>`).join('')}</tbody>
@@ -574,10 +594,11 @@ function renderADT(body, ctx) {
         if (paneId === 'charts') Charts.resizeAll();
         if (paneId === 'table') renderKaTeX(resEl);
       });
+      Charts.drawADTRawPaths('adt-raw-chart', res, unit);
       Charts.drawADTArrhenius('adt-arr-chart', res);
       if (res.distributionFit?.plotData) {
         const pd = res.distributionFit.plotData;
-        Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: 'F(t) 예측 불신뢰도', color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)' });
+        Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.confidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)' });
       }
     } catch (e) {
       renderInlineError(errEl, e.message);

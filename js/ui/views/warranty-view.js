@@ -238,12 +238,26 @@ function renderInputStep(body, shellContainer, ctx) {
         stretchH: 'all',
         licenseKey: 'non-commercial-and-evaluation',
         type: 'numeric',
+        cells(row, col) {
+          const disabledCutoff = localState.ageMode === 'jmp_next_month' ? row + 1 : row;
+          if (col >= 1 && col <= disabledCutoff) {
+            return { readOnly: true, className: 'nevada-disabled-cell' };
+          }
+          return {};
+        },
       });
     }
   };
   initGrid(localState.matrix);
 
   body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); initGrid(localState.matrix); });
+  body.querySelector('#war-agemode').addEventListener('change', (e) => {
+    localState.ageMode = e.target.value;
+    if (_hot) {
+      localState.matrix = _hot.getData();
+      initGrid(localState.matrix);
+    }
+  });
   body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); initGrid(localState.matrix); });
   body.querySelector('#war-add-row').addEventListener('click', () => {
     if (!_hot) return;
@@ -358,6 +372,15 @@ function renderFittedStep(body, shellContainer, ctx) {
       <td class="nowrap-cell">${f.b10 ? fmtNum(f.b10, 1) + '개월' : '—'}</td>
     </tr>`).join('');
 
+  const formatFitParams = (f) => {
+    const p = f.params || {};
+    if (f.name === 'weibull') return `η = ${fmtNum(p.eta ?? p.alpha, 2)}개월, β = ${fmtNum(p.beta, 3)}`;
+    if (f.name === 'lognormal') return `μ = ${fmtNum(p.mu, 3)}, σ = ${fmtNum(p.sigma, 3)}`;
+    if (f.name === 'normal') return `μ = ${fmtNum(p.mean ?? p.mu, 2)}개월, σ = ${fmtNum(p.std ?? p.sigma, 2)}개월`;
+    if (f.name === 'exponential') return `λ = ${p.lambda ? p.lambda.toExponential(3) : '—'}/개월`;
+    return '—';
+  };
+
   body.innerHTML = `
     <div class="glass-card" style="margin-bottom:1rem">
       ${renderMetricStrip([
@@ -368,19 +391,22 @@ function renderFittedStep(body, shellContainer, ctx) {
       ])}
       ${renderInsightCard(insight, 'war-fit')}
     </div>
-    <div class="grid-cols-1-2">
+    <div class="grid-2">
       <div class="glass-card">
         <h3 class="section-title">분포 적합도 비교 (${prep.ageMode === 'jmp_next_month' ? 'JMP 표준 Nevada' : '단순 기준'})</h3>
         <div class="table-wrapper">
-          <table>
+          <table class="compact-ci-table">
             <thead><tr><th class="nowrap-cell">분포</th><th class="nowrap-cell">AICc ↓</th><th class="nowrap-cell">MTTF</th><th class="nowrap-cell">B10</th></tr></thead>
             <tbody>${compRows}</tbody>
           </table>
         </div>
-        <button type="button" id="war-go-fc" class="btn btn-primary" style="width:100%;margin-top:1rem">JMP 예측 시뮬레이션 →</button>
+        <div class="muted-text" style="margin-top:0.75rem;font-size:0.8rem">
+          <strong>선택 분포 모수 (${escHtml(fit.displayName)}):</strong> ${escHtml(formatFitParams(fit))}
+        </div>
+        <button type="button" id="war-go-fc" class="btn btn-primary" style="width:100%;margin-top:0.9rem">JMP 예측 시뮬레이션 →</button>
       </div>
       <div class="glass-card">
-        <h4 class="chart-title">누적 불신뢰도 F(t) — ${escHtml(fit.displayName)}</h4>
+        <h4 class="chart-title">누적 불신뢰도 F(t) — ${escHtml(fit.displayName)} (${Math.round(localState.confidence)}% CI)</h4>
         <div class="chart-container" style="height:260px"><canvas id="war-cdf"></canvas></div>
       </div>
     </div>
@@ -388,7 +414,13 @@ function renderFittedStep(body, shellContainer, ctx) {
 
   bindCommonInteractions(body);
   const pd = fit.analysisResult?.plotData;
-  if (pd) Charts.drawLifeCurve('war-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: 'F(t) 누적 고장률', color: '#ef4444', unit: '개월', yAsPercent: true, yTitle: 'F(t) (%)' });
+  const empPts = (prep.empiricalCDF || []).map(pt => ({ x: pt.age, y: pt.f }));
+  const vMarker = localState.warrantyMonths ? { x: localState.warrantyMonths, label: `보증 기간 (${localState.warrantyMonths}개월)` } : null;
+  if (pd) Charts.drawLifeCurve('war-cdf', {
+    x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper,
+    label: 'F(t) 누적 고장률', color: '#ef4444', unit: '개월', yAsPercent: true, yTitle: 'F(t) (%)',
+    empiricalPoints: empPts, verticalMarker: vMarker,
+  });
 
   body.querySelectorAll('.js-war-dist').forEach(tr => {
     tr.addEventListener('click', () => {
@@ -426,9 +458,9 @@ function renderForecastStep(body) {
       </div>
 
       <details class="adv-panel">
-        <summary>시뮬레이션 옵션 (<span id="fc-adv-sum">${intTxt} · ${simTxt}${seedTxt}</span>)</summary>
+        <summary>시뮬레이션 옵션 (<span id="fc-adv-sum">${intTxt} · ${simTxt} · ${localState.confidence}%${seedTxt}</span>)</summary>
         <div class="adv-panel-body">
-          <div class="grid-3">
+          <div class="grid-4">
             <div>
               ${labelWithHelp('구간 유형 (JMP)', 'PI는 모수 오차+미래 랜덤성, Plug-in은 분포 고정 랜덤성만 반영합니다.', 'fc-inttype')}
               <select id="fc-inttype">
@@ -444,6 +476,7 @@ function renderForecastStep(body) {
                 <option value="poisson"${localState.usePoissonApprox ? ' selected' : ''}>Poisson 근사</option>
               </select>
             </div>
+            <div>${labelWithHelp('신뢰수준 (%)', '예측 구간(PI/Plug-in/CI) 신뢰수준입니다.', 'fc-conf')}<div class="input-with-unit"><input type="number" id="fc-conf" value="${localState.confidence}" min="50" max="99.9" step="0.5"><span class="input-unit">%</span></div></div>
             <div>${labelWithHelp('Random Seed (선택)', '숫자를 입력하면 재현 가능한 동일 결과를 얻습니다.', 'fc-seed')}<input type="number" id="fc-seed" value="${escHtml(localState.seed)}" placeholder="자동"></div>
           </div>
           <div style="margin-top:0.65rem;display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
@@ -467,13 +500,22 @@ function renderForecastStep(body) {
     localState.usePoissonApprox = body.querySelector('#fc-simdist').value === 'poisson';
     localState.applySeasonality = Boolean(body.querySelector('#fc-use-season')?.checked);
     localState.seed = body.querySelector('#fc-seed').value.trim();
+    const newConf = parseFloat(body.querySelector('#fc-conf')?.value);
+    if (Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9 && Math.abs(newConf - localState.confidence) > 1e-6) {
+      localState.confidence = newConf;
+      const refitted = fitDistributions(prep, localState.confidence / 100);
+      localState.fits = refitted;
+      const hit = refitted.find(f => f.name === fit.name);
+      if (hit) localState.selectedFit = hit;
+    }
+    const activeFit = localState.selectedFit || fit;
     const seedVal = localState.seed === '' ? null : parseInt(localState.seed, 10);
     const activeSeason = (localState.applySeasonality && localState.seasonality?.canApplySeasonality)
       ? localState.seasonality.seasonalIndices
       : null;
 
     const futureArr = Array(localState.forecastMonths).fill(localState.futureMonthly);
-    const fc = forecastWithCI(fit, prep.summary.totalCensored, futureArr, localState.forecastMonths, localState.unitCost, {
+    const fc = forecastWithCI(activeFit, prep.summary.totalCensored, futureArr, localState.forecastMonths, localState.unitCost, {
       confidence: localState.confidence / 100,
       intervalType: localState.intervalType,
       usePoissonApprox: localState.usePoissonApprox,
@@ -481,13 +523,13 @@ function renderForecastStep(body) {
       cohortsData: prep.cohorts,
       seasonalIndices: activeSeason,
       lastCalendarCol: prep.maxJ,
-      nSims: 600,
+      nSims: 1000,
       seed: Number.isFinite(seedVal) ? seedVal : null,
     });
     localState.forecastRes = fc;
     const sens = analyzeWarrantySensitivity(
-      fit.name,
-      fit.params,
+      activeFit.name,
+      activeFit.params,
       prep.summary.totalCensored,
       futureArr,
       localState.forecastMonths,
@@ -498,7 +540,7 @@ function renderForecastStep(body) {
       activeSeason,
       prep.maxJ
     );
-    const insight = explainWarranty(prep, fit, fc, localState.seasonality, localState.heatmap);
+    const insight = explainWarranty(prep, activeFit, fc, localState.seasonality, localState.heatmap);
 
     const activeF = localState.intervalType === 'plugin' ? fc.totalFailures_Plugin
       : localState.intervalType === 'expected_ci' ? fc.totalFailures_CI : fc.totalFailures_PI;
@@ -507,16 +549,23 @@ function renderForecastStep(body) {
     const bandName = localState.intervalType === 'plugin' ? 'Plug-in' : localState.intervalType === 'expected_ci' ? 'CI' : 'PI';
 
     const hm = localState.heatmap;
-    const hmHtml = hm ? `<div class="table-wrapper"><table class="heatmap-table"><thead><tr><th>배치</th><th>출하</th>${Array.from({ length: hm.maxServiceAge }, (_, i) => `<th>${i + 1}M</th>`).join('')}</tr></thead><tbody>${
-      hm.heatmapData.map(c => `<tr><td>${escHtml(c.cohortName)}</td><td>${fmtInt(c.sales)}</td>${
-        c.rates.map(rt => rt.isActive ? `<td class="${rt.anomaly ? 'hm-anomaly' : ''}" title="${rt.anomaly ? '이상 배치 (평균+2σ 초과)' : ''}">${rt.rate.toFixed(2)}%</td>` : '<td class="hm-empty">—</td>').join('')
+    const hmMaxRate = hm ? Math.max(0.01, ...hm.heatmapData.flatMap(c => c.rates.filter(r => r.isActive && r.rate !== null).map(r => r.rate))) : 1;
+    const hmHtml = hm ? `<div class="table-wrapper"><table class="heatmap-table"><thead><tr><th class="nowrap-cell">배치</th><th class="nowrap-cell">출하</th>${Array.from({ length: hm.maxServiceAge }, (_, i) => `<th>M${i + 1}</th>`).join('')}</tr></thead><tbody>${
+      hm.heatmapData.map(c => `<tr><td class="nowrap-cell">${escHtml(c.cohortName)}</td><td class="nowrap-cell">${fmtInt(c.sales)}</td>${
+        c.rates.map(rt => {
+          if (!rt.isActive) return '<td class="hm-empty">—</td>';
+          const intensity = Math.min(1, rt.rate / hmMaxRate);
+          const alpha = (0.06 + intensity * 0.44).toFixed(2);
+          const bgStyle = rt.anomaly ? '' : ` style="background:rgba(239,68,68,${alpha})"`;
+          return `<td class="${rt.anomaly ? 'hm-anomaly' : ''}"${bgStyle} title="${rt.anomaly ? '이상 배치 (평균+2σ 초과)' : ''}">${rt.rate.toFixed(2)}%</td>`;
+        }).join('')
       }</tr>`).join('')
     }</tbody></table></div>` : '';
 
     const fcAdv = body.querySelector('#fc-adv-sum');
     if (fcAdv) {
       const sTxt = localState.usePoissonApprox ? 'Poisson' : 'Multinomial';
-      fcAdv.textContent = `${bandName} · ${sTxt}${localState.seed ? ` · Seed ${localState.seed}` : ''}`;
+      fcAdv.textContent = `${bandName} · ${sTxt} · ${localState.confidence}%${localState.seed ? ` · Seed ${localState.seed}` : ''}`;
     }
 
     const formulaHtml = formulaStep('기존 생존 코호트 조건부 구간 고장 확률', `p_{i,m} = \\frac{F(T_i + m) - F(T_i + m - 1)}{1 - F(T_i)}`) +
@@ -567,6 +616,7 @@ function renderForecastStep(body) {
               <div class="table-wrapper"><table><thead><tr><th>보증 기간</th><th>예상 고장</th><th>예상 비용</th></tr></thead><tbody>${
                 sens.map(x => `<tr><td>${x.period}개월</td><td>${fmtNum(x.totalFailures, 1)}건</td><td>${fmtInt(x.totalCost)}원</td></tr>`).join('')
               }</tbody></table></div>
+              <p class="muted-text" style="font-size:0.75rem;margin-top:0.5rem">※ 장기 보증(36~48개월) 차이를 정확히 비교하려면 상단 예측 기간을 함께 늘려 확인하세요.</p>
             </div>
           </div>
         </div>

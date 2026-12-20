@@ -658,6 +658,16 @@ def main():
     check("Gompertz scale-invariant fit recovers R² > 0.99 on t=0..800",
           dg["degGompertzR2"] is not None and dg["degGompertzR2"] > 0.99,
           f"r2={dg['degGompertzR2']}")
+    dal = dg["degAutoLinear"]
+    check("General degradation auto uses single common linear model (no U4 Gompertz misclass)",
+          dal["commonModel"] == "linear" and all(m == "linear" for m in dal["models"]) and dal["nLifetimes"] == 4,
+          f"dal={dal}")
+    acc_chk = dg["adtConfCheck"]
+    check("ADT confidence level widens EaCI and conservativeB10 < B10",
+          acc_chk["eaWidth99"] > acc_chk["eaWidth90"] and
+          acc_chk["conservativeB10"] is not None and acc_chk["b10"] is not None and
+          acc_chk["conservativeB10"] < acc_chk["b10"],
+          f"acc_chk={acc_chk}")
 
     # ── Group 8: JMP Parity Suite ──
     print("\n[8] JMP Parity Suite (Dual Weibull, Profile LR B10/CDF, A/B Contours, JMP Nevada, Multinomial)")
@@ -671,6 +681,13 @@ def main():
           abs(fci_j["evScale"] - 1.0 / jp["weibull"]["params"]["beta"]) < 1e-10 and
           abs(fci_j["evLocationLower"] - math.log(fci_j["alphaLower"])) < 1e-10 and
           abs(fci_j["evScaleUpper"] - 1.0 / fci_j["betaLower"]) < 1e-10)
+    cw = jp["ciWidthCheck"]
+    check("Life Analysis CI widths strictly increase with confidence (90% < 95% < 99%)",
+          cw["w90"] < cw["w95"] < cw["w99"] and cw["lr90"] < cw["lr95"] < cw["lr99"],
+          f"cw={cw}")
+    check("Warranty preprocessNevada exposes empiricalCDF points",
+          jp["jmp8EmpiricalLen"] >= 6,
+          f"len={jp['jmp8EmpiricalLen']}")
 
     # 8.2 Exact Profile LR LRT check for Weibull B10 (95%)
     def prof_ll_w_b10(t10):

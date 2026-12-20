@@ -396,6 +396,8 @@ function buildAccDerivationLatex(model, p, af, dRes, unit) {
 
 function renderDesign(body, ctx) {
   const unit = ctx.state.unit;
+  const isCycleModel = localState.model === 'coffin_manson' || localState.model === 'norris_landzberg';
+  const effUnit = isCycleModel ? '사이클' : unit;
   const hasRef = Boolean(REFERENCE_DATA[localState.model]);
 
   body.innerHTML = `<div class="grid-cols-1-2">
@@ -420,6 +422,7 @@ function renderDesign(body, ctx) {
       </select>
 
       <div id="acc-model-fields">${modelInputsHtml(localState.model)}</div>
+      ${isCycleModel ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem;color:var(--accent-color)">※ 열사이클 모델은 사이클(cycles) 기준으로 계산됩니다.</div>` : ''}
 
       <hr class="divider">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem">
@@ -499,18 +502,18 @@ function renderDesign(body, ctx) {
     const gf = body.querySelector('#acc-goal-fields');
     if (localState.goal === 'test_time') {
       gf.innerHTML = `<div class="grid-2">
-        <div>${labelWithHelp(`목표 B${localState.bxPercent} 수명`, '보증 목표', 'acc-life')}<div class="input-with-unit"><input type="number" id="acc-life" value="${localState.targetLife}" step="100"><span class="input-unit">${escHtml(unit)}</span></div></div>
+        <div>${labelWithHelp(`목표 B${localState.bxPercent} 수명`, '보증 목표', 'acc-life')}<div class="input-with-unit"><input type="number" id="acc-life" value="${localState.targetLife}" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div></div>
         <div>${labelWithHelp('시료 수 (n)', '투입 수량', 'acc-n')}<input type="number" id="acc-n" value="${localState.nSample}" min="1" step="1"></div>
       </div>`;
     } else if (localState.goal === 'sample_size') {
       gf.innerHTML = `<div class="grid-2">
-        <div>${labelWithHelp(`목표 B${localState.bxPercent} 수명`, '보증 목표', 'acc-life')}<div class="input-with-unit"><input type="number" id="acc-life" value="${localState.targetLife}" step="100"><span class="input-unit">${escHtml(unit)}</span></div></div>
-        <div>${labelWithHelp('가속 시험시간', '진행할 시간', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(unit)}</span></div></div>
+        <div>${labelWithHelp(`목표 B${localState.bxPercent} 수명`, '보증 목표', 'acc-life')}<div class="input-with-unit"><input type="number" id="acc-life" value="${localState.targetLife}" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div></div>
+        <div>${labelWithHelp(isCycleModel ? '가속 시험 사이클' : '가속 시험시간', '진행할 양', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div></div>
       </div>`;
     } else {
       gf.innerHTML = `<div class="grid-2">
         <div>${labelWithHelp('시료 수 (n)', '투입 수량', 'acc-n')}<input type="number" id="acc-n" value="${localState.nSample}" min="1" step="1"></div>
-        <div>${labelWithHelp('가속 시험시간', '진행한 시간', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(unit)}</span></div></div>
+        <div>${labelWithHelp(isCycleModel ? '가속 시험 사이클' : '가속 시험시간', '진행한 양', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div></div>
       </div>`;
     }
     bindCommonInteractions(gf);
@@ -551,7 +554,7 @@ function renderDesign(body, ctx) {
         af,
         dRes,
         refCheck,
-        unit
+        effUnit
       );
       const afCurve = generateAFvsStress(model, afParams);
       const tradeoff = generateTradeoff({
@@ -564,12 +567,15 @@ function renderDesign(body, ctx) {
         maxN: 50,
       }).map(d => ({ x: d.n, y: d.time }));
 
-      const kpiLabel = dRes.goal === 'test_time' ? '필요 시험 시간'
+      const kpiLabel = dRes.goal === 'test_time' ? (isCycleModel ? '필요 시험 사이클' : '필요 시험 시간')
         : dRes.goal === 'sample_size' ? '필요 시료 수'
         : `보증 가능 B${localState.bxPercent} 수명`;
-      const kpiValue = dRes.goal === 'test_time' ? `${fmtNum(dRes.requiredTestTime, 1)} ${unit}`
+      const kpiValue = dRes.goal === 'test_time' ? `${fmtNum(dRes.requiredTestTime, 1)} ${effUnit}`
         : dRes.goal === 'sample_size' ? `${fmtInt(dRes.requiredSampleSize)} 개`
-        : `${fmtInt(dRes.certifiedBxLife)} ${unit}`;
+        : `${fmtInt(dRes.certifiedBxLife)} ${effUnit}`;
+      const nlDaysSub = (model === 'norris_landzberg' && dRes.goal === 'test_time' && afParams.fStress > 0)
+        ? `약 ${(dRes.requiredTestTime / afParams.fStress).toFixed(1)}일 (f=${afParams.fStress} cpd 기준)`
+        : '';
 
       const advSum = body.querySelector('#acc-adv-sum');
       if (advSum) advSum.textContent = `β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}`;
@@ -577,8 +583,8 @@ function renderDesign(body, ctx) {
       const kpiArea = body.querySelector('#acc-kpi-area');
       const detailArea = body.querySelector('#acc-detail-area');
       kpiArea.innerHTML = renderMetricStrip([
-        { label: '가속 계수 (AF)', value: `${fmtNum(af, 2)}×`, tone: 'accent' },
-        { label: kpiLabel, value: kpiValue },
+        { label: isCycleModel ? '가속 계수 (AF_cycles)' : '가속 계수 (AF)', value: `${fmtNum(af, 2)}×`, tone: 'accent' },
+        { label: kpiLabel, value: kpiValue, sub: nlDaysSub },
         { label: '사용조건 η', value: `${fmtInt(dRes.etaUse)}`, tone: 'success' },
       ]);
 
@@ -609,7 +615,7 @@ function renderDesign(body, ctx) {
           </div>
         </div>
         <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
-          <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, unit)}</div>
+          <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, effUnit)}</div>
         </div>
       `;
 
@@ -627,7 +633,7 @@ function renderDesign(body, ctx) {
       Charts.drawAFvsStress('acc-af-chart', afCurve, afXLabel);
       Charts.drawTradeoff('acc-trade-chart', tradeoff, {
         xLabel: '시료 수 (n)',
-        yLabel: `필요 시험 시간 (${unit})`,
+        yLabel: isCycleModel ? '필요 시험 사이클' : `필요 시험 시간 (${effUnit})`,
         highlightPoint: dRes.goal === 'test_time' ? { x: dRes.n, y: dRes.requiredTestTime } : null,
       });
     } catch (e) {
@@ -643,6 +649,7 @@ function renderDesign(body, ctx) {
     localState.goal = e.target.value;
     renderGoalFields();
     syncSliderArea();
+    run(false);
   });
   body.querySelector('#acc-open-guide').addEventListener('click', () => {
     openPresetModal(localState.model, (vals) => {
@@ -675,13 +682,13 @@ function renderALTAnalysis(body, ctx) {
   const unit = ctx.state.unit;
   const preset = ALT_PRESETS[localState.altPreset] || ALT_PRESETS.arrhenius;
   const stressSpecRows = localState.altStresses.map((s, idx) => `
-    <div style="display:grid;grid-template-columns:0.9fr 1.35fr 0.75fr;gap:0.4rem;margin-top:0.4rem;align-items:center">
+    <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
       <input type="text" class="js-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
       <select class="js-sp-type" data-idx="${idx}">
-        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>1000/T(K) · Arrhenius</option>
-        <option value="log"${s.type === 'log' ? ' selected' : ''}>ln(S) · 거듭제곱</option>
-        <option value="linear"${s.type === 'linear' ? ' selected' : ''}>S · 지수</option>
-        <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>1/S · 역수</option>
+        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1000/T)</option>
+        <option value="log"${s.type === 'log' ? ' selected' : ''}>IPL (ln S)</option>
+        <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
+        <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
       </select>
       <input type="number" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
     </div>`).join('');
@@ -750,7 +757,7 @@ function renderALTAnalysis(body, ctx) {
 
   const initGrid = (rowsData) => {
     if (_altHot) { _altHot.destroy(); _altHot = null; }
-    const colHeaders = [...localState.altStresses.map(s => s.name), `시간(${unit})`, '이벤트(F/C)', '개수'];
+    const colHeaders = [...localState.altStresses.map(s => s.name), '시간', 'F/C', '수량'];
     const el = body.querySelector('#alt-hot');
     if (typeof window.Handsontable === 'undefined') {
       el.innerHTML = `<div class="muted-text">그리드 라이브러리를 불러오지 못했습니다.</div>`;

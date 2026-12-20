@@ -14,6 +14,13 @@ function seriesPalette() {
     : ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
 }
 
+function formatTimeAxis(unit = '시간') {
+  if (unit === '시간') return '시간 (h)';
+  if (unit === '사이클') return '사이클';
+  if (unit === '개월') return '경과 기간 (개월)';
+  return `시간 (${unit})`;
+}
+
 function themePalette() {
   const isBlack = document.body.getAttribute('data-theme') === 'black';
   return {
@@ -260,7 +267,7 @@ export const Charts = {
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
-      options: baseOptions(xLabel, yLabel),
+      options: baseOptions(xLabel, yLabel, { yScale: { grace: '12%' } }),
     });
   },
 
@@ -284,7 +291,8 @@ export const Charts = {
     });
   },
 
-  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '' }) {
+  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, verticalMarker = null }) {
+    const p = themePalette();
     const scaleY = yAsPercent ? 100 : 1;
     const pts = (arr) => x.map((xv, i) => ({ x: xv, y: arr[i] === null ? null : arr[i] * scaleY })).filter(pt => pt.y !== null && Number.isFinite(pt.y));
 
@@ -320,18 +328,44 @@ export const Charts = {
       pointRadius: 0,
       fill: false,
     });
+    if (Array.isArray(empiricalPoints) && empiricalPoints.length > 0) {
+      datasets.push({
+        label: '경험적 누적고장률 (실측)',
+        data: empiricalPoints
+          .filter(pt => pt.x > 0 && Number.isFinite(pt.y))
+          .map(pt => ({ x: pt.x, y: pt.y * scaleY })),
+        borderColor: p.accent,
+        backgroundColor: p.accent,
+        pointRadius: 4.5,
+        showLine: false,
+        fill: false,
+      });
+    }
+    if (verticalMarker && Number.isFinite(verticalMarker.x) && verticalMarker.x > 0) {
+      const yMax = yAsPercent ? 100 : Math.max(...pts(y).map(pt => pt.y), 1);
+      datasets.push({
+        label: verticalMarker.label || `기준선 (${verticalMarker.x}${unit})`,
+        data: [{ x: verticalMarker.x, y: 0 }, { x: verticalMarker.x, y: yMax }],
+        borderColor: p.amber,
+        borderWidth: 1.8,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
 
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
-      options: baseOptions(`시간 (${unit})`, yTitle || label, {
+      options: baseOptions(formatTimeAxis(unit), yTitle || label, {
         xScale: { type: 'logarithmic' },
         yScale: yAsPercent ? { min: 0, max: 100 } : { beginAtZero: true },
       }),
     });
   },
 
-  drawProbabilityPlot(canvasId, probPlot, distName, unit = '시간') {
+  drawProbabilityPlot(canvasId, probPlot, distName, unit = '시간', { plotData = null, showCI = false, confidence = 0.95 } = {}) {
     if (!probPlot) return;
     const p = themePalette();
     const distKey = String(distName || '').toLowerCase();
@@ -401,29 +435,68 @@ export const Charts = {
       }
     );
 
+    const datasets = [
+      {
+        label: '관측 데이터 (Median Ranks)',
+        data: probPlot.xPts.map((x, i) => ({ x, y: probPlot.yPts[i] })),
+        borderColor: p.red,
+        backgroundColor: p.red,
+        pointRadius: 4.5,
+        showLine: false,
+      },
+      {
+        label: `${distName} 적합 직선`,
+        data: probPlot.xLine.map((x, i) => ({ x, y: probPlot.yLine[i] })),
+        borderColor: p.accent,
+        borderWidth: 2,
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      },
+    ];
+
+    if (showCI && plotData?.x && plotData?.cdfLower && plotData?.cdfUpper) {
+      const cPct = Math.round(confidence * 100);
+      const mapBand = (arr) => plotData.x
+        .map((t, i) => {
+          const f = arr[i];
+          if (f === null || f === undefined || !Number.isFinite(f)) return null;
+          if (isLogX && t <= 0) return null;
+          const fc = Math.min(0.999, Math.max(0.001, f));
+          const yv = toY(fc);
+          if (!Number.isFinite(yv)) return null;
+          return { x: isLogX ? Math.log(t) : t, y: yv };
+        })
+        .filter(Boolean);
+      const loPts = mapBand(plotData.cdfLower);
+      const hiPts = mapBand(plotData.cdfUpper);
+      if (loPts.length >= 2 && hiPts.length >= 2) {
+        datasets.push({
+          label: `${cPct}% CI 상한`,
+          data: hiPts,
+          borderColor: `${p.accent}66`,
+          borderWidth: 1.2,
+          borderDash: [5, 4],
+          pointRadius: 0,
+          showLine: true,
+          fill: false,
+        });
+        datasets.push({
+          label: `${cPct}% CI 하한`,
+          data: loPts,
+          borderColor: `${p.accent}66`,
+          borderWidth: 1.2,
+          borderDash: [5, 4],
+          pointRadius: 0,
+          showLine: true,
+          fill: false,
+        });
+      }
+    }
+
     this.createOrUpdate(canvasId, {
       type: 'scatter',
-      data: {
-        datasets: [
-          {
-            label: '관측 데이터 (Median Ranks)',
-            data: probPlot.xPts.map((x, i) => ({ x, y: probPlot.yPts[i] })),
-            borderColor: p.red,
-            backgroundColor: p.red,
-            pointRadius: 4.5,
-            showLine: false,
-          },
-          {
-            label: `${distName} 적합 직선`,
-            data: probPlot.xLine.map((x, i) => ({ x, y: probPlot.yLine[i] })),
-            borderColor: p.accent,
-            borderWidth: 2,
-            pointRadius: 0,
-            showLine: true,
-            fill: false,
-          },
-        ],
-      },
+      data: { datasets },
       options: opts,
     });
   },
@@ -762,7 +835,75 @@ export const Charts = {
     this.createOrUpdate(canvasId, {
       type: 'scatter',
       data: { datasets },
-      options: baseOptions(`시간 (${unit})`, '측정 열화량'),
+      options: baseOptions(formatTimeAxis(unit), '측정 열화량'),
+    });
+  },
+
+  drawADTRawPaths(canvasId, adtResult, unit = '시간') {
+    const palette = seriesPalette();
+    const temps = [...new Set(adtResult.pathResults.map(pr => pr.stress))].sort((a, b) => a - b);
+    const tempColor = (t) => palette[Math.max(0, temps.indexOf(t)) % palette.length];
+    const tMaxObs = Math.max(...adtResult.pathResults.flatMap(pr => pr.points.map(pt => pt.time)), 1);
+    const tMax = tMaxObs * 1.1;
+    const seenTemp = new Set();
+    const datasets = [];
+
+    for (const pr of adtResult.pathResults) {
+      const color = tempColor(pr.stress);
+      const isFirst = !seenTemp.has(pr.stress);
+      seenTemp.add(pr.stress);
+      datasets.push({
+        label: isFirst ? `${pr.stress}°C 관측` : `${pr.id}`,
+        data: pr.points.map(pt => ({ x: pt.time, y: pt.value })),
+        borderColor: color,
+        backgroundColor: color,
+        pointRadius: 3.5,
+        showLine: false,
+      });
+      const linePts = [];
+      for (let i = 0; i <= 25; i++) {
+        const t = (tMax * i) / 25;
+        let y;
+        if (adtResult.pathModel === 'exponential') y = Math.exp(pr.aRaw + pr.b * t);
+        else if (adtResult.pathModel === 'sqrt') y = pr.a + pr.b * Math.sqrt(Math.max(t, 0));
+        else y = pr.a + pr.b * t;
+        if (Number.isFinite(y)) linePts.push({ x: t, y });
+      }
+      datasets.push({
+        label: `${pr.id} (${pr.stress}°C)`,
+        data: linePts,
+        borderColor: color,
+        borderWidth: 1.4,
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
+    datasets.push({
+      label: `임계값 (${adtResult.threshold})`,
+      data: [{ x: 0, y: adtResult.threshold }, { x: tMax, y: adtResult.threshold }],
+      borderColor: CONSTANTS.CHART_COLORS.failure,
+      borderWidth: 1.8,
+      borderDash: [6, 4],
+      pointRadius: 0,
+      showLine: true,
+      fill: false,
+    });
+
+    this.createOrUpdate(canvasId, {
+      type: 'scatter',
+      data: { datasets },
+      options: baseOptions(formatTimeAxis(unit), '측정 열화량', {
+        plugins: {
+          legend: {
+            labels: {
+              color: themePalette().text,
+              font: { family: "'Inter', sans-serif", size: 10 },
+              filter: (item) => item.text.includes('관측') || item.text.startsWith('임계값'),
+            },
+          },
+        },
+      }),
     });
   },
 

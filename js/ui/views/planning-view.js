@@ -113,6 +113,24 @@ function renderShell(container, ctx) {
   else if (localState.subTab === 'weibull_bx') renderWeibullBx(body, ctx);
   else if (localState.subTab === 'ltfr') renderLTFR(body, ctx);
   else renderAQL(body, ctx);
+
+  // AQL 외 4개 하위 탭: 입력 변경 시 계산 버튼 강조 + Enter 키 실행
+  if (localState.subTab !== 'aql') {
+    const runBtn = body.querySelector('#sr-run, #ltpd-run, #wbx-run, #ltfr-run');
+    if (runBtn) {
+      runBtn.addEventListener('click', () => runBtn.classList.remove('btn-dirty'));
+      body.querySelectorAll('input, select').forEach(el => {
+        el.addEventListener('input', () => runBtn.classList.add('btn-dirty'));
+        el.addEventListener('change', () => runBtn.classList.add('btn-dirty'));
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            runBtn.click();
+          }
+        });
+      });
+    }
+  }
 }
 
 function renderSuccessRun(body, ctx) {
@@ -576,8 +594,8 @@ function renderAQL(body, ctx) {
       masterEl.innerHTML = `
         <details class="glossary-drawer glass-card" style="margin-top:0" open>
           <summary>
-            <span>ISO 2859-1 마스터 표 (${escHtml(type)})</span>
-            <span class="drawer-meta">클릭해 접기/펼치기</span>
+            <span>${type === 'Reduced' ? 'ISO 2859-1:1989 / ANSI/ASQ Z1.4' : 'ISO 2859-1'} 마스터 표 (${escHtml(type)})</span>
+            <span class="drawer-meta">${type === 'Reduced' ? '공백 규칙 적용 · ' : ''}클릭해 접기/펼치기</span>
           </summary>
           <div class="glossary-drawer-body" style="padding-top:0.85rem">
             <div class="table-wrapper">
@@ -599,9 +617,14 @@ function renderAQL(body, ctx) {
                       ${AQLStandards.AQL_VALUES.map(v => {
                         const isCol = Math.abs(v - aql) < 1e-6;
                         const cell = row[String(v)];
-                        const cls = isUsedRow && isCol ? 'aql-highlight-cell' : (isCol ? 'aql-highlight-col' : '');
+                        const isOriginArrow = ltr === letter && isCol && Boolean(plan.arrowDir) && !Array.isArray(cell);
+                        const cls = isUsedRow && isCol
+                          ? 'aql-highlight-cell'
+                          : isOriginArrow
+                          ? 'aql-highlight-col aql-origin-cell'
+                          : (isCol ? 'aql-highlight-col' : '');
                         const txt = Array.isArray(cell) ? `${cell[0]}-${cell[1]}` : (cell === 'D' ? '↓' : cell === 'U' ? '↑' : '-');
-                        return `<td class="${cls}">${txt}</td>`;
+                        return `<td class="${cls}"${isOriginArrow ? ` title="출발 코드 ${letter} → ${plan.usedCode} 이동"` : ''}>${txt}</td>`;
                       }).join('')}
                     </tr>`;
                   }).join('')}

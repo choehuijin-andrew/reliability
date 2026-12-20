@@ -2052,6 +2052,40 @@ body[data-theme="black"] .logo-icon-sm {
   font-size: 0.84rem !important;
 }
 
+/* ── AQL / Nevada / 신뢰수준 인라인 바 유틸리티 ── */
+.aql-full-table th {
+  text-transform: none;
+}
+
+.aql-origin-cell {
+  outline: 2px dashed var(--accent-color);
+  outline-offset: -2px;
+  font-weight: 700;
+}
+
+.nevada-disabled-cell {
+  background: var(--bg-tertiary) !important;
+  color: var(--text-muted) !important;
+  cursor: not-allowed;
+}
+
+.btn-dirty {
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.conf-inline-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.conf-inline-bar .active-preset {
+  background: var(--accent-subtle);
+  color: var(--accent-color);
+  font-weight: 700;
+}
+
 /* ── 타이포그래피 & 표 유틸리티 ── */
 .insight-card,
 .insight-headline,

@@ -152,8 +152,14 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     ];
   } else if (mode === 'aql') {
     const { lotSize, level, aql, type } = inputs;
-    title = `ISO 2859-1 AQL 샘플링 (${type})`;
+    const stdLabel = type === 'Reduced'
+      ? 'ISO 2859-1:1989 / ANSI/ASQ Z1.4 (수월한검사 공백 규칙)'
+      : 'ISO 2859-1 / ANSI/ASQ Z1.4';
+    title = `${stdLabel} AQL 샘플링 (${type})`;
     headline = `로트 ${lotSize.toLocaleString('ko-KR')}개(${level}, AQL ${aql}%) 검사 시 ${result.effectiveN.toLocaleString('ko-KR')}개를 뽑아 불량이 ${result.ac}개 이하면 합격, ${result.re}개 이상이면 불합격입니다.`;
+    if (result.hasGap && result.gapNote) {
+      implications.push(`[공백 구간 규칙] ${result.gapNote}`);
+    }
     implications.push(
       `이 계획은 평균 불량률이 ${aql}% 이하인 양호한 로트가 부당하게 거절되지 않도록 보호하는 생산자 중심 기준입니다. 소비자 유출 위험(LTPD)을 알고 싶다면 "LTPD 연계 검증" 버튼을 눌러 확인하세요.`
     );
@@ -161,12 +167,12 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
       risks.push({
         level: 'info',
         title: `화살표 전환 적용 (${result.arrowPath})`,
-        detail: `코드 ${result.code} 위치에 직접 계획이 없어 ISO 2859-1 화살표 규칙에 따라 코드 ${result.usedCode}(n=${result.n})의 기준을 채택했습니다.`,
+        detail: `코드 ${result.code} 위치에 직접 계획이 없어 규격 화살표 규칙에 따라 코드 ${result.usedCode}(n=${result.n})의 기준을 채택했습니다.`,
       });
     }
     if (result.hasGap) {
       risks.push({
-        level: 'info',
+        level: 'warning',
         title: '수월한검사 공백 구간 규칙',
         detail: result.gapNote,
       });
@@ -180,7 +186,7 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     } else {
       risks.push({
         level: 'ok',
-        title: 'ISO 2859-1 규격 일치',
+        title: `${type === 'Reduced' ? 'ISO 2859-1:1989 / Z1.4' : 'ISO 2859-1'} 규격 일치`,
         detail: '표 I 및 표 II-A/II-B(코드 S 포함)/II-C 기준이 적용되었습니다.',
       });
     }
@@ -419,6 +425,13 @@ export function explainLifeAnalysis(result, unit = '시간') {
   const { nFailures, nCensored, nTotal } = result.dataSummary;
   const censRatio = nTotal > 0 ? nCensored / nTotal : 0;
 
+  if (result.distribution === 'normal' && b10 && (b10.estimate <= 0 || (Number.isFinite(b10.lower) && b10.lower <= 0))) {
+    risks.push({
+      level: 'warning',
+      title: '음수 수명 하한 주의 (Normal 2P)',
+      detail: '정규분포는 음수 영역까지 정의되어 B10 또는 신뢰하한이 0 이하로 산출될 수 있습니다. 실제 물리 수명 분석에서는 양수 분포(Weibull 2P 또는 Lognormal 2P) 검토를 권장합니다.',
+    });
+  }
   if (nFailures < 5) {
     risks.push({
       level: 'warning',
@@ -479,7 +492,7 @@ export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonal
     headline += ` 향후 ${months}개월 예상 보증 고장은 평균 ${fmtVal(forecastRes.totalFailures, 1)}건(비용 약 ${fmtKRW(forecastRes.totalCost)})입니다.`;
     implications.push(
       forecastRes.totalCost_CI && forecastRes.totalCost_PI
-        ? `JMP 기준 구간 해석(${simLabel}): 기대치 CI(${fmtKRW(forecastRes.totalCost_CI[0])} ~ ${fmtKRW(forecastRes.totalCost_CI[1])}) < Plug-in(${forecastRes.totalCost_Plugin ? fmtKRW(forecastRes.totalCost_Plugin[0]) + ' ~ ' + fmtKRW(forecastRes.totalCost_Plugin[1]) : '—'}) ≤ Prediction Interval 상한(약 ${fmtKRW(forecastRes.totalCost_PI[1])}). 예산 상한은 PI 상한을 권장합니다.`
+        ? `JMP 기준 구간 해석(${simLabel}, 신뢰수준 ${Math.round((forecastRes.confidence ?? 0.95) * 100)}%): 기대치 CI(${fmtKRW(forecastRes.totalCost_CI[0])} ~ ${fmtKRW(forecastRes.totalCost_CI[1])})는 모수 추정 불확실성만, Plug-in(${forecastRes.totalCost_Plugin ? fmtKRW(forecastRes.totalCost_Plugin[0]) + ' ~ ' + fmtKRW(forecastRes.totalCost_Plugin[1]) : '—'})은 고정 모수 하 우발 변동만 반영합니다. 두 불확실성을 모두 결합한 Prediction Interval(PI) 상한은 약 ${fmtKRW(forecastRes.totalCost_PI[1])}이므로 예산 상한은 PI 상한 기준을 권장합니다.`
         : `예상 비용은 약 ${fmtKRW(forecastRes.totalCost)}입니다.`
     );
     implications.push(
@@ -628,6 +641,10 @@ export function explainADT(result, unit = '시간') {
   );
   if (result.EaCI && result.EaCI[0] !== null) {
     implications.push(`활성화 에너지 ${Math.round(result.confidence * 100)}% 신뢰구간(Student-t): [${result.EaCI[0].toFixed(3)} ~ ${result.EaCI[1].toFixed(3)} eV].`);
+  }
+  implications.push(`주의: 2단계 근사법에서는 AF를 점추정치로 고정하므로 Ea 추정 오차는 F(t) 신뢰구간에 직접 전파되지 않습니다.`);
+  if (result.conservativeB10 !== null && result.conservativeB10 !== undefined && Number.isFinite(result.conservativeEa)) {
+    implications.push(`Ea ${Math.round(result.confidence * 100)}% 하한(${result.conservativeEa.toFixed(3)} eV) 적용 시 보수적 B10은 약 ${fmtVal(result.conservativeB10, 0)}${unit}입니다.`);
   }
 
   if (result.altR2 < 0.85) {

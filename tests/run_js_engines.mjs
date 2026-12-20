@@ -284,6 +284,15 @@ const degZeroTime = DEG.analyzeGeneral(input.degZeroTimeData, {
 const degGompertz = DEG.analyzeGeneral(input.degGompertzData, {
   threshold: 100, direction: 'increasing', selectedModel: 'gompertz', lifetimeDistModel: 'weibull', confidence: 0.9,
 });
+const degAutoLinear = DEG.analyzeGeneral([
+  { id: 'U1', time: 0, value: 10 }, { id: 'U1', time: 200, value: 26 }, { id: 'U1', time: 400, value: 43 }, { id: 'U1', time: 600, value: 59 }, { id: 'U1', time: 800, value: 76 },
+  { id: 'U2', time: 0, value: 11 }, { id: 'U2', time: 200, value: 24 }, { id: 'U2', time: 400, value: 38 }, { id: 'U2', time: 600, value: 51 }, { id: 'U2', time: 800, value: 65 },
+  { id: 'U3', time: 0, value: 9 }, { id: 'U3', time: 200, value: 28 }, { id: 'U3', time: 400, value: 48 }, { id: 'U3', time: 600, value: 68 }, { id: 'U3', time: 800, value: 86 },
+  { id: 'U4', time: 0, value: 10 }, { id: 'U4', time: 200, value: 22 }, { id: 'U4', time: 400, value: 35 }, { id: 'U4', time: 600, value: 49 }, { id: 'U4', time: 800, value: 61 },
+], { threshold: 100, direction: 'increasing', selectedModel: 'auto', lifetimeDistModel: 'weibull', confidence: 0.95 });
+const adtLin99 = DEG.analyzeADT(input.adtLinearData, {
+  threshold: 50, direction: 'increasing', useTemp: 25, pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.99,
+});
 
 out.degradation = {
   lloydLifetimes: degLloyd.units.map(u => ({ id: u.id, lifetime: u.lifetime, status: u.status, b: u.bestModel?.b })),
@@ -318,10 +327,24 @@ out.degradation = {
   degZeroMedian: degZeroTime.summary.medianLifetime,
   degZeroAlreadyFailedStatus: degZeroTime.units.find(u => u.id === 'U_FAIL')?.status ?? null,
   degGompertzR2: degGompertz.globalModels.find(m => m.model === 'gompertz')?.r2 ?? null,
+  degAutoLinear: {
+    commonModel: degAutoLinear.selectedCommonModel,
+    models: degAutoLinear.units.map(u => u.bestModel?.model),
+    statuses: degAutoLinear.units.map(u => u.status),
+    nLifetimes: degAutoLinear.lifetimes.length,
+  },
+  adtConfCheck: {
+    eaWidth90: adtLin.EaCI[1] - adtLin.EaCI[0],
+    eaWidth99: adtLin99.EaCI[1] - adtLin99.EaCI[0],
+    b10: adtLin.distributionFit?.bxLife?.B10?.estimate ?? null,
+    conservativeB10: adtLin.conservativeB10,
+  },
 };
 
 // 8. JMP Parity Suite (Life Distribution LR CI + Dual Weibull + A/B Contours + JMP Nevada + Multinomial)
+const jmpW90 = LA.analyze(input.censRows, { distribution: 'weibull', confidence: 0.90, ciMethod: 'wald', includeMixture: false, computeProfileLR: true, generatePlots: false });
 const jmpW = LA.analyze(input.censRows, { distribution: 'weibull', confidence: 0.95, ciMethod: 'likelihood', includeMixture: false, computeProfileLR: true, generatePlots: false });
+const jmpW99 = LA.analyze(input.censRows, { distribution: 'weibull', confidence: 0.99, ciMethod: 'wald', includeMixture: false, computeProfileLR: true, generatePlots: false });
 const jmpLN = LA.analyze(input.censRows, { distribution: 'lognormal', confidence: 0.95, ciMethod: 'likelihood', includeMixture: false, computeProfileLR: true, generatePlots: false });
 const jmpN = LA.analyze(input.censRows, { distribution: 'normal', confidence: 0.95, ciMethod: 'likelihood', includeMixture: false, computeProfileLR: true, generatePlots: false });
 const jmpCustomB10 = LA.customCalculate(jmpW, [{ type: 'B-life', value: 10 }, { type: 'Probability', value: 400 }, { type: 'Reliability', value: 400 }], { ciMethod: 'likelihood' });
@@ -387,6 +410,15 @@ const fcPois = W.forecastWithCI(hiFit, 1000, [], 6, 100, {
 
 out.jmpParity = {
   weibull: { params: jmpW.params, ll: jmpW.ll, fisherCI: jmpW.fisherCI, profileLRCI: jmpW.profileLRCI, b10: jmpW.bxLife.B10, custom: jmpCustomB10 },
+  ciWidthCheck: {
+    w90: jmpW90.fisherCI.alphaUpper - jmpW90.fisherCI.alphaLower,
+    w95: jmpW.fisherCI.alphaUpper - jmpW.fisherCI.alphaLower,
+    w99: jmpW99.fisherCI.alphaUpper - jmpW99.fisherCI.alphaLower,
+    lr90: jmpW90.profileLRCI.alphaUpper - jmpW90.profileLRCI.alphaLower,
+    lr95: jmpW.profileLRCI.alphaUpper - jmpW.profileLRCI.alphaLower,
+    lr99: jmpW99.profileLRCI.alphaUpper - jmpW99.profileLRCI.alphaLower,
+  },
+  jmp8EmpiricalLen: jmp8Prep.empiricalCDF.length,
   lognormal: { params: jmpLN.params, ll: jmpLN.ll, b10: jmpLN.bxLife.B10 },
   normal: { params: jmpN.params, ll: jmpN.ll, b10: jmpN.bxLife.B10 },
   abDiffOverlap: abDiff.contourOverlap,

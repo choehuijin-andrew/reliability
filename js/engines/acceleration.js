@@ -381,6 +381,12 @@ export const REFERENCE_DATA = {
     inputs: { m: 1.9, fUse: 1.0, fStress: 24.0, dtUse: 20, dtStress: 100, tMaxUse: 50, tMaxStress: 125, ea: 0.123, nFreq: 0.33 },
     targetVal: 17.1365,
   },
+  arrhenius_power: {
+    source: 'JEDEC JEP122G (복합 열·전압 가속 기준 예시)',
+    scenario: 'Tu = 40°C / 5V, Ts = 100°C / 10V, Ea = 0.7 eV, n = 2.5',
+    inputs: { ea: 0.7, n: 2.5, tUse: 40, tStress: 100, vUse: 5, vStress: 10 },
+    targetVal: 366.4534,
+  },
 };
 
 /**

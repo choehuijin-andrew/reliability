@@ -211,9 +211,35 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
     totalCensored += survived;
   }
 
+  // 경과월별 경험적 누적 고장률 (실측점 차트 표시용)
+  const empiricalCDF = [];
+  for (let age = 1; age <= globalMaxService; age++) {
+    let exposedSales = 0;
+    let cumFail = 0;
+    for (let i = 0; i < cohorts.length; i++) {
+      const c = cohorts[i];
+      if (c.age < age || c.sales <= 0) continue;
+      exposedSales += c.sales;
+      const row = returnsMatrix[i] || [];
+      if (ageMode === 'jmp_next_month') {
+        for (let col = i + 1; col <= Math.min(maxJ, i + 1 + age); col++) {
+          cumFail += Number(row[col]) || 0;
+        }
+      } else {
+        for (let col = i + 1; col <= Math.min(maxJ, i + age); col++) {
+          cumFail += Number(row[col]) || 0;
+        }
+      }
+    }
+    if (exposedSales > 0) {
+      empiricalCDF.push({ age, f: Math.min(1, cumFail / exposedSales) });
+    }
+  }
+
   return {
     observations: Array.from(obsMap.values()),
     cohorts,
+    empiricalCDF,
     maxJ,
     ageMode,
     summary: {
@@ -542,7 +568,7 @@ export function forecastWithCI(
     cohortsData = null,
     seasonalIndices = null,
     lastCalendarCol = null,
-    nSims = 1000,
+    nSims = 1500,
     seed = null,
   } = {}
 ) {
@@ -659,19 +685,30 @@ export function forecastWithCI(
     const pc = piCumF[m].slice().sort((a, b) => a - b);
     const gf = plugF[m].slice().sort((a, b) => a - b);
     const gc = plugCumF[m].slice().sort((a, b) => a - b);
+    const fCI = [quantileSorted(sf, alphaLo), quantileSorted(sf, alphaHi)];
+    const cCI = [quantileSorted(sc, alphaLo), quantileSorted(sc, alphaHi)];
+    const rawFPI = [quantileSorted(pf, alphaLo), quantileSorted(pf, alphaHi)];
+    const rawCPI = [quantileSorted(pc, alphaLo), quantileSorted(pc, alphaHi)];
+    // 미세 몬테카를로 꼬리 잡음으로 PI가 기대치 CI 안쪽으로 역전되지 않도록 보정 (정수 경계 유지)
+    const fPI = L
+      ? [Math.min(rawFPI[0], Math.floor(fCI[0])), Math.max(rawFPI[1], Math.ceil(fCI[1]))]
+      : rawFPI;
+    const cPI = L
+      ? [Math.min(rawCPI[0], Math.floor(cCI[0])), Math.max(rawCPI[1], Math.ceil(cCI[1]))]
+      : rawCPI;
     return {
       ...bm,
-      failures_CI: [quantileSorted(sf, alphaLo), quantileSorted(sf, alphaHi)],
-      failures_PI: [quantileSorted(pf, alphaLo), quantileSorted(pf, alphaHi)],
+      failures_CI: fCI,
+      failures_PI: fPI,
       failures_Plugin: [quantileSorted(gf, alphaLo), quantileSorted(gf, alphaHi)],
-      cost_CI: [quantileSorted(sf, alphaLo) * unitCost, quantileSorted(sf, alphaHi) * unitCost],
-      cost_PI: [quantileSorted(pf, alphaLo) * unitCost, quantileSorted(pf, alphaHi) * unitCost],
+      cost_CI: [fCI[0] * unitCost, fCI[1] * unitCost],
+      cost_PI: [fPI[0] * unitCost, fPI[1] * unitCost],
       cost_Plugin: [quantileSorted(gf, alphaLo) * unitCost, quantileSorted(gf, alphaHi) * unitCost],
-      cumulativeFailures_CI: [quantileSorted(sc, alphaLo), quantileSorted(sc, alphaHi)],
-      cumulativeFailures_PI: [quantileSorted(pc, alphaLo), quantileSorted(pc, alphaHi)],
+      cumulativeFailures_CI: cCI,
+      cumulativeFailures_PI: cPI,
       cumulativeFailures_Plugin: [quantileSorted(gc, alphaLo), quantileSorted(gc, alphaHi)],
-      cumulativeCost_CI: [quantileSorted(sc, alphaLo) * unitCost, quantileSorted(sc, alphaHi) * unitCost],
-      cumulativeCost_PI: [quantileSorted(pc, alphaLo) * unitCost, quantileSorted(pc, alphaHi) * unitCost],
+      cumulativeCost_CI: [cCI[0] * unitCost, cCI[1] * unitCost],
+      cumulativeCost_PI: [cPI[0] * unitCost, cPI[1] * unitCost],
       cumulativeCost_Plugin: [quantileSorted(gc, alphaLo) * unitCost, quantileSorted(gc, alphaHi) * unitCost],
     };
   });
@@ -866,7 +903,7 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
         rates.push({ age, rate: null, failures: null, isActive: false, anomaly: false });
       }
     }
-    heatmapData.push({ cohortIndex: i, cohortName: `${i + 1}기 출하`, sales, rates });
+    heatmapData.push({ cohortIndex: i, cohortName: `출하 ${i + 1}기`, sales, rates });
   }
 
   for (let ageIdx = 0; ageIdx < maxServiceAge; ageIdx++) {

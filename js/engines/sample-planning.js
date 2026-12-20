@@ -240,7 +240,8 @@ export function generateBxTradeoff(params) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// ISO 2859-1:1999 / MIL-STD-105E / ANSI/ASQ Z1.4
+// ISO 2859-1:1989 / MIL-STD-105E / ANSI/ASQ Z1.4
+// (Normal/Tightened는 ISO 2859-1:1999+와 동일, Reduced는 공백 규칙 유지)
 // Table I (Code Letters) & Tables II-A / II-B / II-C (Single Sampling)
 // Percent nonconforming AQL columns: 0.010 ~ 15 (17 cols)
 // ═══════════════════════════════════════════════════════════════
@@ -443,8 +444,11 @@ export const AQLStandards = {
       fullInspectionRequired,
       hasGap,
       gapNote: hasGap
-        ? `불량 수가 ${resolved.ac + 1}~${resolved.re - 1}개이면 로트는 합격하되, 다음 로트부터 보통검사(Normal)로 복귀합니다.`
+        ? `불량 수가 ${resolved.ac + 1}~${resolved.re - 1}개이면 로트는 합격하되, 다음 로트부터 보통검사(Normal)로 복귀합니다. (ISO 2859-1:1989 / ANSI/ASQ Z1.4 기준)`
         : null,
+      standardRef: inspectionType === 'Reduced'
+        ? 'ISO 2859-1:1989 / ANSI/ASQ Z1.4 (수월한검사 공백 규칙)'
+        : 'ISO 2859-1 / ANSI/ASQ Z1.4',
     };
   },
 };

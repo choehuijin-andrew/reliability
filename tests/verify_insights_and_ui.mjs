@@ -46,6 +46,15 @@ const aqlIns = explainSamplePlan('aql', { lotSize: 10, level: 'II', aql: 0.1, ty
 });
 check('AQL warns on fullInspectionRequired', aqlIns.risks.some(r => r.title.includes('전수검사')));
 
+const aqlGapIns = explainSamplePlan('aql', { lotSize: 1000, level: 'II', aql: 1.0, type: 'Reduced' }, {
+  n: 32, effectiveN: 32, ac: 1, re: 3, code: 'J', usedCode: 'J', arrowDir: null, arrowPath: null,
+  fullInspectionRequired: false, hasGap: true, gapNote: '불량 수가 2개이면 로트는 합격하되, 다음 로트부터 보통검사로 복귀합니다.',
+});
+check('AQL reduced gap note is exposed directly in implications body',
+  aqlGapIns.implications.some(l => l.includes('공백 구간 규칙')) &&
+  aqlGapIns.risks.some(r => r.level === 'warning' && r.title.includes('공백'))
+);
+
 const accIns = explainAccelerationDesign('arrhenius', { beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9 }, 250, {
   goal: 'test_time', n: 10, requiredTestTime: 50, etaUse: 60000, allowedFailures: 0,
 }, { matchedInputs: true, verified: true, source: 'JEDEC', targetVal: 250, relError: 0 });
@@ -69,6 +78,22 @@ check('Life insight detects small failures, high censoring, wide CI, close AICc'
   lifeIns.risks.some(r => r.title.includes('중도절단')) &&
   lifeIns.risks.some(r => r.title.includes('넓은 B10')) &&
   lifeIns.implications.some(l => l.includes('우열이 미미'))
+);
+
+const normNegIns = explainLifeAnalysis({
+  distribution: 'normal',
+  params: { mu: 500, sigma: 300 },
+  mttf: 500,
+  mttfF: 0.5,
+  confidence: 0.95,
+  bxLife: { B10: { estimate: 115, lower: -424.8, upper: 260 } },
+  betaInterpretation: null,
+  deltaAICcSecond: 5,
+  comparison: [{ dist: 'normal' }, { dist: 'weibull' }],
+  dataSummary: { nFailures: 10, nCensored: 0, nTotal: 10 },
+});
+check('Life insight warns when Normal 2P B10 lower bound is negative',
+  normNegIns.risks.some(r => r.level === 'warning' && r.title.includes('음수 수명 하한'))
 );
 
 const warIns = explainWarranty(
@@ -104,6 +129,7 @@ check('Warranty large KRW costs use comma formatting (no exponential e+)',
   warBigIns.headline.includes('377,791,042원') &&
   !warBigIns.headline.includes('e+') &&
   !warBigIns.implications.join(' ').includes('e+') &&
+  !warBigIns.implications.join(' ').includes('< Plug-in') &&
   warBigIns.reportText.includes('377,791,042원') &&
   !warBigIns.reportText.includes('e+'),
   `headline=${warBigIns.headline}`
@@ -128,9 +154,14 @@ check('Degradation insight warns on low R²', degIns.risks.some(r => r.level ===
 
 const adtIns = explainADT({
   Ea: 0.65, EaCI: [0.55, 0.75], altR2: 0.78, useTemp: 25, b_use: 1e-4, confidence: 0.9,
+  conservativeEa: 0.55, conservativeB10: 14000,
   distributionFit: { bxLife: { B10: { estimate: 25000 } } },
 });
-check('ADT insight warns on low Arrhenius R²', adtIns.risks.some(r => r.title.includes('Arrhenius 적합도')));
+check('ADT insight warns on low Arrhenius R² and explains 2-stage CI limitation',
+  adtIns.risks.some(r => r.title.includes('Arrhenius 적합도')) &&
+  adtIns.implications.some(l => l.includes('2단계 근사법')) &&
+  adtIns.implications.some(l => l.includes('보수적 B10'))
+);
 
 const rep = formatReportSummary({ title: 'T', headline: 'H', metrics: [{ label: 'A', value: '1' }], implications: ['I'], risks: [] });
 check('formatReportSummary outputs structured Korean text', rep.includes('■ 핵심 결론: H'));

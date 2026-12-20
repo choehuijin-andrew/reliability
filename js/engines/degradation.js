@@ -59,7 +59,24 @@ function fitLinearTransform(points, transformX, transformY = y => y, invTransfor
     return Number.isFinite(pred) ? s + (p.value - pred) ** 2 : Infinity;
   }, 0);
   const r2 = ssTot > 0 && Number.isFinite(ssRes) ? Math.max(0, 1 - ssRes / ssTot) : 0;
-  return { a, b, r2 };
+  return { a, b, r2, ssRes, n };
+}
+
+function computeModelMetrics(r2, ssRes, n, k) {
+  const adjR2 = n > k ? 1 - (1 - r2) * (n - 1) / (n - k) : -Infinity;
+  const p = k + 1; // 잔차 분산 모수 포함
+  const aicc = (n - p - 1 > 0 && Number.isFinite(ssRes))
+    ? n * Math.log(Math.max(ssRes / n, 1e-18)) + 2 * p + (2 * p * (p + 1)) / (n - p - 1)
+    : Infinity;
+  return { k, adjR2, aicc };
+}
+
+function compareDegradationModels(a, b) {
+  const finA = Number.isFinite(a.aicc);
+  const finB = Number.isFinite(b.aicc);
+  if (finA && finB) return a.aicc - b.aicc;
+  if (finA !== finB) return finA ? -1 : 1;
+  return (b.adjR2 ?? b.r2) - (a.adjR2 ?? a.r2);
 }
 
 function fitPowerModel(points) {
@@ -151,34 +168,33 @@ export function estimateLifetime(fit, threshold, modelType) {
 
 export function fitAllDegradationModels(points) {
   const results = [];
-  const lin = fitLinearTransform(points, t => t);
-  if (lin) results.push({ model: 'linear', label: 'Linear', ...lin });
+  const push = (model, label, fit, k) => {
+    if (!fit) return;
+    const metrics = computeModelMetrics(fit.r2, fit.ssRes, fit.n, k);
+    results.push({ model, label, ...fit, ...metrics });
+  };
 
-  const sq = fitLinearTransform(points, t => Math.sqrt(Math.max(t, 0)));
-  if (sq) results.push({ model: 'sqrt', label: 'Square Root', ...sq });
+  push('linear', 'Linear', fitLinearTransform(points, t => t), 2);
+  push('sqrt', 'Square Root', fitLinearTransform(points, t => Math.sqrt(Math.max(t, 0))), 2);
 
   if (points.every(p => p.time > 0)) {
-    const lg = fitLinearTransform(points, t => Math.log(t));
-    if (lg) results.push({ model: 'log', label: 'Logarithmic', ...lg });
+    push('log', 'Logarithmic', fitLinearTransform(points, t => Math.log(t)), 2);
   }
 
   const pw = fitPowerModel(points);
-  if (pw) results.push({ model: 'power', label: `Power (p=${pw.p.toFixed(2)})`, ...pw });
+  if (pw) push('power', `Power (p=${pw.p.toFixed(2)})`, pw, 3);
 
   if (points.every(p => p.value > 0)) {
-    const exp = fitLinearTransform(points, t => t, y => Math.log(y), Y => Math.exp(Y));
-    if (exp) results.push({ model: 'exponential', label: 'Exponential', ...exp });
-
+    push('exponential', 'Exponential', fitLinearTransform(points, t => t, y => Math.log(y), Y => Math.exp(Y)), 2);
     const gomp = fitGompertzModel(points);
-    if (gomp) results.push({ model: 'gompertz', label: `Gompertz (c=${gomp.c.toFixed(2)})`, ...gomp });
+    if (gomp) push('gompertz', `Gompertz (c=${gomp.c.toFixed(2)})`, gomp, 3);
   }
 
   if (points.every(p => p.time > 0)) {
-    const lloyd = fitLinearTransform(points, t => 1 / t);
-    if (lloyd) results.push({ model: 'lloyd', label: 'Lloyd-Lipow', ...lloyd });
+    push('lloyd', 'Lloyd-Lipow', fitLinearTransform(points, t => 1 / t), 2);
   }
 
-  results.sort((a, b) => b.r2 - a.r2);
+  results.sort(compareDegradationModels);
   if (results.length > 0) results[0].best = true;
   return results;
 }
@@ -213,15 +229,49 @@ export function analyzeGeneral(data, {
   const unitResults = [];
   const lifetimes = [];
   const rightCensored = [];
+  const unitModelsMap = {};
+
+  for (const id of unitIds) {
+    unitModelsMap[id] = fitAllDegradationModels(groups[id]);
+  }
+
+  // 동일 로트 전체 시료에 공통 최적 모델 1종 적용 (Pooled AICc 우선, 불가 시 평균 수정 R²)
+  const candidateKeys = ['linear', 'sqrt', 'log', 'power', 'exponential', 'lloyd', 'gompertz'];
+  const pooledStats = {};
+  for (const key of candidateKeys) {
+    const matched = unitIds
+      .map(id => unitModelsMap[id].find(m => m.model === key))
+      .filter(Boolean);
+    if (matched.length !== unitIds.length) continue;
+    const nTotal = matched.reduce((s, m) => s + (m.n || 0), 0);
+    const rssTotal = matched.reduce((s, m) => s + (Number.isFinite(m.ssRes) ? m.ssRes : Infinity), 0);
+    const k = matched[0].k || 2;
+    const pTotal = unitIds.length * k + 1;
+    const pooledAICc = (nTotal - pTotal - 1 > 0 && Number.isFinite(rssTotal))
+      ? nTotal * Math.log(Math.max(rssTotal / nTotal, 1e-18)) + 2 * pTotal + (2 * pTotal * (pTotal + 1)) / (nTotal - pTotal - 1)
+      : Infinity;
+    const meanR2 = matched.reduce((s, m) => s + m.r2, 0) / matched.length;
+    const meanAdjR2 = matched.reduce((s, m) => s + (Number.isFinite(m.adjR2) ? m.adjR2 : m.r2), 0) / matched.length;
+    pooledStats[key] = { model: key, nTotal, rssTotal, k, pooledAICc, meanR2, meanAdjR2 };
+  }
+
+  const pooledList = Object.values(pooledStats).sort((a, b) => {
+    const finA = Number.isFinite(a.pooledAICc);
+    const finB = Number.isFinite(b.pooledAICc);
+    if (finA && finB) return a.pooledAICc - b.pooledAICc;
+    if (finA !== finB) return finA ? -1 : 1;
+    return b.meanAdjR2 - a.meanAdjR2;
+  });
+  const commonModel = selectedModel === 'auto'
+    ? (pooledList[0]?.model || unitModelsMap[unitIds[0]]?.[0]?.model || 'linear')
+    : selectedModel;
 
   for (const id of unitIds) {
     const points = groups[id];
     const tMin = points[0].time;
     const tMax = points[points.length - 1].time;
-    const models = fitAllDegradationModels(points);
-    const chosen = selectedModel === 'auto'
-      ? models[0]
-      : (models.find(m => m.model === selectedModel) || models[0]);
+    const models = unitModelsMap[id];
+    const chosen = models.find(m => m.model === commonModel) || models[0];
 
     let lifetime = null;
     let status = 'projected';
@@ -278,7 +328,25 @@ export function analyzeGeneral(data, {
   }
 
   const allPoints = unitIds.flatMap(id => groups[id]);
-  const globalModels = fitAllDegradationModels(allPoints);
+  const globalModels = fitAllDegradationModels(allPoints).map(m => {
+    const ps = pooledStats[m.model];
+    return {
+      ...m,
+      meanR2: ps?.meanR2 ?? m.r2,
+      meanAdjR2: ps?.meanAdjR2 ?? m.adjR2,
+      pooledAICc: ps?.pooledAICc ?? m.aicc,
+      best: m.model === commonModel,
+    };
+  });
+  globalModels.sort((a, b) => {
+    if (a.model === commonModel) return -1;
+    if (b.model === commonModel) return 1;
+    const finA = Number.isFinite(a.pooledAICc);
+    const finB = Number.isFinite(b.pooledAICc);
+    if (finA && finB) return a.pooledAICc - b.pooledAICc;
+    if (finA !== finB) return finA ? -1 : 1;
+    return (b.meanAdjR2 ?? b.r2) - (a.meanAdjR2 ?? a.r2);
+  });
   const sortedL = lifetimes.slice().sort((a, b) => a - b);
   const midL = Math.floor(sortedL.length / 2);
   const medianLifetime = sortedL.length === 0
@@ -288,6 +356,7 @@ export function analyzeGeneral(data, {
   return {
     units: unitResults,
     globalModels,
+    selectedCommonModel: commonModel,
     lifetimes,
     rightCensored,
     lifetimeDist,
@@ -300,6 +369,7 @@ export function analyzeGeneral(data, {
       nCensoredUnits: rightCensored.length,
       medianLifetime,
       meanLifetime: sortedL.length > 0 ? sortedL.reduce((s, v) => s + v, 0) / sortedL.length : null,
+      commonModel,
     },
   };
 }
@@ -486,12 +556,62 @@ export function analyzeADT(data, {
     }
   }
 
+  // Ea 하한 기준 보수적 B10 (2단계 근사법의 Ea 불확실성 보완용)
+  const conservativeEa = (EaCI[0] !== null && Number.isFinite(EaCI[0]) && EaCI[0] > 0) ? EaCI[0] : null;
+  let conservativeB10 = null;
+  if (conservativeEa !== null) {
+    const consLifetimes = [];
+    for (const pr of pathResults) {
+      const afC = Math.exp((conservativeEa / K_B) * (1 / tkUse - 1 / pr.tempK));
+      const bUseC = pathModel === 'sqrt' ? pr.b / Math.sqrt(afC) : pr.b / afC;
+      let tC = Infinity;
+      if (pathModel === 'exponential') {
+        if (pr.a > 0 && threshold > 0) {
+          const ratio = threshold / pr.a;
+          const validRatio = (direction === 'increasing' && ratio > 1) || (direction === 'decreasing' && ratio < 1);
+          if (validRatio && bUseC !== 0) tC = Math.log(ratio) / bUseC;
+        }
+      } else if (pathModel === 'sqrt') {
+        const g = (threshold - pr.a) / bUseC;
+        if (g > 0) tC = g * g;
+      } else {
+        tC = (threshold - pr.a) / bUseC;
+      }
+      if (Number.isFinite(tC) && tC > 0) consLifetimes.push(tC);
+    }
+    if (consLifetimes.length >= 3) {
+      try {
+        const cFit = analyzeLife(consLifetimes.map(t => ({ time: t, event: 'F' })), {
+          distribution: lifetimeDist,
+          confidence,
+          includeMixture: false,
+          computeProfileLR: false,
+          generatePlots: false,
+        });
+        conservativeB10 = cFit?.bxLife?.B10?.estimate ?? null;
+      } catch {
+        const sc = consLifetimes.slice().sort((a, b) => a - b);
+        conservativeB10 = sc[Math.floor(0.1 * (sc.length - 1))] ?? null;
+      }
+    }
+  }
+
+  const sortedPseudo = pseudoLifetimes.slice().sort((a, b) => a - b);
+  const midP = Math.floor(sortedPseudo.length / 2);
+  const sampleMedian = sortedPseudo.length === 0
+    ? null
+    : (sortedPseudo.length % 2 === 1 ? sortedPseudo[midP] : 0.5 * (sortedPseudo[midP - 1] + sortedPseudo[midP]));
+  const medianLifetime = distributionFit?.bxLife?.B50?.estimate ?? sampleMedian;
+
   return {
     pathResults,
     stressAverages,
     Ea,
     EaSE,
     EaCI,
+    conservativeEa,
+    conservativeB10,
+    medianLifetime,
     A,
     intercept,
     slope,
