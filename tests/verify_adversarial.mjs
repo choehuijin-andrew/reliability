@@ -58,6 +58,7 @@ import {
   explainAccelerationDesign,
   explainLifeAnalysis,
   explainGroupComparison,
+  explainCompetingRisks,
   explainWarranty,
   explainALT,
   explainDegradation,
@@ -603,6 +604,49 @@ check('UI13: analysis-view 컨텍스트 바 weibull_mixture 조건부 노출', a
 check('UI14: analysis-view #ana-switch-weibull recomputeFromState() 호출', /swBtn\.addEventListener\('click'[\s\S]{0,220}recomputeFromState\(\)/.test(anaView));
 check('UI15: analysis-view 계산기 양수 기본값(fmtPosDefault)', anaView.includes('fmtPosDefault'));
 check('UI16: acceleration-view & planning-view 소수 수명 연계(toPrecision) 및 rhUse>=99 방어', accView.includes('formatHandoffLife') && accView.includes('rhUse >= 99') && planView.includes('toPrecision(3)'));
+
+// 3차 검증 핵심 회귀 케이스
+{
+  const fitLowCens = fitALT(
+    [
+      { stressValues: [85], failures: [], censored: [2000, 2000, 2000, 2000, 2000] },
+      { stressValues: [105], failures: [410, 480, 520, 610], censored: [800] },
+      { stressValues: [125], failures: [140, 175, 195, 220], censored: [] },
+    ],
+    [{ name: '온도', type: 'reciprocal_k', useVal: 55 }],
+    { distribution: 'weibull', confidence: 0.95 }
+  );
+  check('ALT07: 저스트레스 고장 0건(전원 우측 중단) ALT MLE 수렴', fitLowCens.beta > 0 && fitLowCens.useCondition.bxLife.B10.estimate > 0 && isCleanText(explainALT(fitLowCens, '시간')));
+
+  const allFail = [
+    { id: 'U1', time: 0, value: 120 }, { id: 'U1', time: 100, value: 130 },
+    { id: 'U2', time: 0, value: 110 }, { id: 'U2', time: 100, value: 125 },
+  ];
+  const rZero = analyzeGeneral(allFail, { threshold: 100, direction: 'increasing' });
+  check('DEG09: 전 시료 초기 고장(추정 수명 0건) 해설 Clean', rZero.lifetimes.length === 0 && isCleanText(explainDegradation(rZero, '시간')));
+
+  const s1 = [50000];
+  const m1 = [[0, 10, 18, 25, 30, 35, 40]];
+  const p1 = preprocessNevada(s1, m1, 24, { ageMode: 'jmp_next_month' });
+  const f1 = fitDistributions(p1, 0.95);
+  const fc1 = forecastWithCI(f1[0], p1.summary.totalCensored, [0, 0, 0, 0, 0, 0], 6, 30000, { warrantyMonths: 24, cohortsData: p1.cohorts, nSims: 200, seed: 3 });
+  const sea1 = analyzeSeasonality(s1, m1, f1[0], { ageMode: 'jmp_next_month' });
+  const hm1 = generateBatchHeatmap(s1, m1, { ageMode: 'jmp_next_month' });
+  check('WAR12: 단일 출하 코호트 Warranty 파이프라인 Clean', Number.isFinite(fc1.totalFailures) && fc1.totalFailures > 0 && isCleanText(explainWarranty(p1, f1[0], fc1, sea1, hm1)));
+
+  const crInt = analyzeCompetingRisks([
+    { start: 0, end: 100, time: 100, event: 'F', mode: 'A' },
+    { start: 100, end: 250, time: 250, event: 'F', mode: 'A' },
+    { start: 250, end: 400, time: 400, event: 'F', mode: 'A' },
+    { start: 100, end: 300, time: 300, event: 'F', mode: 'B' },
+    { start: 300, end: 500, time: 500, event: 'F', mode: 'B' },
+    { time: 600, event: 'C' },
+  ], { distribution: 'weibull', confidence: 0.95 });
+  check('LA15: 경쟁 위험 구간 관측중단 및 해설 Clean', crInt.systemAll?.b10 > 0 && isCleanText(explainCompetingRisks(crInt, '시간')));
+}
+
+check('UI17: acceleration-view Norris-Landzberg onReset nlEa 복원', (accView.match(/localState\.nlEa\s*=\s*ref\.inputs\.ea/g) || []).length >= 2);
+check('UI18: analysis-view 날짜 변환 effectiveDateUnit 정합성', anaView.includes('effectiveDateUnit') && anaView.includes('convertDateRowsToLife(text, effectiveDateUnit)'));
 
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력

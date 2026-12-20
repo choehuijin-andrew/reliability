@@ -1035,11 +1035,12 @@ function renderInputTab(body, shellContainer, ctx) {
     initGrid(localState.rawRows);
   });
   body.querySelector('#ana-date-paste').addEventListener('click', () => {
+    const effectiveDateUnit = ['시간', '일', '월'].includes(unit) ? unit : '일';
     openPasteModal({
-      title: `날짜 원본 데이터 변환 (현재 단위: ${unit})`,
+      title: `날짜 원본 데이터 변환 (변환 단위: ${effectiveDateUnit})`,
       placeholder: '2024-01-10\t2024-04-15\tF\t1\n2024-01-15\t2024-06-20\tF\t1\n2024-02-01\t2024-09-01\tC\t3',
       onApply: (text) => {
-        const res = convertDateRowsToLife(text, unit);
+        const res = convertDateRowsToLife(text, effectiveDateUnit);
         if (res.rows.length === 0) {
           showToast('변환 가능한 유효 날짜 행(시작일, 고장/기준일)이 없습니다.');
           return;
@@ -1057,7 +1058,7 @@ function renderInputTab(body, shellContainer, ctx) {
         const copy = rows.map(r => r.slice());
         localState.rawRows = copy.map(r => r.slice());
         initGrid(copy);
-        showToast(`${loadedCount}개 날짜 행을 ${unit} 단위로 변환해 분석했습니다.${res.skippedCount > 0 ? ` (${res.skippedCount}행 스킵)` : ''}`);
+        showToast(`${loadedCount}개 날짜 행을 ${effectiveDateUnit} 단위로 변환해 분석했습니다.${res.skippedCount > 0 ? ` (${res.skippedCount}행 스킵)` : ''}`);
         run(false);
       },
     });

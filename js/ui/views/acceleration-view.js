@@ -859,6 +859,7 @@ function renderDesign(body, ctx) {
           Object.assign(localState, ref.inputs);
           if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
           if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
+          if (ref.inputs.ea !== undefined && localState.model === 'norris_landzberg') localState.nlEa = ref.inputs.ea;
           renderDesign(body, ctx);
         },
       });
