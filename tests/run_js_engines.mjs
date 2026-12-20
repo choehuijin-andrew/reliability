@@ -12,7 +12,7 @@ import * as W from '../js/engines/warranty.js';
 import * as DEG from '../js/engines/degradation.js';
 import { computeModifiedAD, computeKaplanMeier, computeMedianRanks } from '../js/core/inference.js';
 import { normalizeObservations, Weibull, computeAICc } from '../js/core/distributions.js';
-import { parseTabularText } from '../js/core/parser.js';
+import { parseTabularText, normalizeEventCode } from '../js/core/parser.js';
 
 // Read JSON input payload from stdin
 const chunks = [];
@@ -101,6 +101,14 @@ out.acceleration = {
   designLifeC0: ACC.designTest({ af: 10, beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9, n: 10, testTime: 1000, allowedFailures: 0, goal: 'life' }),
   peckSameTempCurve: ACC.generateAFvsStress('peck', { tUse: 85, tStress: 85, rhUse: 60, rhStress: 85, ea: 0.9, nPeck: 3 }),
   bomParse: parseTabularText('\uFEFF100,F,1\n200,C,2'),
+  eventNormCheck: {
+    failure: parseTabularText('100,Failure,1').rows[0][1],
+    zeroNum: normalizeEventCode(0),
+    zeroStr: normalizeEventCode('0'),
+    oneNum: normalizeEventCode(1),
+    oneStr: normalizeEventCode('1'),
+    censored: normalizeEventCode('Censored'),
+  },
   refChecks,
   invalidCaught,
 };
@@ -391,6 +399,14 @@ const jmp8FcOnDefaultBase = W.forecast(
   jmp8Best.name, jmp8Best.params, jmp8Prep.summary.totalCensored, jmp8Future, 12, 50000,
   24, null, jmp8Prep.cohorts, customSI, 7
 );
+const jmp8FcStrictNext = W.forecastWithCI(jmp8Best, jmp8Prep.summary.totalCensored, jmp8Future, 12, 50000, {
+  confidence: 0.95, warrantyMonths: 24, cohortsData: jmp8Prep.cohorts, seasonalIndices: null,
+  lastCalendarCol: jmp8Prep.maxJ, futureStartNextMonth: true, nSims: 300, seed: 77,
+});
+const jmp8SensStrictNext = W.analyzeWarrantySensitivity(
+  jmp8Best.name, jmp8Best.params, jmp8Prep.summary.totalCensored, jmp8Future, 12, 50000,
+  null, jmp8Prep.cohorts, [6, 12, 18, 24, 36, 48], null, jmp8Prep.maxJ, true
+);
 
 // High-failure-probability Multinomial vs Poisson variance test
 const hiFit = {
@@ -436,6 +452,8 @@ out.jmpParity = {
   jmp8FcOnPI: jmp8FcOn.totalFailures_PI,
   jmp8FcOnPlugin: jmp8FcOn.totalFailures_Plugin,
   jmp8FcOnWrongBaseTotal: jmp8FcOnDefaultBase.totalFailures,
+  jmp8FcStrictNextTotal: jmp8FcStrictNext.totalFailures,
+  jmp8SensStrictNext24: jmp8SensStrictNext.find(x => x.period === 24)?.totalFailures ?? null,
 };
 
 console.log(JSON.stringify(out));

@@ -419,7 +419,8 @@ function renderGeneral(body, ctx) {
         if (parsed.rows.length > 0 && _hot) {
           localState.generalRows = parsed.rows;
           _hot.loadData(parsed.rows);
-          showToast(`${parsed.rows.length}행을 불러왔습니다.`);
+          showToast(`${parsed.rows.length}행을 불러와 분석했습니다.`);
+          run();
         }
       },
     });
@@ -679,7 +680,8 @@ function renderADT(body, ctx) {
         if (parsed.rows.length > 0 && _hot) {
           localState.adtRows = parsed.rows;
           _hot.loadData(parsed.rows);
-          showToast(`${parsed.rows.length}행을 불러왔습니다.`);
+          showToast(`${parsed.rows.length}행을 불러와 분석했습니다.`);
+          run();
         }
       },
     });

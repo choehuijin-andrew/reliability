@@ -2153,6 +2153,56 @@ body[data-theme="black"] .logo-icon-sm {
   min-width: 180px;
 }
 
+/* ── 5열 반응형 그리드 & 공통 컨텍스트 바 ── */
+.grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 1024px) {
+  .grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .grid-5 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.context-bar {
+  margin-bottom: 1rem;
+  padding: 0.7rem 1.1rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.context-bar-left,
+.context-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.param-summary-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent-color);
+  background: var(--accent-subtle);
+  border: 1px solid var(--border-color-hover);
+  white-space: nowrap;
+}
+
 .btn-dirty {
   box-shadow: 0 0 0 3px var(--accent-glow);
 }

@@ -73,6 +73,8 @@ const localState = {
   usePoissonApprox: false,
   applySeasonality: false,
   cdfAutoZoom: true,
+  nSims: 2000,
+  futureSameMonth: false,
   seed: '',
   matrix: makeSampleNevada(),
   preprocessed: null,
@@ -109,6 +111,8 @@ export function getSessionSnapshot() {
     intervalType: localState.intervalType,
     usePoissonApprox: localState.usePoissonApprox,
     applySeasonality: localState.applySeasonality,
+    nSims: localState.nSims,
+    futureSameMonth: localState.futureSameMonth,
     seed: localState.seed,
     matrix: (localState.matrix || []).map(r => r.slice()),
   };
@@ -483,17 +487,18 @@ function renderForecastStep(body) {
 
   body.innerHTML = `
     <div class="glass-card" style="margin-bottom:1rem">
-      <div class="grid-4" style="align-items:end">
+      <div class="grid-5" style="align-items:end">
         <div>${labelWithHelp('예측 기간 (개월)', '향후 몇 개월을 예측할지 설정합니다.', 'fc-months')}<input type="number" id="fc-months" value="${localState.forecastMonths}" min="1" max="60" step="1"></div>
+        <div>${labelWithHelp('보증 기간 (개월)', '1단계와 동기화됩니다. 비워두면 제한 없음으로 예측합니다.', 'fc-wm')}<input type="number" id="fc-wm" value="${localState.warrantyMonths || ''}" min="1" step="1" placeholder="제한 없음"></div>
         <div>${labelWithHelp('향후 월 생산량', '매월 추가 출하될 예상 대수입니다.', 'fc-prod')}<input type="number" id="fc-prod" value="${localState.futureMonthly}" min="0" step="100"></div>
         <div>${labelWithHelp('건당 AS 비용 (원)', '수리·교체 1건당 평균 비용입니다.', 'fc-cost')}<input type="number" id="fc-cost" value="${localState.unitCost}" min="0" step="1000"></div>
         <div><button type="button" id="fc-run" class="btn btn-primary" style="width:100%">예측 실행</button></div>
       </div>
 
       <details class="adv-panel">
-        <summary>시뮬레이션 옵션 (<span id="fc-adv-sum">${intTxt} · ${simTxt} · ${localState.confidence}%${seedTxt}</span>)</summary>
+        <summary>시뮬레이션 옵션 (<span id="fc-adv-sum">${intTxt} · ${simTxt} · ${localState.confidence}% · N=${fmtInt(localState.nSims)}${seedTxt}</span>)</summary>
         <div class="adv-panel-body">
-          <div class="grid-4">
+          <div class="grid-5">
             <div>
               ${labelWithHelp('구간 유형 (JMP)', 'PI는 모수 오차+미래 랜덤성, Plug-in은 분포 고정 랜덤성만 반영합니다.', 'fc-inttype')}
               <select id="fc-inttype">
@@ -510,14 +515,27 @@ function renderForecastStep(body) {
               </select>
             </div>
             <div>${labelWithHelp('신뢰수준 (%)', '예측 구간(PI/Plug-in/CI) 신뢰수준입니다.', 'fc-conf')}<div class="input-with-unit"><input type="number" id="fc-conf" value="${localState.confidence}" min="50" max="99.9" step="0.5"><span class="input-unit">%</span></div></div>
+            <div>
+              ${labelWithHelp('반복 횟수 (N_sim)', '반복 횟수가 클수록 PI/CI 상한 실행 간 변동이 줄어듭니다.', 'fc-nsims')}
+              <select id="fc-nsims">
+                <option value="1000"${localState.nSims === 1000 ? ' selected' : ''}>1,000회 (빠름)</option>
+                <option value="2000"${localState.nSims === 2000 ? ' selected' : ''}>2,000회 (기본)</option>
+                <option value="5000"${localState.nSims === 5000 ? ' selected' : ''}>5,000회 (정밀)</option>
+              </select>
+            </div>
             <div>${labelWithHelp('Random Seed (선택)', '숫자를 입력하면 재현 가능한 동일 결과를 얻습니다.', 'fc-seed')}<input type="number" id="fc-seed" value="${escHtml(localState.seed)}" placeholder="자동"></div>
           </div>
-          <div style="margin-top:0.65rem;display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+          <div style="margin-top:0.65rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;cursor:pointer;margin:0">
               <input type="checkbox" id="fc-use-season"${localState.applySeasonality && localState.seasonality?.canApplySeasonality ? ' checked' : ''}${localState.seasonality?.canApplySeasonality ? '' : ' disabled'} style="width:auto">
               연령 보정 계절성 반영 (기본 OFF: 순수 JMP 예측)
             </label>
-            ${localState.seasonality?.canApplySeasonality ? '' : `<span class="muted-text" style="font-size:0.74rem">(관측 기간 12개월 이상 시 활성화)</span>`}
+            ${prep.ageMode === 'jmp_next_month' ? `
+            <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;cursor:pointer;margin:0">
+              <input type="checkbox" id="fc-future-same"${localState.futureSameMonth ? ' checked' : ''} style="width:auto">
+              향후 신규 생산분 월초 출하 (당월 1개월 노출, 보수적)
+            </label>` : ''}
+            ${localState.seasonality?.canApplySeasonality ? '' : `<span class="muted-text" style="font-size:0.74rem">(계절성: 관측 12개월 이상 시 활성화)</span>`}
           </div>
         </div>
       </details>
@@ -527,11 +545,15 @@ function renderForecastStep(body) {
 
   const runForecast = () => {
     localState.forecastMonths = parseInt(body.querySelector('#fc-months').value, 10) || 12;
+    const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
+    localState.warrantyMonths = wmRaw === '' ? null : (parseInt(wmRaw, 10) || null);
     localState.futureMonthly = parseFloat(body.querySelector('#fc-prod').value) || 0;
     localState.unitCost = parseFloat(body.querySelector('#fc-cost').value) || 0;
     localState.intervalType = body.querySelector('#fc-inttype').value;
     localState.usePoissonApprox = body.querySelector('#fc-simdist').value === 'poisson';
+    localState.nSims = parseInt(body.querySelector('#fc-nsims')?.value, 10) || 2000;
     localState.applySeasonality = Boolean(body.querySelector('#fc-use-season')?.checked);
+    localState.futureSameMonth = Boolean(body.querySelector('#fc-future-same')?.checked);
     localState.seed = body.querySelector('#fc-seed').value.trim();
     const newConf = parseFloat(body.querySelector('#fc-conf')?.value);
     if (Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9 && Math.abs(newConf - localState.confidence) > 1e-6) {
@@ -546,6 +568,7 @@ function renderForecastStep(body) {
     const activeSeason = (localState.applySeasonality && localState.seasonality?.canApplySeasonality)
       ? localState.seasonality.seasonalIndices
       : null;
+    const futureStartNextMonth = (prep.ageMode === 'jmp_next_month') && !localState.futureSameMonth;
 
     const futureArr = Array(localState.forecastMonths).fill(localState.futureMonthly);
     const fc = forecastWithCI(activeFit, prep.summary.totalCensored, futureArr, localState.forecastMonths, localState.unitCost, {
@@ -556,7 +579,8 @@ function renderForecastStep(body) {
       cohortsData: prep.cohorts,
       seasonalIndices: activeSeason,
       lastCalendarCol: prep.maxJ,
-      nSims: 1000,
+      futureStartNextMonth,
+      nSims: localState.nSims,
       seed: Number.isFinite(seedVal) ? seedVal : null,
     });
     localState.forecastRes = fc;
@@ -571,7 +595,8 @@ function renderForecastStep(body) {
       prep.cohorts,
       [6, 12, 18, 24, 36, 48],
       activeSeason,
-      prep.maxJ
+      prep.maxJ,
+      futureStartNextMonth
     );
     const insight = explainWarranty(prep, activeFit, fc, localState.seasonality, localState.heatmap);
 
@@ -598,7 +623,7 @@ function renderForecastStep(body) {
     const fcAdv = body.querySelector('#fc-adv-sum');
     if (fcAdv) {
       const sTxt = localState.usePoissonApprox ? 'Poisson' : 'Multinomial';
-      fcAdv.textContent = `${bandName} · ${sTxt} · ${localState.confidence}%${localState.seed ? ` · Seed ${localState.seed}` : ''}`;
+      fcAdv.textContent = `${bandName} · ${sTxt} · ${localState.confidence}% · N=${fmtInt(fc.nSims)}${localState.seed ? ` · Seed ${localState.seed}` : ''}`;
     }
 
     const formulaHtml = formulaStep('기존 생존 코호트 조건부 구간 고장 확률', `p_{i,m} = \\frac{F(T_i + m) - F(T_i + m - 1)}{1 - F(T_i)}`) +
@@ -634,7 +659,12 @@ function renderForecastStep(body) {
           <div class="chart-container" style="height:290px"><canvas id="war-fc-chart"></canvas></div>
           <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
             <summary class="accordion-summary">조건부 보증 고장 확률 &amp; Multinomial 수식</summary>
-            <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
+            <div class="accordion-content">
+              <div class="formula-section">${formulaHtml}</div>
+              <p class="muted-text" style="font-size:0.76rem;margin-top:0.55rem">
+                시뮬레이션 설정: Monte Carlo <strong>${fmtInt(fc.nSims)}회</strong> 반복 · 관측 Fisher 정보행렬의 Cholesky 분해 기반 다변량 정규 모수 샘플링 · 향후 신규 생산분은 <strong>${fc.futureStartNextMonth ? 'JMP 표준 익월=1개월(출하 당월 0건)' : '월초 출하(당월 1개월 노출, 보수적)'}</strong> 기준 적용.
+              </p>
+            </div>
           </details>
         </div>
 

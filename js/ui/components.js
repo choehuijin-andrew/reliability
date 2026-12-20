@@ -379,7 +379,8 @@ export function openPasteModal({ title, placeholder, onApply }) {
       <h3>${escHtml(title)}</h3>
       <button type="button" class="btn btn-secondary btn-xs js-close">닫기</button>
     </div>
-    <p class="muted-text" style="margin:0.5rem 0;">엑셀·CSV에서 복사한 데이터를 그대로 붙여넣으세요. 탭·쉼표·세미콜론·공백을 자동 인식합니다.</p>
+    <p class="muted-text" style="margin:0.5rem 0 0.25rem;">엑셀·CSV에서 복사한 데이터를 그대로 붙여넣으세요. 탭·쉼표·세미콜론·공백을 자동 인식합니다.</p>
+    <p class="muted-text" style="margin:0 0 0.5rem;font-size:0.78rem;">첫 행이 열 제목(헤더)이면 자동으로 건너뜁니다. 이벤트 표기: <code>F/Fail/Failure/고장/1</code>(고장), <code>C/Censored/S/중단/생존/0</code>(관측중단)</p>
     <textarea class="paste-area" placeholder="${escHtml(placeholder)}"></textarea>
     <div class="modal-actions">
       <button type="button" class="btn btn-secondary js-close">취소</button>

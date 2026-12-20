@@ -5,7 +5,7 @@
  */
 
 import { analyze, customCalculate, compareGroups } from '../../engines/life-analysis.js';
-import { parseTabularText } from '../../core/parser.js';
+import { parseTabularText, normalizeEventCode } from '../../core/parser.js';
 import { explainLifeAnalysis, explainGroupComparison } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -163,6 +163,54 @@ function bindConfControl(root, idPrefix, onUpdate) {
   }
 }
 
+function formatParamSummary(r) {
+  const p = r?.params || {};
+  const b10 = r?.bxLife?.B10?.estimate;
+  const b10Txt = Number.isFinite(b10) ? ` · B10=${fmtNum(b10, 1)}` : '';
+  if (r.distribution === 'weibull') return `η=${fmtNum(p.alpha, 1)}, β=${fmtNum(p.beta, 2)}${b10Txt}`;
+  if (r.distribution === 'lognormal' || r.distribution === 'normal') return `μ=${fmtNum(p.mu, 2)}, σ=${fmtNum(p.sigma, 2)}${b10Txt}`;
+  if (r.distribution === 'exponential') return `λ=${p.lambda ? p.lambda.toExponential(2) : '—'} · MTTF=${fmtNum(r.mttf, 1)}`;
+  if (r.distribution === 'weibull_mixture') return `p=${(p.p * 100).toFixed(0)}%, η₁=${fmtNum(p.alpha1, 1)}, η₂=${fmtNum(p.alpha2, 1)}`;
+  return '';
+}
+
+function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx' } = {}) {
+  const distKeys = localState.useGroups
+    ? ['weibull', 'lognormal', 'normal', 'exponential']
+    : ['weibull', 'lognormal', 'normal', 'exponential', 'weibull_mixture'];
+  return `<div class="glass-card context-bar">
+    <div class="context-bar-left">
+      <label for="${idPrefix}-dist-sel" class="muted-text" style="margin:0;font-size:0.78rem;white-space:nowrap">분포:</label>
+      <select id="${idPrefix}-dist-sel" class="js-ctx-dist" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.82rem">
+        ${distKeys.map(k => `<option value="${k}"${r.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k] || k)}</option>`).join('')}
+      </select>
+      <span class="param-summary-chip">${escHtml(formatParamSummary(r))}</span>
+      ${extraLeft}
+    </div>
+    <div class="context-bar-right">
+      ${renderConfControlHtml(idPrefix, localState.confidence)}
+      ${renderGroupSwitcherHtml()}
+    </div>
+  </div>`;
+}
+
+function bindContextBar(body, idPrefix, onUpdate) {
+  const distSel = body.querySelector(`#${idPrefix}-dist-sel`);
+  if (distSel) {
+    distSel.addEventListener('change', () => {
+      localState.selectedDist = distSel.value;
+      try {
+        recomputeFromState();
+        onUpdate();
+      } catch (e) {
+        showToast(`분포 전환 오류: ${e.message}`);
+      }
+    });
+  }
+  bindConfControl(body, idPrefix, onUpdate);
+  bindGroupSwitcher(body, onUpdate);
+}
+
 function flushGrid() {
   if (_hot) {
     try {
@@ -301,10 +349,10 @@ function toObservationRows(gridRows, mode, useGroups) {
       }
     } else {
       const time = parseFloat(r[0]);
-      const event = String(r[1] || 'F').toUpperCase();
+      const event = normalizeEventCode(r[1]);
       const count = parseFloat(r[2]) || 1;
       if (!Number.isFinite(time) || time <= 0 || count <= 0) continue;
-      obs = { time, event: event === 'C' ? 'C' : 'F', count };
+      obs = { time, event, count };
     }
     if (!obs) continue;
     single.push(obs);
@@ -725,7 +773,8 @@ function renderInputTab(body, shellContainer, ctx) {
         if (parsed.rows.length > 0 && _hot) {
           localState.rawRows = parsed.rows;
           _hot.loadData(parsed.rows);
-          showToast(`${parsed.rows.length}개 행을 불러왔습니다.`);
+          showToast(`${parsed.rows.length}개 행을 불러와 분석했습니다.`);
+          run(false);
         }
       },
     });
@@ -764,17 +813,16 @@ function renderChartsTab(body, ctx) {
   const distName = DIST_LABELS[r.distribution] || r.distribution;
   const cPct = Math.round(r.confidence * 100);
   body.innerHTML = `
+    ${renderContextBarHtml(r, {
+      idPrefix: 'charts',
+      extraLeft: `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
+        <input type="checkbox" id="charts-show-ci"${localState.showProbCI ? ' checked' : ''} style="width:auto">
+        확률지 ${cPct}% CI 밴드
+      </label>`,
+    })}
     <div class="glass-card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem">
         <h3 class="section-title" style="margin:0">${escHtml(distName)} — 신뢰성 곡선 &amp; 확률지</h3>
-        <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap">
-          <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
-            <input type="checkbox" id="charts-show-ci"${localState.showProbCI ? ' checked' : ''} style="width:auto">
-            확률지 ${cPct}% CI 밴드
-          </label>
-          ${renderConfControlHtml('charts', localState.confidence)}
-          ${renderGroupSwitcherHtml()}
-        </div>
       </div>
       <div class="seg-tabs">
         <button type="button" class="seg-btn active" data-pane="primary">확률지 · F(t) / R(t)</button>
@@ -799,8 +847,7 @@ function renderChartsTab(body, ctx) {
     </div>
   `;
 
-  bindGroupSwitcher(body, () => renderChartsTab(body, ctx));
-  bindConfControl(body, 'charts', () => renderChartsTab(body, ctx));
+  bindContextBar(body, 'charts', () => renderChartsTab(body, ctx));
   body.querySelector('#charts-show-ci')?.addEventListener('change', (e) => {
     localState.showProbCI = Boolean(e.target.checked);
     renderChartsTab(body, ctx);
@@ -857,12 +904,8 @@ function renderAdvancedTab(body, ctx) {
   }
 
   const canSwitchWeibull = !r.contourData && r.distribution !== 'weibull';
-  const groupBar = renderGroupSwitcherHtml();
   body.innerHTML = `
-    <div class="glass-card" style="margin-bottom:1rem;padding:0.75rem 1.25rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap">
-      ${renderConfControlHtml('adv', localState.confidence)}
-      ${groupBar}
-    </div>
+    ${renderContextBarHtml(r, { idPrefix: 'adv' })}
     <div class="grid-2">
     <div class="glass-card">
       <h3 class="section-title">JMP Wald vs Profile LR 신뢰구간 (${cPct}%)</h3>
@@ -887,8 +930,7 @@ function renderAdvancedTab(body, ctx) {
     </div>
   </div>`;
 
-  bindGroupSwitcher(body, () => renderAdvancedTab(body, ctx));
-  bindConfControl(body, 'adv', () => renderAdvancedTab(body, ctx));
+  bindContextBar(body, 'adv', () => renderAdvancedTab(body, ctx));
   const swBtn = body.querySelector('#ana-switch-weibull');
   if (swBtn) {
     swBtn.addEventListener('click', () => {
@@ -930,17 +972,13 @@ function renderCalculatorTab(body, ctx) {
   const unitShort = unit === '시간' ? 'h' : unit;
   const cPct = Math.round((r.confidence ?? localState.confidence / 100) * 100);
   body.innerHTML = `
-    <div class="glass-card" style="margin-bottom:1rem;display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap">
-      <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap">
-        <span class="muted-text">신뢰구간 방식:</span>
-        <select id="calc-method" style="width:auto">
-          <option value="wald"${localState.ciMethod === 'wald' ? ' selected' : ''}>Wald (변환 Wald, JMP 기본)</option>
-          <option value="likelihood"${localState.ciMethod === 'likelihood' ? ' selected' : ''}>Likelihood (Profile LR 정밀)</option>
-        </select>
-        ${renderConfControlHtml('calc', localState.confidence)}
-      </div>
-      ${renderGroupSwitcherHtml()}
-    </div>
+    ${renderContextBarHtml(r, {
+      idPrefix: 'calc',
+      extraLeft: `<select id="calc-method" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.8rem">
+        <option value="wald"${localState.ciMethod === 'wald' ? ' selected' : ''}>Wald CI (JMP 기본)</option>
+        <option value="likelihood"${localState.ciMethod === 'likelihood' ? ' selected' : ''}>Profile LR CI (정밀)</option>
+      </select>`,
+    })}
     <div class="grid-3">
       <div class="glass-card">
         <h3 class="section-title">Bx 수명 계산</h3>
@@ -965,8 +1003,7 @@ function renderCalculatorTab(body, ctx) {
       </div>
     </div>`;
 
-  bindGroupSwitcher(body, () => renderCalculatorTab(body, ctx));
-  bindConfControl(body, 'calc', () => renderCalculatorTab(body, ctx));
+  bindContextBar(body, 'calc', () => renderCalculatorTab(body, ctx));
   const methodSel = body.querySelector('#calc-method');
   const getOpt = () => ({ ciMethod: methodSel.value });
   const tag = () => `${cPct}% ${methodSel.value === 'likelihood' ? 'Profile LR' : 'Wald'}`;

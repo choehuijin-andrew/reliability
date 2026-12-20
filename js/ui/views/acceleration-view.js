@@ -11,7 +11,7 @@ import {
   verifyReference,
 } from '../../engines/acceleration.js';
 import { fitALT } from '../../engines/alt-analysis.js';
-import { parseTabularText } from '../../core/parser.js';
+import { parseTabularText, normalizeEventCode } from '../../core/parser.js';
 import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -842,7 +842,7 @@ function renderALTAnalysis(body, ctx) {
           sVals.push(v);
         }
         const t = parseFloat(row[p]);
-        const ev = String(row[p + 1] || 'F').toUpperCase();
+        const ev = normalizeEventCode(row[p + 1]);
         const cnt = Math.max(1, parseInt(row[p + 2], 10) || 1);
         if (!ok || !Number.isFinite(t) || t <= 0) continue;
 
@@ -1032,6 +1032,8 @@ function renderALTAnalysis(body, ctx) {
         if (parsed.rows.length > 0 && _altHot) {
           localState.altRows = parsed.rows;
           _altHot.loadData(parsed.rows);
+          showToast(`${parsed.rows.length}행을 불러와 분석했습니다.`);
+          run();
         }
       },
     });

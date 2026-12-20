@@ -357,6 +357,11 @@ def main():
     check("parseTabularText strips leading UTF-8 BOM on headerless CSV",
           bom["headers"] is None and len(bom["rows"]) == 2 and bom["rows"][0][0] == 100 and bom["rows"][1][0] == 200,
           f"bom={bom}")
+    evn = ac["eventNormCheck"]
+    check("parseTabularText & normalizeEventCode handle Failure and numeric 0/1",
+          evn["failure"] == "F" and evn["zeroNum"] == "C" and evn["zeroStr"] == "C" and
+          evn["oneNum"] == "F" and evn["oneStr"] == "F" and evn["censored"] == "C",
+          f"evn={evn}")
 
     # ── Group 4: Life Analysis vs reliability 0.9.0 ──
     print("\n[4] Life Analysis & Inference vs reliability 0.9.0")
@@ -811,6 +816,10 @@ def main():
     check("Warranty lastCalendarCol properly shifts calendar seasonality index",
           abs(jp["jmp8FcOnTotal"] - jp["jmp8FcOnWrongBaseTotal"]) > 1.0,
           f"col8={jp['jmp8FcOnTotal']}, col7={jp['jmp8FcOnWrongBaseTotal']}")
+    check("Warranty strict next-month future production matches JMP (7068.8) & sensitivity 24M",
+          abs(jp["jmp8FcStrictNextTotal"] - 7068.8) < 1.0 and
+          abs(jp["jmp8FcStrictNextTotal"] - jp["jmp8SensStrictNext24"]) < 1e-6,
+          f"strict={jp['jmp8FcStrictNextTotal']}, sens24={jp['jmp8SensStrictNext24']}")
 
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")

@@ -345,7 +345,8 @@ export function forecast(
   averageAge = null,
   cohortsData = null,
   seasonalIndices = null,
-  lastCalendarCol = null
+  lastCalendarCol = null,
+  futureStartNextMonth = false
 ) {
   const monthly = [];
   let cumF = 0;
@@ -393,11 +394,11 @@ export function forecast(
       }
     }
 
-    // 향후 생산분의 고장
+    // 향후 생산분의 고장 (futureStartNextMonth=true면 익월=1개월 노출, false면 월초 출하 당월 노출)
     for (let k = 0; k < futureProductionMonthly.length; k++) {
       const prod = Number(futureProductionMonthly[k]) || 0;
       if (prod <= 0) continue;
-      const serviceAge = month - k;
+      const serviceAge = futureStartNextMonth ? (month - k - 1) : (month - k);
       if (serviceAge <= 0) continue;
       let inc = 0;
       if (!warrantyMonths || serviceAge <= warrantyMonths) {
@@ -460,7 +461,8 @@ function quantileSorted(sorted, p) {
  */
 function buildCohortProbVectors(
   dist, params, existingProduction, futureProductionMonthly, forecastMonths,
-  warrantyMonths, averageAge, cohortsData, seasonalIndices = null, lastCalendarCol = null
+  warrantyMonths, averageAge, cohortsData, seasonalIndices = null, lastCalendarCol = null,
+  futureStartNextMonth = false
 ) {
   const vectors = [];
   const maxAgeExisting = cohortsData && cohortsData.length > 0
@@ -530,7 +532,7 @@ function buildCohortProbVectors(
     if (prod <= 0) continue;
     const probs = new Array(forecastMonths).fill(0);
     for (let m = 1; m <= forecastMonths; m++) {
-      const serviceAge = m - k;
+      const serviceAge = futureStartNextMonth ? (m - k - 1) : (m - k);
       if (serviceAge <= 0) continue;
       let inc = 0;
       if (!warrantyMonths || serviceAge <= warrantyMonths) {
@@ -568,14 +570,15 @@ export function forecastWithCI(
     cohortsData = null,
     seasonalIndices = null,
     lastCalendarCol = null,
-    nSims = 1500,
+    futureStartNextMonth = false,
+    nSims = 2000,
     seed = null,
   } = {}
 ) {
   const dist = fitObj.name;
   const base = forecast(
     dist, fitObj.params, existingProduction, futureProductionMonthly,
-    forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+    forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
   );
 
   const cov = fitObj.analysisResult?.fisherCI?.covMatrix ?? null;
@@ -592,7 +595,7 @@ export function forecastWithCI(
   // Plug-in용 고정 분포 확률 벡터 (사전 1회 계산, 계절성은 확률 단계에 내장)
   const fixedVectors = buildCohortProbVectors(
     dist, fitObj.params, existingProduction, futureProductionMonthly,
-    forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+    forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
   );
 
   for (let s = 0; s < nSims; s++) {
@@ -645,7 +648,7 @@ export function forecastWithCI(
 
     const simRes = forecast(
       dist, simParams, existingProduction, futureProductionMonthly,
-      forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+      forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
     );
 
     const rMonthly = new Array(forecastMonths).fill(0);
@@ -656,7 +659,7 @@ export function forecastWithCI(
     } else {
       const simVectors = buildCohortProbVectors(
         dist, simParams, existingProduction, futureProductionMonthly,
-        forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+        forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
       );
       for (const vec of simVectors) {
         const draws = sampleCohortMultinomial(vec.nUnits, vec.probs, rng);
@@ -721,6 +724,8 @@ export function forecastWithCI(
     confidence,
     intervalType,
     usePoissonApprox,
+    nSims,
+    futureStartNextMonth,
     simulationMethod: usePoissonApprox ? 'poisson_approx' : 'multinomial_exact',
     totalFailures_CI: last?.cumulativeFailures_CI ?? [base.totalFailures, base.totalFailures],
     totalFailures_PI: last?.cumulativeFailures_PI ?? [base.totalFailures, base.totalFailures],
@@ -935,12 +940,12 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
 export function analyzeWarrantySensitivity(
   dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
   averageAge = null, cohortsData = null, periods = [6, 12, 18, 24, 36, 48],
-  seasonalIndices = null, lastCalendarCol = null
+  seasonalIndices = null, lastCalendarCol = null, futureStartNextMonth = false
 ) {
   return periods.map(p => {
     const res = forecast(
       dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
-      p, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+      p, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
     );
     return { period: p, totalFailures: res.totalFailures, totalCost: res.totalCost };
   });

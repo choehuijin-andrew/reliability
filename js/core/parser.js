@@ -3,8 +3,23 @@
  * REA v2.0 (Pure ES Module, Zero DOM dependency)
  */
 
-const FAIL_TERMS = new Set(['f', 'failed', 'fail', 'f.', '고장', '실패', '1', 'event']);
+const FAIL_TERMS = new Set(['f', 'failed', 'fail', 'failure', 'f.', '고장', '실패', '1', 'event']);
 const CENSOR_TERMS = new Set(['c', 'censored', 'cens', 'c.', 's', 'suspended', 'susp', '중단', '중지', '관측중단', '생존', '0']);
+
+/**
+ * 이벤트 셀 값을 표준 코드('F' | 'C')로 정규화 (숫자 0/1 포함)
+ */
+export function normalizeEventCode(val) {
+  if (val === 0) return 'C';
+  if (val === 1) return 'F';
+  const s = String(val ?? '').trim();
+  if (s === '0') return 'C';
+  if (s === '1') return 'F';
+  const lower = s.toLowerCase();
+  if (CENSOR_TERMS.has(lower)) return 'C';
+  if (FAIL_TERMS.has(lower)) return 'F';
+  return 'F';
+}
 
 /**
  * 구분자 자동 감지 후 텍스트를 헤더 + 행 배열로 변환
