@@ -132,7 +132,7 @@ export function attachTableExportTools(root) {
     const bar = document.createElement('div');
     bar.className = 'table-export-bar';
     bar.innerHTML = `<button type="button" class="btn btn-secondary btn-xs js-tbl-csv">CSV 저장</button><button type="button" class="btn btn-secondary btn-xs js-tbl-tsv">엑셀 복사</button>`;
-    const host = table.closest('.table-wrap') || table;
+    const host = table.closest('.table-wrapper, .table-wrap') || table;
     if (host.parentElement) {
       host.parentElement.insertBefore(bar, host);
     }

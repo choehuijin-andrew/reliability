@@ -610,6 +610,18 @@ try {
   adtCollinearRejected = true;
 }
 
+// ADT reciprocal (1/S) sign parity with ALT (C > 0 when higher stress accelerates degradation)
+const adtRecipData = [];
+for (const [id, s, mult] of [['R1', 10, 0.99], ['R2', 10, 1.01], ['R3', 20, 0.99], ['R4', 20, 1.01], ['R5', 40, 0.99], ['R6', 40, 1.01]]) {
+  const b = 10.0 * Math.exp(-30.0 / s) * mult;
+  for (const t of [0, 10, 20, 30]) adtRecipData.push({ id, stresses: [s], time: t, value: 10 + b * t });
+}
+const adtRecipRes = DEG.analyzeADT(adtRecipData, {
+  threshold: 50, direction: 'increasing',
+  stressSpecs: [{ name: '하중', type: 'reciprocal', useVal: 5 }],
+  pathModel: 'linear', confidence: 0.95,
+});
+
 out.phase12 = {
   competingRisks: {
     solderAlpha: crSolderMode.result.params.alpha,
@@ -644,6 +656,7 @@ out.phase12 = {
   adtIplN: adtIplRes.stressParams[0].value,
   adtPeck: { ea: adtPeckRes.Ea, n: adtPeckRes.stressParams[1].value, boot1: adtPeckRes.bootstrapB10CI, boot2: adtPeckRes2.bootstrapB10CI, b10: adtPeckRes.distributionFit?.bxLife?.B10?.estimate ?? null },
   adtArrPow: { ea: adtArrPowRes.Ea, n: adtArrPowRes.stressParams[1].value },
+  adtRecipC: adtRecipRes.stressParams[0].value,
   adtCollinearRejected,
 };
 

@@ -637,12 +637,28 @@ export function analyzeADT(data, {
         ci: ciA[0] !== null ? [ciA[0] * timeScalePower, ciA[1] * timeScalePower] : [null, null],
       };
     }
+    if (spec.type === 'reciprocal') {
+      // 속도 ∝ exp(-C / S) => ln|b| = ... - (C / timeScalePower) / S  (ALT 규약 C > 0 일치)
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: 'C',
+        shortLabel: 'C',
+        label: `${spec.name} 역수 계수 (C)`,
+        unit: '',
+        coef: aj,
+        coefSE: seAj,
+        value: -aj * timeScalePower,
+        se: seAj !== null ? seAj * timeScalePower : null,
+        ci: ciA[0] !== null ? [-ciA[1] * timeScalePower, -ciA[0] * timeScalePower] : [null, null],
+      };
+    }
     return {
       name: spec.name,
       type: spec.type,
-      symbol: spec.type === 'linear' ? 'B' : 'C',
-      shortLabel: spec.type === 'linear' ? 'B' : 'C',
-      label: `${spec.name} 가속 계수 (${spec.type === 'linear' ? 'B' : 'C'})`,
+      symbol: 'B',
+      shortLabel: 'B',
+      label: `${spec.name} 가속 계수 (B)`,
       unit: '',
       coef: aj,
       coefSE: seAj,

@@ -155,7 +155,24 @@ const ALT_INTERVAL_SAMPLES = {
     [105, 0, 300, 1, false], [105, 300, 500, 3, false], [105, 500, 700, 2, false], [105, 700, '*', 1, false],
     [125, 0, 120, 2, false], [125, 120, 200, 3, false], [125, 200, 300, 2, false],
   ],
+  ipl: [
+    [10, 0, 1500, 1, false], [10, 1500, 2500, 2, false], [10, 2500, 3500, 2, false], [10, 3500, '*', 1, false],
+    [15, 0, 400, 1, false], [15, 400, 700, 3, false], [15, 700, 1000, 2, false],
+    [20, 0, 120, 2, false], [20, 120, 240, 3, false], [20, 240, 360, 1, false],
+  ],
+  peck: [
+    [65, 70, 2000, 3500, 2, false], [65, 70, 3500, 5000, 2, false], [65, 70, 5000, '*', 1, false],
+    [65, 85, 1000, 1800, 2, false], [65, 85, 1800, 2600, 2, false], [65, 85, 2600, '*', 1, false],
+    [85, 70, 400, 800, 3, false], [85, 70, 800, 1200, 2, false],
+    [85, 85, 0, 300, 2, false], [85, 85, 300, 550, 3, false],
+  ],
   temp_volt: [
+    [85, 10, 1000, 2000, 2, false], [85, 10, 2000, 3500, 2, false], [85, 10, 3500, '*', 1, false],
+    [85, 15, 400, 900, 2, false], [85, 15, 900, 1500, 2, false], [85, 15, 1500, '*', 1, false],
+    [125, 10, 150, 320, 3, false], [125, 10, 320, 500, 2, false],
+    [125, 15, 0, 120, 2, false], [125, 15, 120, 220, 3, false],
+  ],
+  gll: [
     [85, 10, 1000, 2000, 2, false], [85, 10, 2000, 3500, 2, false], [85, 10, 3500, '*', 1, false],
     [85, 15, 400, 900, 2, false], [85, 15, 900, 1500, 2, false], [85, 15, 1500, '*', 1, false],
     [125, 10, 150, 320, 3, false], [125, 10, 320, 500, 2, false],
@@ -163,9 +180,34 @@ const ALT_INTERVAL_SAMPLES = {
   ],
 };
 
-function cloneAltPresetRows(key) {
+function getAltSampleRows(key, dataMode = 'standard') {
+  if (dataMode === 'interval') {
+    const iv = ALT_INTERVAL_SAMPLES[key] || ALT_INTERVAL_SAMPLES.arrhenius;
+    return iv.map(r => r.slice());
+  }
   const preset = ALT_PRESETS[key] || ALT_PRESETS.arrhenius;
   return preset.rows.map(r => r.slice());
+}
+
+function cloneAltPresetRows(key) {
+  return getAltSampleRows(key, localState.altDataMode);
+}
+
+function ensureValidStressBounds() {
+  const adjusted = [];
+  if (Number.isFinite(localState.tUse) && (!Number.isFinite(localState.tStress) || localState.tStress <= localState.tUse)) {
+    localState.tStress = Math.round(localState.tUse + 60);
+    adjusted.push(`시험 온도 ${localState.tStress}°C`);
+  }
+  if (Number.isFinite(localState.vUse) && localState.vUse > 0 && (!Number.isFinite(localState.vStress) || localState.vStress <= localState.vUse)) {
+    localState.vStress = parseFloat((localState.vUse * 1.5).toFixed(2));
+    adjusted.push(`시험 전압 ${localState.vStress}`);
+  }
+  if (Number.isFinite(localState.rhUse) && (!Number.isFinite(localState.rhStress) || localState.rhStress <= localState.rhUse)) {
+    localState.rhStress = Math.min(95, Math.max(localState.rhUse + 15, 85));
+    adjusted.push(`시험 습도 ${localState.rhStress}%RH`);
+  }
+  return adjusted;
 }
 
 if (!localState.altRows) {
@@ -219,8 +261,11 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
     if (Number.isFinite(f.useRH)) localState.rhUse = f.useRH;
     if (Number.isFinite(f.useVolt)) localState.vUse = f.useVolt;
     if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.targetLife = Math.round(f.targetLife);
+    const adjusted = ensureValidStressBounds();
     localState.subTab = 'design';
-    showToast('ADT 추정 파라미터를 가속 시험 설계에 적용했습니다.');
+    showToast(adjusted.length > 0
+      ? `ADT 추정 파라미터 적용 (시험 조건 자동 보정: ${adjusted.join(', ')})`
+      : 'ADT 추정 파라미터를 가속 시험 설계에 적용했습니다.');
   }
   renderShell(container, ctx);
 }
@@ -717,6 +762,33 @@ function renderDesign(body, ctx) {
                 confidence: localState.confidence / 100,
                 missionHours: localState.fitMissionHours || 1000,
               });
+              if (isCycleModel) {
+                const fpmCycles = fitRes.lambdaUpper * 1e6;
+                const annualLine = model === 'norris_landzberg' && Number.isFinite(afParams.fUse) && afParams.fUse > 0
+                  ? (() => {
+                      const cpy = 365 * afParams.fUse;
+                      const annPct = (1 - Math.exp(-fitRes.lambdaUpper * cpy)) * 100;
+                      return `연간(약 ${fmtInt(cpy)}사이클, f_u=${afParams.fUse} cpd 기준) 등가 상한 고장률: 약 <strong>${annPct.toFixed(3)}%</strong>`;
+                    })()
+                  : `연간 환산은 1일 사용 사이클(주파수)이 포함된 Norris-Landzberg 모델에서 제공됩니다.`;
+                return `
+                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem">
+                    <span class="muted-text" style="font-size:0.8rem">열사이클 단측 χ² 상한 기준 (n=${fmtInt(fitRes.n)}, t=${fmtNum(fitRes.testTime, 1)}${effUnit}, c=${fitRes.failures}, C=${localState.confidence}%)</span>
+                    <div style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem">
+                      <label for="acc-fit-hrs" style="margin:0">기준 사이클:</label>
+                      <input type="number" id="acc-fit-hrs" value="${fitRes.missionHours}" min="1" step="100" style="width:92px;height:30px">
+                      <span>사이클</span>
+                    </div>
+                  </div>
+                  ${renderMetricStrip([
+                    { label: '등가 디바이스-사이클', value: `${fmtInt(fitRes.equivDeviceHours)}` },
+                    { label: '고장률 상한 (10⁶ 사이클)', value: `${fmtNum(fpmCycles, 2)}`, tone: 'accent', sub: 'failures / 10⁶ cycles' },
+                    { label: `${fmtInt(fitRes.missionHours)}사이클 PPM 상한`, value: `${fmtNum(fitRes.ppmAtMission, 1)} ppm`, tone: 'warning' },
+                    { label: '하한 MTCF (사이클)', value: `${fmtInt(fitRes.mtbfLower)}`, tone: 'success' },
+                  ])}
+                  <p class="muted-text" style="font-size:0.76rem;margin-top:0.55rem">${annualLine} · χ²(${localState.confidence}%, df=${fitRes.df}) = ${fitRes.chi2Val.toFixed(4)}</p>
+                `;
+              }
               return `
                 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem">
                   <span class="muted-text" style="font-size:0.8rem">JEDEC JESD85 단측 χ² 상한 기준 (n=${fmtInt(fitRes.n)}, t=${fmtNum(fitRes.testTime, 1)}${effUnit}, c=${fitRes.failures}, C=${localState.confidence}%)</span>
@@ -1156,12 +1228,26 @@ function renderALTAnalysis(body, ctx) {
       resEl.querySelector('#alt-apply-design').addEventListener('click', () => {
         const thermal = result.stressParameters.find(s => s.type === 'reciprocal_k');
         const power = result.stressParameters.find(s => s.type === 'log');
-        if (thermal && Number.isFinite(thermal.value) && thermal.value > 0) localState.ea = parseFloat(thermal.value.toFixed(4));
+        if (thermal && Number.isFinite(thermal.value) && thermal.value > 0) {
+          localState.ea = parseFloat(thermal.value.toFixed(4));
+          const tIdx = result.stressParameters.indexOf(thermal);
+          const uT = Number(localState.altStresses[tIdx]?.useVal);
+          if (Number.isFinite(uT)) localState.tUse = uT;
+        }
         if (power && Number.isFinite(power.value) && power.value > 0) {
           localState.nPower = parseFloat(power.value.toFixed(4));
           localState.nPeck = parseFloat(power.value.toFixed(4));
+          const pIdx = result.stressParameters.indexOf(power);
+          const uP = Number(localState.altStresses[pIdx]?.useVal);
+          if (Number.isFinite(uP)) {
+            if (/습도|rh|humid/i.test(power.name)) localState.rhUse = uP;
+            else localState.vUse = uP;
+          }
         }
         if (result.beta) localState.beta = parseFloat(result.beta.toFixed(2));
+        if (b10 && Number.isFinite(b10.estimate) && b10.estimate > 0) {
+          localState.targetLife = Math.round(b10.estimate);
+        }
         if (thermal && power) {
           const isRH = /습도|rh|humid/i.test(power.name);
           localState.model = isRH ? 'peck' : 'arrhenius_power';
@@ -1170,7 +1256,10 @@ function renderALTAnalysis(body, ctx) {
         } else {
           localState.model = 'arrhenius';
         }
-        showToast('추정 파라미터를 가속 시험 설계에 적용했습니다.');
+        const adjusted = ensureValidStressBounds();
+        showToast(adjusted.length > 0
+          ? `추정 파라미터 적용 (시험 조건 자동 보정: ${adjusted.join(', ')})`
+          : '추정 파라미터와 사용 조건을 가속 시험 설계에 적용했습니다.');
         localState.subTab = 'design';
         if (ctx.syncSubTab) ctx.syncSubTab('acceleration', localState.subTab);
         renderShell(body.parentElement, ctx);
@@ -1202,26 +1291,19 @@ function renderALTAnalysis(body, ctx) {
 
   body.querySelector('#alt-datamode').addEventListener('change', (e) => {
     localState.altDataMode = e.target.value;
-    if (localState.altDataMode === 'interval') {
-      if (localState.altStresses.length === 2) {
-        localState.altRows = ALT_INTERVAL_SAMPLES.temp_volt.map(r => r.slice());
-      } else {
-        localState.altPreset = 'arrhenius';
-        localState.altStresses = ALT_PRESETS.arrhenius.stresses.map(s => ({ ...s }));
-        localState.altRows = ALT_INTERVAL_SAMPLES.arrhenius.map(r => r.slice());
-      }
-    } else {
-      localState.altRows = cloneAltPresetRows(localState.altPreset);
+    if (localState.altPreset === 'gll' && localState.altStresses.length !== ALT_PRESETS.gll.stresses.length) {
+      localState.altStresses = ALT_PRESETS.gll.stresses.map(s => ({ ...s }));
     }
+    localState.altRows = getAltSampleRows(localState.altPreset, localState.altDataMode);
     renderALTAnalysis(body, ctx);
   });
   body.querySelector('#alt-load-iv-sample').addEventListener('click', () => {
     localState.altDataMode = 'interval';
     localState.altPreset = 'temp_volt';
     localState.altStresses = ALT_PRESETS.temp_volt.stresses.map(s => ({ ...s }));
-    localState.altRows = ALT_INTERVAL_SAMPLES.temp_volt.map(r => r.slice());
+    localState.altRows = getAltSampleRows('temp_volt', 'interval');
     renderALTAnalysis(body, ctx);
-    showToast('2요인 GLL(온도+전압) 구간 관측중단 샘플을 불러왔습니다.');
+    showToast('복합(온도+전압) 구간 관측중단 샘플을 불러왔습니다.');
   });
   body.querySelector('#alt-preset').addEventListener('change', (e) => {
     localState.altPreset = e.target.value;
@@ -1297,8 +1379,10 @@ function renderALTAnalysis(body, ctx) {
     e.target.value = '';
   });
   body.querySelector('#alt-load-sample').addEventListener('click', () => {
-    localState.altRows = cloneAltPresetRows(localState.altPreset);
-    initGrid(localState.altRows);
+    localState.altStresses = (ALT_PRESETS[localState.altPreset] || ALT_PRESETS.arrhenius).stresses.map(s => ({ ...s }));
+    localState.altRows = getAltSampleRows(localState.altPreset, localState.altDataMode);
+    renderALTAnalysis(body, ctx);
+    showToast(`${localState.altDataMode === 'interval' ? '구간 관측중단' : '일반 F/C'} 샘플을 복원했습니다.`);
   });
   body.querySelector('#alt-paste').addEventListener('click', () => {
     openPasteModal({

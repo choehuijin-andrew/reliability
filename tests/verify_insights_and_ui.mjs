@@ -314,6 +314,36 @@ check('Handsontable loadData never receives raw parsed.rows/dataOnly directly (p
 check('Obsolete js/app.js and js/modules/ removed',
   !fs.existsSync('js/app.js') && !fs.existsSync('js/modules'));
 
+const compSrc = fs.readFileSync('js/ui/components.js', 'utf8');
+check('attachTableExportTools targets .table-wrapper outside scroll area',
+  compSrc.includes(".closest('.table-wrapper, .table-wrap')")
+);
+
+const chartSrc = fs.readFileSync('js/ui/charts.js', 'utf8');
+check('drawWarrantyForecast uses calendarLabel on X-axis',
+  chartSrc.includes('m.calendarLabel || `${m.month}개월`')
+);
+check('drawALTPlot plots interval/left-censored midpoints',
+  chartSrc.includes("구간/좌측 관측중단 중점 (ln t)")
+);
+check('drawMultiGroupProbPlot includes inverse-transform tooltip formatter',
+  chartSrc.slice(chartSrc.indexOf('drawMultiGroupProbPlot')).includes('tooltip:')
+);
+
+const accViewSrc = fs.readFileSync('js/ui/views/acceleration-view.js', 'utf8');
+check('acceleration-view guards cycle models in FIT tab and prevents stress inversion on handoff',
+  accViewSrc.includes('ensureValidStressBounds()') &&
+  accViewSrc.includes('getAltSampleRows(') &&
+  accViewSrc.includes("failures / 10⁶ cycles")
+);
+
+const anaViewSrc = fs.readFileSync('js/ui/views/analysis-view.js', 'utf8');
+check('analysis-view handles A/B group toggle safely with exclude column and competing mode switcher',
+  anaViewSrc.includes('hasValidGroupCol') &&
+  anaViewSrc.includes('js-ana-mode-sel') &&
+  !anaViewSrc.includes('rawRows[0]?.length < 4')
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

@@ -1004,6 +1004,9 @@ def main():
     check("GLL ADT Arrhenius×IPL recovers Ea ≈ 0.65 & n ≈ 2.00",
           abs(ap["ea"] - 0.65) < 0.05 and abs(ap["n"] - 2.00) < 0.05,
           f"arrPow={ap}")
+    check("GLL ADT reciprocal (1/S) matches ALT positive sign convention (C ≈ 30.0)",
+          abs(p12["adtRecipC"] - 30.0) < 0.5,
+          f"est_C={p12['adtRecipC']}")
     check("GLL ADT rejects collinear stress design matrix",
           p12["adtCollinearRejected"] is True)
 

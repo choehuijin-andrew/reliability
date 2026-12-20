@@ -109,6 +109,7 @@ const localState = {
   sampleKey: 'electronic',
   useGroups: false,
   activeGroupIdx: 0,
+  activeModeIdx: 0,
   confidence: 95,
   ciMethod: 'wald',
   selectedDist: 'auto',
@@ -202,7 +203,7 @@ function formatParamSummary(r) {
 }
 
 function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx' } = {}) {
-  const distKeys = localState.useGroups
+  const distKeys = (localState.useGroups || localState.dataMode === 'competing')
     ? ['weibull', 'lognormal', 'normal', 'exponential']
     : ['weibull', 'lognormal', 'normal', 'exponential', 'weibull_mixture'];
   return `<div class="glass-card context-bar">
@@ -270,6 +271,14 @@ export function restoreSessionSnapshot(snap) {
 }
 
 function getActiveResult() {
+  if (localState.dataMode === 'competing' && localState.competingResult?.modes?.length) {
+    const estModes = localState.competingResult.modes.filter(m => m.estimable && m.result);
+    if (estModes.length > 0) {
+      const idx = Math.max(0, Math.min(localState.activeModeIdx, estModes.length - 1));
+      localState.activeModeIdx = idx;
+      return estModes[idx].result;
+    }
+  }
   if (localState.useGroups && localState.groupResult?.groups?.length >= 2) {
     const idx = Math.max(0, Math.min(localState.activeGroupIdx, localState.groupResult.groups.length - 1));
     localState.activeGroupIdx = idx;
@@ -279,6 +288,17 @@ function getActiveResult() {
 }
 
 function renderGroupSwitcherHtml() {
+  if (localState.dataMode === 'competing' && localState.competingResult?.modes?.length) {
+    const estModes = localState.competingResult.modes.filter(m => m.estimable && m.result);
+    if (estModes.length === 0) return '';
+    const idx = Math.max(0, Math.min(localState.activeModeIdx, estModes.length - 1));
+    return `<div class="group-switch-bar">
+      <span class="muted-text">표시 고장모드 (경쟁 위험):</span>
+      <select class="js-ana-mode-sel" style="width:auto">
+        ${estModes.map((m, i) => `<option value="${i}"${i === idx ? ' selected' : ''}>${escHtml(m.mode)} (${m.nFailures}건 / 비중 ${m.sharePct.toFixed(0)}%)</option>`).join('')}
+      </select>
+    </div>`;
+  }
   if (!localState.useGroups || !localState.groupResult?.groups || localState.groupResult.groups.length < 2) {
     return '';
   }
@@ -292,6 +312,13 @@ function renderGroupSwitcherHtml() {
 }
 
 function bindGroupSwitcher(body, onChange) {
+  const modeSel = body.querySelector('.js-ana-mode-sel');
+  if (modeSel) {
+    modeSel.addEventListener('change', (e) => {
+      localState.activeModeIdx = parseInt(e.target.value, 10) || 0;
+      onChange();
+    });
+  }
   const sel = body.querySelector('.js-ana-group-sel');
   if (!sel) return;
   sel.addEventListener('change', (e) => {
@@ -500,8 +527,8 @@ function renderInputTab(body, shellContainer, ctx) {
               </select>
             </div>
             <div style="display:flex;align-items:end;padding-bottom:0.35rem">
-              <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;cursor:pointer;margin:0">
-                <input type="checkbox" id="ana-use-groups"${localState.useGroups ? ' checked' : ''} style="width:auto">
+              <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;cursor:pointer;margin:0${localState.dataMode === 'competing' ? ';opacity:0.5' : ''}">
+                <input type="checkbox" id="ana-use-groups"${localState.useGroups && localState.dataMode !== 'competing' ? ' checked' : ''}${localState.dataMode === 'competing' ? ' disabled' : ''} style="width:auto">
                 그룹(A/B) 비교 모드
               </label>
             </div>
@@ -901,17 +928,38 @@ function renderInputTab(body, shellContainer, ctx) {
 
   body.querySelector('#ana-mode').addEventListener('change', (e) => {
     localState.dataMode = e.target.value;
-    if (localState.dataMode === 'interval') localState.rawRows = SAMPLES.interval.rows.map(r => r.slice());
-    else if (localState.dataMode === 'competing') { localState.useGroups = false; body.querySelector('#ana-use-groups').checked = false; localState.rawRows = SAMPLES.competing.rows.map(r => r.slice()); }
-    else localState.rawRows = SAMPLES.electronic.rows.map(r => r.slice());
+    const grpChk = body.querySelector('#ana-use-groups');
+    if (localState.dataMode === 'interval') {
+      localState.rawRows = SAMPLES.interval.rows.map(r => r.slice());
+      if (grpChk) grpChk.disabled = false;
+    } else if (localState.dataMode === 'competing') {
+      localState.useGroups = false;
+      localState.activeModeIdx = 0;
+      if (grpChk) { grpChk.checked = false; grpChk.disabled = true; }
+      localState.rawRows = SAMPLES.competing.rows.map(r => r.slice());
+    } else {
+      localState.rawRows = SAMPLES.electronic.rows.map(r => r.slice());
+      if (grpChk) grpChk.disabled = false;
+    }
     localState.selectedDist = 'auto';
     initGrid(localState.rawRows);
     run(false);
   });
   body.querySelector('#ana-use-groups').addEventListener('change', (e) => {
     localState.useGroups = e.target.checked;
-    if (localState.useGroups && localState.rawRows[0]?.length < 4) {
-      localState.rawRows = SAMPLES.ab_compare.rows.map(r => r.slice());
+    if (localState.useGroups) {
+      if (localState.dataMode === 'competing') {
+        localState.dataMode = 'standard';
+        body.querySelector('#ana-mode').value = 'standard';
+      }
+      const curRows = _hot ? _hot.getData() : localState.rawRows;
+      const hasValidGroupCol = curRows.some(r => r && r.length >= 5 && typeof r[3] === 'string' && r[3].trim() !== '' && r[3] !== 'true' && r[3] !== 'false');
+      if (!hasValidGroupCol) {
+        localState.rawRows = SAMPLES.ab_compare.rows.map(r => r.slice());
+      } else {
+        localState.rawRows = curRows.map(r => r.slice());
+      }
+      localState.activeGroupIdx = 0;
     }
     initGrid(localState.rawRows);
     run(false);

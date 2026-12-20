@@ -622,9 +622,17 @@ export const Charts = {
       : spec0.name;
 
     const failPts = [];
+    const ivPts = [];
     for (const g of altResult.groups) {
       const xv = transform(g.rawStresses[0]);
       for (const t of g.failures) failPts.push({ x: xv, y: Math.log(t) });
+      for (const iv of (g.intervals || [])) {
+        const mid = 0.5 * (iv.start + iv.end);
+        if (mid > 0) ivPts.push({ x: xv, y: Math.log(mid) });
+      }
+      for (const end of (g.lefts || [])) {
+        if (end > 0) ivPts.push({ x: xv, y: Math.log(0.5 * end) });
+      }
     }
 
     const linePts = (altResult.useCondition?.groupAFs || []).map(g => ({
@@ -632,16 +640,28 @@ export const Charts = {
       y: Math.log(g.scale),
     })).sort((a, b) => a.x - b.x);
 
-    const datasets = [
-      {
+    const datasets = [];
+    if (failPts.length > 0) {
+      datasets.push({
         label: '실측 고장 시간 (ln t)',
         data: failPts,
         borderColor: p.red,
         backgroundColor: `${p.red}aa`,
         pointRadius: 3.5,
         showLine: false,
-      },
-    ];
+      });
+    }
+    if (ivPts.length > 0) {
+      datasets.push({
+        label: '구간/좌측 관측중단 중점 (ln t)',
+        data: ivPts,
+        borderColor: p.amber,
+        backgroundColor: `${p.amber}bb`,
+        pointRadius: 4.5,
+        pointStyle: 'rectRot',
+        showLine: false,
+      });
+    }
     const groupAFs = altResult.useCondition?.groupAFs || [];
     if (altResult.stressSpecs.length >= 2 && groupAFs.length >= 2) {
       const palette = seriesPalette();
@@ -706,7 +726,7 @@ export const Charts = {
       cumCost: { v: 'cumulativeCost', ci: 'cumulativeCost_CI', pi: 'cumulativeCost_PI', pg: 'cumulativeCost_Plugin', title: '누적 예상 비용 (원)' },
     };
     const cfg = keyMap[mode] || keyMap.failures;
-    const labels = monthly.map(m => `${m.month}개월`);
+    const labels = monthly.map(m => m.calendarLabel || `${m.month}개월`);
 
     const bandKey = intervalType === 'plugin' ? cfg.pg : intervalType === 'expected_ci' ? cfg.ci : cfg.pi;
     const bandLabel = intervalType === 'plugin' ? 'Plug-in 구간 (분포고정)' : intervalType === 'expected_ci' ? '기대값 CI' : 'Prediction Interval (JMP)';
@@ -1154,6 +1174,22 @@ export const Charts = {
               callback: (val) => {
                 const hit = tickObjs.find(t => Math.abs(t.value - val) < 0.03);
                 return hit ? hit.label : val.toFixed(1);
+              },
+            },
+          },
+          plugins: {
+            tooltip: {
+              callbacks: {
+                label: (ctx) => {
+                  const y = ctx.parsed.y;
+                  const fPct = isWeibull
+                    ? (1 - Math.exp(-Math.exp(y))) * 100
+                    : isExp
+                    ? (1 - Math.exp(-y)) * 100
+                    : normalCDF(y) * 100;
+                  const fStr = Number.isFinite(fPct) ? `${fPct.toFixed(2)}%` : `y=${y.toFixed(2)}`;
+                  return `${ctx.dataset.label}: ${fmtTickTime(ctx.parsed.x)} ${unit} (${fStr})`;
+                },
               },
             },
           },

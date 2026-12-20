@@ -226,6 +226,8 @@ export function restoreSessionSnapshot(snap) {
   Object.assign(localState, rest);
   if (Array.isArray(adtStresses) && adtStresses.length > 0) {
     localState.adtStresses = adtStresses.map(s => ({ ...s }));
+  } else if (Number.isFinite(Number(snap.useTemp))) {
+    localState.adtStresses = [{ name: '온도(°C)', type: 'reciprocal_k', useVal: Number(snap.useTemp) }];
   }
   if (Array.isArray(generalRows) && generalRows.length > 0) {
     localState.generalRows = generalRows.map(r => r.slice());
@@ -913,7 +915,7 @@ function renderADT(body, ctx) {
               <div class="chart-container" style="height:240px"><canvas id="adt-cdf-chart"></canvas></div>
             </div>
           </div>
-          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Parametric Bootstrap (300회)</strong>을 켜면 모델 오차가 반영된 B10 구간을 확인할 수 있습니다.</p>
+          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Parametric Bootstrap (300회)</strong>을 켜면 회귀계수 공분산 샘플링 후 각 회차의 경험적 B10(10백분위수) 분포로 모델 오차가 반영된 구간을 산출합니다.</p>
         </div>
 
         <div class="seg-pane" data-pane="table">
