@@ -69,6 +69,7 @@ Reliability Engineering Analytics/
 # Python은 반드시 'py' 사용 ('python' 금지)
 py tests/verify_all.py
 node tests/verify_insights_and_ui.mjs
+node tests/verify_adversarial.mjs
 ```
 
 ---

@@ -400,7 +400,7 @@ function renderGeneral(body, ctx) {
       let excludedCount = 0;
       const rows = (localState.generalRows || sample.rows)
         .filter(r => {
-          if (!r || !r[0] || r[1] === null || r[2] === null || r[1] === '' || r[2] === '') return false;
+          if (!r || r[0] === null || r[0] === undefined || String(r[0]).trim() === '' || r[1] === null || r[2] === null || r[1] === '' || r[2] === '') return false;
           if (r[3] === true || r[3] === 'true') { excludedCount++; return false; }
           return true;
         })
@@ -581,7 +581,7 @@ function renderGeneral(body, ctx) {
     }
     const wb = window.XLSX.read(await file.arrayBuffer());
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
-    const dataOnly = rows.filter(r => r.length >= 3 && !Number.isNaN(Number(r[1])));
+    const dataOnly = rows.filter(r => r.length >= 3 && Number.isFinite(parseNumericCell(r[1])));
     if (dataOnly.length > 0) {
       const loadedCount = dataOnly.length;
       const copy = dataOnly.map(r => {
@@ -810,7 +810,7 @@ function renderADT(body, ctx) {
       let excludedCount = 0;
       const data = [];
       for (const r of (localState.adtRows || [])) {
-        if (!r || !r[0]) continue;
+        if (!r || r[0] === null || r[0] === undefined || String(r[0]).trim() === '') continue;
         if (r[exCol] === true || r[exCol] === 'true') { excludedCount++; continue; }
         const stresses = [];
         let ok = true;
@@ -1082,7 +1082,7 @@ function renderADT(body, ctx) {
     const wb = window.XLSX.read(await file.arrayBuffer());
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
     const needCols = localState.adtStresses.length + 3;
-    const dataOnly = rows.filter(r => r.length >= needCols && !Number.isNaN(Number(r[1])));
+    const dataOnly = rows.filter(r => r.length >= needCols && Number.isFinite(parseNumericCell(r[1])));
     if (dataOnly.length > 0) {
       const loadedCount = dataOnly.length;
       const totalCols = localState.adtStresses.length + 4;

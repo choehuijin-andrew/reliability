@@ -1,0 +1,457 @@
+/**
+ * verify_adversarial.mjs — 전자·제조업계 실무 시나리오 적대적 회귀 테스트 스위트
+ * 실행: node tests/verify_adversarial.mjs
+ *
+ * 전 6개 모듈의 경계 조건, 극단 입력, 지저분한 엑셀/CSV 붙여넣기,
+ * 탐색 한도 초과(-1), 다중 그룹/모드, 정적 UI 가드레일을 영구 검증합니다.
+ */
+
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+import {
+  calculateSuccessRun,
+  calculateBinomialSampleSize,
+  calculateLTPD,
+  findLTPDForNC,
+  calculateWeibullBxSampleSize,
+  calculateLTFR,
+  AQLStandards,
+} from '../js/engines/sample-planning.js';
+import {
+  computeAF,
+  designTest,
+  REFERENCE_DATA,
+  verifyReference,
+  calcAcceleratedFIT,
+  calcMissionProfileAF,
+} from '../js/engines/acceleration.js';
+import { fitALT } from '../js/engines/alt-analysis.js';
+import {
+  analyze,
+  compareGroups,
+  analyzeCompetingRisks,
+  evaluateCompetingSystem,
+  customCalculate,
+} from '../js/engines/life-analysis.js';
+import {
+  preprocessNevada,
+  fitDistributions,
+  forecastWithCI,
+} from '../js/engines/warranty.js';
+import {
+  analyzeGeneral,
+  analyzeADT,
+} from '../js/engines/degradation.js';
+import {
+  parseRawTabularLines,
+  parseNumericCell,
+  normalizeNevadaPasteRows,
+  buildNevadaFromDates,
+  convertDateRowsToLife,
+} from '../js/core/parser.js';
+import {
+  explainSamplePlan,
+  explainAccelerationDesign,
+} from '../js/insights/explainer.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+
+function check(name, cond, detail = '') {
+  if (cond) {
+    passed++;
+  } else {
+    failed++;
+    failures.push({ name, detail });
+    console.error(`  [FAIL] ${name}${detail ? ` — ${detail}` : ''}`);
+  }
+}
+
+function checkThrows(name, fn) {
+  try {
+    fn();
+    failed++;
+    failures.push({ name, detail: '예외가 발생해야 하나 정상 반환됨' });
+    console.error(`  [FAIL] ${name} — 예외 미발생`);
+  } catch {
+    passed++;
+  }
+}
+
+function readRel(rel) {
+  return fs.readFileSync(path.join(ROOT, rel), 'utf8');
+}
+
+// ══════════════════════════════════════════════════════════════
+// 1. 시료수 계획 (Sample Planning)
+// ══════════════════════════════════════════════════════════════
+console.log('1. 시료수 계획 적대적 테스트...');
+
+{
+  const nOver = calculateBinomialSampleSize(0.99, 0.99999, 2);
+  check('SP01: Binomial 한도 초과 시 -1 반환', nOver === -1, `n=${nOver}`);
+  const ex = explainSamplePlan('success_run', { confidence: 99, reliability: 99.999, allowedFailures: 2 }, { n: nOver });
+  check('SP02: SuccessRun 한도 초과 해설에 -1 미포함', !ex.headline.includes('-1') && ex.headline.includes('초과'), ex.headline);
+  check('SP03: SuccessRun 한도 초과 danger 리스크', ex.risks.some(r => r.level === 'danger'));
+}
+
+{
+  const r = calculateLTPD(0.001, 1, 2);
+  check('SP04: LTPD 한도 초과 시 n=-1 및 nPoisson 양수', r.n === -1 && r.nPoisson > 100000, JSON.stringify(r));
+  const ex = explainSamplePlan('ltpd', { ltpdPercent: 0.001, betaPercent: 1, allowedFailures: 2 }, r);
+  check('SP05: LTPD 한도 초과 해설에 -1 미포함', !ex.headline.includes('-1') && ex.headline.includes('초과'), ex.headline);
+  check('SP06: LTPD 한도 초과 danger 리스크', ex.risks.some(r => r.level === 'danger'));
+}
+
+{
+  const inputs = { beta: 3, targetBxLife: 100000, bxPercent: 1, testTime: 500, confidence: 0.95, allowedFailures: 2, testType: 'type1_binomial' };
+  const r = calculateWeibullBxSampleSize(inputs);
+  check('SP07: Weibull Bx 한도 초과 시 n=-1', r.n === -1, `n=${r.n}`);
+  const ex = explainSamplePlan('weibull_bx', inputs, r);
+  check('SP08: Weibull Bx 한도 초과 해설에 -1 미포함', !ex.headline.includes('-1') && ex.headline.includes('초과'), ex.headline);
+  check('SP09: Weibull Bx 한도 초과 danger 리스크', ex.risks.some(r => r.level === 'danger'));
+}
+
+{
+  const ltpdRes = calculateLTPD(5, 10, 1);
+  const back = findLTPDForNC(ltpdRes.n, 1, 0.10);
+  check('SP10: LTPD ↔ findLTPDForNC 왕복 역산', Number.isFinite(back) && back <= 5.0 && back > 4.5, `n=${ltpdRes.n}, back=${back}`);
+}
+
+{
+  const u1 = calculateLTFR({ targetFR: 1.0, frUnit: 'pct1kh', testTime: 1000, confidence: 0.9, allowedFailures: 0 });
+  const u2 = calculateLTFR({ targetFR: 0.001, frUnit: 'pct1h', testTime: 1000, confidence: 0.9, allowedFailures: 0 });
+  const u3 = calculateLTFR({ targetFR: 10000, frUnit: 'FIT', testTime: 1000, confidence: 0.9, allowedFailures: 0 });
+  const u4 = calculateLTFR({ targetFR: 1e-5, frUnit: 'perHour', testTime: 1000, confidence: 0.9, allowedFailures: 0 });
+  check('SP11: LTFR 4개 단위 동일 시료수', u1.n === u2.n && u2.n === u3.n && u3.n === u4.n, JSON.stringify([u1.n, u2.n, u3.n, u4.n]));
+}
+
+{
+  const multi = AQLStandards.getMultiDefectPlan(50, 'II', [
+    { name: 'Critical', aql: 0.01 },
+    { name: 'Major', aql: 0.65 },
+    { name: 'Minor', aql: 2.5 },
+  ], 'Normal');
+  check('SP12: 다중 결점 AQL 최대 시료수·전수검사 판정', multi.plans.length === 3 && multi.maxSampleSize === 50 && multi.fullInspectionRequired === true, JSON.stringify(multi));
+
+  const red = AQLStandards.getSamplingPlan('G', 1.5, 'Reduced', 200);
+  check('SP13: ISO 2859-1:1989 Reduced 공백 규칙(hasGap)', red.hasGap === true && Boolean(red.gapNote), JSON.stringify(red));
+  check('SP14: SuccessRun 기본값 정합성 (90/90 c=0 → 22)', calculateSuccessRun(0.9, 0.9) === 22);
+}
+
+// ══════════════════════════════════════════════════════════════
+// 2. 가속 시험 설계 (Acceleration Design)
+// ══════════════════════════════════════════════════════════════
+console.log('2. 가속 시험 설계 적대적 테스트...');
+
+{
+  let allRefOk = true;
+  const bad = [];
+  for (const [model, ref] of Object.entries(REFERENCE_DATA)) {
+    const af = computeAF(model, ref.inputs);
+    const v = verifyReference(model, ref.inputs, af);
+    if (!v.verified) {
+      allRefOk = false;
+      bad.push(`${model}:${af.toFixed(4)}!=${ref.targetVal}`);
+    }
+  }
+  check('ACC01: 7개 가속 모델 문헌 기준값 일치', allRefOk, bad.join(', '));
+}
+
+checkThrows('ACC02: Arrhenius 역전 온도 방어', () => computeAF('arrhenius', { ea: 0.7, tUse: 85, tStress: 55 }));
+checkThrows('ACC03: IPL 역전 전압 방어', () => computeAF('inverse_power', { n: 3, vUse: 10, vStress: 5 }));
+checkThrows('ACC04: Coffin-Manson 역전 ΔT 방어', () => computeAF('coffin_manson', { m: 1.9, dtUse: 80, dtStress: 40 }));
+
+{
+  const af = computeAF('arrhenius', { ea: 0.3, tUse: 25, tStress: 40 });
+  const dOver = designTest({ af, beta: 2.5, targetLife: 100000, bxPercent: 1, confidence: 0.95, testTime: 500, allowedFailures: 1, goal: 'sample_size' });
+  check('ACC05: sample_size 한도 초과 시 -1 반환', dOver.requiredSampleSize === -1);
+  const ex = explainAccelerationDesign('arrhenius', { targetLife: 100000, bxPercent: 1, beta: 2.5, confidence: 0.95 }, af, dOver, null, '시간');
+  check('ACC06: 가속 설계 한도 초과 해설에 -1 미포함', !ex.headline.includes('-1') && ex.headline.includes('초과'), ex.headline);
+  check('ACC07: 가속 설계 한도 초과 danger 리스크', ex.risks.some(r => r.level === 'danger'));
+}
+
+{
+  const af = 2.0;
+  const dC1 = designTest({ af, beta: 2.0, targetLife: 10000, bxPercent: 10, confidence: 0.90, testTime: 1000, allowedFailures: 1, goal: 'sample_size' });
+  const exC1 = explainAccelerationDesign('arrhenius', { targetLife: 10000, bxPercent: 10, beta: 2.0, confidence: 0.90 }, af, dC1, null, '시간');
+  check('ACC08: c=1 해설에 c=0 문구 오표기 없음', !exC1.implications.join(' ').includes('고장 0건을 가정할 때(c=0)'), exC1.implications.join(' | '));
+
+  const dLarge = { goal: 'sample_size', af: 1.5, requiredSampleSize: 12345, etaUse: 50000, testTime: 500, allowedFailures: 0 };
+  const exLarge = explainAccelerationDesign('arrhenius', { targetLife: 10000, bxPercent: 10, beta: 2.0, confidence: 0.90 }, 1.5, dLarge, null, '시간');
+  check('ACC09: 대량 시료수 천단위 콤마 적용', exLarge.headline.includes('12,345개'), exLarge.headline);
+}
+
+{
+  const mp1 = calcMissionProfileAF(0.7, [{ label: '동작', tempC: 85, sharePct: 30 }, { label: '대기', tempC: 25, sharePct: 70 }], 125);
+  const mp2 = calcMissionProfileAF(0.7, [{ label: '동작', tempC: 85, sharePct: 0.3 }, { label: '대기', tempC: 25, sharePct: 0.7 }], 125);
+  check('ACC10: 미션 프로파일 가중치 자동 정규화', Math.abs(mp1.afEffective - mp2.afEffective) < 1e-9 && mp1.afEffective > 1, `${mp1.afEffective} vs ${mp2.afEffective}`);
+  const fit = calcAcceleratedFIT({ af: 50, n: 20, testTime: 1000, failures: 0, confidence: 0.9, missionHours: 1000 });
+  check('ACC11: JESD85 FIT/PPM 양수 정합성', fit.equivDeviceHours === 1e6 && fit.fitUpper > 0 && fit.ppmAtMission > 0);
+}
+
+// ══════════════════════════════════════════════════════════════
+// 3. 가속 데이터 분석 (ALT MLE)
+// ══════════════════════════════════════════════════════════════
+console.log('3. ALT MLE 적대적 테스트...');
+
+{
+  const altArr = fitALT(
+    [
+      { stressValues: [85], failures: [1200, 1450, 1620, 1800], censored: [2000] },
+      { stressValues: [105], failures: [410, 480, 520, 610], censored: [] },
+      { stressValues: [125], failures: [140, 175, 195, 220], censored: [] },
+    ],
+    [{ name: '온도', type: 'reciprocal_k', useVal: 55 }],
+    { distribution: 'weibull', confidence: 0.95 }
+  );
+  check('ALT01: Arrhenius Weibull 동시 MLE 수렴 및 B10 양수', altArr.beta > 0 && altArr.useCondition.bxLife.B10.estimate > 0);
+
+  const altInt = fitALT(
+    [
+      { stressValues: [85, 5], intervals: [{ start: 0, end: 500, count: 1 }, { start: 500, end: 1200, count: 2 }], censored: [1500, 1500] },
+      { stressValues: [105, 5], intervals: [{ start: 200, end: 600, count: 3 }], censored: [800] },
+      { stressValues: [105, 10], intervals: [{ start: 50, end: 220, count: 4 }], censored: [] },
+      { stressValues: [125, 10], intervals: [{ start: 20, end: 120, count: 4 }], censored: [] },
+    ],
+    [
+      { name: '온도', type: 'reciprocal_k', useVal: 40 },
+      { name: '전압', type: 'log', useVal: 3.3 },
+    ],
+    { distribution: 'lognormal', confidence: 0.9 }
+  );
+  check('ALT02: 복합 GLL(Arrhenius×IPL) 4종 중단 수렴', altInt.shape > 0 && altInt.useCondition.bxLife.B10.estimate > 0);
+
+  const alt3 = fitALT(
+    [
+      { stressValues: [125, 10, 85], failures: [120, 145, 180], censored: [] },
+      { stressValues: [105, 10, 85], failures: [420, 490], censored: [] },
+      { stressValues: [125, 7, 85], failures: [320, 390], censored: [] },
+      { stressValues: [125, 10, 65], failures: [260, 310], censored: [] },
+      { stressValues: [85, 7, 65], failures: [], censored: [950, 980] },
+    ],
+    [
+      { name: '온도', type: 'reciprocal_k', useVal: 25 },
+      { name: '전압', type: 'log', useVal: 5 },
+      { name: '습도', type: 'log', useVal: 50 },
+    ],
+    { distribution: 'weibull', confidence: 0.95 }
+  );
+  check('ALT03: 3요인 GLL 정상 수렴 및 B10 양수', alt3.beta > 0 && alt3.useCondition.bxLife.B10.estimate > 0);
+
+  checkThrows('ALT04: 단일 스트레스 수준 방어', () => fitALT(
+    [
+      { stressValues: [85], failures: [100, 200] },
+      { stressValues: [85], failures: [150, 250] },
+    ],
+    [{ name: '온도', type: 'reciprocal_k', useVal: 25 }],
+    { distribution: 'weibull' }
+  ));
+
+  checkThrows('ALT05: 스트레스 그룹 부족 방어 (2요인 2그룹)', () => fitALT(
+    [
+      { stressValues: [85, 5], failures: [100, 200] },
+      { stressValues: [105, 10], failures: [50, 80] },
+    ],
+    [
+      { name: '온도', type: 'reciprocal_k', useVal: 25 },
+      { name: '전압', type: 'log', useVal: 3.3 },
+    ],
+    { distribution: 'weibull' }
+  ));
+}
+
+// ══════════════════════════════════════════════════════════════
+// 4. 수명 분석 (Life Analysis · A/B/C · Competing Risks)
+// ══════════════════════════════════════════════════════════════
+console.log('4. 수명 분석 적대적 테스트...');
+
+{
+  const r1f = analyze([{ time: 500, event: 'F', count: 1 }, { time: 1000, event: 'C', count: 20 }], { distribution: 'exponential', confidence: 0.9 });
+  check('LA01: 1F+20C 지수분포 CI 산출', r1f.bxLife.B10 && Number.isFinite(r1f.bxLife.B10.lower) && Number.isFinite(r1f.bxLife.B10.upper));
+
+  const r2f = analyze([{ time: 300, event: 'F', count: 1 }, { time: 700, event: 'F', count: 1 }, { time: 1500, event: 'C', count: 50 }], { distribution: 'weibull', confidence: 0.95 });
+  check('LA02: 2F+50C Weibull CI 산출', r2f.bxLife.B10 && Number.isFinite(r2f.bxLife.B10.lower) && Number.isFinite(r2f.bxLife.B10.upper));
+
+  const rTieNoCens = analyze([{ time: 1000, event: 'F', count: 5 }], { distribution: 'auto' });
+  check('LA03a: 100% 동점 고장(중단 없음) 특이점 차단(exponential)', rTieNoCens.distribution === 'exponential' && rTieNoCens.dataSummary.hasZeroVarianceFailures === true, rTieNoCens.distribution);
+
+  const rTie = analyze([{ time: 1000, event: 'F', count: 5 }, { time: 1500, event: 'C', count: 5 }], { distribution: 'auto' });
+  check('LA03b: 100% 동점 고장(중단 포함) mixture 차단 및 경고', rTie.distribution !== 'weibull_mixture' && rTie.dataSummary.hasZeroVarianceFailures === true, rTie.distribution);
+
+  const rInt = analyze([
+    { type: 'left', start: 0, end: 100, count: 2 },
+    { type: 'interval', start: 100, end: 300, count: 4 },
+    { type: 'interval', start: 300, end: 600, count: 3 },
+    { type: 'right', start: 600, end: Infinity, count: 5 },
+  ], { distribution: 'weibull', confidence: 0.9 });
+  const cB10 = customCalculate(rInt, [{ type: 'B-life', value: 10 }])[0];
+  check('LA04: 구간+좌측 중단 customCalculate 일치', Math.abs(cB10.result - rInt.bxLife.B10.estimate) < 1e-2, `${cB10.result} vs ${rInt.bxLife.B10.estimate}`);
+}
+
+{
+  const cr = analyzeCompetingRisks([
+    { time: 100, event: 'F', mode: 'Solder' },
+    { time: 180, event: 'F', mode: 'Solder' },
+    { time: 260, event: 'F', mode: 'Solder' },
+    { time: 150, event: 'F', mode: 'MLCC' },
+    { time: 240, event: 'F', mode: 'MLCC' },
+    { time: 310, event: 'F', mode: 'IC' }, // 1건만 존재
+    { time: 500, event: 'C' },
+    { time: 600, event: 'C' },
+  ], { distribution: 'weibull', confidence: 0.95 });
+  const icMode = cr.modes.find(m => m.mode === 'IC');
+  const sysNoMLCC = evaluateCompetingSystem(cr.modes, ['Solder']);
+  check('LA05: 경쟁 위험 1건 미만 모드 안전 처리', icMode && icMode.estimable === false);
+  check('LA06: 경쟁 위험 What-if 제거 시 B10 증가', sysNoMLCC.b10 > cr.systemAll.b10, `${sysNoMLCC.b10} > ${cr.systemAll.b10}`);
+
+  const grp3 = compareGroups({
+    A: [{ time: 100, event: 'F' }, { time: 150, event: 'F' }, { time: 190, event: 'F' }, { time: 220, event: 'F' }, { time: 300, event: 'C' }],
+    B: [{ time: 260, event: 'F' }, { time: 310, event: 'F' }, { time: 380, event: 'F' }, { time: 420, event: 'F' }, { time: 500, event: 'C' }],
+    C: [{ time: 400, event: 'F' }, { time: 490, event: 'F' }, { time: 560, event: 'F' }, { time: 650, event: 'F' }, { time: 750, event: 'C' }],
+  }, { distribution: 'weibull', confidence: 0.95 });
+  check('LA07: 3그룹 비교 pairwise 3쌍 산출', grp3.pairwise.length === 3 && grp3.pairwise.every(p => p.lrt && p.lrt.pValue >= 0 && p.lrt.pValue <= 1 && p.b10Ratio > 0));
+}
+
+// ══════════════════════════════════════════════════════════════
+// 5. Warranty (Nevada · 날짜 변환 · 예측)
+// ══════════════════════════════════════════════════════════════
+console.log('5. Warranty 적대적 테스트...');
+
+{
+  const bigSales = [100000, 120000, 110000, 130000, 125000];
+  const bigMat = [
+    [120, 180, 210, 240, 260],
+    [140, 200, 230, 250],
+    [130, 190, 220],
+    [150, 210],
+    [145],
+  ];
+  const prep = preprocessNevada(bigSales, bigMat, 24, { ageOffset: 1 });
+  const fits = fitDistributions(prep, 0.95);
+  const totalSales = bigSales.reduce((s, v) => s + v, 0);
+  const fc0 = forecastWithCI(fits[0], totalSales, 0, 6, 50000, {
+    warrantyMonths: 24,
+    cohortsData: prep.cohortsData,
+    nSims: 200,
+    confidence: 0.95,
+    seed: 42,
+  });
+  check('WAR01: 10만 대 이상 대량 로트 무손실 MLE 및 예측', fits.length >= 2 && Number.isFinite(fc0.totalFailures) && fc0.totalFailures > 0 && Number.isFinite(fc0.totalCost) && fc0.totalFailures_PI[1] >= fc0.totalFailures_PI[0], JSON.stringify({ f: fc0.totalFailures, pi: fc0.totalFailures_PI }));
+
+  const p0 = preprocessNevada([1000], [[0, 0, 0]], 12, { ageOffset: 1 });
+  checkThrows('WAR02: 0건 고장 Warranty 방어', () => fitDistributions(p0));
+
+  const p2 = preprocessNevada([1000, 1000], [[1, 1, 0], [0, 0, 0]], 12, { ageOffset: 1 });
+  checkThrows('WAR03: 2건 미만(익월제외) 고장 Warranty 방어', () => fitDistributions(p2));
+}
+
+{
+  const nevText = '2024.01\t10,000\t\t8\t12\n2024.02\t12,000\t\t\t10\n2024.10\t15,000\t\t\t';
+  const raw = parseRawTabularLines(nevText);
+  const norm = normalizeNevadaPasteRows(raw.rawRows);
+  check('WAR04: Nevada 최신 빈 출하월(2024.10) 유실 방지', norm.rows.length === 3 && norm.rows[2][0] === 15000, JSON.stringify(norm));
+  check('WAR05: Nevada 시작연월(2024.01) 정확 감지 및 콤마 파싱', norm.detectedStartYearMonth === '2024-01' && norm.rows[0][0] === 10000, JSON.stringify(norm));
+
+  const nevSingleDot = parseRawTabularLines('2024.10\t15,000\t\t\t');
+  const normDot = normalizeNevadaPasteRows(nevSingleDot.rawRows);
+  check('WAR06a: YYYY.MM(2024.10) 소수점 왜곡 없이 2024-10 유지', normDot.detectedStartYearMonth === '2024-10', JSON.stringify(normDot));
+
+  const nevSparseFirst = parseRawTabularLines('10,000\t\t\t\t8\n12,000\t\t\t\t10');
+  check('WAR06b: 빈 셀 많은 첫 행이 헤더로 오판되지 않음', nevSparseFirst.headers === null && nevSparseFirst.rawRows.length === 2, JSON.stringify(nevSparseFirst));
+}
+
+{
+  const nv = buildNevadaFromDates(
+    '2024-01\t10000\n2024-02\t12000',
+    '2024-01-05\t2024-01-20\t3\n2024-01-10\t2024-02-15\t5\n2024-02-10\t2024-01-15\t9',
+    'jmp_next_month'
+  );
+  check('WAR07: buildNevadaFromDates 당월 반품(sameMonthReturns=3) 집계 및 역전 스킵', nv.summary.sameMonthReturns === 3 && nv.summary.skippedReturns === 1 && nv.summary.totalReturns === 8, JSON.stringify(nv.summary));
+
+  const conv = convertDateRowsToLife('2024.01.01\t2024.04.01\tF\n2024-02-01\t2024-01-15\tF\n2024-03-01\t2024-06-01\tC', '일');
+  check('WAR08: convertDateRowsToLife 헤더 없는 첫 행 보존 및 역전 날짜 스킵', conv.rows.length === 2 && conv.skippedCount === 1 && conv.rows[0].time === 91, JSON.stringify(conv));
+}
+
+// ══════════════════════════════════════════════════════════════
+// 6. 열화 / ADT (Degradation & ADT)
+// ══════════════════════════════════════════════════════════════
+console.log('6. 열화 / ADT 적대적 테스트...');
+
+{
+  const decUnits = [0, 1, 2, 3].flatMap(i =>
+    [100, 200, 400, 600].map(t => ({ id: String(i), time: t, value: 100 - (0.04 + i * 0.005) * t }))
+  );
+  const resAuto = analyzeGeneral(decUnits, { threshold: 80, direction: 'decreasing', selectedModel: 'auto' });
+  check('DEG01: 감소 열화 + 시료 ID 0 정상 추정', resAuto.units.some(u => u.id === '0') && resAuto.lifetimes.length === 4);
+
+  const trueLloydUnits = ['U1', 'U2', 'U3', 'U4'].flatMap((id, i) =>
+    [100, 200, 400, 800].map(t => ({ id, time: t, value: (60 + i) + (4000 + i * 200) / t }))
+  );
+  const resLloyd = analyzeGeneral(trueLloydUnits, { threshold: 75, direction: 'decreasing', selectedModel: 'lloyd' });
+  check('DEG02: Lloyd-Lipow 감소형 정상 수명 추정', resLloyd.lifetimes.length === 4 && resLloyd.lifetimes.every(v => v > 200 && v < 500), JSON.stringify(resLloyd.lifetimes));
+
+  const adtArr = analyzeADT(
+    [
+      { id: '0', stresses: [85], time: 0, value: 10 }, { id: '0', stresses: [85], time: 500, value: 15 }, { id: '0', stresses: [85], time: 1000, value: 20 },
+      { id: '1', stresses: [85], time: 0, value: 10 }, { id: '1', stresses: [85], time: 500, value: 16 }, { id: '1', stresses: [85], time: 1000, value: 22 },
+      { id: '2', stresses: [105], time: 0, value: 10 }, { id: '2', stresses: [105], time: 200, value: 18 }, { id: '2', stresses: [105], time: 400, value: 26 },
+      { id: '3', stresses: [125], time: 0, value: 10 }, { id: '3', stresses: [125], time: 100, value: 20 }, { id: '3', stresses: [125], time: 200, value: 30 },
+    ],
+    { threshold: 50, direction: 'increasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }], pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.95, bootstrapSims: 100 }
+  );
+  check('DEG03: ADT Arrhenius 시료 ID 0 + Bootstrap CI', adtArr.stressParams[0].value > 0 && adtArr.distributionFit?.bxLife?.B10?.estimate > 0);
+
+  checkThrows('DEG04: ADT 다중공선성 방어', () => analyzeADT(
+    [
+      { id: 'A1', stresses: [85, 5], time: 0, value: 10 }, { id: 'A1', stresses: [85, 5], time: 100, value: 12 }, { id: 'A1', stresses: [85, 5], time: 200, value: 14 },
+      { id: 'A2', stresses: [105, 10], time: 0, value: 10 }, { id: 'A2', stresses: [105, 10], time: 100, value: 15 }, { id: 'A2', stresses: [105, 10], time: 200, value: 20 },
+      { id: 'A3', stresses: [125, 15], time: 0, value: 10 }, { id: 'A3', stresses: [125, 15], time: 100, value: 20 }, { id: 'A3', stresses: [125, 15], time: 200, value: 30 },
+      { id: 'A4', stresses: [145, 20], time: 0, value: 10 }, { id: 'A4', stresses: [145, 20], time: 100, value: 30 }, { id: 'A4', stresses: [145, 20], time: 200, value: 50 },
+    ],
+    {
+      threshold: 80,
+      direction: 'increasing',
+      stressSpecs: [
+        { name: '온도', type: 'linear', useVal: 25 },
+        { name: '전압', type: 'linear', useVal: 2 },
+      ],
+    }
+  ));
+}
+
+// ══════════════════════════════════════════════════════════════
+// 7. 정적 UI/코드 무결성 가드레일
+// ══════════════════════════════════════════════════════════════
+console.log('7. 정적 UI 가드레일 검사...');
+
+const accView = readRel('js/ui/views/acceleration-view.js');
+const degView = readRel('js/ui/views/degradation-view.js');
+const warView = readRel('js/ui/views/warranty-view.js');
+const anaView = readRel('js/ui/views/analysis-view.js');
+const compJs = readRel('js/ui/components.js');
+
+check('UI01: acceleration-view 업로드에 Number(r[ 직접 검사 부재', !/!Number\.isNaN\(Number\(r\[/.test(accView));
+check('UI02: degradation-view 업로드에 Number(r[ 직접 검사 부재', !/!Number\.isNaN\(Number\(r\[/.test(degView));
+check('UI03: degradation-view 시료 ID !r[0] 탈락 패턴 부재', !/if\s*\(\s*!r\s*\|\|\s*!r\[0\]/.test(degView));
+check('UI04: components tableToMatrix에서 .tooltip-popup 제거', compJs.includes('.tooltip-popup') && compJs.includes('cloneNode(true)'));
+check('UI05: warranty-view 붙여넣기 parseRawTabularLines 사용', warView.includes('parseRawTabularLines(text)'));
+check('UI06: warranty-view 당월 반품 안내 포함', warView.includes('sameMonthReturns'));
+check('UI07: acceleration-view 한도 초과 KPI 및 FIT 탭 방어', accView.includes('dRes.requiredSampleSize > 0') && accView.includes('dRes.requiredSampleSize <= 0'));
+check('UI08: analysis-view 3그룹 전체 쌍별 비교표 렌더링', anaView.includes('ab-pairwise.csv'));
+check('UI09: parseNumericCell 콤마 숫자 정합성', parseNumericCell('1,234,567.89') === 1234567.89 && Number.isNaN(parseNumericCell('')));
+
+// ══════════════════════════════════════════════════════════════
+// 최종 결과 출력
+// ══════════════════════════════════════════════════════════════
+console.log(`\n결과: ${passed} PASSED, ${failed} FAILED`);
+if (failed > 0) {
+  console.error('실패 목록:', failures);
+  process.exit(1);
+}

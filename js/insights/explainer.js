@@ -44,69 +44,89 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     const { confidence, reliability, allowedFailures, nextCN } = inputs;
     const n = result.n;
     title = '무고장 보증 시료수 계획';
-    headline = `신뢰수준 ${confidence}%로 목표 신뢰도 ${reliability}%를 보증하려면 최소 ${n.toLocaleString('ko-KR')}개를 시험해 고장이 ${allowedFailures}개 이하여야 합니다.`;
-    implications.push(
-      allowedFailures === 0
-        ? '무고장(c=0) 설계는 최소 시료수로 보증이 가능하지만, 시험 중 단 1건의 고장만 발생해도 즉시 불합격 처리됩니다.'
-        : `허용 고장수(c=${allowedFailures})를 두어 우발 고장 리스크를 일부 흡수하는 대신 더 많은 시료가 필요합니다.`
-    );
-    if (Number.isFinite(nextCN) && nextCN > n) {
-      implications.push(
-        `만약 허용 고장수를 c=${allowedFailures + 1}로 1건 완화하면 필요 시료수는 ${n.toLocaleString('ko-KR')}개 → ${nextCN.toLocaleString('ko-KR')}개(+${(nextCN - n).toLocaleString('ko-KR')}개)로 늘어납니다.`
-      );
-    }
-    if (n > 100) {
+    if (n <= 0) {
+      headline = `신뢰수준 ${confidence}%로 목표 신뢰도 ${reliability}%를 보증하려면 탐색 한도(100,000개)를 초과하여 시료수를 산출할 수 없습니다. 목표 신뢰도나 신뢰수준을 완화하세요.`;
       risks.push({
-        level: 'warning',
-        title: '대규모 시료 부담',
-        detail: `시료 ${n.toLocaleString('ko-KR')}개는 비용·시간 부담이 큽니다. Weibull 분포 기반 가속 시험(Weibull Bx)으로 시험 시간을 늘려 시료수를 줄이는 방안을 검토하세요.`,
+        level: 'danger',
+        title: '시료수 탐색 한도 초과',
+        detail: '100,000개 초과 조건은 무고장/이항 시험으로 현실적인 검증이 어렵습니다. 가속 시험이나 수명 분포 기반(Weibull Bx) 설계를 검토하세요.',
       });
     } else {
-      risks.push({
-        level: 'ok',
-        title: '실무 적용 적합',
-        detail: 'Exact Binomial(이항분포 정밀 계산) 기준으로 포아송 근사 오차가 없습니다.',
-      });
+      headline = `신뢰수준 ${confidence}%로 목표 신뢰도 ${reliability}%를 보증하려면 최소 ${n.toLocaleString('ko-KR')}개를 시험해 고장이 ${allowedFailures}개 이하여야 합니다.`;
+      implications.push(
+        allowedFailures === 0
+          ? '무고장(c=0) 설계는 최소 시료수로 보증이 가능하지만, 시험 중 단 1건의 고장만 발생해도 즉시 불합격 처리됩니다.'
+          : `허용 고장수(c=${allowedFailures})를 두어 우발 고장 리스크를 일부 흡수하는 대신 더 많은 시료가 필요합니다.`
+      );
+      if (Number.isFinite(nextCN) && nextCN > n) {
+        implications.push(
+          `만약 허용 고장수를 c=${allowedFailures + 1}로 1건 완화하면 필요 시료수는 ${n.toLocaleString('ko-KR')}개 → ${nextCN.toLocaleString('ko-KR')}개(+${(nextCN - n).toLocaleString('ko-KR')}개)로 늘어납니다.`
+        );
+      }
+      if (n > 100) {
+        risks.push({
+          level: 'warning',
+          title: '대규모 시료 부담',
+          detail: `시료 ${n.toLocaleString('ko-KR')}개는 비용·시간 부담이 큽니다. Weibull 분포 기반 가속 시험(Weibull Bx)으로 시험 시간을 늘려 시료수를 줄이는 방안을 검토하세요.`,
+        });
+      } else {
+        risks.push({
+          level: 'ok',
+          title: '실무 적용 적합',
+          detail: 'Exact Binomial(이항분포 정밀 계산) 기준으로 포아송 근사 오차가 없습니다.',
+        });
+      }
     }
     metrics = [
       { label: '신뢰수준(C) / 목표 신뢰도(R)', value: `${confidence}% / ${reliability}%` },
       { label: '허용 고장수(c)', value: `${allowedFailures}개` },
-      { label: '필요 시료수(n)', value: `${n.toLocaleString('ko-KR')}개` },
+      { label: '필요 시료수(n)', value: n > 0 ? `${n.toLocaleString('ko-KR')}개` : '100,000개 초과' },
     ];
   } else if (mode === 'ltpd') {
     const { ltpdPercent, betaPercent, allowedFailures } = inputs;
     const { n, nPoisson } = result;
     title = 'LTPD 샘플링 검사 계획';
-    headline = `불량률이 ${ltpdPercent}%인 나쁜 로트를 잘못 합격시킬 확률을 ${betaPercent}% 이하로 차단하려면 최소 ${n.toLocaleString('ko-KR')}개를 검사해 불량 ${allowedFailures}개 이하여야 합니다.`;
-    implications.push(
-      `이 기준은 소비자 관점의 보증선(제2종 오류 β=${betaPercent}%)을 Exact Binomial(정밀 이항분포)로 엄격히 통제합니다.`
-    );
-    if (nPoisson !== n) {
-      implications.push(`참고: 포아송 근사값은 ${nPoisson.toLocaleString('ko-KR')}개로, 정밀 이항분포 대비 ${nPoisson - n > 0 ? '+' : ''}${nPoisson - n}개 차이가 납니다.`);
+    if (n <= 0) {
+      headline = `불량률 ${ltpdPercent}%·소비자 위험 ${betaPercent}% 조건은 탐색 한도(100,000개)를 초과하여 검사 수량을 산출할 수 없습니다. LTPD 또는 β 조건을 완화하세요.`;
+      risks.push({
+        level: 'danger',
+        title: '검사 수량 탐색 한도 초과',
+        detail: `포아송 근사 기준 약 ${nPoisson.toLocaleString('ko-KR')}개가 필요해 전수검사 또는 가속 수명 시험을 검토해야 합니다.`,
+      });
+    } else {
+      headline = `불량률이 ${ltpdPercent}%인 나쁜 로트를 잘못 합격시킬 확률을 ${betaPercent}% 이하로 차단하려면 최소 ${n.toLocaleString('ko-KR')}개를 검사해 불량 ${allowedFailures}개 이하여야 합니다.`;
+      implications.push(
+        `이 기준은 소비자 관점의 보증선(제2종 오류 β=${betaPercent}%)을 Exact Binomial(정밀 이항분포)로 엄격히 통제합니다.`
+      );
+      if (nPoisson !== n) {
+        implications.push(`참고: 포아송 근사값은 ${nPoisson.toLocaleString('ko-KR')}개로, 정밀 이항분포 대비 ${nPoisson - n > 0 ? '+' : ''}${nPoisson - n}개 차이가 납니다.`);
+      }
+      risks.push({
+        level: n > 300 ? 'warning' : 'ok',
+        title: n > 300 ? '검사 비용 주의' : '정밀 계산 완료',
+        detail: n > 300
+          ? '전수검사 대비 실효성과 허용 고장수(c)를 조정하거나 로트 품질 관리(AQL)와의 연계를 검토하세요.'
+          : '정밀 이항분포 누적확률(Exact Binomial CDF)로 산출되어 소표본에서도 정확합니다.',
+      });
     }
-    risks.push({
-      level: n > 300 ? 'warning' : 'ok',
-      title: n > 300 ? '검사 비용 주의' : '정밀 계산 완료',
-      detail: n > 300
-        ? '전수검사 대비 실효성과 허용 고장수(c)를 조정하거나 로트 품질 관리(AQL)와의 연계를 검토하세요.'
-        : '정밀 이항분포 누적확률(Exact Binomial CDF)로 산출되어 소표본에서도 정확합니다.',
-    });
     metrics = [
       { label: 'LTPD / 소비자 위험(β)', value: `${ltpdPercent}% / ${betaPercent}%` },
       { label: '허용 불량수(c)', value: `${allowedFailures}개` },
-      { label: '필요 검사 수량(n)', value: `${n.toLocaleString('ko-KR')}개 (포아송 참고: ${nPoisson.toLocaleString('ko-KR')}개)` },
+      { label: '필요 검사 수량(n)', value: n > 0 ? `${n.toLocaleString('ko-KR')}개 (포아송 참고: ${nPoisson.toLocaleString('ko-KR')}개)` : `100,000개 초과 (포아송 참고: ${nPoisson.toLocaleString('ko-KR')}개)` },
     ];
   } else if (mode === 'weibull_bx') {
     const { beta, targetBxLife, bxPercent, testTime, confidence, allowedFailures, testType } = inputs;
     const { n, nExactBinomial, nChi2Approx, eta, pTest } = result;
     title = 'Weibull Bx 수명 보증 시료수';
-    headline = `B${bxPercent} 수명 ${fmtVal(targetBxLife, 0)}${unit}을 신뢰수준 ${Math.round(confidence * 100)}%로 보증하기 위해, ${fmtVal(testTime, 0)}${unit} 시험 시 최소 ${n.toLocaleString('ko-KR')}개(허용 고장 ${allowedFailures}개)가 필요합니다.`;
+    headline = n > 0
+      ? `B${bxPercent} 수명 ${fmtVal(targetBxLife, 0)}${unit}을 신뢰수준 ${Math.round(confidence * 100)}%로 보증하기 위해, ${fmtVal(testTime, 0)}${unit} 시험 시 최소 ${n.toLocaleString('ko-KR')}개(허용 고장 ${allowedFailures}개)가 필요합니다.`
+      : `B${bxPercent} 수명 ${fmtVal(targetBxLife, 0)}${unit}을 ${fmtVal(testTime, 0)}${unit} 시험으로 보증하려면 필요 시료수가 탐색 한도(100,000개)를 초과합니다. 시험 시간을 늘리거나 가속 시험을 설계하세요.`;
     implications.push(
       `가정한 Weibull 분포(β=${beta})에서 목표 수명에 대응하는 특성 수명(η)은 약 ${fmtVal(eta, 0)}${unit}이며, 시험 종료 시점의 허용 가능 누적 고장확률은 ${fmtPct(pTest, 2)}입니다.`
     );
-    if (allowedFailures > 0 && nExactBinomial !== nChi2Approx) {
+    if (allowedFailures > 0 && nExactBinomial > 0 && nExactBinomial !== nChi2Approx) {
       implications.push(
-        `비복원 고정시간(Type-I 정밀 이항분포) 기준 ${nExactBinomial}개 vs 복원/Type-II(χ² 근사) 기준 ${nChi2Approx}개입니다. 일반 시험은 Type-I(${nExactBinomial}개)이 더 안전합니다.`
+        `비복원 고정시간(Type-I 정밀 이항분포) 기준 ${nExactBinomial.toLocaleString('ko-KR')}개 vs 복원/Type-II(χ² 근사) 기준 ${nChi2Approx.toLocaleString('ko-KR')}개입니다. 일반 시험은 Type-I(${nExactBinomial.toLocaleString('ko-KR')}개)이 더 안전합니다.`
       );
     }
     if (beta > 1.5) {
@@ -222,10 +242,22 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
       `시료수를 2배(${designRes.n}개 → ${designRes.n * 2}개)로 늘리면 필요 시험시간이 약 ${speedup.toFixed(1)}% 단축됩니다(β=${params.beta} 기준).`
     );
   } else if (designRes.goal === 'sample_size') {
-    headline = `가속계수 ${fmtVal(af, 2)}배로 ${fmtVal(designRes.testTime, 0)}${unit} 시험하여 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%)을 보증하려면 최소 ${designRes.requiredSampleSize}개의 시료(고장 ${c}개 이하)가 필요합니다.`;
-    implications.push(
-      `시험 중 고장 0건을 가정할 때(c=0) 최소 시료수로 검증되지만, 단 1대 고장에도 불합격하므로 여유 시료를 확보해 두는 것이 실무적으로 안전합니다.`
-    );
+    const nReq = designRes.requiredSampleSize;
+    if (nReq <= 0) {
+      headline = `가속계수 ${fmtVal(af, 2)}배로 ${fmtVal(designRes.testTime, 0)}${unit} 시험하여 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%)을 보증하려면 필요 시료수가 탐색 한도(100,000개)를 초과합니다. 시험 시간 또는 가속 스트레스를 높이세요.`;
+      risks.push({
+        level: 'danger',
+        title: '시료수 탐색 한도 초과',
+        detail: '현재 조건으로는 현실적인 시료수로 보증이 불가능합니다. 시험 시간을 늘리거나 허용 범위 내에서 가속 스트레스를 상향하세요.',
+      });
+    } else {
+      headline = `가속계수 ${fmtVal(af, 2)}배로 ${fmtVal(designRes.testTime, 0)}${unit} 시험하여 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%)을 보증하려면 최소 ${nReq.toLocaleString('ko-KR')}개의 시료(고장 ${c}개 이하)가 필요합니다.`;
+      implications.push(
+        c === 0
+          ? '시험 중 고장 0건을 가정할 때(c=0) 최소 시료수로 검증되지만, 단 1대 고장에도 불합격하므로 여유 시료를 확보해 두는 것이 실무적으로 안전합니다.'
+          : `허용 고장수(c=${c})를 설정해 우발 고장 리스크를 완화하는 대신 무고장(c=0) 대비 더 많은 시료가 필요합니다.`
+      );
+    }
   } else {
     headline = `가속계수 ${fmtVal(af, 2)}배로 시료 ${designRes.n}개를 ${fmtVal(designRes.testTime, 0)}${unit} 동안 통과(고장 ${c}개 이하)하면 B${bx} 수명 최대 ${fmtVal(designRes.certifiedBxLife, 0)}${unit}(신뢰수준 ${C}%)까지 인정됩니다.`;
     implications.push(

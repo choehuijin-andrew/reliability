@@ -721,7 +721,7 @@ function renderInputTab(body, shellContainer, ctx) {
         </div>
         ${renderMetricStrip([
           { label: '우도비 검정 (LRT p)', value: lrt ? (lrt.pValue < 0.0001 ? '< 0.0001' : lrt.pValue.toFixed(4)) : '—', tone: lrt?.significant ? 'success' : 'warning', sub: lrt ? `D=${lrt.stat.toFixed(2)}, df=${lrt.df}` : '' },
-          { label: 'B10 개선 배수 (B/A)', value: pair?.b10Ratio ? `${pair.b10Ratio.toFixed(2)}배` : '—', tone: 'accent', sub: rCI ? `${Math.round(gr.confidence * 100)}% CI: ${rCI[0].toFixed(2)}~${rCI[1].toFixed(2)}` : '' },
+          { label: pair ? `B10 배수 (${pair.groupB}/${pair.groupA})` : 'B10 개선 배수', value: pair?.b10Ratio ? `${pair.b10Ratio.toFixed(2)}배` : '—', tone: 'accent', sub: rCI ? `${Math.round(gr.confidence * 100)}% CI: ${rCI[0].toFixed(2)}~${rCI[1].toFixed(2)}` : '' },
           { label: 'Contour 겹침', value: ov === false ? '분리됨' : ov === true ? '겹침' : '—' },
         ])}
         ${renderInsightCard(insight, 'ab-compare')}
@@ -745,6 +745,27 @@ function renderInputTab(body, shellContainer, ctx) {
               }).join('')}</tbody>
             </table>
           </div>
+          ${gr.pairwise && gr.pairwise.length > 1 ? `
+          <h4 class="chart-title" style="margin-top:0.4rem">전체 쌍별 비교 (${gr.pairwise.length}쌍)</h4>
+          <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <table data-export-table="ab-pairwise.csv">
+              <thead><tr><th>비교 쌍</th><th>LRT (D)</th><th>p-value</th><th>B10 배수 (${Math.round(gr.confidence * 100)}% CI)</th><th>판정</th></tr></thead>
+              <tbody>${gr.pairwise.map(pw => {
+                const pTxt = pw.lrt ? (pw.lrt.pValue < 0.0001 ? '< 0.0001' : pw.lrt.pValue.toFixed(4)) : '—';
+                const ratioTxt = pw.b10Ratio
+                  ? `${pw.b10Ratio.toFixed(2)}배${pw.b10RatioCI ? ` ${fmtCI(pw.b10RatioCI[0], pw.b10RatioCI[1], 2)}` : ''}`
+                  : '—';
+                const verdict = (pw.lrt?.significant || pw.contourOverlap === false) ? '유의차' : '중첩';
+                return `<tr>
+                  <td class="nowrap-cell"><strong>${escHtml(pw.groupA)} vs ${escHtml(pw.groupB)}</strong></td>
+                  <td class="nowrap-cell">${pw.lrt ? pw.lrt.stat.toFixed(2) : '—'}</td>
+                  <td class="nowrap-cell">${pTxt}</td>
+                  <td class="nowrap-cell">${ratioTxt}</td>
+                  <td class="nowrap-cell">${verdict}</td>
+                </tr>`;
+              }).join('')}</tbody>
+            </table>
+          </div>` : ''}
           <div class="chart-container" style="height:250px"><canvas id="ab-cdf"></canvas></div>
         </div>
         <div class="seg-pane" data-pane="prob">

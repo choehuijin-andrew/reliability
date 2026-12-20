@@ -704,7 +704,7 @@ function renderDesign(body, ctx) {
         : dRes.goal === 'sample_size' ? '필요 시료 수'
         : `보증 가능 B${localState.bxPercent} 수명`;
       const kpiValue = dRes.goal === 'test_time' ? `${fmtNum(dRes.requiredTestTime, 1)} ${effUnit}`
-        : dRes.goal === 'sample_size' ? `${fmtInt(dRes.requiredSampleSize)} 개`
+        : dRes.goal === 'sample_size' ? (dRes.requiredSampleSize > 0 ? `${fmtInt(dRes.requiredSampleSize)} 개` : '100,000개 초과')
         : `${fmtInt(dRes.certifiedBxLife)} ${effUnit}`;
       const nlDaysSub = (model === 'norris_landzberg' && dRes.goal === 'test_time' && afParams.fStress > 0)
         ? `약 ${(dRes.requiredTestTime / afParams.fStress).toFixed(1)}일 (f=${afParams.fStress} cpd 기준)`
@@ -751,6 +751,9 @@ function renderDesign(body, ctx) {
         </div>
         <div class="seg-pane${activePane === 'fit' ? ' active' : ''}" data-pane="fit">
           ${(() => {
+            if (dRes.goal === 'sample_size' && dRes.requiredSampleSize <= 0) {
+              return '<div class="info-box warning">필요 시료수가 탐색 한도(100,000개)를 초과하여 현장 FIT / PPM을 산출할 수 없습니다. 시험 시간이나 가속 스트레스를 높이세요.</div>';
+            }
             const nFit = dRes.goal === 'sample_size' ? dRes.requiredSampleSize : localState.nSample;
             const tFit = dRes.goal === 'test_time' ? dRes.requiredTestTime : localState.testTime;
             try {
@@ -1362,7 +1365,7 @@ function renderALTAnalysis(body, ctx) {
     }
     const wb = window.XLSX.read(await file.arrayBuffer());
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
-    const dataOnly = rows.filter(r => r.length >= 2 && !Number.isNaN(Number(r[0])));
+    const dataOnly = rows.filter(r => r.length >= 2 && Number.isFinite(parseNumericCell(r[0])));
     if (dataOnly.length > 0) {
       const loadedCount = dataOnly.length;
       const targetLen = localState.altStresses.length + 4;

@@ -99,7 +99,9 @@ export function tableToMatrix(tableEl) {
   tableEl.querySelectorAll('tr').forEach(tr => {
     const cells = [];
     tr.querySelectorAll('th, td').forEach(cell => {
-      cells.push((cell.textContent || '').replace(/\s+/g, ' ').trim());
+      const clone = cell.cloneNode(true);
+      clone.querySelectorAll('.tooltip-popup, .help-btn').forEach(n => n.remove());
+      cells.push((clone.textContent || '').replace(/\s+/g, ' ').trim());
     });
     if (cells.length > 0) rows.push(cells);
   });

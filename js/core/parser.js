@@ -66,35 +66,37 @@ export function parseNumericCell(cell) {
 /**
  * 숫자 변환 없이 원문 문자열 셀 배열 반환 (날짜 YYYY.MM 등 소수 오인 방지용)
  */
-function parseRawTabularLines(text) {
+export function parseRawTabularLines(text) {
   if (!text || typeof text !== 'string') {
     return { headers: null, rawRows: [] };
   }
   const lines = text
     .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(l => l.length > 0);
+    .map(l => l.replace(/\r$/, ''))
+    .filter(l => l.trim().length > 0);
   if (lines.length === 0) return { headers: null, rawRows: [] };
 
   const delimiters = ['\t', ',', ';', ' '];
   let bestDelim = '\t';
   let maxCols = 0;
   for (const delim of delimiters) {
-    const cols = splitDelimitedLine(lines[0], delim).length;
+    const sampleLine = delim === ' ' ? lines[0].trim() : lines[0];
+    const cols = splitDelimitedLine(sampleLine, delim).length;
     if (cols > maxCols) {
       maxCols = cols;
       bestDelim = delim;
     }
   }
 
-  const tokenized = lines.map(line => splitDelimitedLine(line, bestDelim));
+  const tokenized = lines.map(line => splitDelimitedLine(bestDelim === ' ' ? line.trim() : line, bestDelim));
   const first = tokenized[0];
+  const nonEmptyCells = first.filter(cell => cell !== '');
   let nonNumeric = 0;
-  for (const cell of first) {
-    if (cell === '' || Number.isNaN(parseNumericCell(cell))) nonNumeric++;
+  for (const cell of nonEmptyCells) {
+    if (Number.isNaN(parseNumericCell(cell))) nonNumeric++;
   }
-  const hasHeader = first.length > 0 && nonNumeric / first.length > 0.5;
+  const hasHeader = nonEmptyCells.length > 0 && nonNumeric / nonEmptyCells.length > 0.5;
   return {
     headers: hasHeader ? first : null,
     rawRows: hasHeader ? tokenized.slice(1) : tokenized,
@@ -295,6 +297,7 @@ export function buildNevadaFromDates(shipmentsText, returnsText, ageMode = 'jmp_
   const returnBuckets = new Map();
   let skippedReturns = 0;
   let totalReturns = 0;
+  let sameMonthReturns = 0;
 
   for (const r of includeHeaderIfDate(retParsed)) {
     if (!r || r.length < 2) continue;
@@ -310,6 +313,7 @@ export function buildNevadaFromDates(shipmentsText, returnsText, ageMode = 'jmp_
       skippedReturns++;
       continue;
     }
+    if (rIdx === sIdx) sameMonthReturns += qty;
     if (rIdx > maxEndIdx) maxEndIdx = rIdx;
     const key = `${sIdx}:${rIdx}`;
     returnBuckets.set(key, (returnBuckets.get(key) || 0) + qty);
@@ -362,6 +366,7 @@ export function buildNevadaFromDates(shipmentsText, returnsText, ageMode = 'jmp_
       nMonths,
       totalSales,
       totalReturns,
+      sameMonthReturns,
       skippedReturns,
     },
   };
@@ -394,14 +399,17 @@ export function normalizeNevadaPasteRows(rawRows) {
   }
 
   const strippedLabelCol = labelHits > 0 && labelHits >= nonEmpty.length * 0.5;
-  const rows = nonEmpty.map(r => {
+  const parsedRows = nonEmpty.map(r => {
     const sliced = strippedLabelCol ? r.slice(1) : r.slice();
     return sliced.map(cell => {
       if (cell === null || cell === undefined || String(cell).trim() === '') return '';
       const num = parseNumericCell(cell);
       return Number.isFinite(num) ? num : '';
     });
-  }).filter(r => r.length >= 2 && Number.isFinite(r[0]) && r[0] > 0);
+  }).filter(r => r.length >= 1 && Number.isFinite(r[0]) && r[0] > 0);
+
+  const maxCols = parsedRows.length > 0 ? Math.max(2, ...parsedRows.map(r => r.length)) : 0;
+  const rows = parsedRows.map(r => [...r, ...Array(Math.max(0, maxCols - r.length)).fill('')]);
 
   return {
     rows,

@@ -15,7 +15,7 @@ import {
   formatCohortLabel,
   formatCalendarColLabel,
 } from '../../engines/warranty.js';
-import { parseTabularText, parseNumericCell, buildNevadaFromDates, normalizeNevadaPasteRows } from '../../core/parser.js';
+import { parseRawTabularLines, parseNumericCell, buildNevadaFromDates, normalizeNevadaPasteRows } from '../../core/parser.js';
 import { explainWarranty } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -349,7 +349,10 @@ function renderInputStep(body, shellContainer, ctx) {
         const ymInput = body.querySelector('#war-ym');
         if (ymInput) ymInput.value = res.startYearMonth;
         initGrid(localState.matrix);
-        showToast(`${res.summary.nCohorts}개 출하월 × ${res.summary.nMonths}개월 Nevada 표를 생성했습니다 (총 반품 ${fmtInt(res.summary.totalReturns)}건).`);
+        const doaNote = (localState.ageMode === 'jmp_next_month' && res.summary.sameMonthReturns > 0)
+          ? ` (참고: 출하 당월 반품 ${fmtInt(res.summary.sameMonthReturns)}건은 JMP 표준에서 제외됨 — 포함하려면 '단순 기준 (j-i)' 선택)`
+          : '';
+        showToast(`${res.summary.nCohorts}개 출하월 × ${res.summary.nMonths}개월 Nevada 표를 생성했습니다 (총 반품 ${fmtInt(res.summary.totalReturns)}건).${doaNote}`);
         close();
       } catch (err) {
         renderInlineError(errBox, err.message);
@@ -361,8 +364,8 @@ function renderInputStep(body, shellContainer, ctx) {
       title: 'Nevada 차트 붙여넣기',
       placeholder: '10000\t\t8\t12\t18\n12000\t\t\t10\t15',
       onApply: (text) => {
-        const parsed = parseTabularText(text);
-        const norm = normalizeNevadaPasteRows(parsed.rows);
+        const parsed = parseRawTabularLines(text);
+        const norm = normalizeNevadaPasteRows(parsed.rawRows);
         if (norm.rows.length > 0) {
           localState.matrix = norm.rows;
           if (norm.detectedStartYearMonth) {
