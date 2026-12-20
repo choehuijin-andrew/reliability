@@ -13,7 +13,7 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { normalSF, normalPPF } from '../core/special-math.js';
+import { normalCDF, normalSF, normalPPF } from '../core/special-math.js';
 import {
   multiStartMinimize,
   centralHessian,
@@ -110,6 +110,8 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
   const groups = [];
   let totalFailures = 0;
   let totalCensored = 0;
+  let totalInterval = 0;
+  let totalLeft = 0;
 
   for (const g of rawGroups || []) {
     let rawVals;
@@ -125,23 +127,50 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     const xVals = stressSpecs.map((spec, j) => transformStressValue(rawVals[j], spec.type));
     const failures = (g.failures || []).map(Number).filter(v => Number.isFinite(v) && v > 0);
     const censored = (g.censored || []).map(Number).filter(v => Number.isFinite(v) && v > 0);
-    if (failures.length === 0 && censored.length === 0) continue;
+    const intervals = [];
+    const lefts = [];
+
+    for (const iv of (g.intervals || [])) {
+      const start = Number(iv.start);
+      const end = Number(iv.end);
+      const cnt = Math.max(1, Math.round(Number(iv.count) || 1));
+      if (!Number.isFinite(start) || start < 0) continue;
+      if (!Number.isFinite(end) || end === Infinity) {
+        if (start > 0) {
+          for (let k = 0; k < cnt; k++) censored.push(start);
+        }
+        continue;
+      }
+      if (end <= start) continue;
+      if (start === 0) {
+        for (let k = 0; k < cnt; k++) lefts.push(end);
+      } else {
+        for (let k = 0; k < cnt; k++) intervals.push({ start, end });
+      }
+    }
+
+    if (failures.length === 0 && censored.length === 0 && intervals.length === 0 && lefts.length === 0) continue;
 
     totalFailures += failures.length;
     totalCensored += censored.length;
+    totalInterval += intervals.length;
+    totalLeft += lefts.length;
     groups.push({
       rawStresses: rawVals.slice(0, p).map(Number),
       xVals,
       failures,
       censored,
+      intervals,
+      lefts,
     });
   }
 
+  const totalEvents = totalFailures + totalInterval + totalLeft;
   if (groups.length < p + 1) {
     throw new Error(`동시 MLE 분석에는 최소 ${p + 1}개 이상의 서로 다른 스트레스 조건 그룹이 필요합니다 (현재: ${groups.length}개).`);
   }
-  if (totalFailures < 2) {
-    throw new Error('최소 2건 이상의 고장 데이터가 필요합니다.');
+  if (totalEvents < 2) {
+    throw new Error('최소 2건 이상의 고장(또는 구간/좌측 관측중단 고장) 데이터가 필요합니다.');
   }
 
   // 스트레스별 평균·표준편차 계산 (관측치 가중치 기반 → 완벽한 조건수 확보)
@@ -150,7 +179,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
   for (let j = 0; j < p; j++) {
     const weighted = [];
     for (const g of groups) {
-      const cnt = g.failures.length + g.censored.length;
+      const cnt = g.failures.length + g.censored.length + g.intervals.length + g.lefts.length;
       for (let k = 0; k < cnt; k++) weighted.push(g.xVals[j]);
     }
     xMeans[j] = arrMean(weighted);
@@ -167,11 +196,16 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     g.zVals = g.xVals.map((xj, j) => (xj - xMeans[j]) / xScales[j]);
   }
 
-  // OLS 초기값 (실패 시간 로그 평균 기반)
+  // OLS 초기값 (정확 고장 + 구간 중점 + 좌측 중점 기반)
   const yOLS = [];
   const XOLS = [];
   for (const g of groups) {
-    const pool = g.failures.length > 0 ? g.failures : g.censored;
+    const pseudoTimes = [
+      ...g.failures,
+      ...g.intervals.map(iv => 0.5 * (iv.start + iv.end)),
+      ...g.lefts.map(end => Math.max(end * 0.5, 1e-6)),
+    ];
+    const pool = pseudoTimes.length > 0 ? pseudoTimes : g.censored;
     for (const t of pool) {
       yOLS.push(Math.log(t));
       XOLS.push([1, ...g.zVals]);
@@ -182,6 +216,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
   // 표준화된 목적함수: params = [lnShape, c0, c1, ..., cp]
   // Weibull:   ln(eta) = c0 + Σ c_j z_j, shape = beta
   // Lognormal: mu      = c0 + Σ c_j z_j, shape = sigma
+  // 모든 GLL 모델(단일/다요인)에 4종 관측중단(정확/우측/좌측/구간) 동일 적용
   const negLLStd = (params) => {
     const lnShape = params[0];
     if (lnShape < -6 || lnShape > 6) return 1e30;
@@ -209,6 +244,21 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
           if (u > 700) return 1e30;
           nll += u < -700 ? 0 : Math.exp(u);
         }
+        for (const end of g.lefts) {
+          const u = beta * (Math.log(end) - lnEta);
+          const h = u > 700 ? Infinity : (u < -700 ? 0 : Math.exp(u));
+          const pEvt = h === Infinity ? 1 : -Math.expm1(-h);
+          nll -= Math.log(Math.max(pEvt, 1e-300));
+        }
+        for (const iv of g.intervals) {
+          const u1 = beta * (Math.log(iv.start) - lnEta);
+          const u2 = beta * (Math.log(iv.end) - lnEta);
+          const h1 = u1 > 700 ? Infinity : (u1 < -700 ? 0 : Math.exp(u1));
+          const h2 = u2 > 700 ? Infinity : (u2 < -700 ? 0 : Math.exp(u2));
+          const s1 = h1 === Infinity ? 0 : Math.exp(-h1);
+          const s2 = h2 === Infinity ? 0 : Math.exp(-h2);
+          nll -= Math.log(Math.max(s1 - s2, 1e-300));
+        }
       } else {
         const mu = loc;
         const sigma = shape;
@@ -220,6 +270,15 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
         for (const t of g.censored) {
           const z = (Math.log(t) - mu) / sigma;
           nll -= Math.log(Math.max(normalSF(z), 1e-300));
+        }
+        for (const end of g.lefts) {
+          const z = (Math.log(end) - mu) / sigma;
+          nll -= Math.log(Math.max(normalCDF(z), 1e-300));
+        }
+        for (const iv of g.intervals) {
+          const z1 = (Math.log(iv.start) - mu) / sigma;
+          const z2 = (Math.log(iv.end) - mu) / sigma;
+          nll -= Math.log(Math.max(normalCDF(z2) - normalCDF(z1), 1e-300));
         }
       }
       if (!Number.isFinite(nll)) return 1e30;
@@ -416,6 +475,8 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
           af: Math.exp(locUse - locG),
           nFailures: g.failures.length,
           nCensored: g.censored.length,
+          nInterval: g.intervals.length,
+          nLeft: g.lefts.length,
         };
       }),
     };
@@ -452,7 +513,9 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
       nGroups: groups.length,
       nFailures: totalFailures,
       nCensored: totalCensored,
-      nTotal: totalFailures + totalCensored,
+      nInterval: totalInterval,
+      nLeft: totalLeft,
+      nTotal: totalFailures + totalCensored + totalInterval + totalLeft,
     },
     groups,
     // 표준화 정보 (재예측/차트용)

@@ -451,4 +451,42 @@ export const AQLStandards = {
         : 'ISO 2859-1 / ANSI/ASQ Z1.4',
     };
   },
+
+  /**
+   * 다중 결점(치명/중/경) AQL 동시 판정
+   * Ref: ISO 2859-1 / ANSI/ASQ Z1.4 — Multiple AQLs inspected simultaneously on max(n)
+   */
+  getMultiDefectPlan(lotSize, level = 'II', defects = [], inspectionType = 'Normal') {
+    if (!Number.isFinite(lotSize) || lotSize < 2) {
+      throw new Error('로트 크기(N)는 2 이상의 정수여야 합니다.');
+    }
+    const validDefects = (defects || []).filter(d => d && Number.isFinite(Number(d.aql)) && Number(d.aql) > 0);
+    if (validDefects.length === 0) {
+      throw new Error('최소 1개 이상의 결점 등급 AQL을 선택하세요.');
+    }
+    const { letter, range } = this.getCodeLetter(lotSize, level);
+    const plans = validDefects.map(d => {
+      const aqlNum = Number(d.aql);
+      const plan = this.getSamplingPlan(letter, aqlNum, inspectionType, lotSize);
+      return {
+        name: String(d.name || '결점').trim(),
+        aql: aqlNum,
+        ...plan,
+      };
+    });
+    const maxSampleSize = Math.max(...plans.map(p => p.effectiveN));
+    const fullInspectionRequired = plans.some(p => p.fullInspectionRequired);
+    const hasArrowShift = plans.some(p => Boolean(p.arrowDir));
+    return {
+      lotSize,
+      level,
+      inspectionType,
+      code: letter,
+      range,
+      plans,
+      maxSampleSize,
+      fullInspectionRequired,
+      hasArrowShift,
+    };
+  },
 };

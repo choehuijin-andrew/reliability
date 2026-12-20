@@ -7,6 +7,8 @@ import {
   designTest,
   generateTradeoff,
   generateAFvsStress,
+  calcAcceleratedFIT,
+  calcMissionProfileAF,
   REFERENCE_DATA,
   verifyReference,
 } from '../../engines/acceleration.js';
@@ -69,10 +71,18 @@ const localState = {
   nSample: 10,
   testTime: 1000,
   allowedFailures: 0,
+  useMissionProfile: false,
+  missionProfile: [
+    { label: '대기/상온', tempC: 25, sharePct: 60 },
+    { label: '일반 부하', tempC: 55, sharePct: 30 },
+    { label: '고부하', tempC: 75, sharePct: 10 },
+  ],
+  fitMissionHours: 1000,
   // ALT Analysis
   designPane: 'charts',
   altDist: 'weibull',
   altPreset: 'arrhenius',
+  altDataMode: 'standard',
   altConf: 95,
   altStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
   altRows: null,
@@ -126,6 +136,20 @@ const ALT_PRESETS = {
   },
 };
 
+const ALT_INTERVAL_SAMPLES = {
+  arrhenius: [
+    [85, 0, 1000, 1, false], [85, 1000, 1500, 2, false], [85, 1500, 2200, 2, false], [85, 2200, '*', 2, false],
+    [105, 0, 300, 1, false], [105, 300, 500, 3, false], [105, 500, 700, 2, false], [105, 700, '*', 1, false],
+    [125, 0, 120, 2, false], [125, 120, 200, 3, false], [125, 200, 300, 2, false],
+  ],
+  temp_volt: [
+    [85, 10, 1000, 2000, 2, false], [85, 10, 2000, 3500, 2, false], [85, 10, 3500, '*', 1, false],
+    [85, 15, 400, 900, 2, false], [85, 15, 900, 1500, 2, false], [85, 15, 1500, '*', 1, false],
+    [125, 10, 150, 320, 3, false], [125, 10, 320, 500, 2, false],
+    [125, 15, 0, 120, 2, false], [125, 15, 120, 220, 3, false],
+  ],
+};
+
 function cloneAltPresetRows(key) {
   const preset = ALT_PRESETS[key] || ALT_PRESETS.arrhenius;
   return preset.rows.map(r => r.slice());
@@ -173,13 +197,17 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   if (payload?.model) localState.model = payload.model;
   if (payload?.fromADT) {
     const f = payload.fromADT;
-    localState.model = 'arrhenius';
+    localState.model = f.model || 'arrhenius';
     if (Number.isFinite(f.ea) && f.ea > 0) localState.ea = parseFloat(f.ea.toFixed(4));
+    if (Number.isFinite(f.nPower) && f.nPower > 0) localState.nPower = parseFloat(f.nPower.toFixed(4));
+    if (Number.isFinite(f.nPeck) && f.nPeck > 0) localState.nPeck = parseFloat(f.nPeck.toFixed(4));
     if (Number.isFinite(f.beta) && f.beta > 0) localState.beta = parseFloat(f.beta.toFixed(2));
     if (Number.isFinite(f.useTemp)) localState.tUse = f.useTemp;
+    if (Number.isFinite(f.useRH)) localState.rhUse = f.useRH;
+    if (Number.isFinite(f.useVolt)) localState.vUse = f.useVolt;
     if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.targetLife = Math.round(f.targetLife);
     localState.subTab = 'design';
-    showToast('ADT 추정 Ea·β를 가속 시험 설계에 적용했습니다.');
+    showToast('ADT 추정 파라미터를 가속 시험 설계에 적용했습니다.');
   }
   renderShell(container, ctx);
 }
@@ -435,6 +463,30 @@ function renderDesign(body, ctx) {
       </select>
 
       <div id="acc-model-fields">${modelInputsHtml(localState.model)}</div>
+      ${localState.model === 'arrhenius' ? `
+      <details class="adv-panel" style="margin-top:0.55rem"${localState.useMissionProfile ? ' open' : ''}>
+        <summary>
+          <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;margin:0">
+            <input type="checkbox" id="acc-use-mp"${localState.useMissionProfile ? ' checked' : ''} style="width:auto">
+            미션 프로파일 (복합 사용온도 가중 AF)
+          </label>
+        </summary>
+        <div class="adv-panel-body">
+          <div id="acc-mp-rows">
+            ${localState.missionProfile.map((mp, idx) => `
+              <div style="display:grid;grid-template-columns:1.1fr 0.85fr 0.8fr;gap:0.3rem;margin-top:0.35rem;align-items:center">
+                <input type="text" class="js-mp-lbl" data-idx="${idx}" value="${escHtml(mp.label)}" placeholder="구간명">
+                <div class="input-with-unit"><input type="number" class="js-mp-t" data-idx="${idx}" value="${mp.tempC}" step="1"><span class="input-unit">°C</span></div>
+                <div class="input-with-unit"><input type="number" class="js-mp-w" data-idx="${idx}" value="${mp.sharePct}" min="0" step="5"><span class="input-unit">%</span></div>
+              </div>`).join('')}
+          </div>
+          <div class="btn-group-inline" style="margin-top:0.45rem">
+            <button type="button" id="acc-mp-add" class="btn btn-secondary btn-xs">+ 조건</button>
+            <button type="button" id="acc-mp-del" class="btn btn-secondary btn-xs">− 삭제</button>
+          </div>
+          <div id="acc-mp-out" class="muted-text" style="font-size:0.75rem;margin-top:0.45rem"></div>
+        </div>
+      </details>` : ''}
       ${isCycleModel ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem;color:var(--accent-color)">※ 열사이클 모델은 사이클(cycles) 기준으로 계산됩니다.</div>` : ''}
 
       <hr class="divider">
@@ -548,8 +600,18 @@ function renderDesign(body, ctx) {
       }
       if (body.querySelector('#acc-time')) localState.testTime = parseFloat(body.querySelector('#acc-time').value);
 
-      const af = computeAF(model, afParams);
-      const refCheck = verifyReference(model, afParams, af);
+      let af = computeAF(model, afParams);
+      let mpRes = null;
+      if (model === 'arrhenius' && localState.useMissionProfile) {
+        mpRes = calcMissionProfileAF(afParams.ea, localState.missionProfile, afParams.tStress);
+        af = mpRes.afEffective;
+        afParams.tUse = mpRes.equivUseTempC;
+        const mpOut = body.querySelector('#acc-mp-out');
+        if (mpOut) {
+          mpOut.innerHTML = `등가 단일 사용온도: <strong>${mpRes.equivUseTempC.toFixed(1)}°C</strong> · 등가 AF_eff: <strong>${af.toFixed(2)}×</strong> (비중 합계 ${mpRes.sumPct.toFixed(0)}%)`;
+        }
+      }
+      const refCheck = mpRes ? { available: false, matchedInputs: false, verified: false, relError: null } : verifyReference(model, afParams, af);
       const dRes = designTest({
         af,
         beta: localState.beta,
@@ -614,6 +676,7 @@ function renderDesign(body, ctx) {
         ${isCycleModel ? `<div class="muted-text" style="font-size:0.75rem;margin-top:0.5rem">참고: ${termHelp('AF_cycles', '열사이클 모델(Coffin-Manson, Norris-Landzberg)은 시험 시간 대신 사이클 수 기준으로 가속계수를 계산합니다.')} 적용됨</div>` : ''}
         <div class="seg-tabs">
           <button type="button" class="seg-btn${activePane === 'charts' ? ' active' : ''}" data-pane="charts">트레이드오프 · AF 차트</button>
+          <button type="button" class="seg-btn${activePane === 'fit' ? ' active' : ''}" data-pane="fit">현장 FIT / PPM</button>
           <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">단계별 수식</button>
         </div>
         <div class="seg-pane${activePane === 'charts' ? ' active' : ''}" data-pane="charts">
@@ -628,6 +691,41 @@ function renderDesign(body, ctx) {
             </div>
           </div>
         </div>
+        <div class="seg-pane${activePane === 'fit' ? ' active' : ''}" data-pane="fit">
+          ${(() => {
+            const nFit = dRes.goal === 'sample_size' ? dRes.requiredSampleSize : localState.nSample;
+            const tFit = dRes.goal === 'test_time' ? dRes.requiredTestTime : localState.testTime;
+            try {
+              const fitRes = calcAcceleratedFIT({
+                af,
+                n: Math.max(1, nFit),
+                testTime: Math.max(0.01, tFit),
+                failures: localState.allowedFailures,
+                confidence: localState.confidence / 100,
+                missionHours: localState.fitMissionHours || 1000,
+              });
+              return `
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem">
+                  <span class="muted-text" style="font-size:0.8rem">JEDEC JESD85 단측 χ² 상한 기준 (n=${fmtInt(fitRes.n)}, t=${fmtNum(fitRes.testTime, 1)}${effUnit}, c=${fitRes.failures}, C=${localState.confidence}%)</span>
+                  <div style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem">
+                    <label for="acc-fit-hrs" style="margin:0">기준 가동시간:</label>
+                    <input type="number" id="acc-fit-hrs" value="${fitRes.missionHours}" min="1" step="100" style="width:92px;height:30px">
+                    <span>${escHtml(effUnit)}</span>
+                  </div>
+                </div>
+                ${renderMetricStrip([
+                  { label: '등가 디바이스-시간', value: `${fmtInt(fitRes.equivDeviceHours)}` },
+                  { label: '고장률 상한 (FIT)', value: `${fmtNum(fitRes.fitUpper, 1)} FIT`, tone: 'accent', sub: 'failures / 10⁹ h' },
+                  { label: `${fmtInt(fitRes.missionHours)}${effUnit} PPM 상한`, value: `${fmtNum(fitRes.ppmAtMission, 1)} ppm`, tone: 'warning' },
+                  { label: '하한 MTBF', value: `${fmtInt(fitRes.mtbfLower)}`, tone: 'success' },
+                ])}
+                <p class="muted-text" style="font-size:0.76rem;margin-top:0.55rem">연간(8,760${effUnit}) 등가 상한 고장률: 약 <strong>${fitRes.annualFailPct.toFixed(3)}%</strong> · χ²(${localState.confidence}%, df=${fitRes.df}) = ${fitRes.chi2Val.toFixed(4)}</p>
+              `;
+            } catch (err) {
+              return `<div class="muted-text">${escHtml(err.message)}</div>`;
+            }
+          })()}
+        </div>
         <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
           <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, effUnit)}</div>
         </div>
@@ -638,6 +736,13 @@ function renderDesign(body, ctx) {
         localState.designPane = paneId;
         if (paneId === 'charts') Charts.resizeAll();
         if (paneId === 'formula') renderKaTeX(detailArea);
+      });
+      detailArea.querySelector('#acc-fit-hrs')?.addEventListener('change', (e) => {
+        const v = parseFloat(e.target.value);
+        if (Number.isFinite(v) && v > 0) {
+          localState.fitMissionHours = v;
+          run(false);
+        }
       });
       if (activePane === 'formula') renderKaTeX(detailArea);
       const afXLabel = model === 'peck' ? '상대습도 (%RH)'
@@ -694,6 +799,29 @@ function renderDesign(body, ctx) {
       showToast(`${ref.source} 검증 조건을 불러왔습니다.`);
     });
   }
+  body.querySelector('#acc-use-mp')?.addEventListener('change', (e) => {
+    localState.useMissionProfile = Boolean(e.target.checked);
+    run(false);
+  });
+  body.querySelector('#acc-mp-add')?.addEventListener('click', () => {
+    if (localState.missionProfile.length >= 6) return;
+    localState.missionProfile.push({ label: `조건 ${localState.missionProfile.length + 1}`, tempC: 45, sharePct: 10 });
+    renderDesign(body, ctx);
+  });
+  body.querySelector('#acc-mp-del')?.addEventListener('click', () => {
+    if (localState.missionProfile.length <= 1) return;
+    localState.missionProfile.pop();
+    renderDesign(body, ctx);
+  });
+  body.querySelectorAll('.js-mp-lbl, .js-mp-t, .js-mp-w').forEach(el => {
+    el.addEventListener('change', () => {
+      const idx = Number(el.dataset.idx);
+      if (el.classList.contains('js-mp-lbl')) localState.missionProfile[idx].label = el.value;
+      else if (el.classList.contains('js-mp-t')) localState.missionProfile[idx].tempC = parseFloat(el.value);
+      else localState.missionProfile[idx].sharePct = parseFloat(el.value);
+      run(false);
+    });
+  });
   body.querySelector('#acc-run').addEventListener('click', () => run(false));
   body.querySelectorAll('#acc-beta, #acc-conf, #acc-bx, #acc-c').forEach(el => {
     el.addEventListener('change', () => run(false));
@@ -734,9 +862,16 @@ function renderALTAnalysis(body, ctx) {
       </select>
 
       <details class="adv-panel">
-        <summary>분석 옵션 (<span id="alt-adv-sum">${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${localState.altConf}%</span>)</summary>
+        <summary>분석 옵션 (<span id="alt-adv-sum">${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${localState.altDataMode === 'interval' ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%</span>)</summary>
         <div class="adv-panel-body">
-          <div class="grid-2">
+          <div class="grid-3">
+            <div>
+              ${labelWithHelp('데이터 형식', '정확/우측중단(일반) 또는 GLL 전체 지원 구간 관측중단(Start~End)', 'alt-datamode')}
+              <select id="alt-datamode">
+                <option value="standard"${localState.altDataMode !== 'interval' ? ' selected' : ''}>일반 (시간 + F/C)</option>
+                <option value="interval"${localState.altDataMode === 'interval' ? ' selected' : ''}>구간 관측중단 (Start~End)</option>
+              </select>
+            </div>
             <div>
               ${labelWithHelp('수명 분포', 'Weibull 2P 또는 Lognormal 2P', 'alt-dist')}
               <select id="alt-dist">
@@ -773,11 +908,13 @@ function renderALTAnalysis(body, ctx) {
           </div>
         </details>
         <button type="button" id="alt-load-sample" class="btn btn-secondary btn-xs">샘플 복원</button>
+        <button type="button" id="alt-load-iv-sample" class="btn btn-secondary btn-xs">구간 샘플</button>
         <div class="btn-group-inline" style="margin-left:auto">
           <button type="button" id="alt-add-row" class="btn btn-secondary btn-xs">행 +</button>
           <button type="button" id="alt-del-row" class="btn btn-secondary btn-xs">행 −</button>
         </div>
       </div>
+      ${localState.altDataMode === 'interval' ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 모든 단일·다요인 GLL 모델 지원: <code>Start=0</code>은 좌측 중단, <code>End=*</code>는 우측 중단으로 처리됩니다.</div>` : ''}
       <div id="alt-hot" style="margin-top:0.65rem;max-width:100%;overflow:hidden"></div>
       <div id="alt-err" style="display:none;margin-top:0.75rem"></div>
       <button type="button" id="alt-run" class="btn btn-primary" style="width:100%;margin-top:1rem">ALT 동시 MLE 분석 실행</button>
@@ -790,14 +927,39 @@ function renderALTAnalysis(body, ctx) {
 
   const initGrid = (rowsData) => {
     if (_altHot) { _altHot.destroy(); _altHot = null; }
-    const colHeaders = [...localState.altStresses.map(s => s.name), '시간', 'F/C', '수량'];
+    const isInt = localState.altDataMode === 'interval';
+    const colHeaders = isInt
+      ? [...localState.altStresses.map(s => s.name), 'Start', 'End(*=중단)', '수량', '제외']
+      : [...localState.altStresses.map(s => s.name), '시간', 'F/C', '수량', '제외'];
+    const cols = isInt
+      ? [
+          ...localState.altStresses.map(() => ({ type: 'numeric' })),
+          { type: 'numeric' },
+          { type: 'text' },
+          { type: 'numeric' },
+          { type: 'checkbox' },
+        ]
+      : [
+          ...localState.altStresses.map(() => ({ type: 'numeric' })),
+          { type: 'numeric' },
+          { type: 'dropdown', source: ['F', 'C'] },
+          { type: 'numeric' },
+          { type: 'checkbox' },
+        ];
+    const exCol = cols.length - 1;
     const el = body.querySelector('#alt-hot');
     if (typeof window.Handsontable === 'undefined') {
       el.innerHTML = `<div class="muted-text">그리드 라이브러리를 불러오지 못했습니다.</div>`;
       return;
     }
+    const norm = rowsData.map(r => {
+      const copy = r.slice();
+      while (copy.length < cols.length) copy.push(copy.length === exCol ? false : '');
+      if (typeof copy[exCol] !== 'boolean') copy[exCol] = copy[exCol] === true || copy[exCol] === 'true';
+      return copy.slice(0, cols.length);
+    });
     _altHot = new window.Handsontable(el, {
-      data: rowsData.map(r => r.slice()),
+      data: norm,
       colHeaders,
       rowHeaders: true,
       height: 260,
@@ -805,12 +967,17 @@ function renderALTAnalysis(body, ctx) {
       stretchH: 'all',
       minSpareRows: 2,
       licenseKey: 'non-commercial-and-evaluation',
-      columns: [
-        ...localState.altStresses.map(() => ({ type: 'numeric' })),
-        { type: 'numeric' },
-        { type: 'dropdown', source: ['F', 'C'] },
-        { type: 'numeric' },
-      ],
+      columns: cols,
+      cells(row, col) {
+        if (this.instance.getDataAtCell(row, exCol) === true && col !== exCol) {
+          return { className: 'excluded-cell' };
+        }
+        return {};
+      },
+      afterChange(changes, source) {
+        if (source === 'loadData' || !changes) return;
+        if (changes.some(([, col]) => col === exCol)) this.render();
+      },
     });
   };
 
@@ -839,10 +1006,17 @@ function renderALTAnalysis(body, ctx) {
 
       const raw = _altHot.getData();
       const p = localState.altStresses.length;
+      const isInt = localState.altDataMode === 'interval';
+      const exCol = p + 3;
       const groupsMap = new Map();
+      let excludedCount = 0;
 
       for (const row of raw) {
         if (row[0] === null || row[0] === '') continue;
+        if (row[exCol] === true || row[exCol] === 'true') {
+          excludedCount++;
+          continue;
+        }
         const sVals = [];
         let ok = true;
         for (let j = 0; j < p; j++) {
@@ -850,19 +1024,37 @@ function renderALTAnalysis(body, ctx) {
           if (!Number.isFinite(v)) { ok = false; break; }
           sVals.push(v);
         }
-        const t = parseFloat(row[p]);
-        const ev = normalizeEventCode(row[p + 1]);
-        const cnt = Math.max(1, parseInt(row[p + 2], 10) || 1);
-        if (!ok || !Number.isFinite(t) || t <= 0) continue;
+        if (!ok) continue;
 
         const key = sVals.join('|');
-        if (!groupsMap.has(key)) groupsMap.set(key, { stressValues: sVals, failures: [], censored: [] });
+        if (!groupsMap.has(key)) groupsMap.set(key, { stressValues: sVals, failures: [], censored: [], intervals: [] });
         const grp = groupsMap.get(key);
-        for (let k = 0; k < cnt; k++) {
-          if (ev === 'C') grp.censored.push(t);
-          else grp.failures.push(t);
+
+        if (isInt) {
+          const start = parseFloat(row[p]);
+          const endRaw = row[p + 1];
+          const cnt = Math.max(1, parseInt(row[p + 2], 10) || 1);
+          if (!Number.isFinite(start) || start < 0) continue;
+          if (endRaw === '*' || endRaw === '' || endRaw === null || endRaw === undefined) {
+            for (let k = 0; k < cnt; k++) if (start > 0) grp.censored.push(start);
+          } else {
+            const end = parseFloat(endRaw);
+            if (Number.isFinite(end) && end > start) {
+              grp.intervals.push({ start, end, count: cnt });
+            }
+          }
+        } else {
+          const t = parseFloat(row[p]);
+          const ev = normalizeEventCode(row[p + 1]);
+          const cnt = Math.max(1, parseInt(row[p + 2], 10) || 1);
+          if (!Number.isFinite(t) || t <= 0) continue;
+          for (let k = 0; k < cnt; k++) {
+            if (ev === 'C') grp.censored.push(t);
+            else grp.failures.push(t);
+          }
         }
       }
+      if (excludedCount > 0) showToast(`제외 체크된 ${excludedCount}개 행을 건너뛰고 분석했습니다.`);
 
       const result = fitALT(Array.from(groupsMap.values()), localState.altStresses, {
         distribution: localState.altDist,
@@ -873,7 +1065,7 @@ function renderALTAnalysis(body, ctx) {
       const b10 = result.useCondition?.bxLife?.B10;
 
       const altSum = body.querySelector('#alt-adv-sum');
-      if (altSum) altSum.textContent = `${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${localState.altConf}%`;
+      if (altSum) altSum.textContent = `${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${isInt ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%`;
 
       const stripItems = [
         {
@@ -964,14 +1156,44 @@ function renderALTAnalysis(body, ctx) {
   };
 
   body.querySelector('#alt-csv-tpl').addEventListener('click', () => {
-    const cols = [...localState.altStresses.map(s => s.name), '시간', 'F/C', '수량'];
-    const rows = _altHot ? _altHot.getData().filter(r => r[0] !== null && r[0] !== '') : cloneAltPresetRows(localState.altPreset);
-    downloadCSV('rea-alt-template.csv', cols, rows);
+    const isInt = localState.altDataMode === 'interval';
+    const dataCols = isInt
+      ? [...localState.altStresses.map(s => s.name), 'Start', 'End', '수량']
+      : [...localState.altStresses.map(s => s.name), '시간', 'F/C', '수량'];
+    const rawRows = _altHot
+      ? _altHot.getData().filter(r => r[0] !== null && r[0] !== '')
+      : cloneAltPresetRows(localState.altPreset);
+    const rows = rawRows.map(r => r.slice(0, dataCols.length));
+    downloadCSV(isInt ? 'rea-alt-interval-template.csv' : 'rea-alt-template.csv', dataCols, rows);
     showToast('ALT CSV 샘플 양식을 다운로드했습니다.');
   });
 
+  body.querySelector('#alt-datamode').addEventListener('change', (e) => {
+    localState.altDataMode = e.target.value;
+    if (localState.altDataMode === 'interval') {
+      if (localState.altStresses.length === 2) {
+        localState.altRows = ALT_INTERVAL_SAMPLES.temp_volt.map(r => r.slice());
+      } else {
+        localState.altPreset = 'arrhenius';
+        localState.altStresses = ALT_PRESETS.arrhenius.stresses.map(s => ({ ...s }));
+        localState.altRows = ALT_INTERVAL_SAMPLES.arrhenius.map(r => r.slice());
+      }
+    } else {
+      localState.altRows = cloneAltPresetRows(localState.altPreset);
+    }
+    renderALTAnalysis(body, ctx);
+  });
+  body.querySelector('#alt-load-iv-sample').addEventListener('click', () => {
+    localState.altDataMode = 'interval';
+    localState.altPreset = 'temp_volt';
+    localState.altStresses = ALT_PRESETS.temp_volt.stresses.map(s => ({ ...s }));
+    localState.altRows = ALT_INTERVAL_SAMPLES.temp_volt.map(r => r.slice());
+    renderALTAnalysis(body, ctx);
+    showToast('2요인 GLL(온도+전압) 구간 관측중단 샘플을 불러왔습니다.');
+  });
   body.querySelector('#alt-preset').addEventListener('change', (e) => {
     localState.altPreset = e.target.value;
+    localState.altDataMode = 'standard';
     localState.altStresses = ALT_PRESETS[localState.altPreset].stresses.map(s => ({ ...s }));
     localState.altRows = cloneAltPresetRows(localState.altPreset);
     renderALTAnalysis(body, ctx);
@@ -983,6 +1205,8 @@ function renderALTAnalysis(body, ctx) {
     localState.altRows = curRows.map(r => {
       const next = r.slice();
       next.splice(oldP, 0, next[0] !== null && next[0] !== '' ? 1 : '');
+      const needLen = oldP + 5;
+      while (next.length < needLen) next.push(next.length === needLen - 1 ? false : '');
       return next;
     });
     localState.altStresses.push({ name: `스트레스${oldP + 1}`, type: 'log', useVal: 1 });
@@ -996,6 +1220,8 @@ function renderALTAnalysis(body, ctx) {
     localState.altRows = curRows.map(r => {
       const next = r.slice();
       next.splice(oldP - 1, 1);
+      const needLen = oldP + 3;
+      while (next.length < needLen) next.push(next.length === needLen - 1 ? false : '');
       return next;
     });
     localState.altStresses.pop();
@@ -1004,13 +1230,15 @@ function renderALTAnalysis(body, ctx) {
   body.querySelector('#alt-add-row').addEventListener('click', () => {
     if (!_altHot) return;
     const cols = _altHot.countCols();
-    localState.altRows = [..._altHot.getData(), Array(cols).fill('')];
-    _altHot.loadData(localState.altRows);
+    const empty = Array(cols).fill('');
+    empty[cols - 1] = false;
+    localState.altRows = [..._altHot.getData(), empty];
+    initGrid(localState.altRows);
   });
   body.querySelector('#alt-del-row').addEventListener('click', () => {
     if (!_altHot || _altHot.countRows() <= 2) return;
     localState.altRows = _altHot.getData().slice(0, -1);
-    _altHot.loadData(localState.altRows);
+    initGrid(localState.altRows);
   });
   body.querySelector('#alt-file').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -1023,9 +1251,14 @@ function renderALTAnalysis(body, ctx) {
     const dataOnly = rows.filter(r => r.length >= 2 && !Number.isNaN(Number(r[0])));
     if (dataOnly.length > 0) {
       const loadedCount = dataOnly.length;
-      const copy = dataOnly.map(r => r.slice());
+      const targetLen = localState.altStresses.length + 4;
+      const copy = dataOnly.map(r => {
+        const next = r.slice();
+        while (next.length < targetLen) next.push(next.length === targetLen - 1 ? false : '');
+        return next;
+      });
       localState.altRows = copy.map(r => r.slice());
-      _altHot.loadData(copy);
+      initGrid(copy);
       showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
       run();
     }
@@ -1038,14 +1271,19 @@ function renderALTAnalysis(body, ctx) {
   body.querySelector('#alt-paste').addEventListener('click', () => {
     openPasteModal({
       title: 'ALT 가속 수명 데이터 붙여넣기',
-      placeholder: '85\t820\tF\t1\n105\t290\tF\t1\n125\t95\tC\t2',
+      placeholder: localState.altDataMode === 'interval' ? '85\t0\t1000\t1\n105\t300\t500\t3\n125\t200\t*\t2' : '85\t820\tF\t1\n105\t290\tF\t1\n125\t95\tC\t2',
       onApply: (text) => {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _altHot) {
           const loadedCount = parsed.rows.length;
-          const copy = parsed.rows.map(r => r.slice());
+          const targetLen = localState.altStresses.length + 4;
+          const copy = parsed.rows.map(r => {
+            const next = r.slice();
+            while (next.length < targetLen) next.push(next.length === targetLen - 1 ? false : '');
+            return next;
+          });
           localState.altRows = copy.map(r => r.slice());
-          _altHot.loadData(copy);
+          initGrid(copy);
           showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
           run();
         }

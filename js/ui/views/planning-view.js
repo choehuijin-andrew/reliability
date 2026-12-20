@@ -37,7 +37,18 @@ const localState = {
   ltpd: { p: 2, beta: 5, c: 0 },
   wbx: { beta: 2, life: 20000, bx: 10, time: 10000, conf: 90, c: 0, type: 'type1_binomial' },
   ltfr: { fr: 1, unit: 'pct1kh', time: 1000, conf: 90, c: 0 },
-  aql: { lot: 1500, level: 'II', val: 1.0, type: 'Normal' },
+  aql: {
+    lot: 1500,
+    level: 'II',
+    val: 1.0,
+    type: 'Normal',
+    mode: 'single',
+    defects: [
+      { enabled: true, name: '치명 결점 (Critical)', aql: 0.1 },
+      { enabled: true, name: '중 결점 (Major)', aql: 0.65 },
+      { enabled: true, name: '경 결점 (Minor)', aql: 2.5 },
+    ],
+  },
 };
 
 const SUB_TABS = [
@@ -535,10 +546,24 @@ function renderLTFR(body, ctx) {
 
 function renderAQL(body, ctx) {
   const s = localState.aql;
+  const isMulti = s.mode === 'multi';
+  if (!Array.isArray(s.defects) || s.defects.length !== 3) {
+    s.defects = [
+      { enabled: true, name: '치명 결점 (Critical)', aql: 0.1 },
+      { enabled: true, name: '중 결점 (Major)', aql: 0.65 },
+      { enabled: true, name: '경 결점 (Minor)', aql: 2.5 },
+    ];
+  }
+  const aqlOptions = (val) => AQLStandards.AQL_VALUES.map(v => `<option value="${v}"${Math.abs(v - val) < 1e-9 ? ' selected' : ''}>${v}%</option>`).join('');
+
   body.innerHTML = `
     <div class="grid-cols-1-2">
       <div class="glass-card">
         <h3 class="section-title">AQL 샘플링 (ISO 2859-1)</h3>
+        <div class="seg-tabs" style="margin-bottom:0.75rem">
+          <button type="button" class="seg-btn${!isMulti ? ' active' : ''}" data-aql-mode="single">단일 AQL</button>
+          <button type="button" class="seg-btn${isMulti ? ' active' : ''}" data-aql-mode="multi">다중 결점 (치명·중·경)</button>
+        </div>
         <div>
           ${labelWithHelp('로트 크기 (N)', '검사 대상 생산/입고 로트의 전체 수량입니다.', 'aql-lot')}
           <input type="number" id="aql-lot" value="${s.lot}" min="2" step="1">
@@ -555,12 +580,21 @@ function renderAQL(body, ctx) {
             <option value="III"${s.level === 'III' ? ' selected' : ''}>GIII (일반 III)</option>
           </select>
         </div>
+        ${!isMulti ? `
         <div style="margin-top:0.75rem">
           ${labelWithHelp('AQL (%)', '합격품질수준(평균 불량률 상한)입니다.', 'aql-val')}
-          <select id="aql-val">
-            ${AQLStandards.AQL_VALUES.map(v => `<option value="${v}"${Math.abs(v - s.val) < 1e-9 ? ' selected' : ''}>${v}%</option>`).join('')}
-          </select>
-        </div>
+          <select id="aql-val">${aqlOptions(s.val)}</select>
+        </div>` : `
+        <div style="margin-top:0.75rem">
+          ${labelWithHelp('결점 등급별 AQL 설정', '체크된 결점 등급을 동시에 판정하며 최종 현장 시료수는 max(n)으로 산출됩니다.', 'aql-d-0')}
+          <div class="multi-aql-inputs">
+            ${s.defects.map((d, idx) => `
+              <div class="multi-aql-row">
+                <label class="checkbox-label" style="margin:0"><input type="checkbox" class="js-aql-d-en" data-idx="${idx}"${d.enabled ? ' checked' : ''}><span>${escHtml(d.name)}</span></label>
+                <select class="js-aql-d-val" data-idx="${idx}" id="aql-d-${idx}">${aqlOptions(d.aql)}</select>
+              </div>`).join('')}
+          </div>
+        </div>`}
         <div style="margin-top:0.75rem">
           ${labelWithHelp('검사 엄격도', '보통(Normal) · 까다로운(Tightened) · 수월한(Reduced)', 'aql-type')}
           <select id="aql-type">
@@ -576,15 +610,70 @@ function renderAQL(body, ctx) {
     <div id="aql-master-wrap" style="margin-top:1rem"></div>
   `;
 
+  body.querySelectorAll('[data-aql-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localState.aql.mode = btn.dataset.aqlMode;
+      renderAQL(body, ctx);
+    });
+  });
+
   const run = () => {
     const errEl = body.querySelector('#aql-err');
     clearInlineError(errEl);
     try {
       const lotSize = parseInt(body.querySelector('#aql-lot').value, 10) || 2;
       const level = body.querySelector('#aql-level').value;
-      const aql = parseFloat(body.querySelector('#aql-val').value);
       const type = body.querySelector('#aql-type').value;
-      localState.aql = { lot: lotSize, level, val: aql, type };
+      localState.aql.lot = lotSize;
+      localState.aql.level = level;
+      localState.aql.type = type;
+
+      const outEl = body.querySelector('#aql-output');
+      const masterEl = body.querySelector('#aql-master-wrap');
+
+      if (localState.aql.mode === 'multi') {
+        const activeDefects = localState.aql.defects.filter(d => d.enabled);
+        const multi = AQLStandards.getMultiDefectPlan(lotSize, level, activeDefects, type);
+        const multiAlert = multi.fullInspectionRequired
+          ? `<div class="info-box warning" style="margin:0.75rem 0">일부 결점 등급의 권장 시료수가 로트 크기(${fmtInt(lotSize)}) 이상이므로 <strong>전수검사(100%)</strong>가 필요합니다.</div>`
+          : '';
+        outEl.innerHTML = `
+          ${renderMetricStrip([
+            { label: '기본 코드 문자', value: multi.code, tone: 'accent', sub: `로트 ${multi.range}` },
+            { label: '최종 적용 시료수 (max n)', value: `${fmtInt(multi.maxSampleSize)}개`, tone: 'accent' },
+            { label: '적용 결점 등급', value: `${multi.plans.length}종` },
+            { label: '전수검사 여부', value: multi.fullInspectionRequired ? '필요 (100%)' : '샘플링', tone: multi.fullInspectionRequired ? 'danger' : 'success' },
+          ])}
+          ${multiAlert}
+          <div class="table-wrapper" style="margin-top:0.75rem">
+            <table data-export-table="aql-multi-defect.csv">
+              <thead>
+                <tr><th>결점 등급</th><th>AQL</th><th>적용 코드</th><th>시료수 (n)</th><th>Ac</th><th>Re</th><th>비고</th></tr>
+              </thead>
+              <tbody>
+                ${multi.plans.map(p => `<tr>
+                  <td><strong>${escHtml(p.name)}</strong></td>
+                  <td class="nowrap-cell">${p.aql}%</td>
+                  <td class="nowrap-cell">${p.arrowDir ? `${p.code} → ${p.usedCode}` : p.usedCode}</td>
+                  <td class="nowrap-cell"><strong>${fmtInt(p.effectiveN)}</strong></td>
+                  <td class="nowrap-cell" style="color:var(--success)"><strong>${p.ac}</strong></td>
+                  <td class="nowrap-cell" style="color:var(--danger)"><strong>${p.re}</strong></td>
+                  <td>${p.fullInspectionRequired ? '전수검사' : (p.hasGap ? '공백규칙(복귀)' : (p.arrowDir ? '화살표 이동' : '표준'))}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+          <p class="muted-text" style="margin-top:0.65rem;font-size:0.82rem">
+            현장 검사 시 가장 엄격한 등급의 최종 시료수 <strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 발취하여 모든 결점 항목을 동시 판정할 수 있습니다. 각 항목별로 개별 Ac/Re 기준을 적용합니다.
+          </p>
+        `;
+        masterEl.innerHTML = '';
+        bindCommonInteractions(outEl);
+        return;
+      }
+
+      const aql = parseFloat(body.querySelector('#aql-val').value);
+      localState.aql.val = aql;
 
       const { letter, range } = AQLStandards.getCodeLetter(lotSize, level);
       const plan = AQLStandards.getSamplingPlan(letter, aql, type, lotSize);
@@ -592,7 +681,6 @@ function renderAQL(body, ctx) {
       const table = AQLStandards.getTable(type);
       const letters = AQLStandards.getLettersForType(type);
 
-      const outEl = body.querySelector('#aql-output');
       outEl.innerHTML = `
         ${renderMetricStrip([
           { label: '코드 문자', value: `${plan.code}${plan.arrowDir ? ` → ${plan.usedCode}` : ''}`, tone: 'accent', sub: `로트 ${range}` },
@@ -610,7 +698,6 @@ function renderAQL(body, ctx) {
         </div>
       `;
 
-      const masterEl = body.querySelector('#aql-master-wrap');
       masterEl.innerHTML = `
         <details class="glossary-drawer glass-card" style="margin-top:0" open>
           <summary>
@@ -668,9 +755,26 @@ function renderAQL(body, ctx) {
     }
   };
 
-  ['#aql-lot', '#aql-level', '#aql-val', '#aql-type'].forEach(sel => {
+  ['#aql-lot', '#aql-level', '#aql-type'].forEach(sel => {
     body.querySelector(sel).addEventListener('change', run);
     body.querySelector(sel).addEventListener('input', run);
+  });
+  const valSel = body.querySelector('#aql-val');
+  if (valSel) {
+    valSel.addEventListener('change', run);
+    valSel.addEventListener('input', run);
+  }
+  body.querySelectorAll('.js-aql-d-en').forEach(chk => {
+    chk.addEventListener('change', () => {
+      localState.aql.defects[Number(chk.dataset.idx)].enabled = chk.checked;
+      run();
+    });
+  });
+  body.querySelectorAll('.js-aql-d-val').forEach(sel => {
+    sel.addEventListener('change', () => {
+      localState.aql.defects[Number(sel.dataset.idx)].aql = parseFloat(sel.value);
+      run();
+    });
   });
   bindCommonInteractions(body);
   run();

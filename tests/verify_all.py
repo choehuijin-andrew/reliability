@@ -826,6 +826,187 @@ def main():
           abs(jp["jmp8FcStrictNextTotal"] - jp["jmp8SensStrictNext24"]) < 1e-6,
           f"strict={jp['jmp8FcStrictNextTotal']}, sens24={jp['jmp8SensStrictNext24']}")
 
+    # ── Group 9: Phase 1 (v2.2) & Phase 2 (v2.3 + GLL 전면 통합) ──
+    print("\n[9] Phase 1 (v2.2) & Phase 2 (v2.3 GLL ALT/ADT) Cross-Verification")
+    p12 = js["phase12"]
+
+    # 9.1 Competing Risks
+    cr = p12["competingRisks"]
+    check("Competing Risks per-mode Weibull MLE matches manual right-censored fit",
+          rel_err(cr["solderAlpha"], cr["manualAlpha"]) < 1e-6 and rel_err(cr["solderBeta"], cr["manualBeta"]) < 1e-6,
+          f"cr={cr}")
+    check("Competing Risks satisfies R_sys(t) = ∏ R_k(t) identity",
+          abs(cr["rSysMid"] - cr["prodRMid"]) < 1e-10,
+          f"rSys={cr['rSysMid']}, prodR={cr['prodRMid']}")
+    check("Competing Risks What-if mode removal strictly increases system B10",
+          cr["b10MinusSolder"] > cr["b10All"],
+          f"all={cr['b10All']:.2f}, minus={cr['b10MinusSolder']:.2f}")
+
+    # 9.2 A/B LRT & B10 Ratio CI
+    lrt = p12["abLrt"]
+    exp_p_diff = float(stats.chi2.sf(lrt["manualDiffStat"], 2))
+    check("A/B Comparison LRT stat & p-value match scipy.stats.chi2.sf exactly",
+          lrt["diffLrt"] is not None and
+          abs(lrt["diffLrt"]["stat"] - lrt["manualDiffStat"]) < 1e-6 and
+          abs(lrt["diffLrt"]["pValue"] - exp_p_diff) < 1e-6 and
+          lrt["diffLrt"]["significant"] is True and
+          lrt["sameLrt"]["significant"] is False,
+          f"lrt={lrt}, exp_p={exp_p_diff:.6g}")
+    check("A/B Comparison B10 ratio CI brackets ratio & excludes 1 for different designs",
+          lrt["diffRatioCI"] is not None and 1.0 < lrt["diffRatioCI"][0] < lrt["diffRatioCI"][1],
+          f"ratioCI={lrt['diffRatioCI']}")
+
+    # 9.3 Multi-Defect AQL
+    ma = p12["multiAql"]
+    check("Multi-defect AQL computes max(n) across Critical/Major/Minor",
+          ma["code"] == "J" and ma["maxSampleSize"] == max(x["n"] for x in ma["plans"]) and len(ma["plans"]) == 3,
+          f"multiAql={ma}")
+
+    # 9.4 Accelerated FIT/PPM & Mission Profile AF
+    fc_j = p12["fitCheck"]
+    eq_h = 45 * 1000 * 77.6454
+    exp_lam = float(stats.chi2.ppf(0.9, 2)) / (2.0 * eq_h)
+    exp_fit = exp_lam * 1e9
+    check("calcAcceleratedFIT matches JEDEC JESD85 scipy chi2 upper bound (< 1e-9)",
+          rel_err(fc_j["fitUpper"], exp_fit) < 1e-9 and
+          rel_err(fc_j["mtbfLower"], 1.0 / exp_lam) < 1e-9,
+          f"js={fc_j['fitUpper']:.6f}, py={exp_fit:.6f}")
+    mps = p12["mpSingle"]
+    check("Mission Profile single temperature equals calcArrhenius exactly",
+          rel_err(mps["af"], mps["expected"]) < 1e-9 and abs(mps["equivTemp"] - 55.0) < 1e-6,
+          f"mpSingle={mps}")
+    mp3 = p12["mp3"]
+    kb_ev = 8.617333262145e-5
+    def _arr(tu, ts=125.0, ea=0.7):
+        return math.exp((ea / kb_ev) * (1.0 / (tu + 273.15) - 1.0 / (ts + 273.15)))
+    exp_mp3 = 1.0 / (0.5 / _arr(25.0) + 0.3 / _arr(55.0) + 0.2 / _arr(75.0))
+    check("Mission Profile 3-temp harmonic weighted AF matches analytic formula (< 1e-9)",
+          rel_err(mp3["af"], exp_mp3) < 1e-9,
+          f"js={mp3['af']:.6f}, py={exp_mp3:.6f}")
+
+    # 9.5 Date parsing & Nevada builder + calendar shift
+    dl = p12["dateLife"]
+    nd = p12["nevDate"]
+    check("convertDateRowsToLife computes exact elapsed calendar days",
+          len(dl["rows"]) == 2 and dl["rows"][0]["time"] == 100 and dl["rows"][1]["time"] == 90 and dl["rows"][1]["event"] == "C",
+          f"dateLife={dl}")
+    check("buildNevadaFromDates aggregates shipments/returns & startYearMonth accurately",
+          nd["startYearMonth"] == "2024-06" and nd["summary"]["totalSales"] == 4500 and nd["summary"]["totalReturns"] == 12,
+          f"nevDate={nd['summary']}")
+    ss = p12["seasonShift"]
+    check("Warranty startYearMonth shifts peak seasonality calendar month correctly",
+          ss["janMaxIdx"] == 11 and ss["junMaxIdx"] == 4,
+          f"seasonShift={ss}")
+
+    # 9.6 Interval-Censored GLL ALT vs SciPy MLE
+    # (a) Arrhenius Weibull Interval
+    def nll_iv_arr_w(theta):
+        beta = math.exp(theta[0])
+        a0, a1 = theta[1], theta[2]
+        nll = 0.0
+        specs_d = [
+            (85.0, [(0, 1000, 1), (1000, 1500, 2), (1500, 2200, 2)], [2200, 2200]),
+            (105.0, [(0, 300, 1), (300, 500, 3), (500, 700, 2)], [700]),
+            (125.0, [(0, 120, 2), (120, 200, 3), (200, 300, 2)], []),
+        ]
+        for temp, ivs, cens in specs_d:
+            ln_eta = a0 + a1 * (1000.0 / (temp + 273.15))
+            eta = math.exp(ln_eta)
+            for s, e, cnt in ivs:
+                s1 = 1.0 if s == 0 else math.exp(-((s / eta) ** beta))
+                s2 = math.exp(-((e / eta) ** beta))
+                nll -= cnt * math.log(max(s1 - s2, 1e-300))
+            for tc in cens:
+                nll += (tc / eta) ** beta
+        return nll
+
+    r_arr = minimize(nll_iv_arr_w, [math.log(2.0), -15.0, 8.0], method="Nelder-Mead", options={"maxiter": 20000, "xatol": 1e-10, "fatol": 1e-10})
+    py_arr_beta = math.exp(r_arr.x[0])
+    py_arr_ea = r_arr.x[2] * 1000.0 * kb_ev
+    py_arr_eta_use = math.exp(r_arr.x[1] + r_arr.x[2] * (1000.0 / (55.0 + 273.15)))
+    py_arr_b10 = py_arr_eta_use * ((-math.log(0.9)) ** (1.0 / py_arr_beta))
+    iv_aw = p12["ivAltArrW"]
+    check("Interval-Censored GLL ALT (Arrhenius Weibull) matches SciPy (< 0.5%)",
+          rel_err(iv_aw["beta"], py_arr_beta) < 5e-3 and
+          rel_err(iv_aw["ea"], py_arr_ea) < 5e-3 and
+          rel_err(iv_aw["b10"], py_arr_b10) < 5e-3,
+          f"js={iv_aw}, py=(beta={py_arr_beta:.4f}, ea={py_arr_ea:.4f}, b10={py_arr_b10:.1f})")
+
+    # (b) 2-stress GLL (Temp + Volt) Weibull Interval
+    gll_data = [
+        (85.0, 10.0, [(1000, 2000, 2), (2000, 3500, 2)], [3500]),
+        (85.0, 15.0, [(400, 900, 2), (900, 1500, 2)], [1500]),
+        (125.0, 10.0, [(150, 320, 3), (320, 500, 2)], []),
+        (125.0, 15.0, [(0, 120, 2), (120, 220, 3)], []),
+    ]
+    def nll_iv_gll_w(theta):
+        beta = math.exp(theta[0])
+        a0, a1, a2 = theta[1], theta[2], theta[3]
+        nll = 0.0
+        for temp, volt, ivs, cens in gll_data:
+            eta = math.exp(a0 + a1 * (1000.0 / (temp + 273.15)) + a2 * math.log(volt))
+            for s, e, cnt in ivs:
+                s1 = 1.0 if s == 0 else math.exp(-((s / eta) ** beta))
+                s2 = math.exp(-((e / eta) ** beta))
+                nll -= cnt * math.log(max(s1 - s2, 1e-300))
+            for tc in cens:
+                nll += (tc / eta) ** beta
+        return nll
+
+    r_gw = minimize(nll_iv_gll_w, [math.log(2.5), -8.0, 7.0, -2.0], method="Nelder-Mead", options={"maxiter": 30000, "xatol": 1e-10, "fatol": 1e-10})
+    py_gw_beta = math.exp(r_gw.x[0])
+    py_gw_ea = r_gw.x[2] * 1000.0 * kb_ev
+    py_gw_n = -r_gw.x[3]
+    iv_gw = p12["ivAltGllW"]
+    check("Interval-Censored 2-Stress GLL ALT (Temp+Volt Weibull) matches SciPy (< 1%)",
+          rel_err(iv_gw["beta"], py_gw_beta) < 1e-2 and
+          rel_err(iv_gw["ea"], py_gw_ea) < 1e-2 and
+          rel_err(iv_gw["n"], py_gw_n) < 1e-2,
+          f"js={iv_gw}, py=(beta={py_gw_beta:.4f}, ea={py_gw_ea:.4f}, n={py_gw_n:.4f})")
+
+    # (c) 2-stress GLL (Temp + Volt) Lognormal Interval
+    def nll_iv_gll_ln(theta):
+        sigma = math.exp(theta[0])
+        a0, a1, a2 = theta[1], theta[2], theta[3]
+        nll = 0.0
+        for temp, volt, ivs, cens in gll_data:
+            mu = a0 + a1 * (1000.0 / (temp + 273.15)) + a2 * math.log(volt)
+            for s, e, cnt in ivs:
+                f1 = 0.0 if s == 0 else float(stats.norm.cdf((math.log(s) - mu) / sigma))
+                f2 = float(stats.norm.cdf((math.log(e) - mu) / sigma))
+                nll -= cnt * math.log(max(f2 - f1, 1e-300))
+            for tc in cens:
+                nll -= math.log(max(float(stats.norm.sf((math.log(tc) - mu) / sigma)), 1e-300))
+        return nll
+
+    r_gl = minimize(nll_iv_gll_ln, [math.log(0.4), -8.0, 7.0, -2.0], method="Nelder-Mead", options={"maxiter": 30000, "xatol": 1e-10, "fatol": 1e-10})
+    py_gl_sigma = math.exp(r_gl.x[0])
+    py_gl_ea = r_gl.x[2] * 1000.0 * kb_ev
+    py_gl_n = -r_gl.x[3]
+    iv_gl = p12["ivAltGllLN"]
+    check("Interval-Censored 2-Stress GLL ALT (Temp+Volt Lognormal) matches SciPy (< 1%)",
+          rel_err(iv_gl["sigma"], py_gl_sigma) < 1e-2 and
+          rel_err(iv_gl["ea"], py_gl_ea) < 1e-2 and
+          rel_err(iv_gl["n"], py_gl_n) < 1e-2,
+          f"js={iv_gl}, py=(sigma={py_gl_sigma:.4f}, ea={py_gl_ea:.4f}, n={py_gl_n:.4f})")
+
+    # 9.7 Multi-Stress GLL ADT
+    check("GLL ADT IPL recovers voltage exponent n ≈ 2.20",
+          abs(p12["adtIplN"] - 2.2) < 0.05,
+          f"est_n={p12['adtIplN']}")
+    pk = p12["adtPeck"]
+    check("GLL ADT Peck recovers Ea ≈ 0.70 & n ≈ 2.50 with reproducible Bootstrap CI",
+          abs(pk["ea"] - 0.70) < 0.05 and abs(pk["n"] - 2.50) < 0.05 and
+          pk["boot1"] == pk["boot2"] and
+          pk["boot1"][0] is not None and 0 < pk["boot1"][0] < pk["boot1"][1],
+          f"peck={pk}")
+    ap = p12["adtArrPow"]
+    check("GLL ADT Arrhenius×IPL recovers Ea ≈ 0.65 & n ≈ 2.00",
+          abs(ap["ea"] - 0.65) < 0.05 and abs(ap["n"] - 2.00) < 0.05,
+          f"arrPow={ap}")
+    check("GLL ADT rejects collinear stress design matrix",
+          p12["adtCollinearRejected"] is True)
+
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
     print(f"==========================================")

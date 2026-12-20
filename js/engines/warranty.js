@@ -17,6 +17,42 @@ import { Weibull, Lognormal, Normal, Exponential } from '../core/distributions.j
 import { analyze as analyzeLife } from './life-analysis.js';
 
 /**
+ * 시작 연월('YYYY-MM') → 0-based 월 오프셋 (1월=0 .. 12월=11)
+ */
+export function parseStartMonthOffset(startYearMonth) {
+  if (!startYearMonth || typeof startYearMonth !== 'string') return 0;
+  const m = startYearMonth.trim().match(/^(\d{4})[-/.](\d{1,2})$/);
+  if (!m) return 0;
+  const mo = Number(m[2]);
+  if (mo < 1 || mo > 12) return 0;
+  return mo - 1;
+}
+
+/**
+ * 시작 연월('YYYY-MM') 기준 offset개월 후 연월 문자열 반환
+ */
+export function shiftYearMonth(startYearMonth, offsetMonths) {
+  if (!startYearMonth || typeof startYearMonth !== 'string') return null;
+  const m = startYearMonth.trim().match(/^(\d{4})[-/.](\d{1,2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  if (mo < 1 || mo > 12) return null;
+  const total = y * 12 + (mo - 1) + offsetMonths;
+  const ny = Math.floor(total / 12);
+  const nm = (total % 12) + 1;
+  return `${ny}-${String(nm).padStart(2, '0')}`;
+}
+
+export function formatCohortLabel(idx, startYearMonth = null) {
+  return shiftYearMonth(startYearMonth, idx) || `출하 ${idx + 1}기`;
+}
+
+export function formatCalendarColLabel(col1Based, startYearMonth = null) {
+  return shiftYearMonth(startYearMonth, col1Based - 1) || `M${col1Based}`;
+}
+
+/**
  * 결정론적 PRNG (테스트 재현성 지원용 Mulberry32)
  */
 function createRNG(seed = null) {
@@ -346,7 +382,8 @@ export function forecast(
   cohortsData = null,
   seasonalIndices = null,
   lastCalendarCol = null,
-  futureStartNextMonth = false
+  futureStartNextMonth = false,
+  startYearMonth = null
 ) {
   const monthly = [];
   let cumF = 0;
@@ -356,6 +393,7 @@ export function forecast(
     ? Math.max(...cohortsData.map(c => c.age))
     : 0;
   const calBase = Number.isFinite(lastCalendarCol) ? lastCalendarCol : maxAgeExisting;
+  const monthOffset = parseStartMonthOffset(startYearMonth);
 
   for (let month = 1; month <= forecastMonths; month++) {
     let monthlyF = 0;
@@ -411,7 +449,7 @@ export function forecast(
 
     // 계절성 지수 보정
     if (seasonalIndices && seasonalIndices.length === 12) {
-      const monthIdx = (calBase + month - 1) % 12;
+      const monthIdx = (monthOffset + calBase + month - 1) % 12;
       monthlyF *= seasonalIndices[monthIdx] ?? 1.0;
     }
 
@@ -421,6 +459,7 @@ export function forecast(
 
     monthly.push({
       month,
+      calendarLabel: shiftYearMonth(startYearMonth, calBase + month - 1) || `예측 ${month}월`,
       failures: monthlyF,
       cost,
       cumulativeFailures: cumF,
@@ -462,16 +501,17 @@ function quantileSorted(sorted, p) {
 function buildCohortProbVectors(
   dist, params, existingProduction, futureProductionMonthly, forecastMonths,
   warrantyMonths, averageAge, cohortsData, seasonalIndices = null, lastCalendarCol = null,
-  futureStartNextMonth = false
+  futureStartNextMonth = false, startYearMonth = null
 ) {
   const vectors = [];
   const maxAgeExisting = cohortsData && cohortsData.length > 0
     ? Math.max(...cohortsData.map(c => c.age))
     : 0;
   const calBase = Number.isFinite(lastCalendarCol) ? lastCalendarCol : maxAgeExisting;
+  const monthOffset = parseStartMonthOffset(startYearMonth);
   const applySeason = (inc, m) => {
     if (!seasonalIndices || seasonalIndices.length !== 12) return inc;
-    return inc * (seasonalIndices[(calBase + m - 1) % 12] ?? 1.0);
+    return inc * (seasonalIndices[(monthOffset + calBase + m - 1) % 12] ?? 1.0);
   };
   const clampProbs = (rawProbs) => {
     const out = new Array(rawProbs.length).fill(0);
@@ -571,6 +611,7 @@ export function forecastWithCI(
     seasonalIndices = null,
     lastCalendarCol = null,
     futureStartNextMonth = false,
+    startYearMonth = null,
     nSims = 2000,
     seed = null,
   } = {}
@@ -578,7 +619,7 @@ export function forecastWithCI(
   const dist = fitObj.name;
   const base = forecast(
     dist, fitObj.params, existingProduction, futureProductionMonthly,
-    forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
+    forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
   );
 
   const cov = fitObj.analysisResult?.fisherCI?.covMatrix ?? null;
@@ -595,7 +636,7 @@ export function forecastWithCI(
   // Plug-in용 고정 분포 확률 벡터 (사전 1회 계산, 계절성은 확률 단계에 내장)
   const fixedVectors = buildCohortProbVectors(
     dist, fitObj.params, existingProduction, futureProductionMonthly,
-    forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
+    forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
   );
 
   for (let s = 0; s < nSims; s++) {
@@ -648,7 +689,7 @@ export function forecastWithCI(
 
     const simRes = forecast(
       dist, simParams, existingProduction, futureProductionMonthly,
-      forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
+      forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
     );
 
     const rMonthly = new Array(forecastMonths).fill(0);
@@ -659,7 +700,7 @@ export function forecastWithCI(
     } else {
       const simVectors = buildCohortProbVectors(
         dist, simParams, existingProduction, futureProductionMonthly,
-        forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
+        forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
       );
       for (const vec of simVectors) {
         const draws = sampleCohortMultinomial(vec.nUnits, vec.probs, rng);
@@ -743,6 +784,7 @@ export function forecastWithCI(
  */
 export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = null, options = {}) {
   const ageMode = options.ageMode === 'jmp_next_month' ? 'jmp_next_month' : 'same_month_age1';
+  const monthOffset = parseStartMonthOffset(options.startYearMonth);
   const nCohorts = salesByPeriod.length;
   if (nCohorts < 3) {
     return {
@@ -780,7 +822,7 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
   const riskMonth = Array(12).fill(0);
 
   for (let j = 1; j <= maxJ; j++) {
-    const mIdx = (j - 1) % 12;
+    const mIdx = (monthOffset + j - 1) % 12;
     let O = 0;
     let E = 0;
     let risk = 0;
@@ -881,6 +923,7 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
  */
 export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {}) {
   const ageMode = options.ageMode === 'jmp_next_month' ? 'jmp_next_month' : 'same_month_age1';
+  const startYearMonth = options.startYearMonth || null;
   const nCohorts = salesByPeriod.length;
   const maxJ = findMaxReturnCol(salesByPeriod, returnsMatrix);
   const maxServiceAge = ageMode === 'jmp_next_month' ? Math.max(1, maxJ - 1) : maxJ;
@@ -908,7 +951,7 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
         rates.push({ age, rate: null, failures: null, isActive: false, anomaly: false });
       }
     }
-    heatmapData.push({ cohortIndex: i, cohortName: `출하 ${i + 1}기`, sales, rates });
+    heatmapData.push({ cohortIndex: i, cohortName: formatCohortLabel(i, startYearMonth), sales, rates });
   }
 
   for (let ageIdx = 0; ageIdx < maxServiceAge; ageIdx++) {
@@ -940,12 +983,12 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
 export function analyzeWarrantySensitivity(
   dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
   averageAge = null, cohortsData = null, periods = [6, 12, 18, 24, 36, 48],
-  seasonalIndices = null, lastCalendarCol = null, futureStartNextMonth = false
+  seasonalIndices = null, lastCalendarCol = null, futureStartNextMonth = false, startYearMonth = null
 ) {
   return periods.map(p => {
     const res = forecast(
       dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
-      p, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth
+      p, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
     );
     return { period: p, totalFailures: res.totalFailures, totalCost: res.totalCost };
   });

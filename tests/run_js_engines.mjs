@@ -12,7 +12,7 @@ import * as W from '../js/engines/warranty.js';
 import * as DEG from '../js/engines/degradation.js';
 import { computeModifiedAD, computeKaplanMeier, computeMedianRanks } from '../js/core/inference.js';
 import { normalizeObservations, Weibull, computeAICc } from '../js/core/distributions.js';
-import { parseTabularText, normalizeEventCode } from '../js/core/parser.js';
+import { parseTabularText, normalizeEventCode, convertDateRowsToLife, buildNevadaFromDates } from '../js/core/parser.js';
 
 // Read JSON input payload from stdin
 const chunks = [];
@@ -458,6 +458,193 @@ out.jmpParity = {
   jmp8FcOnWrongBaseTotal: jmp8FcOnDefaultBase.totalFailures,
   jmp8FcStrictNextTotal: jmp8FcStrictNext.totalFailures,
   jmp8SensStrictNext24: jmp8SensStrictNext.find(x => x.period === 24)?.totalFailures ?? null,
+};
+
+// 9. Phase 1 (v2.2) & Phase 2 (v2.3 + GLL 전면 통합) 검증
+// 9.1 Competing Risks
+const crRows = [
+  { time: 180, event: 'F', count: 1, mode: '솔더크랙' },
+  { time: 240, event: 'F', count: 1, mode: '솔더크랙' },
+  { time: 310, event: 'F', count: 1, mode: '솔더크랙' },
+  { time: 390, event: 'F', count: 1, mode: '솔더크랙' },
+  { time: 470, event: 'F', count: 1, mode: '솔더크랙' },
+  { time: 560, event: 'F', count: 1, mode: '솔더크랙' },
+  { time: 320, event: 'F', count: 1, mode: 'MLCC크랙' },
+  { time: 480, event: 'F', count: 1, mode: 'MLCC크랙' },
+  { time: 640, event: 'F', count: 1, mode: 'MLCC크랙' },
+  { time: 790, event: 'F', count: 1, mode: 'MLCC크랙' },
+  { time: 510, event: 'F', count: 1, mode: 'IC소손' },
+  { time: 710, event: 'F', count: 1, mode: 'IC소손' },
+  { time: 880, event: 'F', count: 1, mode: 'IC소손' },
+  { time: 950, event: 'C', count: 5 },
+];
+const crRes = LA.analyzeCompetingRisks(crRows, { distribution: 'weibull', confidence: 0.9 });
+const crSolderMode = crRes.modes.find(m => m.mode === '솔더크랙');
+const crSolderManualRows = crRows.map(r => (r.event === 'F' && r.mode === '솔더크랙') ? { time: r.time, event: 'F', count: r.count } : { time: r.time, event: 'C', count: r.count });
+const crSolderManual = LA.analyze(crSolderManualRows, { distribution: 'weibull', confidence: 0.9, includeMixture: false, computeProfileLR: false, generatePlots: false });
+const crMinusSolder = LA.evaluateCompetingSystem(crRes.modes, ['MLCC크랙', 'IC소손']);
+
+// R_sys(t) == prod R_k(t) check at midpoint
+const midIdx = Math.floor(crRes.systemAll.curve.t.length / 2);
+const rSysMid = crRes.systemAll.curve.rSys[midIdx];
+const prodRMid = crRes.activeDefault.reduce((acc, mName) => acc * (1 - crRes.systemAll.curve.modes[mName][midIdx]), 1);
+
+// 9.2 A/B LRT + B10 Ratio CI
+const abPooled = LA.analyze([...input.abGroupA, ...input.abGroupB], { distribution: 'weibull', confidence: 0.95, includeMixture: false, computeProfileLR: false, generatePlots: false });
+
+// 9.3 Multi-Defect AQL
+const multiAql = SP.AQLStandards.getMultiDefectPlan(1000, 'II', [
+  { name: '치명 (Critical)', aql: 0.1 },
+  { name: '중결점 (Major)', aql: 0.65 },
+  { name: '경결점 (Minor)', aql: 2.5 },
+], 'Normal');
+
+// 9.4 Accelerated Test -> FIT/PPM & Mission Profile AF
+const fitCheck = ACC.calcAcceleratedFIT({ af: 77.6454, n: 45, testTime: 1000, failures: 0, confidence: 0.9, missionHours: 1000 });
+const mpSingle = ACC.calcMissionProfileAF(0.7, [{ label: '상온', tempC: 55, sharePct: 100 }], 125);
+const mp3 = ACC.calcMissionProfileAF(0.7, [
+  { label: '저온', tempC: 25, sharePct: 50 },
+  { label: '상온', tempC: 55, sharePct: 30 },
+  { label: '고온', tempC: 75, sharePct: 20 },
+], 125);
+
+// 9.5 Date conversion & Nevada builder + startYearMonth offset
+const dateLife = convertDateRowsToLife('2024-01-01\t2024-04-10\tF\t1\n2024-02-01\t2024-05-01\tC\t2', '일');
+const nevDate = buildNevadaFromDates(
+  '2024-06\t1000\n2024-07\t2000\n2024-08\t1500',
+  '2024-06-10\t2024-07-15\t3\n2024-06-20\t2024-08-05\t5\n2024-07-02\t2024-08-18\t4',
+  'jmp_next_month'
+);
+const s12Sales = Array(12).fill(1000);
+const s12Mat = Array.from({ length: 12 }, (_, i) => {
+  const row = new Array(13).fill(null);
+  row[0] = 1000;
+  for (let j = i + 1; j <= 12; j++) row[j] = (j === 12) ? 20 : 2;
+  return row;
+});
+const seasJan = W.analyzeSeasonality(s12Sales, s12Mat, null, { startYearMonth: '2024-01' });
+const seasJun = W.analyzeSeasonality(s12Sales, s12Mat, null, { startYearMonth: '2024-06' });
+
+// 9.6 Interval-Censored GLL ALT (Arrhenius Weibull + 2-stress GLL Temp+Volt Weibull & Lognormal)
+const ivAltArrSpecs = [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }];
+const ivAltArrGroups = [
+  { stressValues: [85], intervals: [{ start: 0, end: 1000, count: 1 }, { start: 1000, end: 1500, count: 2 }, { start: 1500, end: 2200, count: 2 }], censored: [2200, 2200] },
+  { stressValues: [105], intervals: [{ start: 0, end: 300, count: 1 }, { start: 300, end: 500, count: 3 }, { start: 500, end: 700, count: 2 }], censored: [700] },
+  { stressValues: [125], intervals: [{ start: 0, end: 120, count: 2 }, { start: 120, end: 200, count: 3 }, { start: 200, end: 300, count: 2 }], censored: [] },
+];
+const ivAltArrW = ALT.fitALT(ivAltArrGroups, ivAltArrSpecs, { distribution: 'weibull', confidence: 0.95 });
+
+const ivAltGllSpecs = [
+  { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
+  { name: '전압(V)', type: 'log', useVal: 5 },
+];
+const ivAltGllGroups = [
+  { stressValues: [85, 10], intervals: [{ start: 1000, end: 2000, count: 2 }, { start: 2000, end: 3500, count: 2 }], censored: [3500] },
+  { stressValues: [85, 15], intervals: [{ start: 400, end: 900, count: 2 }, { start: 900, end: 1500, count: 2 }], censored: [1500] },
+  { stressValues: [125, 10], intervals: [{ start: 150, end: 320, count: 3 }, { start: 320, end: 500, count: 2 }], censored: [] },
+  { stressValues: [125, 15], intervals: [{ start: 0, end: 120, count: 2 }, { start: 120, end: 220, count: 3 }], censored: [] },
+];
+const ivAltGllW = ALT.fitALT(ivAltGllGroups, ivAltGllSpecs, { distribution: 'weibull', confidence: 0.95 });
+const ivAltGllLN = ALT.fitALT(ivAltGllGroups, ivAltGllSpecs, { distribution: 'lognormal', confidence: 0.95 });
+
+// 9.7 Multi-Stress GLL ADT (IPL, Peck, Arrhenius×IPL, Collinearity rejection, Bootstrap reproducibility)
+const KB_T = 8.617333262145e-5;
+const adtIplData = [];
+for (const [id, v, mult] of [['V1', 10, 0.99], ['V2', 10, 1.01], ['V3', 15, 0.99], ['V4', 15, 1.01], ['V5', 20, 0.99], ['V6', 20, 1.01]]) {
+  const b = 1e-4 * Math.pow(v, 2.2) * mult;
+  for (const t of [0, 100, 200, 300]) adtIplData.push({ id, stresses: [v], time: t, value: 10 + b * t });
+}
+const adtIplRes = DEG.analyzeADT(adtIplData, {
+  threshold: 50, direction: 'increasing', stressSpecs: [{ name: '전압(V)', type: 'log', useVal: 5 }], pathModel: 'linear', confidence: 0.95,
+});
+
+const adtPeckData = [];
+for (const [id, tC, rh, mult] of [
+  ['P1', 65, 70, 0.99], ['P2', 65, 70, 1.01],
+  ['P3', 65, 85, 0.99], ['P4', 65, 85, 1.01],
+  ['P5', 85, 70, 0.99], ['P6', 85, 70, 1.01],
+  ['P7', 85, 85, 0.99], ['P8', 85, 85, 1.01],
+]) {
+  const b = 1.5e2 * Math.exp(-0.7 / (KB_T * (tC + 273.15))) * Math.pow(rh, 2.5) * mult;
+  for (const t of [0, 100, 200, 300]) adtPeckData.push({ id, stresses: [tC, rh], time: t, value: 10 + b * t });
+}
+const adtPeckRes = DEG.analyzeADT(adtPeckData, {
+  threshold: 50, direction: 'increasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '습도(%RH)', type: 'log', useVal: 60 }],
+  pathModel: 'linear', confidence: 0.95, bootstrapSims: 200, bootstrapSeed: 777,
+});
+const adtPeckRes2 = DEG.analyzeADT(adtPeckData, {
+  threshold: 50, direction: 'increasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '습도(%RH)', type: 'log', useVal: 60 }],
+  pathModel: 'linear', confidence: 0.95, bootstrapSims: 200, bootstrapSeed: 777,
+});
+
+const adtArrPowData = [];
+for (const [id, tC, v, mult] of [
+  ['G1', 85, 10, 0.99], ['G2', 85, 10, 1.01],
+  ['G3', 85, 15, 0.99], ['G4', 85, 15, 1.01],
+  ['G5', 125, 10, 0.99], ['G6', 125, 10, 1.01],
+  ['G7', 125, 15, 0.99], ['G8', 125, 15, 1.01],
+]) {
+  const b = 8e4 * Math.exp(-0.65 / (KB_T * (tC + 273.15))) * Math.pow(v, 2.0) * mult;
+  for (const t of [0, 100, 200, 300]) adtArrPowData.push({ id, stresses: [tC, v], time: t, value: 10 + b * t });
+}
+const adtArrPowRes = DEG.analyzeADT(adtArrPowData, {
+  threshold: 50, direction: 'increasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 40 }, { name: '전압(V)', type: 'log', useVal: 5 }],
+  pathModel: 'linear', confidence: 0.95,
+});
+
+// Collinear stress matrix rejection check (exact 2-point design for 2 factors -> rank deficient)
+let adtCollinearRejected = false;
+try {
+  const bad = [];
+  for (const [id, tC, v] of [['C1', 85, 10], ['C2', 85, 10], ['C3', 85, 10], ['C4', 125, 15], ['C5', 125, 15], ['C6', 125, 15]]) {
+    for (const t of [0, 100, 200]) bad.push({ id, stresses: [tC, v], time: t, value: 10 + 0.1 * t });
+  }
+  DEG.analyzeADT(bad, {
+    threshold: 50,
+    stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 40 }, { name: '전압', type: 'log', useVal: 5 }],
+  });
+} catch {
+  adtCollinearRejected = true;
+}
+
+out.phase12 = {
+  competingRisks: {
+    solderAlpha: crSolderMode.result.params.alpha,
+    solderBeta: crSolderMode.result.params.beta,
+    manualAlpha: crSolderManual.params.alpha,
+    manualBeta: crSolderManual.params.beta,
+    rSysMid,
+    prodRMid,
+    b10All: crRes.systemAll.b10,
+    b10MinusSolder: crMinusSolder.b10,
+  },
+  abLrt: {
+    diffLrt: abDiff.lrt,
+    sameLrt: abSame.lrt,
+    diffRatioCI: abDiff.b10RatioCI,
+    manualDiffStat: Math.max(0, 2 * (abDiff.groups[0].result.ll + abDiff.groups[1].result.ll - abPooled.ll)),
+  },
+  multiAql: {
+    code: multiAql.code,
+    maxSampleSize: multiAql.maxSampleSize,
+    plans: multiAql.plans.map(p => ({ name: p.name, aql: p.aql, n: p.effectiveN, ac: p.ac, re: p.re })),
+  },
+  fitCheck,
+  mpSingle: { af: mpSingle.afEffective, expected: ACC.calcArrhenius(0.7, 55, 125), equivTemp: mpSingle.equivUseTempC },
+  mp3: { af: mp3.afEffective, equivTemp: mp3.equivUseTempC, sumPct: mp3.sumPct },
+  dateLife,
+  nevDate,
+  seasonShift: { janMaxIdx: seasJan.seasonalIndices.indexOf(Math.max(...seasJan.seasonalIndices)), junMaxIdx: seasJun.seasonalIndices.indexOf(Math.max(...seasJun.seasonalIndices)) },
+  ivAltArrW: { beta: ivAltArrW.beta, ea: ivAltArrW.Ea, b10: ivAltArrW.useCondition.bxLife.B10.estimate, ll: ivAltArrW.ll, summary: ivAltArrW.dataSummary },
+  ivAltGllW: { beta: ivAltGllW.beta, ea: ivAltGllW.Ea, n: ivAltGllW.stressParameters[1].value, b10: ivAltGllW.useCondition.bxLife.B10.estimate, ll: ivAltGllW.ll, summary: ivAltGllW.dataSummary },
+  ivAltGllLN: { sigma: ivAltGllLN.sigma, ea: ivAltGllLN.Ea, n: ivAltGllLN.stressParameters[1].value, b10: ivAltGllLN.useCondition.bxLife.B10.estimate, ll: ivAltGllLN.ll, summary: ivAltGllLN.dataSummary },
+  adtIplN: adtIplRes.stressParams[0].value,
+  adtPeck: { ea: adtPeckRes.Ea, n: adtPeckRes.stressParams[1].value, boot1: adtPeckRes.bootstrapB10CI, boot2: adtPeckRes2.bootstrapB10CI, b10: adtPeckRes.distributionFit?.bxLife?.B10?.estimate ?? null },
+  adtArrPow: { ea: adtArrPowRes.Ea, n: adtArrPowRes.stressParams[1].value },
+  adtCollinearRejected,
 };
 
 console.log(JSON.stringify(out));

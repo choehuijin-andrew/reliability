@@ -416,3 +416,125 @@ export function verifyReference(model, params, computedAF, relTol = 1e-4) {
     verified: relError < relTol,
   };
 }
+
+/**
+ * 가속 시험 결과 → 현장 고장률(FIT / PPM / 하한 MTBF) 환산 (단측 Chi-Square 상한)
+ * Ref: JEDEC JESD85 (Methods for Calculating Failure Rates in Units of FITs)
+ */
+export function calcAcceleratedFIT({
+  af,
+  n,
+  testTime,
+  failures = 0,
+  confidence = 0.9,
+  missionHours = 1000,
+}) {
+  assertPositive(af, '가속 계수(AF)');
+  if (!Number.isFinite(n) || n < 1) throw new Error('시료수(n)는 1 이상이어야 합니다.');
+  assertPositive(testTime, '시험 시간');
+  if (!Number.isInteger(failures) || failures < 0) {
+    throw new Error('발생 고장수(c)는 0 이상의 정수여야 합니다.');
+  }
+  if (!Number.isFinite(confidence) || confidence <= 0 || confidence >= 1) {
+    throw new Error('신뢰수준(C)은 0과 1 사이여야 합니다.');
+  }
+  if (!Number.isFinite(missionHours) || missionHours <= 0) {
+    throw new Error('목표 가동시간은 0보다 커야 합니다.');
+  }
+
+  const equivDeviceHours = n * testTime * af;
+  const df = 2 * (failures + 1);
+  const chi2Val = chi2PPF(confidence, df);
+  const lambdaUpper = chi2Val / (2 * equivDeviceHours); // 1 / h
+  const fitUpper = lambdaUpper * 1e9;
+  const ppmAtMission = (1 - Math.exp(-lambdaUpper * missionHours)) * 1e6;
+  const annualFailPct = (1 - Math.exp(-lambdaUpper * 8760)) * 100;
+  const mtbfLower = 1 / lambdaUpper;
+
+  return {
+    af,
+    n,
+    testTime,
+    failures,
+    confidence,
+    missionHours,
+    equivDeviceHours,
+    chi2Val,
+    df,
+    lambdaUpper,
+    fitUpper,
+    ppmAtMission,
+    annualFailPct,
+    mtbfLower,
+  };
+}
+
+/**
+ * Arrhenius 미션 프로파일(복합 사용 온도) 가중 등가 가속계수
+ * Ref: Miner 누적 손상 법칙 / JEDEC JESD91A
+ * AF_eff = ( Σ w_i / AF(T_i → T_s) )^(-1)
+ */
+export function calcMissionProfileAF(ea, profileRows, tStress) {
+  assertPositive(ea, '활성화 에너지(Ea)');
+  const tsK = toKelvin(tStress, '스트레스 온도');
+  if (!Array.isArray(profileRows) || profileRows.length === 0) {
+    throw new Error('최소 1개 이상의 사용 온도 프로파일 조건이 필요합니다.');
+  }
+
+  const parsed = profileRows
+    .map((r, idx) => ({
+      label: String(r.label || `조건 ${idx + 1}`).trim(),
+      tempC: Number(r.tempC),
+      sharePct: Number(r.sharePct),
+    }))
+    .filter(r => Number.isFinite(r.tempC) && Number.isFinite(r.sharePct) && r.sharePct > 0);
+
+  if (parsed.length === 0) {
+    throw new Error('유효한 사용 온도 및 비중(%) 조건을 입력하세요.');
+  }
+
+  const sumPct = parsed.reduce((s, r) => s + r.sharePct, 0);
+  if (sumPct <= 0) throw new Error('비중 합계는 0보다 커야 합니다.');
+
+  let sumInvAF = 0;
+  const items = parsed.map(r => {
+    const tuK = toKelvin(r.tempC, `사용 온도(${r.label})`);
+    if (tsK <= tuK) {
+      throw new Error(`스트레스 온도(${tStress}°C)는 모든 사용 온도(${r.tempC}°C)보다 높아야 합니다.`);
+    }
+    const weight = r.sharePct / sumPct;
+    const individualAF = calcArrhenius(ea, r.tempC, tStress);
+    const contrib = weight / individualAF;
+    sumInvAF += contrib;
+    return {
+      label: r.label,
+      tempC: r.tempC,
+      sharePct: r.sharePct,
+      weight,
+      individualAF,
+      _contrib: contrib,
+    };
+  });
+
+  const afEffective = 1 / sumInvAF;
+  const invTeqK = 1 / tsK + (K_B / ea) * Math.log(afEffective);
+  const equivUseTempC = 1 / invTeqK - K_OFF;
+
+  const finalized = items.map(it => ({
+    label: it.label,
+    tempC: it.tempC,
+    sharePct: it.sharePct,
+    weight: it.weight,
+    individualAF: it.individualAF,
+    damageShare: (it._contrib / sumInvAF) * 100,
+  }));
+
+  return {
+    afEffective,
+    equivUseTempC,
+    tStress,
+    ea,
+    sumPct,
+    items: finalized,
+  };
+}

@@ -91,6 +91,57 @@ export function downloadCSV(filename, headers = [], rows = []) {
 }
 
 /**
+ * HTML 테이블 DOM → 2차원 문자열 행렬
+ */
+export function tableToMatrix(tableEl) {
+  if (!tableEl) return [];
+  const rows = [];
+  tableEl.querySelectorAll('tr').forEach(tr => {
+    const cells = [];
+    tr.querySelectorAll('th, td').forEach(cell => {
+      cells.push((cell.textContent || '').replace(/\s+/g, ' ').trim());
+    });
+    if (cells.length > 0) rows.push(cells);
+  });
+  return rows;
+}
+
+export function exportTableCSV(tableEl, filename = 'rea-table.csv') {
+  const mat = tableToMatrix(tableEl);
+  if (mat.length === 0) return;
+  downloadCSV(filename, mat[0], mat.slice(1));
+  showToast('표 데이터가 CSV 파일로 저장되었습니다.');
+}
+
+export async function copyTableTSV(tableEl) {
+  const mat = tableToMatrix(tableEl);
+  if (mat.length === 0) return;
+  const tsv = mat.map(r => r.join('\t')).join('\n');
+  await copyTextToClipboard(tsv);
+}
+
+/**
+ * [data-export-table] 속성을 가진 테이블 상단에 경량 [CSV 저장] [엑셀 복사] 툴바 자동 부착
+ */
+export function attachTableExportTools(root) {
+  if (!root || typeof document === 'undefined') return;
+  root.querySelectorAll('table[data-export-table]').forEach(table => {
+    if (table.dataset.exportAttached === '1') return;
+    table.dataset.exportAttached = '1';
+    const filename = table.getAttribute('data-export-table') || 'rea-table.csv';
+    const bar = document.createElement('div');
+    bar.className = 'table-export-bar';
+    bar.innerHTML = `<button type="button" class="btn btn-secondary btn-xs js-tbl-csv">CSV 저장</button><button type="button" class="btn btn-secondary btn-xs js-tbl-tsv">엑셀 복사</button>`;
+    const host = table.closest('.table-wrap') || table;
+    if (host.parentElement) {
+      host.parentElement.insertBefore(bar, host);
+    }
+    bar.querySelector('.js-tbl-csv').addEventListener('click', () => exportTableCSV(table, filename));
+    bar.querySelector('.js-tbl-tsv').addEventListener('click', () => copyTableTSV(table));
+  });
+}
+
+/**
  * 단일 가로 KPI 요약 바 (얇은 1px 세로 구분선)
  * @param {Array<{label:string, value:string, sub?:string, tone?:string}>} items
  */
@@ -329,6 +380,7 @@ export function bindCommonInteractions(root) {
   if (root.querySelector('[data-latex] .katex-pending')) {
     renderKaTeX(root);
   }
+  attachTableExportTools(root);
   root.querySelectorAll('.compact-menu .menu-item').forEach(item => {
     item.addEventListener('click', () => {
       const det = item.closest('.compact-menu');

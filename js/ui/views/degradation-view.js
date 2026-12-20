@@ -79,11 +79,96 @@ function makeADTSample() {
   for (const [id, temp, mult] of specs) {
     const b = 5e5 * Math.exp(-0.6 / (K_B * (temp + 273.15))) * mult;
     for (const t of [0, 100, 200, 300, 400]) {
-      rows.push([id, temp, t, parseFloat((10 + b * t).toFixed(3))]);
+      rows.push([id, temp, t, parseFloat((10 + b * t).toFixed(3)), false]);
     }
   }
   return rows;
 }
+
+function makeADTIPLSample() {
+  const rows = [];
+  const specs = [
+    ['V1', 10, 0.92], ['V2', 10, 1.00], ['V3', 10, 1.08],
+    ['V4', 15, 0.94], ['V5', 15, 1.02], ['V6', 15, 1.09],
+    ['V7', 20, 0.91], ['V8', 20, 0.99], ['V9', 20, 1.10],
+  ];
+  for (const [id, volt, mult] of specs) {
+    const b = 1.2e-4 * Math.pow(volt, 2.2) * mult;
+    for (const t of [0, 100, 200, 300, 400]) {
+      rows.push([id, volt, t, parseFloat((10 + b * t).toFixed(3)), false]);
+    }
+  }
+  return rows;
+}
+
+function makeADTPeckSample() {
+  const K_B = 8.617333262145e-5;
+  const rows = [];
+  const specs = [
+    ['P1', 65, 70, 0.92], ['P2', 65, 70, 1.00], ['P3', 65, 70, 1.08],
+    ['P4', 65, 85, 0.93], ['P5', 65, 85, 1.02], ['P6', 65, 85, 1.09],
+    ['P7', 85, 70, 0.94], ['P8', 85, 70, 1.01], ['P9', 85, 70, 1.07],
+    ['P10', 85, 85, 0.91], ['P11', 85, 85, 1.00], ['P12', 85, 85, 1.10],
+  ];
+  for (const [id, temp, rh, mult] of specs) {
+    const b = 1.5e2 * Math.exp(-0.7 / (K_B * (temp + 273.15))) * Math.pow(rh, 2.5) * mult;
+    for (const t of [0, 100, 200, 300, 400]) {
+      rows.push([id, temp, rh, t, parseFloat((10 + b * t).toFixed(3)), false]);
+    }
+  }
+  return rows;
+}
+
+function makeADTArrPowerSample() {
+  const K_B = 8.617333262145e-5;
+  const rows = [];
+  const specs = [
+    ['G1', 85, 10, 0.92], ['G2', 85, 10, 1.00], ['G3', 85, 10, 1.08],
+    ['G4', 85, 15, 0.93], ['G5', 85, 15, 1.01], ['G6', 85, 15, 1.09],
+    ['G7', 125, 10, 0.94], ['G8', 125, 10, 1.02], ['G9', 125, 10, 1.07],
+    ['G10', 125, 15, 0.91], ['G11', 125, 15, 1.00], ['G12', 125, 15, 1.10],
+  ];
+  for (const [id, temp, volt, mult] of specs) {
+    const b = 8e4 * Math.exp(-0.65 / (K_B * (temp + 273.15))) * Math.pow(volt, 2.0) * mult;
+    for (const t of [0, 100, 200, 300, 400]) {
+      rows.push([id, temp, volt, t, parseFloat((10 + b * t).toFixed(3)), false]);
+    }
+  }
+  return rows;
+}
+
+const ADT_PRESETS = {
+  arrhenius: {
+    label: 'Arrhenius (온도 단독)',
+    threshold: 50,
+    stresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }],
+    makeRows: makeADTSample,
+  },
+  ipl: {
+    label: 'IPL (전압/전류 단독)',
+    threshold: 50,
+    stresses: [{ name: '전압(V)', type: 'log', useVal: 5 }],
+    makeRows: makeADTIPLSample,
+  },
+  peck: {
+    label: 'Peck (온도 + 습도)',
+    threshold: 50,
+    stresses: [
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
+      { name: '습도(%RH)', type: 'log', useVal: 60 },
+    ],
+    makeRows: makeADTPeckSample,
+  },
+  arrhenius_power: {
+    label: '복합 (온도 + 전압 · GLL)',
+    threshold: 50,
+    stresses: [
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
+      { name: '전압(V)', type: 'log', useVal: 5 },
+    ],
+    makeRows: makeADTArrPowerSample,
+  },
+};
 
 const localState = {
   subTab: 'general',
@@ -92,8 +177,11 @@ const localState = {
   direction: 'increasing',
   model: 'auto',
   dist: 'weibull',
-  generalRows: GENERAL_SAMPLES.linear.rows.map(r => r.slice()),
+  generalRows: GENERAL_SAMPLES.linear.rows.map(r => [...r, false]),
   useTemp: 25,
+  adtPreset: 'arrhenius',
+  adtStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }],
+  adtBootstrap: false,
   adtThreshold: 50,
   adtDirection: 'increasing',
   adtPath: 'linear',
@@ -117,6 +205,7 @@ export function getSessionSnapshot() {
   flushGrid();
   return {
     ...localState,
+    adtStresses: (localState.adtStresses || []).map(s => ({ ...s })),
     generalRows: localState.generalRows.map(r => r.slice()),
     adtRows: localState.adtRows.map(r => r.slice()),
   };
@@ -124,8 +213,11 @@ export function getSessionSnapshot() {
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { generalRows, adtRows, ...rest } = snap;
+  const { generalRows, adtRows, adtStresses, ...rest } = snap;
   Object.assign(localState, rest);
+  if (Array.isArray(adtStresses) && adtStresses.length > 0) {
+    localState.adtStresses = adtStresses.map(s => ({ ...s }));
+  }
   if (Array.isArray(generalRows) && generalRows.length > 0) {
     localState.generalRows = generalRows.map(r => r.slice());
   }
@@ -247,15 +339,37 @@ function renderGeneral(body, ctx) {
     if (_hot) { _hot.destroy(); _hot = null; _hotTab = null; }
     const el = body.querySelector('#deg-hot');
     if (typeof window.Handsontable === 'undefined') return;
+    const norm = rows.map(r => {
+      const copy = r.slice();
+      while (copy.length < 4) copy.push(copy.length === 3 ? false : '');
+      if (typeof copy[3] !== 'boolean') copy[3] = copy[3] === true || copy[3] === 'true';
+      return copy.slice(0, 4);
+    });
     _hot = new window.Handsontable(el, {
-      data: rows.map(r => r.slice()),
-      colHeaders: ['시료ID', unit === '시간' ? '시간 (h)' : `시간(${unit})`, '측정값'],
+      data: norm,
+      colHeaders: ['시료ID', unit === '시간' ? '시간 (h)' : `시간(${unit})`, '측정값', '제외'],
       rowHeaders: true,
       height: 270,
       width: '100%',
       stretchH: 'all',
       minSpareRows: 2,
       licenseKey: 'non-commercial-and-evaluation',
+      columns: [
+        { type: 'text' },
+        { type: 'numeric' },
+        { type: 'numeric' },
+        { type: 'checkbox' },
+      ],
+      cells(row, col) {
+        if (this.instance.getDataAtCell(row, 3) === true && col !== 3) {
+          return { className: 'excluded-cell' };
+        }
+        return {};
+      },
+      afterChange(changes, source) {
+        if (source === 'loadData' || !changes) return;
+        if (changes.some(([, col]) => col === 3)) this.render();
+      },
     });
     _hotTab = 'general';
   };
@@ -272,10 +386,16 @@ function renderGeneral(body, ctx) {
       localState.confidence = parseFloat(body.querySelector('#deg-conf').value) || 95;
       flushGrid();
 
+      let excludedCount = 0;
       const rows = (localState.generalRows || sample.rows)
-        .filter(r => r[0] && r[1] !== null && r[2] !== null && r[1] !== '' && r[2] !== '')
+        .filter(r => {
+          if (!r || !r[0] || r[1] === null || r[2] === null || r[1] === '' || r[2] === '') return false;
+          if (r[3] === true || r[3] === 'true') { excludedCount++; return false; }
+          return true;
+        })
         .map(r => ({ id: String(r[0]), time: parseFloat(r[1]), value: parseFloat(r[2]) }))
         .filter(r => Number.isFinite(r.time) && Number.isFinite(r.value));
+      if (excludedCount > 0) showToast(`제외 체크된 ${excludedCount}개 행을 건너뛰고 분석했습니다.`);
 
       const res = analyzeGeneral(rows, {
         threshold: localState.threshold,
@@ -334,7 +454,7 @@ function renderGeneral(body, ctx) {
           </table></div>
           <h4 class="chart-title">시료별 적합 결과 및 추정 수명 (공통 모델: ${escHtml(res.selectedCommonModel || localState.model)})</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
-            <table class="compact-ci-table">
+            <table class="compact-ci-table" data-export-table="degradation-general-units.csv">
               <thead><tr><th>시료</th><th>적용 모델</th><th>R²</th><th>추정 수명 (${escHtml(unit === '시간' ? 'h' : unit)})</th></tr></thead>
               <tbody>${res.units.map(u => `<tr>
                 <td><strong>${escHtml(u.id)}</strong></td>
@@ -346,11 +466,22 @@ function renderGeneral(body, ctx) {
           </div>
           <div class="formula-section">${degFormula}</div>
         </div>
+        ${res.lifetimes.length >= 2 ? `
+        <div style="margin-top:0.85rem;display:flex;justify-content:flex-end">
+          <button type="button" id="deg-to-analysis" class="btn btn-secondary btn-sm">추정 수명을 수명 분석으로 보내기 →</button>
+        </div>` : ''}
       `;
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
         if (paneId === 'paths') Charts.resizeAll();
         if (paneId === 'models') renderKaTeX(resEl);
+      });
+      resEl.querySelector('#deg-to-analysis')?.addEventListener('click', () => {
+        const lifeRows = [
+          ...res.lifetimes.map(t => [Number(t.toFixed(2)), 'F', 1, false]),
+          ...res.rightCensored.filter(t => t > 0).map(t => [Number(t.toFixed(2)), 'C', 1, false]),
+        ];
+        ctx.navigateTo('analysis', 'input', { fromDegradation: { rows: lifeRows, sourceLabel: '일반 열화 분석' } });
       });
       const maxT = Math.max(...rows.map(d => d.time), ...res.lifetimes.filter(t => t < Math.max(...rows.map(d => d.time)) * 4)) * 1.15;
       Charts.drawDegradationPaths('deg-chart', res.units, localState.threshold, maxT, predictDegradationPath, unit);
@@ -402,13 +533,13 @@ function renderGeneral(body, ctx) {
   });
   body.querySelector('#deg-add-row').addEventListener('click', () => {
     if (!_hot) return;
-    localState.generalRows = [..._hot.getData(), ['', '', '']];
-    _hot.loadData(localState.generalRows);
+    localState.generalRows = [..._hot.getData(), ['', '', '', false]];
+    initGrid(localState.generalRows);
   });
   body.querySelector('#deg-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 2) return;
     localState.generalRows = _hot.getData().slice(0, -1);
-    _hot.loadData(localState.generalRows);
+    initGrid(localState.generalRows);
   });
   body.querySelector('#deg-paste').addEventListener('click', () => {
     openPasteModal({
@@ -418,9 +549,13 @@ function renderGeneral(body, ctx) {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _hot) {
           const loadedCount = parsed.rows.length;
-          const copy = parsed.rows.map(r => r.slice());
+          const copy = parsed.rows.map(r => {
+            const next = r.slice();
+            while (next.length < 4) next.push(next.length === 3 ? false : '');
+            return next;
+          });
           localState.generalRows = copy.map(r => r.slice());
-          _hot.loadData(copy);
+          initGrid(copy);
           showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
           run();
         }
@@ -438,9 +573,13 @@ function renderGeneral(body, ctx) {
     const dataOnly = rows.filter(r => r.length >= 3 && !Number.isNaN(Number(r[1])));
     if (dataOnly.length > 0) {
       const loadedCount = dataOnly.length;
-      const copy = dataOnly.map(r => r.slice());
+      const copy = dataOnly.map(r => {
+        const next = r.slice();
+        while (next.length < 4) next.push(next.length === 3 ? false : '');
+        return next;
+      });
       localState.generalRows = copy.map(r => r.slice());
-      _hot.loadData(copy);
+      initGrid(copy);
       showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
       run();
     }
@@ -461,16 +600,48 @@ function renderGeneral(body, ctx) {
 
 function renderADT(body, ctx) {
   const unit = ctx.state.unit;
+  const unitShort = unit === '시간' ? 'h' : unit;
+  if (!Array.isArray(localState.adtStresses) || localState.adtStresses.length === 0) {
+    localState.adtStresses = [{ name: '온도(°C)', type: 'reciprocal_k', useVal: localState.useTemp ?? 25 }];
+  }
+  const stressSpecRows = localState.adtStresses.map((s, idx) => `
+    <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
+      <input type="text" class="js-adt-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
+      <select class="js-adt-sp-type" data-idx="${idx}">
+        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1/T)</option>
+        <option value="log"${s.type === 'log' ? ' selected' : ''}>IPL (ln S)</option>
+        <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
+        <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
+      </select>
+      <input type="number" class="js-adt-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
+    </div>`).join('');
+
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
-      <h3 class="section-title">가속 열화(ADT) 데이터 입력</h3>
+      <h3 class="section-title">가속 열화(ADT · GLL) 입력</h3>
       <div class="grid-2">
+        <div>
+          ${labelWithHelp('가속 모델 프리셋', 'Arrhenius, IPL, Peck, Arrhenius×IPL 또는 커스텀 다요인 GLL을 지원합니다.', 'adt-preset')}
+          <select id="adt-preset">
+            ${Object.entries(ADT_PRESETS).map(([k, v]) => `<option value="${k}"${localState.adtPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
+          </select>
+        </div>
         <div>${labelWithHelp('고장 임계값', '성능이 이 값에 도달하면 고장으로 봅니다.', 'adt-thr')}<input type="number" id="adt-thr" value="${localState.adtThreshold}" step="1"></div>
-        <div>${labelWithHelp('사용 온도 (°C)', '외삽할 현장 온도입니다.', 'adt-use')}<input type="number" id="adt-use" value="${localState.useTemp}" step="1"></div>
+      </div>
+
+      <div style="margin-top:0.65rem">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div class="muted-text" style="font-size:0.76rem">스트레스 요인 (이름 / 변환 / 사용값)</div>
+          <div class="btn-group-inline">
+            <button type="button" id="adt-add-stress" class="btn btn-secondary btn-xs">+ 추가</button>
+            <button type="button" id="adt-del-stress" class="btn btn-secondary btn-xs">− 삭제</button>
+          </div>
+        </div>
+        ${stressSpecRows}
       </div>
 
       <details class="adv-panel">
-        <summary>모델 옵션 (<span id="adt-adv-sum">${escHtml(localState.adtPath)} · ${escHtml(localState.adtDist)} · ${localState.confidence}%</span>)</summary>
+        <summary>모델 옵션 (<span id="adt-adv-sum">${escHtml(localState.adtPath)} · ${escHtml(localState.adtDist)} · ${localState.confidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}</span>)</summary>
         <div class="adv-panel-body">
           <div class="grid-2">
             <div>${labelWithHelp('열화 경로 모델', '시료별 시간에 따른 열화 형태', 'adt-path')}
@@ -494,7 +665,13 @@ function renderADT(body, ctx) {
                 <option value="lognormal"${localState.adtDist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
               </select>
             </div>
-            <div>${labelWithHelp('신뢰수준 (CI)', 'Ea 및 수명 분포 신뢰구간 수준입니다.', 'adt-conf')}<div class="input-with-unit"><input type="number" id="adt-conf" value="${localState.confidence}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div></div>
+            <div>${labelWithHelp('신뢰수준 (CI)', '가속 파라미터 및 수명 분포 신뢰구간 수준입니다.', 'adt-conf')}<div class="input-with-unit"><input type="number" id="adt-conf" value="${localState.confidence}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div></div>
+          </div>
+          <div style="margin-top:0.65rem">
+            <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;cursor:pointer;margin:0">
+              <input type="checkbox" id="adt-boot"${localState.adtBootstrap ? ' checked' : ''} style="width:auto">
+              Parametric Bootstrap (300회)로 가속 모델 오차 반영
+            </label>
           </div>
         </div>
       </details>
@@ -521,69 +698,171 @@ function renderADT(body, ctx) {
     <div id="adt-result" class="glass-card"></div>
   </div>`;
 
-  if (!Array.isArray(localState.adtRows) || localState.adtRows.length === 0) {
-    localState.adtRows = makeADTSample();
-  }
-  if (typeof window.Handsontable !== 'undefined') {
-    _hot = new window.Handsontable(body.querySelector('#adt-hot'), {
-      data: localState.adtRows.map(r => r.slice()),
-      colHeaders: ['시료ID', '온도(°C)', unit === '시간' ? '시간 (h)' : `시간(${unit})`, '열화량'],
-      rowHeaders: true,
-      height: 280,
-      width: '100%',
-      stretchH: 'all',
-      minSpareRows: 2,
-      licenseKey: 'non-commercial-and-evaluation',
+  const syncSpecs = () => {
+    body.querySelectorAll('.js-adt-sp-name').forEach(el => {
+      localState.adtStresses[Number(el.dataset.idx)].name = el.value;
     });
-    _hotTab = 'adt';
+    body.querySelectorAll('.js-adt-sp-type').forEach(el => {
+      localState.adtStresses[Number(el.dataset.idx)].type = el.value;
+    });
+    body.querySelectorAll('.js-adt-sp-use').forEach(el => {
+      localState.adtStresses[Number(el.dataset.idx)].useVal = parseFloat(el.value);
+    });
+    const thermal = localState.adtStresses.find(s => s.type === 'reciprocal_k');
+    if (thermal && Number.isFinite(thermal.useVal)) localState.useTemp = thermal.useVal;
+  };
+
+  const initGrid = (rowsData) => {
+    if (_hot) { _hot.destroy(); _hot = null; _hotTab = null; }
+    const p = localState.adtStresses.length;
+    const totalCols = p + 4; // [id, s1..sp, time, value, exclude]
+    const exCol = totalCols - 1;
+    const colHeaders = ['시료ID', ...localState.adtStresses.map(s => s.name), unit === '시간' ? '시간 (h)' : `시간(${unit})`, '열화량', '제외'];
+    const cols = [
+      { type: 'text' },
+      ...localState.adtStresses.map(() => ({ type: 'numeric' })),
+      { type: 'numeric' },
+      { type: 'numeric' },
+      { type: 'checkbox' },
+    ];
+    const norm = rowsData.map(r => {
+      const copy = r.slice();
+      while (copy.length < totalCols) copy.push(copy.length === exCol ? false : '');
+      if (typeof copy[exCol] !== 'boolean') copy[exCol] = copy[exCol] === true || copy[exCol] === 'true';
+      return copy.slice(0, totalCols);
+    });
+    if (typeof window.Handsontable !== 'undefined') {
+      _hot = new window.Handsontable(body.querySelector('#adt-hot'), {
+        data: norm,
+        colHeaders,
+        rowHeaders: true,
+        height: 270,
+        width: '100%',
+        stretchH: 'all',
+        minSpareRows: 2,
+        licenseKey: 'non-commercial-and-evaluation',
+        columns: cols,
+        cells(row, col) {
+          if (this.instance.getDataAtCell(row, exCol) === true && col !== exCol) {
+            return { className: 'excluded-cell' };
+          }
+          return {};
+        },
+        afterChange(changes, source) {
+          if (source === 'loadData' || !changes) return;
+          if (changes.some(([, col]) => col === exCol)) this.render();
+        },
+      });
+      _hotTab = 'adt';
+    }
+  };
+
+  if (!Array.isArray(localState.adtRows) || localState.adtRows.length === 0) {
+    localState.adtRows = (ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius).makeRows();
   }
+  initGrid(localState.adtRows);
 
   const run = () => {
     const errEl = body.querySelector('#adt-err');
     clearInlineError(errEl);
     try {
+      syncSpecs();
       localState.adtThreshold = parseFloat(body.querySelector('#adt-thr').value);
-      localState.useTemp = parseFloat(body.querySelector('#adt-use').value);
       localState.confidence = parseFloat(body.querySelector('#adt-conf').value) || 95;
       localState.adtPath = body.querySelector('#adt-path').value;
       localState.adtDist = body.querySelector('#adt-dist').value;
       localState.adtDirection = body.querySelector('#adt-dir').value;
+      localState.adtBootstrap = Boolean(body.querySelector('#adt-boot')?.checked);
       flushGrid();
 
-      const data = localState.adtRows
-        .filter(r => r[0] && r[1] !== null && r[2] !== null && r[3] !== null)
-        .map(r => ({ id: String(r[0]), stress: parseFloat(r[1]), time: parseFloat(r[2]), value: parseFloat(r[3]) }))
-        .filter(r => Number.isFinite(r.stress) && Number.isFinite(r.time) && Number.isFinite(r.value));
+      const p = localState.adtStresses.length;
+      const exCol = p + 3;
+      let excludedCount = 0;
+      const data = [];
+      for (const r of (localState.adtRows || [])) {
+        if (!r || !r[0]) continue;
+        if (r[exCol] === true || r[exCol] === 'true') { excludedCount++; continue; }
+        const stresses = [];
+        let ok = true;
+        for (let j = 0; j < p; j++) {
+          const v = parseFloat(r[j + 1]);
+          if (!Number.isFinite(v)) { ok = false; break; }
+          stresses.push(v);
+        }
+        const time = parseFloat(r[p + 1]);
+        const value = parseFloat(r[p + 2]);
+        if (!ok || !Number.isFinite(time) || !Number.isFinite(value)) continue;
+        data.push({ id: String(r[0]), stress: stresses[0], stresses, time, value });
+      }
+      if (excludedCount > 0) showToast(`제외 체크된 ${excludedCount}개 행을 건너뛰고 분석했습니다.`);
 
       const res = analyzeADT(data, {
         threshold: localState.adtThreshold,
         direction: localState.adtDirection,
+        stressSpecs: localState.adtStresses,
         useTemp: localState.useTemp,
         pathModel: localState.adtPath,
         lifetimeDist: localState.adtDist,
         confidence: localState.confidence / 100,
+        bootstrapSims: localState.adtBootstrap ? 300 : 0,
       });
       const insight = explainADT(res, unit);
       const b10 = res.distributionFit?.bxLife?.B10;
+      const isMulti = res.stressSpecs.length >= 2;
+      const useSummary = res.stressSpecs.map(s => `${s.name}=${s.useVal}`).join(', ');
 
       const adtAdv = body.querySelector('#adt-adv-sum');
-      if (adtAdv) adtAdv.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.confidence}%`;
+      if (adtAdv) adtAdv.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.confidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
 
-      const adtFormula = localState.adtPath === 'sqrt'
-        ? formulaStep('개별 시료 Arrhenius OLS (확산 √t 시간 가속)', `\\ln|b_i| = ${res.intercept.toFixed(4)} ${res.slope >= 0 ? '+' : ''}${res.slope.toFixed(4)}\\left(\\frac{1000}{T_{K,i}}\\right) \\Rightarrow E_a = -2\\cdot\\text{slope}\\cdot 1000 k_B = ${res.Ea.toFixed(4)}\\,\\text{eV}`) +
-          formulaStep(`사용 온도(${res.useTemp}°C) 외삽`, `b_{\\text{use}} = ${res.b_use.toExponential(4)}/\\sqrt{\\text{${escHtml(unit)}}},\\quad b_{\\text{use},i} = \\frac{b_i}{\\sqrt{AF(T_i \\to ${res.useTemp}^\\circ\\text{C})}}`)
-        : formulaStep('개별 시료 Arrhenius OLS', `\\ln|b_i| = ${res.intercept.toFixed(4)} ${res.slope >= 0 ? '+' : ''}${res.slope.toFixed(4)}\\left(\\frac{1000}{T_{K,i}}\\right) \\Rightarrow E_a = ${res.Ea.toFixed(4)}\\,\\text{eV}`) +
-          formulaStep(`사용 온도(${res.useTemp}°C) 외삽`, `b_{\\text{use}} = ${res.b_use.toExponential(4)}/\\text{${escHtml(unit)}},\\quad b_{\\text{use},i} = \\frac{b_i}{AF(T_i \\to ${res.useTemp}^\\circ\\text{C})}`);
+      const gllTerms = res.coefVector.slice(1).map((a, j) => `${a >= 0 ? '+' : ''}${a.toFixed(4)}\\,X_{${j + 1},i}`).join(' ');
+      const adtFormula = formulaStep(
+        isMulti ? 'GLL 다중 선형회귀 OLS (개별 시료)' : '개별 시료 가속 선형회귀 OLS',
+        `\\ln|b_i| = ${res.intercept.toFixed(4)} ${gllTerms}${localState.adtPath === 'sqrt' ? '\\quad (\\text{확산 }\\sqrt{t}:\\, m=2)' : ''}`
+      ) + res.stressParams.map(sp => formulaStep(
+        sp.label,
+        `${sp.shortLabel} = ${sp.value.toFixed(4)}\\,\\text{${escHtml(sp.unit)}}`
+      )).join('');
+
+      const stripItems = [
+        ...res.stressParams.map(sp => ({
+          label: sp.shortLabel === 'Ea' ? 'Ea (eV)' : `${sp.name} (${sp.shortLabel})`,
+          value: `${sp.value.toFixed(3)}${sp.unit ? ' ' + sp.unit : ''}`,
+          tone: 'accent',
+          sub: `CI ${fmtCI(sp.ci?.[0], sp.ci?.[1], 3)}`,
+        })),
+        { label: isMulti ? 'GLL R²' : '적합 R²', value: res.altR2.toFixed(4) },
+        {
+          label: 'B10 / B50 (사용 조건)',
+          value: b10 ? `${fmtInt(b10.estimate)} ${unitShort}` : '—',
+          tone: 'success',
+          sub: res.medianLifetime ? `중앙수명(B50): ${fmtInt(res.medianLifetime)} ${unitShort}` : '',
+        },
+        ...(res.bootstrapB10CI?.[0] !== null
+          ? [{
+              label: `Bootstrap B10 CI (${res.bootstrapSims}회)`,
+              value: fmtCI(res.bootstrapB10CI[0], res.bootstrapB10CI[1], 0, ` ${unitShort}`),
+              tone: 'warning',
+              sub: '가속 모델 오차 포함',
+            }]
+          : (res.conservativeB10 !== null && Number.isFinite(res.conservativeEa)
+              ? [{
+                  label: '보수적 B10 (Ea 하한)',
+                  value: `${fmtInt(res.conservativeB10)} ${unitShort}`,
+                  tone: 'warning',
+                  sub: `Ea 하한 ${res.conservativeEa.toFixed(3)} eV`,
+                }]
+              : [])),
+      ];
+
+      const fmtUnitStress = (u) => {
+        if (Array.isArray(u.rawStresses) && u.rawStresses.length > 1) return u.rawStresses.join(' / ');
+        const sp0 = res.stressSpecs[0];
+        return sp0?.type === 'reciprocal_k' ? `${u.stress}°C` : `${u.stress}`;
+      };
 
       const resEl = body.querySelector('#adt-result');
-      const unitShort = unit === '시간' ? 'h' : unit;
       resEl.innerHTML = `
-        ${renderMetricStrip([
-          { label: '활성화 에너지 (Ea)', value: `${res.Ea.toFixed(3)} eV`, tone: 'accent', sub: `CI ${fmtCI(res.EaCI[0], res.EaCI[1], 3)}` },
-          { label: 'Arrhenius R²', value: res.altR2.toFixed(4) },
-          { label: `B10 / B50 (${res.useTemp}°C)`, value: b10 ? `${fmtInt(b10.estimate)} ${unitShort}` : '—', tone: 'success', sub: res.medianLifetime ? `중앙수명(B50): ${fmtInt(res.medianLifetime)} ${unitShort}` : '' },
-          { label: '보수적 B10 (Ea 하한)', value: res.conservativeB10 ? `${fmtInt(res.conservativeB10)} ${unitShort}` : '—', tone: 'warning', sub: Number.isFinite(res.conservativeEa) ? `Ea 하한 ${res.conservativeEa.toFixed(3)} eV` : '' },
-        ])}
+        ${renderMetricStrip(stripItems)}
         ${renderInsightCard(insight, 'adt')}
 
         <div class="seg-tabs">
@@ -593,29 +872,29 @@ function renderADT(body, ctx) {
 
         <div class="seg-pane active" data-pane="charts">
           <div style="margin-bottom:1rem">
-            <h4 class="chart-title">① 온도별 원본 열화 경로 (시간 vs 열화량)</h4>
+            <h4 class="chart-title">① 스트레스 조건별 원본 열화 경로 (시간 vs 열화량)</h4>
             <div class="chart-container" style="height:230px"><canvas id="adt-raw-chart"></canvas></div>
           </div>
           <div class="grid-2">
             <div>
-              <h4 class="chart-title">② Arrhenius 적합선 (1000/T vs ln|b|)</h4>
+              <h4 class="chart-title">② ${isMulti ? 'GLL 다중회귀 적합 진단 (예측 vs 관측 ln|b|)' : '가속 적합선'}</h4>
               <div class="chart-container" style="height:240px"><canvas id="adt-arr-chart"></canvas></div>
             </div>
             <div>
-              <h4 class="chart-title">③ 사용 조건(${res.useTemp}°C) F(t) (${escHtml(localState.adtDist)})</h4>
+              <h4 class="chart-title">③ 사용 조건(${escHtml(useSummary)}) F(t) (${escHtml(localState.adtDist)})</h4>
               <div class="chart-container" style="height:240px"><canvas id="adt-cdf-chart"></canvas></div>
             </div>
           </div>
-          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 <code>Ea</code> 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 보수적 설계 시 상단의 <strong>Ea 하한 기준 보수적 B10</strong>을 함께 참고하세요.</p>
+          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Parametric Bootstrap (300회)</strong>을 켜면 모델 오차가 반영된 B10 구간을 확인할 수 있습니다.</p>
         </div>
 
         <div class="seg-pane" data-pane="table">
           <div class="table-wrapper" style="margin-bottom:0.85rem">
-            <table class="compact-ci-table">
-              <thead><tr><th>시료</th><th>온도</th><th>열화 속도 (bᵢ)</th><th>AF</th><th>예측 가상 수명 (${escHtml(unitShort)})</th></tr></thead>
+            <table class="compact-ci-table" data-export-table="degradation-adt-units.csv">
+              <thead><tr><th>시료</th><th>스트레스</th><th>열화 속도 (bᵢ)</th><th>AF</th><th>예측 가상 수명 (${escHtml(unitShort)})</th></tr></thead>
               <tbody>${res.unitsWithLifetimes.map(u => `<tr>
                 <td><strong>${escHtml(u.id)}</strong></td>
-                <td>${u.stress}°C</td>
+                <td class="nowrap-cell">${escHtml(fmtUnitStress(u))}</td>
                 <td>${u.b_est.toExponential(3)}</td>
                 <td>${fmtNum(u.af, 1)}×</td>
                 <td>${fmtInt(u.tPseudo)}</td>
@@ -624,10 +903,9 @@ function renderADT(body, ctx) {
           </div>
           <div class="formula-section">${adtFormula}</div>
         </div>
-        <div style="margin-top:0.85rem;display:flex;justify-content:flex-end">
-          <button type="button" id="adt-to-acc" class="btn btn-secondary btn-sm">
-            추정 Ea·β로 가속 시험 설계 →
-          </button>
+        <div style="margin-top:0.85rem;display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap">
+          <button type="button" id="adt-to-analysis" class="btn btn-secondary btn-sm">추정 수명을 수명 분석으로 보내기 →</button>
+          <button type="button" id="adt-to-acc" class="btn btn-secondary btn-sm">추정 파라미터로 가속 시험 설계 →</button>
         </div>
       `;
       bindCommonInteractions(resEl);
@@ -635,15 +913,33 @@ function renderADT(body, ctx) {
         if (paneId === 'charts') Charts.resizeAll();
         if (paneId === 'table') renderKaTeX(resEl);
       });
+      resEl.querySelector('#adt-to-analysis')?.addEventListener('click', () => {
+        const lifeRows = res.pseudoLifetimes.map(t => [Number(t.toFixed(2)), 'F', 1, false]);
+        ctx.navigateTo('analysis', 'input', { fromDegradation: { rows: lifeRows, sourceLabel: 'ADT 가속열화 분석' } });
+      });
       resEl.querySelector('#adt-to-acc')?.addEventListener('click', () => {
-        ctx.navigateTo('acceleration', 'design', {
-          fromADT: {
-            ea: res.Ea,
-            beta: res.distributionFit?.params?.beta,
-            useTemp: res.useTemp,
-            targetLife: b10?.estimate,
-          },
-        });
+        const thermal = res.stressParams.find(s => s.type === 'reciprocal_k');
+        const power = res.stressParams.find(s => s.type === 'log');
+        const payload = {
+          model: 'arrhenius',
+          ea: thermal?.value,
+          nPower: power?.value,
+          nPeck: power?.value,
+          beta: res.distributionFit?.params?.beta,
+          useTemp: thermal ? res.stressSpecs[res.stressParams.indexOf(thermal)]?.useVal : undefined,
+          targetLife: b10?.estimate,
+        };
+        if (thermal && power) {
+          const isRH = /습도|rh|humid/i.test(power.name);
+          payload.model = isRH ? 'peck' : 'arrhenius_power';
+          const pVal = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
+          if (isRH) payload.useRH = pVal;
+          else payload.useVolt = pVal;
+        } else if (power) {
+          payload.model = 'inverse_power';
+          payload.useVolt = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
+        }
+        ctx.navigateTo('acceleration', 'design', { fromADT: payload });
       });
       Charts.drawADTRawPaths('adt-raw-chart', res, unit);
       Charts.drawADTArrhenius('adt-arr-chart', res);
@@ -655,46 +951,92 @@ function renderADT(body, ctx) {
       renderInlineError(errEl, e.message, {
         resetLabel: '기본 샘플로 초기화',
         onReset: () => {
-          localState.adtRows = makeADTSample();
-          if (_hot) _hot.loadData(localState.adtRows.map(r => r.slice()));
-          run();
+          const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
+          localState.adtStresses = pr.stresses.map(s => ({ ...s }));
+          localState.adtRows = pr.makeRows();
+          localState.adtThreshold = pr.threshold;
+          renderADT(body, ctx);
         },
       });
     }
   };
 
+  body.querySelector('#adt-preset').addEventListener('change', (e) => {
+    localState.adtPreset = e.target.value;
+    const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
+    localState.adtStresses = pr.stresses.map(s => ({ ...s }));
+    localState.adtThreshold = pr.threshold;
+    localState.adtRows = pr.makeRows();
+    renderADT(body, ctx);
+  });
+  body.querySelector('#adt-add-stress').addEventListener('click', () => {
+    syncSpecs();
+    const oldP = localState.adtStresses.length;
+    const curRows = _hot ? _hot.getData() : (localState.adtRows || []);
+    localState.adtRows = curRows.map(r => {
+      const next = r.slice();
+      next.splice(oldP + 1, 0, next[0] ? 1 : '');
+      return next;
+    });
+    localState.adtStresses.push({ name: `스트레스${oldP + 1}`, type: 'log', useVal: 1 });
+    renderADT(body, ctx);
+  });
+  body.querySelector('#adt-del-stress').addEventListener('click', () => {
+    if (localState.adtStresses.length <= 1) return;
+    syncSpecs();
+    const oldP = localState.adtStresses.length;
+    const curRows = _hot ? _hot.getData() : (localState.adtRows || []);
+    localState.adtRows = curRows.map(r => {
+      const next = r.slice();
+      next.splice(oldP, 1);
+      return next;
+    });
+    localState.adtStresses.pop();
+    renderADT(body, ctx);
+  });
+
   body.querySelector('#adt-csv-tpl').addEventListener('click', () => {
-    const unitShort = unit === '시간' ? 'h' : unit;
-    downloadCSV('rea-adt-template.csv', ['시료ID', '온도(°C)', `시간(${unitShort})`, '열화량'], makeADTSample());
+    const dataCols = ['시료ID', ...localState.adtStresses.map(s => s.name), `시간(${unitShort})`, '열화량'];
+    const rawRows = (ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius).makeRows();
+    downloadCSV(`rea-adt-${localState.adtPreset}-template.csv`, dataCols, rawRows.map(r => r.slice(0, dataCols.length)));
     showToast('ADT CSV 샘플 양식을 다운로드했습니다.');
   });
 
   body.querySelector('#adt-sample').addEventListener('click', () => {
-    localState.adtRows = makeADTSample();
-    if (_hot) _hot.loadData(localState.adtRows.map(r => r.slice()));
+    const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
+    localState.adtRows = pr.makeRows();
+    initGrid(localState.adtRows);
     run();
   });
   body.querySelector('#adt-add-row').addEventListener('click', () => {
     if (!_hot) return;
-    localState.adtRows = [..._hot.getData(), ['', '', '', '']];
-    _hot.loadData(localState.adtRows);
+    const cols = _hot.countCols();
+    const empty = Array(cols).fill('');
+    empty[cols - 1] = false;
+    localState.adtRows = [..._hot.getData(), empty];
+    initGrid(localState.adtRows);
   });
   body.querySelector('#adt-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 2) return;
     localState.adtRows = _hot.getData().slice(0, -1);
-    _hot.loadData(localState.adtRows);
+    initGrid(localState.adtRows);
   });
   body.querySelector('#adt-paste').addEventListener('click', () => {
     openPasteModal({
       title: 'ADT 가속 열화 데이터 붙여넣기',
-      placeholder: 'L1\t85\t0\t10\nL1\t85\t100\t12.5',
+      placeholder: localState.adtStresses.length >= 2 ? 'P1\t65\t70\t0\t10\nP1\t65\t70\t100\t12.5' : 'L1\t85\t0\t10\nL1\t85\t100\t12.5',
       onApply: (text) => {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _hot) {
           const loadedCount = parsed.rows.length;
-          const copy = parsed.rows.map(r => r.slice());
+          const totalCols = localState.adtStresses.length + 4;
+          const copy = parsed.rows.map(r => {
+            const next = r.slice();
+            while (next.length < totalCols) next.push(next.length === totalCols - 1 ? false : '');
+            return next;
+          });
           localState.adtRows = copy.map(r => r.slice());
-          _hot.loadData(copy);
+          initGrid(copy);
           showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
           run();
         }
@@ -709,21 +1051,27 @@ function renderADT(body, ctx) {
     }
     const wb = window.XLSX.read(await file.arrayBuffer());
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
-    const dataOnly = rows.filter(r => r.length >= 4 && !Number.isNaN(Number(r[1])));
+    const needCols = localState.adtStresses.length + 3;
+    const dataOnly = rows.filter(r => r.length >= needCols && !Number.isNaN(Number(r[1])));
     if (dataOnly.length > 0) {
       const loadedCount = dataOnly.length;
-      const copy = dataOnly.map(r => r.slice());
+      const totalCols = localState.adtStresses.length + 4;
+      const copy = dataOnly.map(r => {
+        const next = r.slice();
+        while (next.length < totalCols) next.push(next.length === totalCols - 1 ? false : '');
+        return next;
+      });
       localState.adtRows = copy.map(r => r.slice());
-      _hot.loadData(copy);
+      initGrid(copy);
       showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
       run();
     }
     e.target.value = '';
   });
-  ['#adt-path', '#adt-dir', '#adt-dist', '#adt-conf'].forEach(sel => {
+  ['#adt-path', '#adt-dir', '#adt-dist', '#adt-conf', '#adt-boot'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('change', run);
   });
-  ['#adt-thr', '#adt-use', '#adt-conf'].forEach(sel => {
+  ['#adt-thr', '#adt-conf'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });

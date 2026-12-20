@@ -2249,3 +2249,89 @@ code {
   padding: 0.5rem 0.65rem;
   font-size: 0.82rem;
 }
+
+/* ── v2.2 / v2.3: 표 내보내기, 경쟁 위험 What-if, 다중 결점 AQL, 제외 행 ── */
+.table-export-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.whatif-chip-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.7rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--card-radius-sm);
+}
+
+.whatif-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  margin: 0;
+  transition: all var(--transition);
+}
+
+.whatif-chip input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+
+.whatif-chip.active {
+  border-color: var(--accent-color);
+  background: var(--accent-subtle);
+  color: var(--accent-color);
+  font-weight: 600;
+}
+
+.multi-aql-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.35rem;
+}
+
+.multi-aql-row {
+  display: grid;
+  grid-template-columns: 1fr 92px;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.55rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--card-radius-sm);
+}
+
+.multi-aql-row .checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.multi-aql-row input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+
+.handsontable td.excluded-cell,
+.handsontable td.excluded-cell.htDimmed {
+  opacity: 0.45;
+  text-decoration: line-through;
+  background-color: var(--bg-tertiary) !important;
+  color: var(--text-muted) !important;
+}

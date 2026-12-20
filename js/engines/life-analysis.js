@@ -7,8 +7,8 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { normalPPF } from '../core/special-math.js';
-import { multiStartMinimize } from '../core/optimizer.js';
+import { normalPPF, chi2CDF } from '../core/special-math.js';
+import { multiStartMinimize, brentq } from '../core/optimizer.js';
 import {
   normalizeObservations,
   extractRepresentativeTimes,
@@ -501,7 +501,7 @@ function polygonsOverlap(polyA, polyB) {
 }
 
 /**
- * 다중 그룹(A/B) 수명 비교 분석 및 2모수 Contour 겹침 유의차 검정
+ * 다중 그룹(A/B) 수명 비교 분석, 우도비 검정(LRT), B10 개선 배수 CI 및 2모수 Contour 겹침 유의차 검정
  */
 export function compareGroups(groupRowsMap, options = {}) {
   const entries = Object.entries(groupRowsMap).filter(([, rows]) => Array.isArray(rows) && rows.length > 0);
@@ -524,39 +524,357 @@ export function compareGroups(groupRowsMap, options = {}) {
       computeProfileLR: true,
       generatePlots: true,
     });
-    return { name, result: res };
+    return { name, result: res, rows };
   });
 
-  // 2개 그룹 Contour 겹침 판정
+  const zCrit = normalPPF((1 + confidence) / 2);
+
+  // 2개 그룹 Contour 겹침 판정 + LRT + B10 개선 배수 CI
   let contourOverlap = null;
+  let lrt = null;
+  let b10RatioCI = null;
+  let ratioSignificant = null;
   const pairwise = [];
   for (let i = 0; i < groups.length; i++) {
     for (let j = i + 1; j < groups.length; j++) {
-      const cA = groups[i].result.contourData?.contourPoints;
-      const cB = groups[j].result.contourData?.contourPoints;
+      const gA = groups[i];
+      const gB = groups[j];
+      const cA = gA.result.contourData?.contourPoints;
+      const cB = gB.result.contourData?.contourPoints;
       const ov = (cA && cB) ? polygonsOverlap(cA, cB) : null;
-      const b10A = groups[i].result.bxLife?.B10?.estimate ?? null;
-      const b10B = groups[j].result.bxLife?.B10?.estimate ?? null;
-      const ratio = (b10A && b10B) ? b10B / b10A : null;
+      const b10ObjA = gA.result.bxLife?.B10 ?? null;
+      const b10ObjB = gB.result.bxLife?.B10 ?? null;
+      const b10A = b10ObjA?.estimate ?? null;
+      const b10B = b10ObjB?.estimate ?? null;
+      const ratio = (b10A && b10B && b10A > 0) ? b10B / b10A : null;
+
+      // B10 개선 배수 신뢰구간 (로그 정규 근사, 양수 CI 기준)
+      let pairRatioCI = null;
+      let pairRatioSig = null;
+      if (
+        ratio !== null && ratio > 0 &&
+        b10ObjA?.lower > 0 && b10ObjA?.upper > 0 &&
+        b10ObjB?.lower > 0 && b10ObjB?.upper > 0 &&
+        zCrit > 0
+      ) {
+        const seLogA = (Math.log(b10ObjA.upper) - Math.log(b10ObjA.lower)) / (2 * zCrit);
+        const seLogB = (Math.log(b10ObjB.upper) - Math.log(b10ObjB.lower)) / (2 * zCrit);
+        const seDiff = Math.hypot(seLogA, seLogB);
+        const logR = Math.log(ratio);
+        pairRatioCI = [Math.exp(logR - zCrit * seDiff), Math.exp(logR + zCrit * seDiff)];
+        pairRatioSig = pairRatioCI[0] > 1 || pairRatioCI[1] < 1;
+      }
+
+      // 우도비 검정 (LRT): H0 = 동일 모수(Pooled) vs H1 = 개별 모수(Separate)
+      // Ref: Meeker & Escobar (1998), Ch. 8 & Ch. 16
+      let pairLRT = null;
+      try {
+        const pooledRows = [...gA.rows, ...gB.rows];
+        const pooledRes = analyze(pooledRows, {
+          distribution: distChoice,
+          confidence,
+          ciMethod,
+          includeMixture: false,
+          computeProfileLR: false,
+          generatePlots: false,
+        });
+        const llPooled = pooledRes.ll;
+        const llSeparate = gA.result.ll + gB.result.ll;
+        if (Number.isFinite(llPooled) && Number.isFinite(llSeparate)) {
+          const stat = Math.max(0, 2 * (llSeparate - llPooled));
+          const df = distChoice === 'exponential' ? 1 : 2;
+          const pValue = Math.max(0, Math.min(1, 1 - chi2CDF(stat, df)));
+          pairLRT = {
+            stat,
+            df,
+            pValue,
+            significant: pValue < (1 - confidence),
+            llPooled,
+            llSeparate,
+          };
+        }
+      } catch {
+        pairLRT = null;
+      }
+
       pairwise.push({
-        groupA: groups[i].name,
-        groupB: groups[j].name,
+        groupA: gA.name,
+        groupB: gB.name,
         contourOverlap: ov,
         b10A,
         b10B,
         b10Ratio: ratio,
+        b10RatioCI: pairRatioCI,
+        ratioSignificant: pairRatioSig,
+        lrt: pairLRT,
       });
     }
   }
-  if (pairwise.length > 0) contourOverlap = pairwise[0].contourOverlap;
+  if (pairwise.length > 0) {
+    contourOverlap = pairwise[0].contourOverlap;
+    lrt = pairwise[0].lrt;
+    b10RatioCI = pairwise[0].b10RatioCI;
+    ratioSignificant = pairwise[0].ratioSignificant;
+  }
 
   return {
     distribution: distChoice,
     confidence,
     ciMethod,
-    groups,
+    groups: groups.map(({ name, result }) => ({ name, result })),
     pairwise,
     contourOverlap,
+    lrt,
+    b10RatioCI,
+    ratioSignificant,
+  };
+}
+
+/**
+ * 경쟁 위험(Competing Risks) — 독립 고장모드별 생존 확률 평가 & 시스템 Bx / What-if
+ * Ref: Meeker & Escobar (1998), Ch. 15 (Failure-Time Models with Multiple Failure Modes)
+ * Ref: ReliaSoft Weibull++ Competing Failure Modes Analysis
+ */
+function evalDistSF(fit, t) {
+  if (!fit || t <= 0) return 1;
+  const p = fit.params;
+  switch (fit.distribution) {
+    case 'weibull':     return Weibull.sf(t, p.alpha, p.beta);
+    case 'lognormal':   return Lognormal.sf(t, p.mu, p.sigma);
+    case 'normal':      return Normal.sf(t, p.mu, p.sigma);
+    case 'exponential': return Exponential.sf(t, p.lambda);
+    default:            return 1;
+  }
+}
+
+function solveSystemBx(activeFits, p, tRef) {
+  if (!activeFits.length) return null;
+  const fn = t => {
+    let rSys = 1;
+    for (const m of activeFits) rSys *= Math.max(0, Math.min(1, evalDistSF(m.result, t)));
+    return (1 - rSys) - p;
+  };
+  let lo = Math.max(1e-9, (tRef || 1) * 1e-6);
+  while (fn(lo) > 0 && lo > 1e-12) lo *= 0.1;
+  let hi = Math.max(tRef || 10, 1);
+  let iter = 0;
+  while (fn(hi) < 0 && iter < 80) {
+    hi *= 2;
+    iter++;
+  }
+  if (fn(lo) > 0 || fn(hi) < 0) return null;
+  return brentq(fn, lo, hi, 1e-10, 200);
+}
+
+/**
+ * 선택된 활성 고장모드 집합에 대한 시스템 R_sys(t) = ∏ R_k(t), F_sys(t) 및 Bx 산출
+ */
+export function evaluateCompetingSystem(modeItems, activeModeNames, tGrid = null) {
+  const activeSet = new Set(activeModeNames || []);
+  const activeFits = (modeItems || []).filter(m => m.estimable && m.result && activeSet.has(m.mode));
+  if (activeFits.length === 0) {
+    return {
+      activeModes: [],
+      b1: null, b5: null, b10: null, b50: null,
+      curve: { t: [], fSys: [], rSys: [], modes: {} },
+    };
+  }
+
+  const refTimes = activeFits
+    .map(m => m.result.bxLife?.B50?.estimate ?? m.result.mttf)
+    .filter(v => Number.isFinite(v) && v > 0);
+  const tRef = refTimes.length > 0 ? Math.min(...refTimes) : 100;
+
+  const b1 = solveSystemBx(activeFits, 0.01, tRef);
+  const b5 = solveSystemBx(activeFits, 0.05, tRef);
+  const b10 = solveSystemBx(activeFits, 0.10, tRef);
+  const b50 = solveSystemBx(activeFits, 0.50, tRef);
+
+  let grid = tGrid;
+  if (!grid || grid.length === 0) {
+    const maxCandidates = activeFits
+      .map(m => m.result.bxLife?.B90?.estimate ?? m.result.bxLife?.B50?.estimate ?? m.result.mttf)
+      .filter(v => Number.isFinite(v) && v > 0);
+    const tMax = maxCandidates.length > 0 ? Math.max(...maxCandidates) * 1.1 : (b50 ? b50 * 2.5 : tRef * 3);
+    const nPts = 120;
+    const tMin = Math.max(tMax / 1000, (b1 && b1 > 0) ? b1 * 0.25 : tMax / 500);
+    grid = [];
+    for (let i = 0; i <= nPts; i++) {
+      grid.push(tMin + ((tMax - tMin) * i) / nPts);
+    }
+  }
+
+  const fSys = [];
+  const rSys = [];
+  const modesCurves = {};
+  for (const m of activeFits) modesCurves[m.mode] = [];
+
+  for (const t of grid) {
+    let prodR = 1;
+    for (const m of activeFits) {
+      const rk = Math.max(0, Math.min(1, evalDistSF(m.result, t)));
+      prodR *= rk;
+      modesCurves[m.mode].push(1 - rk);
+    }
+    rSys.push(prodR);
+    fSys.push(1 - prodR);
+  }
+
+  return {
+    activeModes: activeFits.map(m => m.mode),
+    b1, b5, b10, b50,
+    curve: { t: grid, fSys, rSys, modes: modesCurves },
+  };
+}
+
+/**
+ * 경쟁 위험(Competing Risks) 다중 고장모드 분리 분석
+ * @param {Array} rows [{ time, event: 'F'|'C', count?: number, mode?: string }]
+ * @param {Object} options { distribution: 'weibull'|'lognormal'|'normal'|'exponential', confidence: 0.90 }
+ */
+export function analyzeCompetingRisks(rows, options = {}) {
+  const distribution = options.distribution && options.distribution !== 'auto'
+    ? options.distribution
+    : 'weibull';
+  const confidence = options.confidence ?? 0.90;
+
+  if (!Array.isArray(rows) || rows.length < 3) {
+    throw new Error('경쟁 위험 분석을 위해 최소 3행 이상의 수명 데이터가 필요합니다.');
+  }
+
+  // 유효 행 정규화 및 고장모드 수집
+  const normalized = [];
+  const modeCounts = new Map();
+  let totalFailures = 0;
+  let totalCensored = 0;
+
+  for (const r of rows) {
+    const t = Number(r.end ?? r.time);
+    if (!Number.isFinite(t) || t <= 0) continue;
+    const count = Math.max(1, Math.round(Number(r.count) || 1));
+    const evt = String(r.event ?? 'F').toUpperCase() === 'C' ? 'C' : 'F';
+    if (evt === 'F') {
+      const modeName = String(r.mode ?? '').trim() || '미지정';
+      modeCounts.set(modeName, (modeCounts.get(modeName) || 0) + count);
+      totalFailures += count;
+      normalized.push({ ...r, time: Number(r.time), event: 'F', count, mode: modeName });
+    } else {
+      totalCensored += count;
+      normalized.push({ ...r, time: t, event: 'C', count, mode: '' });
+    }
+  }
+
+  const modeNames = Array.from(modeCounts.keys());
+  if (modeNames.length < 2) {
+    throw new Error('경쟁 위험 분석을 위해 2개 이상의 서로 다른 고장모드가 필요합니다.');
+  }
+
+  const modeItems = modeNames.map(modeName => {
+    const nModeF = modeCounts.get(modeName) || 0;
+    const modeRows = normalized.map(r => {
+      if (r.event === 'F' && r.mode === modeName) {
+        const out = { time: r.time, event: 'F', count: r.count };
+        if (r.start !== undefined && r.end !== undefined) {
+          out.start = r.start;
+          out.end = r.end;
+        }
+        return out;
+      }
+      // 타 모드 고장 및 기존 우측 관측중단 -> 우측 관측중단 처리
+      const tCens = Number(r.end ?? r.time);
+      return { time: tCens, event: 'C', count: r.count };
+    });
+
+    if (nModeF < 2) {
+      return {
+        mode: modeName,
+        nFailures: nModeF,
+        nCensored: totalFailures + totalCensored - nModeF,
+        sharePct: totalFailures > 0 ? (nModeF / totalFailures) * 100 : 0,
+        estimable: false,
+        reason: '고장 건수 2건 미만',
+        result: null,
+      };
+    }
+
+    try {
+      const res = analyze(modeRows, {
+        distribution,
+        confidence,
+        includeMixture: false,
+        computeProfileLR: false,
+        generatePlots: true,
+      });
+      return {
+        mode: modeName,
+        nFailures: nModeF,
+        nCensored: totalFailures + totalCensored - nModeF,
+        sharePct: totalFailures > 0 ? (nModeF / totalFailures) * 100 : 0,
+        estimable: true,
+        reason: null,
+        result: res,
+      };
+    } catch (e) {
+      return {
+        mode: modeName,
+        nFailures: nModeF,
+        nCensored: totalFailures + totalCensored - nModeF,
+        sharePct: totalFailures > 0 ? (nModeF / totalFailures) * 100 : 0,
+        estimable: false,
+        reason: e.message || '분포 적합 실패',
+        result: null,
+      };
+    }
+  });
+
+  const activeDefault = modeItems.filter(m => m.estimable).map(m => m.mode);
+  if (activeDefault.length === 0) {
+    throw new Error('적합 가능한 고장모드가 없습니다 (각 모드당 최소 2건 이상의 고장 필요).');
+  }
+
+  const systemAll = evaluateCompetingSystem(modeItems, activeDefault);
+
+  // 각 모드 단일 제거 시 What-if B10 개선 효과
+  const whatIfByMode = modeItems.map(m => {
+    if (!m.estimable) {
+      return { mode: m.mode, b10Without: null, gain: null, ratio: null, dominant: false };
+    }
+    const others = activeDefault.filter(name => name !== m.mode);
+    if (others.length === 0) {
+      return { mode: m.mode, b10Without: null, gain: null, ratio: null, dominant: false };
+    }
+    const sysMinus = evaluateCompetingSystem(modeItems, others);
+    const b10Base = systemAll.b10;
+    const b10Without = sysMinus.b10;
+    const ratio = (b10Base && b10Without && b10Base > 0) ? b10Without / b10Base : null;
+    const gain = (b10Base !== null && b10Without !== null) ? b10Without - b10Base : null;
+    return { mode: m.mode, b10Without, gain, ratio, dominant: false };
+  });
+
+  let bestIdx = -1;
+  let bestRatio = -1;
+  whatIfByMode.forEach((w, idx) => {
+    if (w.ratio !== null && w.ratio > bestRatio) {
+      bestRatio = w.ratio;
+      bestIdx = idx;
+    }
+  });
+  if (bestIdx >= 0) whatIfByMode[bestIdx].dominant = true;
+
+  return {
+    distribution,
+    confidence,
+    modes: modeItems,
+    activeDefault,
+    systemAll,
+    whatIfByMode,
+    summary: {
+      totalSamples: totalFailures + totalCensored,
+      totalFailures,
+      totalCensored,
+      nModes: modeItems.length,
+      nEstimableModes: activeDefault.length,
+    },
   };
 }
 

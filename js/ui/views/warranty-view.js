@@ -12,8 +12,10 @@ import {
   analyzeSeasonality,
   generateBatchHeatmap,
   analyzeWarrantySensitivity,
+  formatCohortLabel,
+  formatCalendarColLabel,
 } from '../../engines/warranty.js';
-import { parseTabularText } from '../../core/parser.js';
+import { parseTabularText, buildNevadaFromDates } from '../../core/parser.js';
 import { explainWarranty } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -75,6 +77,7 @@ const localState = {
   cdfAutoZoom: true,
   nSims: 2000,
   futureSameMonth: false,
+  startYearMonth: '',
   seed: '',
   matrix: makeSampleNevada(),
   preprocessed: null,
@@ -113,6 +116,7 @@ export function getSessionSnapshot() {
     applySeasonality: localState.applySeasonality,
     nSims: localState.nSims,
     futureSameMonth: localState.futureSameMonth,
+    startYearMonth: localState.startYearMonth,
     seed: localState.seed,
     matrix: (localState.matrix || []).map(r => r.slice()),
   };
@@ -191,6 +195,7 @@ function renderInputStep(body, shellContainer, ctx) {
             <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
             <div class="menu-popover">
               <button type="button" id="war-paste" class="menu-item">클립보드 붙여넣기</button>
+              <button type="button" id="war-date-modal" class="menu-item">날짜 로그로 Nevada 생성</button>
               <label class="menu-item">Excel / CSV 파일<input type="file" id="war-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
               <button type="button" id="war-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
             </div>
@@ -204,8 +209,9 @@ function renderInputStep(body, shellContainer, ctx) {
         </div>
       </div>
 
-      <div class="grid-2" style="align-items:end;margin-bottom:0.5rem">
+      <div class="grid-3" style="align-items:end;margin-bottom:0.5rem">
         <div>${labelWithHelp('보증 기간 (개월)', '비워두면 전체 기간 기준 분석', 'war-wm')}<input type="number" id="war-wm" value="${localState.warrantyMonths ?? ''}" min="1" step="1" placeholder="제한 없음"></div>
+        <div>${labelWithHelp('시작 연월 (선택)', '예: 2024-01. 입력 시 달력 계절성·표 헤더에 실제 연월이 표시됩니다.', 'war-ym')}<input type="month" id="war-ym" value="${escHtml(localState.startYearMonth || '')}"></div>
         <div><button type="button" id="war-run" class="btn btn-primary" style="width:100%">무손실 분포 적합 →</button></div>
       </div>
 
@@ -235,13 +241,14 @@ function renderInputStep(body, shellContainer, ctx) {
     const el = body.querySelector('#war-hot');
     const maxCols = Math.max(...mat.map(r => r.length), 6);
     const norm = mat.map(r => [...r, ...Array(Math.max(0, maxCols - r.length)).fill('')]);
-    const colHeaders = ['출하량', ...Array.from({ length: maxCols - 1 }, (_, i) => `M${i + 1}`)];
+    const ym = localState.startYearMonth || null;
+    const colHeaders = ['출하량', ...Array.from({ length: maxCols - 1 }, (_, i) => formatCalendarColLabel(i + 1, ym))];
     if (typeof window.Handsontable !== 'undefined') {
       _hot = new window.Handsontable(el, {
         data: norm,
         colHeaders,
-        rowHeaders: (idx) => `출하 ${idx + 1}기`,
-        rowHeaderWidth: 76,
+        rowHeaders: (idx) => formatCohortLabel(idx, ym),
+        rowHeaderWidth: 82,
         height: 300,
         width: '100%',
         stretchH: 'all',
@@ -265,6 +272,13 @@ function renderInputStep(body, shellContainer, ctx) {
     const cols = ['출하량', ...Array.from({ length: sample[0].length - 1 }, (_, i) => `M${i + 1}`)];
     downloadCSV('rea-warranty-nevada-template.csv', cols, sample);
     showToast('Nevada CSV 샘플 양식을 다운로드했습니다.');
+  });
+  body.querySelector('#war-ym').addEventListener('change', (e) => {
+    localState.startYearMonth = (e.target.value || '').trim();
+    if (_hot) {
+      localState.matrix = _hot.getData().map(r => r.slice());
+      initGrid(localState.matrix);
+    }
   });
   body.querySelector('#war-agemode').addEventListener('change', (e) => {
     localState.ageMode = e.target.value;
@@ -294,6 +308,53 @@ function renderInputStep(body, shellContainer, ctx) {
     if (!_hot || _hot.countCols() <= 3) return;
     localState.matrix = _hot.getData().map(r => r.slice(0, -1));
     initGrid(localState.matrix);
+  });
+  body.querySelector('#war-date-modal').addEventListener('click', () => {
+    const existing = document.getElementById('rea-nevada-date-modal');
+    if (existing) existing.remove();
+    const modal = document.createElement('div');
+    modal.id = 'rea-nevada-date-modal';
+    modal.className = 'modal-backdrop';
+    modal.innerHTML = `<div class="modal-dialog" style="max-width:640px">
+      <div class="modal-head">
+        <h3>날짜 로그로 Nevada 차트 자동 생성</h3>
+        <button type="button" class="btn btn-secondary btn-xs js-close">닫기</button>
+      </div>
+      <p class="muted-text" style="margin:0.45rem 0 0.65rem;font-size:0.8rem">출하 내역과 반품 로그(<code>YYYY-MM-DD</code> 또는 <code>YYYY-MM</code>)를 붙여넣으면 월별 Nevada 상삼각 표와 시작 연월이 자동 생성됩니다.</p>
+      <label class="field-label">1. 월별 출하 내역 (출하연월/일자, 출하수량)</label>
+      <textarea class="paste-area js-ship-txt" style="height:110px" placeholder="2024-01&#9;10000&#10;2024-02&#9;12000&#10;2024-03&#9;11000"></textarea>
+      <label class="field-label" style="margin-top:0.65rem">2. 반품/고장 로그 (출하일, 고장/반품일, [수량=1])</label>
+      <textarea class="paste-area js-ret-txt" style="height:125px" placeholder="2024-01-12&#9;2024-02-18&#9;5&#10;2024-01-20&#9;2024-03-04&#9;8&#10;2024-02-05&#9;2024-03-11&#9;7"></textarea>
+      <div id="war-date-err" style="display:none;margin-top:0.5rem"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary js-close">취소</button>
+        <button type="button" class="btn btn-primary js-build">Nevada 생성 및 적용</button>
+      </div>
+    </div>`;
+    document.body.appendChild(modal);
+    const close = () => modal.remove();
+    modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
+    modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+    modal.querySelector('.js-build').addEventListener('click', () => {
+      const errBox = modal.querySelector('#war-date-err');
+      clearInlineError(errBox);
+      try {
+        const res = buildNevadaFromDates(
+          modal.querySelector('.js-ship-txt').value,
+          modal.querySelector('.js-ret-txt').value,
+          localState.ageMode
+        );
+        localState.startYearMonth = res.startYearMonth;
+        localState.matrix = res.matrix.map(r => r.map(v => v === null ? '' : v));
+        const ymInput = body.querySelector('#war-ym');
+        if (ymInput) ymInput.value = res.startYearMonth;
+        initGrid(localState.matrix);
+        showToast(`${res.summary.nCohorts}개 출하월 × ${res.summary.nMonths}개월 Nevada 표를 생성했습니다 (총 반품 ${fmtInt(res.summary.totalReturns)}건).`);
+        close();
+      } catch (err) {
+        renderInlineError(errBox, err.message);
+      }
+    });
   });
   body.querySelector('#war-paste').addEventListener('click', () => {
     openPasteModal({
@@ -358,8 +419,8 @@ function renderInputStep(body, shellContainer, ctx) {
       localState.preprocessed = prep;
       localState.fits = fits;
       localState.selectedFit = fits[0];
-      localState.seasonality = analyzeSeasonality(sales, returnsMatrix, fits[0], { ageMode: localState.ageMode });
-      localState.heatmap = generateBatchHeatmap(sales, returnsMatrix, { ageMode: localState.ageMode });
+      localState.seasonality = analyzeSeasonality(sales, returnsMatrix, fits[0], { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
+      localState.heatmap = generateBatchHeatmap(sales, returnsMatrix, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
       localState.step = 'fitted';
       if (ctx.syncSubTab) ctx.syncSubTab('warranty', localState.step);
       renderShell(shellContainer, ctx);
@@ -462,7 +523,7 @@ function renderFittedStep(body, shellContainer, ctx) {
   body.querySelectorAll('.js-war-dist').forEach(tr => {
     tr.addEventListener('click', () => {
       localState.selectedFit = localState.fits.find(f => f.name === tr.dataset.dist) || fit;
-      localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode });
+      localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
       renderFittedStep(body, shellContainer, ctx);
     });
   });
@@ -580,6 +641,7 @@ function renderForecastStep(body) {
       seasonalIndices: activeSeason,
       lastCalendarCol: prep.maxJ,
       futureStartNextMonth,
+      startYearMonth: localState.startYearMonth || null,
       nSims: localState.nSims,
       seed: Number.isFinite(seedVal) ? seedVal : null,
     });
@@ -596,7 +658,8 @@ function renderForecastStep(body) {
       [6, 12, 18, 24, 36, 48],
       activeSeason,
       prep.maxJ,
-      futureStartNextMonth
+      futureStartNextMonth,
+      localState.startYearMonth || null
     );
     const insight = explainWarranty(prep, activeFit, fc, localState.seasonality, localState.heatmap);
 
@@ -642,6 +705,7 @@ function renderForecastStep(body) {
 
         <div class="seg-tabs">
           <button type="button" class="seg-btn active" data-pane="trend">예측 추이</button>
+          <button type="button" class="seg-btn" data-pane="monthly">월별 상세 표</button>
           <button type="button" class="seg-btn" data-pane="season">계절성 · 보증 민감도</button>
           <button type="button" class="seg-btn" data-pane="heatmap">배치 히트맵</button>
         </div>
@@ -666,6 +730,37 @@ function renderForecastStep(body) {
               </p>
             </div>
           </details>
+        </div>
+
+        <div class="seg-pane" data-pane="monthly">
+          <div class="table-wrapper">
+            <table data-export-table="warranty-monthly-forecast.csv">
+              <thead>
+                <tr>
+                  <th class="nowrap-cell">월</th>
+                  <th class="nowrap-cell">예상 고장</th>
+                  <th class="nowrap-cell">${bandName} 하한~상한</th>
+                  <th class="nowrap-cell">누적 고장</th>
+                  <th class="nowrap-cell">예상 비용 (원)</th>
+                  <th class="nowrap-cell">누적 비용 (원)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${fc.monthly.map(m => {
+                  const rngF = localState.intervalType === 'plugin' ? m.failures_Plugin
+                    : localState.intervalType === 'expected_ci' ? m.failures_CI : m.failures_PI;
+                  return `<tr>
+                    <td class="nowrap-cell"><strong>${escHtml(m.calendarLabel || `${m.month}개월`)}</strong></td>
+                    <td class="nowrap-cell">${fmtNum(m.failures, 1)}건</td>
+                    <td class="nowrap-cell">${fmtInt(rngF[0])} ~ ${fmtInt(rngF[1])}건</td>
+                    <td class="nowrap-cell">${fmtNum(m.cumulativeFailures, 1)}건</td>
+                    <td class="nowrap-cell">${fmtInt(m.cost)}</td>
+                    <td class="nowrap-cell">${fmtInt(m.cumulativeCost)}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <div class="seg-pane" data-pane="season">

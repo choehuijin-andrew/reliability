@@ -357,7 +357,7 @@ export function explainALT(result, unit = '시간') {
   }
 
   const metrics = [
-    { label: '분포 / 고장 수', value: `${distLabel} / ${result.dataSummary.nFailures}F ${result.dataSummary.nCensored}C` },
+    { label: '분포 / 고장 수', value: `${distLabel} / ${result.dataSummary.nFailures}F ${result.dataSummary.nCensored}C${result.dataSummary.nInterval ? ` ${result.dataSummary.nInterval}I` : ''}${result.dataSummary.nLeft ? ` ${result.dataSummary.nLeft}L` : ''}` },
     ...result.stressParameters.map(sp => ({ label: sp.label, value: `${fmtVal(sp.value, 4)} ${sp.unit}`.trim() })),
     ...(b10 ? [{ label: '사용조건 B10 (CI)', value: `${fmtVal(b10.estimate, 0)}${unit} [${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}]` }] : []),
   ];
@@ -631,36 +631,56 @@ export function explainADT(result, unit = '시간') {
   const risks = [];
   const implications = [];
   const b10 = result.distributionFit?.bxLife?.B10;
+  const specs = result.stressSpecs || [{ name: '온도 (°C)', type: 'reciprocal_k', useVal: result.useTemp }];
+  const stressParams = result.stressParams || [];
+  const isMulti = specs.length >= 2;
+  const useSummary = specs.map(sp => `${sp.name}=${sp.useVal}`).join(', ');
+  const paramSummary = stressParams.length > 0
+    ? stressParams.map(sp => `${sp.shortLabel}=${sp.value.toFixed(3)}${sp.unit ? ' ' + sp.unit : ''}`).join(', ')
+    : (Number.isFinite(result.Ea) ? `Ea = ${result.Ea.toFixed(3)} eV` : '');
+  const C = Math.round((result.confidence ?? 0.9) * 100);
 
   const headline = b10
-    ? `사용 온도 ${result.useTemp}°C 외삽 결과, 추정 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit} (Ea = ${result.Ea.toFixed(3)} eV)입니다.`
-    : `활성화 에너지 Ea = ${result.Ea.toFixed(3)} eV로 추정되었으며, 사용 온도 ${result.useTemp}°C에서의 열화 속도는 ${result.b_use.toExponential(3)}/${unit}입니다.`;
+    ? `사용 조건(${useSummary}) 외삽 결과, 추정 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}${paramSummary ? ` (${paramSummary})` : ''}입니다.`
+    : `${paramSummary || '가속 모델 추정 완료'} — 사용 조건(${useSummary})에서의 열화 속도는 ${result.b_use.toExponential(3)}/${unit}입니다.`;
 
   implications.push(
     `개별 시료별 물리적 가속계수(b_i / AF_i)로 외삽하여 시료 간 품질 산포가 보존된 가상 수명 분포를 산출했습니다.`
   );
-  if (result.EaCI && result.EaCI[0] !== null) {
-    implications.push(`활성화 에너지 ${Math.round(result.confidence * 100)}% 신뢰구간(Student-t): [${result.EaCI[0].toFixed(3)} ~ ${result.EaCI[1].toFixed(3)} eV].`);
-  }
-  implications.push(`주의: 2단계 근사법에서는 AF를 점추정치로 고정하므로 Ea 추정 오차는 F(t) 신뢰구간에 직접 전파되지 않습니다.`);
-  if (result.conservativeB10 !== null && result.conservativeB10 !== undefined && Number.isFinite(result.conservativeEa)) {
-    implications.push(`Ea ${Math.round(result.confidence * 100)}% 하한(${result.conservativeEa.toFixed(3)} eV) 적용 시 보수적 B10은 약 ${fmtVal(result.conservativeB10, 0)}${unit}입니다.`);
+  if (stressParams.length > 0) {
+    for (const sp of stressParams) {
+      if (sp.ci && sp.ci[0] !== null && sp.ci[1] !== null) {
+        implications.push(`${sp.label} ${C}% 신뢰구간(Student-t): [${sp.ci[0].toFixed(3)} ~ ${sp.ci[1].toFixed(3)}${sp.unit ? ' ' + sp.unit : ''}].`);
+      }
+    }
+  } else if (result.EaCI && result.EaCI[0] !== null) {
+    implications.push(`활성화 에너지 ${C}% 신뢰구간(Student-t): [${result.EaCI[0].toFixed(3)} ~ ${result.EaCI[1].toFixed(3)} eV].`);
   }
 
+  if (result.bootstrapB10CI && result.bootstrapB10CI[0] !== null) {
+    implications.push(`Parametric Bootstrap(${result.bootstrapSims}회) 기준 가속 모델 오차 포함 B10 ${C}% CI: [${fmtVal(result.bootstrapB10CI[0], 0)} ~ ${fmtVal(result.bootstrapB10CI[1], 0)}${unit}].`);
+  } else {
+    implications.push(`주의: 2단계 근사법에서는 AF를 점추정치로 고정하므로 가속 파라미터 추정 오차는 F(t) 신뢰구간에 직접 전파되지 않습니다.`);
+  }
+  if (result.conservativeB10 !== null && result.conservativeB10 !== undefined && Number.isFinite(result.conservativeEa)) {
+    implications.push(`Ea ${C}% 하한(${result.conservativeEa.toFixed(3)} eV) 적용 시 보수적 B10은 약 ${fmtVal(result.conservativeB10, 0)}${unit}입니다.`);
+  }
+
+  const modelLabel = isMulti ? 'GLL 다중회귀' : (specs[0]?.type === 'reciprocal_k' ? 'Arrhenius' : '가속 회귀');
   if (result.altR2 < 0.85) {
     risks.push({
       level: 'warning',
-      title: `Arrhenius 적합도 낮음 (R² = ${result.altR2.toFixed(3)})`,
-      detail: '온도별 열화 속도 산포가 크거나 비-아레니우스(복합 메커니즘) 거동일 수 있습니다.',
+      title: `${modelLabel} 적합도 낮음 (R² = ${result.altR2.toFixed(3)})`,
+      detail: '스트레스별 열화 속도 산포가 크거나 비선형/복합 메커니즘 거동일 수 있습니다.',
     });
   } else {
     risks.push({
       level: 'ok',
-      title: `Arrhenius 적합 우수 (R² = ${result.altR2.toFixed(3)})`,
-      detail: '온도와 열화 속도 간 선형 아레니우스 관계가 안정적으로 성립합니다.',
+      title: `${modelLabel} 적합 우수 (R² = ${result.altR2.toFixed(3)})`,
+      detail: '스트레스 조건과 열화 속도 간 가속 관계가 안정적으로 성립합니다.',
     });
   }
-  if (result.Ea < 0.2 || result.Ea > 1.8) {
+  if (Number.isFinite(result.Ea) && (result.Ea < 0.2 || result.Ea > 1.8)) {
     risks.push({
       level: 'warning',
       title: 'Ea 범위 점검 필요',
@@ -669,9 +689,11 @@ export function explainADT(result, unit = '시간') {
   }
 
   const metrics = [
-    { label: '활성화 에너지 (Ea)', value: `${result.Ea.toFixed(4)} eV` },
-    { label: 'Arrhenius R²', value: result.altR2.toFixed(4) },
-    { label: `B10 (${result.useTemp}°C)`, value: b10 ? `${fmtVal(b10.estimate, 0)}${unit}` : '—' },
+    ...(stressParams.length > 0
+      ? stressParams.map(sp => ({ label: sp.label, value: `${sp.value.toFixed(4)}${sp.unit ? ' ' + sp.unit : ''}` }))
+      : (Number.isFinite(result.Ea) ? [{ label: '활성화 에너지 (Ea)', value: `${result.Ea.toFixed(4)} eV` }] : [])),
+    { label: `${modelLabel} R²`, value: result.altR2.toFixed(4) },
+    { label: 'B10 (사용 조건)', value: b10 ? `${fmtVal(b10.estimate, 0)}${unit}` : '—' },
   ];
 
   return {
@@ -695,20 +717,27 @@ export function explainGroupComparison(compResult, unit = '시간') {
   let headline = `${compResult.groups.length}개 그룹을 동일 분포(${dName})로 비교했습니다.`;
   if (pair) {
     const ratioTxt = pair.b10Ratio ? `${pair.b10Ratio.toFixed(2)}배` : '—';
-    if (pair.contourOverlap === false) {
-      headline = `두 그룹(${pair.groupA} vs ${pair.groupB})의 ${C}% 공동 신뢰영역(Contour)이 겹치지 않아 통계적으로 유의미한 수명 차이가 있습니다 (B10 비율: ${ratioTxt}).`;
+    const lrt = pair.lrt || compResult.lrt;
+    const pTxt = lrt ? `, 우도비 검정 p = ${lrt.pValue < 0.001 ? '< 0.001' : lrt.pValue.toFixed(4)}` : '';
+    const rCI = pair.b10RatioCI || compResult.b10RatioCI;
+    const rCITxt = rCI ? ` (${C}% CI: ${rCI[0].toFixed(2)}~${rCI[1].toFixed(2)}배)` : '';
+    if ((lrt && lrt.significant) || pair.contourOverlap === false) {
+      headline = `두 그룹(${pair.groupA} vs ${pair.groupB}) 간 통계적으로 유의미한 수명 차이가 있습니다 (B10 비율: ${ratioTxt}${rCITxt}${pTxt}).`;
       risks.push({
         level: 'ok',
         title: '통계적 유의차 확인',
         detail: `${pair.groupA}의 B10(${fmtVal(pair.b10A, 1)}${unit})과 ${pair.groupB}의 B10(${fmtVal(pair.b10B, 1)}${unit}) 간 차이가 신뢰수준 ${C}%에서 유의합니다.`,
       });
-    } else if (pair.contourOverlap === true) {
-      headline = `두 그룹(${pair.groupA} vs ${pair.groupB})의 ${C}% Contour가 겹칩니다 (B10 비율: ${ratioTxt}). 현재 표본만으로는 통계적으로 뚜렷한 차이라고 단정하기 어렵습니다.`;
+    } else {
+      headline = `두 그룹(${pair.groupA} vs ${pair.groupB}) 간 차이를 단정하기 어렵습니다 (B10 비율: ${ratioTxt}${rCITxt}${pTxt}).`;
       risks.push({
         level: 'warning',
-        title: '신뢰영역 중첩 (유의차 미확정)',
+        title: '신뢰영역 중첩 / 유의차 미확정',
         detail: '시료 수가 적어 우연에 의한 차이일 수 있습니다. 추가 시험 시료를 확보하거나 고장 메커니즘 개선 여부를 함께 검토하세요.',
       });
+    }
+    if (lrt) {
+      implications.push(`우도비 검정(LRT): D = ${lrt.stat.toFixed(3)}, 자유도 ${lrt.df}, p-value = ${lrt.pValue < 0.0001 ? '< 0.0001' : lrt.pValue.toFixed(4)} (${lrt.significant ? '동일 수명 가설 기각' : '동일 수명 가설 기각 불가'}).`);
     }
   }
 
@@ -719,15 +748,72 @@ export function explainGroupComparison(compResult, unit = '시간') {
     );
   }
 
-  const metrics = compResult.groups.map(g => ({
-    label: `그룹 ${g.name} B10`,
-    value: g.result.bxLife?.B10 ? `${fmtVal(g.result.bxLife.B10.estimate, 1)}${unit}` : '—',
-  }));
+  const metrics = [
+    ...compResult.groups.map(g => ({
+      label: `그룹 ${g.name} B10`,
+      value: g.result.bxLife?.B10 ? `${fmtVal(g.result.bxLife.B10.estimate, 1)}${unit}` : '—',
+    })),
+    ...(pair?.lrt ? [{ label: '우도비 검정 p', value: pair.lrt.pValue < 0.0001 ? '< 0.0001' : pair.lrt.pValue.toFixed(4) }] : []),
+  ];
 
   return {
     headline,
     implications,
     risks,
     reportText: formatReportSummary({ title: '다중 그룹(A/B) 수명 비교 요약', metrics, headline, implications, risks }),
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 9. 경쟁 위험(Competing Risks) 해설
+// ──────────────────────────────────────────────────────────────
+export function explainCompetingRisks(crResult, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const sys = crResult.systemAll;
+  const b10 = sys?.b10;
+  const dName = DIST_NAMES[crResult.distribution] || crResult.distribution;
+
+  const dominant = (crResult.whatIfByMode || []).find(w => w.dominant);
+  const headline = dominant && dominant.ratio && dominant.b10Without !== null
+    ? `[${dName} 경쟁 위험] 전체 시스템 B10은 약 ${fmtVal(b10, 1)}${unit}이며, '${dominant.mode}' 제거 시 ${fmtVal(dominant.b10Without, 1)}${unit}(${dominant.ratio.toFixed(2)}배)로 가장 크게 개선됩니다.`
+    : `[${dName} 경쟁 위험] ${crResult.summary.nModes}개 고장모드를 분리 분석한 전체 시스템 B10은 약 ${fmtVal(b10, 1)}${unit}입니다.`;
+
+  for (const m of crResult.modes) {
+    if (m.estimable && m.result) {
+      const mB10 = m.result.bxLife?.B10?.estimate;
+      implications.push(
+        `모드 '${m.mode}' (${m.nFailures}건, 비중 ${m.sharePct.toFixed(1)}%): 단독 B10 = ${mB10 ? fmtVal(mB10, 1) + unit : '—'}, MTTF = ${fmtVal(m.result.mttf, 1)}${unit}`
+      );
+    } else {
+      implications.push(`모드 '${m.mode}' (${m.nFailures}건): ${m.reason || '분석 제외'}`);
+    }
+  }
+
+  risks.push({
+    level: 'info',
+    title: '독립 고장모드 가정',
+    detail: '시스템 신뢰도는 각 고장모드가 서로 독립이라고 가정한 R_sys(t) = ∏ R_k(t)로 산출됩니다. 물리적 종속성이 있으면 해석에 주의하세요.',
+  });
+
+  if (crResult.modes.some(m => !m.estimable)) {
+    risks.push({
+      level: 'warning',
+      title: '일부 모드 고장 수 부족',
+      detail: '고장이 2건 미만인 모드는 개별 분포 적합이 어려워 시스템 곡선에서 제외되었습니다.',
+    });
+  }
+
+  const metrics = [
+    { label: '전체 시스템 B10', value: b10 ? `${fmtVal(b10, 1)}${unit}` : '—' },
+    { label: '고장모드 수 (적합/전체)', value: `${crResult.summary.nEstimableModes} / ${crResult.summary.nModes}` },
+    ...(dominant && dominant.ratio ? [{ label: `지배 모드 (${dominant.mode})`, value: `제거 시 ${dominant.ratio.toFixed(2)}배` }] : []),
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '경쟁 위험(Competing Risks) 분석 요약', metrics, headline, implications, risks }),
   };
 }

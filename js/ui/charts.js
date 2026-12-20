@@ -852,19 +852,31 @@ export const Charts = {
 
   drawADTRawPaths(canvasId, adtResult, unit = '시간') {
     const palette = seriesPalette();
-    const temps = [...new Set(adtResult.pathResults.map(pr => pr.stress))].sort((a, b) => a - b);
-    const tempColor = (t) => palette[Math.max(0, temps.indexOf(t)) % palette.length];
+    const fmtStress = (pr) => {
+      if (Array.isArray(pr.rawStresses) && pr.rawStresses.length > 1) {
+        return pr.rawStresses.map((v, j) => {
+          const nm = adtResult.stressSpecs?.[j]?.name || `S${j + 1}`;
+          return `${nm}=${v}`;
+        }).join(' / ');
+      }
+      const sp0 = adtResult.stressSpecs?.[0];
+      if (!sp0 || sp0.type === 'reciprocal_k') return `${pr.stress}°C`;
+      return `${sp0.name}=${pr.stress}`;
+    };
+    const levelKeys = [...new Set(adtResult.pathResults.map(pr => fmtStress(pr)))].sort();
+    const levelColor = (k) => palette[Math.max(0, levelKeys.indexOf(k)) % palette.length];
     const tMaxObs = Math.max(...adtResult.pathResults.flatMap(pr => pr.points.map(pt => pt.time)), 1);
     const tMax = tMaxObs * 1.1;
-    const seenTemp = new Set();
+    const seenLevel = new Set();
     const datasets = [];
 
     for (const pr of adtResult.pathResults) {
-      const color = tempColor(pr.stress);
-      const isFirst = !seenTemp.has(pr.stress);
-      seenTemp.add(pr.stress);
+      const key = fmtStress(pr);
+      const color = levelColor(key);
+      const isFirst = !seenLevel.has(key);
+      seenLevel.add(key);
       datasets.push({
-        label: isFirst ? `${pr.stress}°C 관측` : `${pr.id}`,
+        label: isFirst ? `${key} 관측` : `${pr.id}`,
         data: pr.points.map(pt => ({ x: pt.time, y: pt.value })),
         borderColor: color,
         backgroundColor: color,
@@ -881,7 +893,7 @@ export const Charts = {
         if (Number.isFinite(y)) linePts.push({ x: t, y });
       }
       datasets.push({
-        label: `${pr.id} (${pr.stress}°C)`,
+        label: `${pr.id} (${key})`,
         data: linePts,
         borderColor: color,
         borderWidth: 1.4,
@@ -920,17 +932,76 @@ export const Charts = {
 
   drawADTArrhenius(canvasId, adtResult) {
     const p = themePalette();
+    const specs = adtResult.stressSpecs || [{ name: '온도 (°C)', type: 'reciprocal_k', useVal: adtResult.useTemp }];
+
+    // 다요인(p >= 2) GLL: 관측 ln|b| vs 예측 ln|b| 적합 진단 플롯
+    if (specs.length >= 2) {
+      const pts = adtResult.pathResults.map(pr => ({
+        x: pr.predLnB ?? Math.log(pr.absB),
+        y: Math.log(pr.absB),
+      }));
+      const vals = pts.flatMap(pt => [pt.x, pt.y]).filter(Number.isFinite);
+      const minV = vals.length > 0 ? Math.min(...vals) : 0;
+      const maxV = vals.length > 0 ? Math.max(...vals) : 1;
+      const pad = (maxV - minV) * 0.1 || 0.5;
+      this.createOrUpdate(canvasId, {
+        type: 'scatter',
+        data: {
+          datasets: [
+            {
+              label: '개별 시료 (예측 vs 관측)',
+              data: pts,
+              borderColor: p.red,
+              backgroundColor: p.red,
+              pointRadius: 4.5,
+              showLine: false,
+            },
+            {
+              label: '완벽 적합선 (y = x)',
+              data: [{ x: minV - pad, y: minV - pad }, { x: maxV + pad, y: maxV + pad }],
+              borderColor: p.accent,
+              borderWidth: 2,
+              borderDash: [5, 4],
+              pointRadius: 0,
+              showLine: true,
+              fill: false,
+            },
+          ],
+        },
+        options: baseOptions('예측 ln(|열화 속도 b|)', '관측 ln(|열화 속도 b|)'),
+      });
+      return;
+    }
+
+    const sp0 = specs[0];
+    const xLabel = sp0.type === 'reciprocal_k'
+      ? '1000 / T (K⁻¹)'
+      : sp0.type === 'log'
+      ? `ln(${sp0.name})`
+      : sp0.type === 'reciprocal'
+      ? `1 / (${sp0.name})`
+      : sp0.name;
+    const xTransform = (val) => {
+      if (sp0.type === 'reciprocal_k') return 1000 / (val + 273.15);
+      if (sp0.type === 'log') return Math.log(val);
+      if (sp0.type === 'reciprocal') return 1 / val;
+      return val;
+    };
     const unitPts = adtResult.pathResults.map(pr => ({
-      x: 1000 / pr.tempK,
+      x: Array.isArray(pr.xVals) ? pr.xVals[0] : (1000 / pr.tempK),
       y: Math.log(pr.absB),
     }));
-    const useX = 1000 / (adtResult.useTemp + 273.15);
+    const useVal = sp0.useVal ?? adtResult.useTemp;
+    const useX = xTransform(useVal);
     const minX = Math.min(useX, ...unitPts.map(pt => pt.x));
     const maxX = Math.max(useX, ...unitPts.map(pt => pt.x));
+    const b0 = adtResult.intercept;
+    const b1 = adtResult.slope;
     const linePts = [
-      { x: minX, y: adtResult.intercept + adtResult.slope * minX },
-      { x: maxX, y: adtResult.intercept + adtResult.slope * maxX },
+      { x: minX, y: b0 + b1 * minX },
+      { x: maxX, y: b0 + b1 * maxX },
     ];
+    const useLabel = sp0.type === 'reciprocal_k' ? `사용 조건 (${useVal}°C)` : `사용 조건 (${useVal})`;
 
     this.createOrUpdate(canvasId, {
       type: 'scatter',
@@ -945,7 +1016,7 @@ export const Charts = {
             showLine: false,
           },
           {
-            label: 'Arrhenius 회귀선',
+            label: sp0.type === 'reciprocal_k' ? 'Arrhenius 회귀선' : '가속 회귀선',
             data: linePts,
             borderColor: p.accent,
             borderWidth: 2,
@@ -954,8 +1025,8 @@ export const Charts = {
             fill: false,
           },
           {
-            label: `사용 온도 (${adtResult.useTemp}°C)`,
-            data: [{ x: useX, y: adtResult.intercept + adtResult.slope * useX }],
+            label: useLabel,
+            data: [{ x: useX, y: b0 + b1 * useX }],
             borderColor: p.green,
             backgroundColor: p.green,
             pointRadius: 7,
@@ -964,7 +1035,130 @@ export const Charts = {
           },
         ],
       },
-      options: baseOptions('1000 / T (K⁻¹)', 'ln(|열화 속도 b|)'),
+      options: baseOptions(xLabel, 'ln(|열화 속도 b|)'),
+    });
+  },
+
+  /**
+   * 경쟁 위험(Competing Risks) — 모드별 F_k(t) 및 시스템 F_sys(t) 곡선 오버레이
+   */
+  drawCompetingRisks(canvasId, crResult, sysState, unit = '시간') {
+    if (!crResult || !sysState?.curve?.t?.length) return;
+    const palette = seriesPalette();
+    const p = themePalette();
+    const tArr = sysState.curve.t;
+    const datasets = [
+      {
+        label: '전체 시스템 F_sys(t)',
+        data: tArr.map((t, i) => ({ x: t, y: sysState.curve.fSys[i] * 100 })),
+        borderColor: p.accent,
+        borderWidth: 2.8,
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      },
+    ];
+    let colorIdx = 1;
+    for (const [modeName, fArr] of Object.entries(sysState.curve.modes || {})) {
+      const color = palette[colorIdx % palette.length];
+      colorIdx++;
+      datasets.push({
+        label: `모드: ${modeName}`,
+        data: tArr.map((t, i) => ({ x: t, y: fArr[i] * 100 })),
+        borderColor: color,
+        borderWidth: 1.6,
+        borderDash: [5, 4],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
+    this.createOrUpdate(canvasId, {
+      type: 'line',
+      data: { datasets },
+      options: baseOptions(formatTimeAxis(unit), '누적 고장 확률 F(t) (%)', {
+        yScale: { min: 0, max: 100 },
+      }),
+    });
+  },
+
+  /**
+   * 다중 그룹(A/B) 확률지 동시 오버레이 (실제 % 눈금 + 실제 시간 눈금)
+   */
+  drawMultiGroupProbPlot(canvasId, groupItems, distName, unit = '시간') {
+    if (!Array.isArray(groupItems) || groupItems.length === 0) return;
+    const p = themePalette();
+    const palette = seriesPalette();
+    const distKey = String(distName || '').toLowerCase();
+    const isWeibull = distKey.includes('weibull') || distKey.includes('mixture');
+    const isLogN = distKey.includes('lognormal');
+    const isExp = distKey.includes('exponential');
+    const isLogX = isWeibull || isLogN;
+
+    const probTicks = [0.01, 0.05, 0.1, 0.25, 0.5, 0.632, 0.8, 0.9, 0.95, 0.99];
+    const toY = (f) => {
+      if (isWeibull) return Math.log(-Math.log(1 - f));
+      if (isExp) return -Math.log(1 - f);
+      return normalPPF(f);
+    };
+    const tickObjs = probTicks.map(f => ({ value: toY(f), label: f === 0.632 ? '63.2%' : `${Math.round(f * 100)}%` }));
+    const fmtTickTime = (v) => {
+      const real = isLogX ? Math.exp(v) : v;
+      if (!Number.isFinite(real)) return '';
+      if (real >= 1000) return Math.round(real).toLocaleString('ko-KR');
+      if (real >= 10) return real.toFixed(0);
+      return real.toFixed(1);
+    };
+
+    const datasets = [];
+    groupItems.forEach((g, idx) => {
+      const pp = g.result?.probPlot;
+      if (!pp) return;
+      const color = palette[idx % palette.length];
+      datasets.push({
+        label: `${g.name} 관측점`,
+        data: pp.xPts.map((x, i) => ({ x, y: pp.yPts[i] })),
+        borderColor: color,
+        backgroundColor: color,
+        pointRadius: 4,
+        showLine: false,
+      });
+      datasets.push({
+        label: `${g.name} 적합선`,
+        data: pp.xLine.map((x, i) => ({ x, y: pp.yLine[i] })),
+        borderColor: color,
+        borderWidth: 2,
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    });
+
+    this.createOrUpdate(canvasId, {
+      type: 'scatter',
+      data: { datasets },
+      options: baseOptions(
+        isLogX ? `수명 (${unit}, 로그 눈금)` : `수명 (${unit})`,
+        '누적 고장 확률 F(t) (%)',
+        {
+          xScale: {
+            ticks: { color: p.muted, callback: (val) => fmtTickTime(val) },
+          },
+          yScale: {
+            afterBuildTicks: (axis) => {
+              const filtered = tickObjs.filter(t => t.value >= axis.min - 0.3 && t.value <= axis.max + 0.3);
+              if (filtered.length >= 2) axis.ticks = filtered.map(t => ({ value: t.value }));
+            },
+            ticks: {
+              color: p.muted,
+              callback: (val) => {
+                const hit = tickObjs.find(t => Math.abs(t.value - val) < 0.03);
+                return hit ? hit.label : val.toFixed(1);
+              },
+            },
+          },
+        }
+      ),
     });
   },
 };

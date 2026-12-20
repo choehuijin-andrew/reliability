@@ -4,9 +4,9 @@
  * 다중 그룹 A/B 비교 + Contour 겹침 유의차 판정, 확률지 % 눈금
  */
 
-import { analyze, customCalculate, compareGroups } from '../../engines/life-analysis.js';
-import { parseTabularText, normalizeEventCode } from '../../core/parser.js';
-import { explainLifeAnalysis, explainGroupComparison } from '../../insights/explainer.js';
+import { analyze, customCalculate, compareGroups, analyzeCompetingRisks, evaluateCompetingSystem } from '../../engines/life-analysis.js';
+import { parseTabularText, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js';
+import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks } from '../../insights/explainer.js';
 import {
   escHtml,
   fmtNum,
@@ -88,6 +88,19 @@ const SAMPLES = {
       [790, 'F', 1, '개선(B)'], [880, 'F', 1, '개선(B)'], [980, 'F', 1, '개선(B)'], [1100, 'C', 2, '개선(B)'],
     ],
   },
+  competing: {
+    label: '경쟁 위험 (3종 고장모드)',
+    mode: 'competing',
+    useGroups: false,
+    rows: [
+      [180, 'F', 1, '솔더크랙', false], [240, 'F', 1, '솔더크랙', false], [310, 'F', 1, '솔더크랙', false],
+      [390, 'F', 1, '솔더크랙', false], [470, 'F', 1, '솔더크랙', false], [560, 'F', 1, '솔더크랙', false],
+      [320, 'F', 1, 'MLCC크랙', false], [480, 'F', 1, 'MLCC크랙', false], [640, 'F', 1, 'MLCC크랙', false],
+      [790, 'F', 1, 'MLCC크랙', false],
+      [510, 'F', 1, 'IC소손', false], [710, 'F', 1, 'IC소손', false], [880, 'F', 1, 'IC소손', false],
+      [950, 'C', 5, '', false],
+    ],
+  },
 };
 
 const localState = {
@@ -104,9 +117,23 @@ const localState = {
   rawRows: SAMPLES.electronic.rows.map(r => r.slice()),
   result: null,
   groupResult: null,
+  competingResult: null,
+  activeModes: null,
 };
 
 function recomputeFromState() {
+  if (localState.dataMode === 'competing') {
+    const { single } = toObservationRows(localState.rawRows, 'competing', false);
+    localState.competingResult = analyzeCompetingRisks(single, {
+      distribution: localState.selectedDist === 'auto' ? 'weibull' : localState.selectedDist,
+      confidence: localState.confidence / 100,
+    });
+    localState.activeModes = localState.competingResult.activeDefault.slice();
+    localState.groupResult = null;
+    localState.result = localState.competingResult.modes.find(m => m.estimable)?.result || null;
+    return;
+  }
+  localState.competingResult = null;
   const { single, groups } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
   if (localState.useGroups && Object.keys(groups).length >= 2) {
     localState.groupResult = compareGroups(groups, {
@@ -223,7 +250,7 @@ function flushGrid() {
 
 export function getSessionSnapshot() {
   flushGrid();
-  const { result, groupResult, ...rest } = localState;
+  const { result, groupResult, competingResult, ...rest } = localState;
   return {
     ...rest,
     rawRows: localState.rawRows.map(r => r.slice()),
@@ -232,13 +259,14 @@ export function getSessionSnapshot() {
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { result, groupResult, rawRows, ...rest } = snap;
+  const { result, groupResult, competingResult, rawRows, ...rest } = snap;
   Object.assign(localState, rest);
   if (Array.isArray(rawRows) && rawRows.length > 0) {
     localState.rawRows = rawRows.map(r => r.slice());
   }
   localState.result = null;
   localState.groupResult = null;
+  localState.competingResult = null;
 }
 
 function getActiveResult() {
@@ -279,8 +307,18 @@ const SUB_TABS = [
   { id: 'calculator', label: '4. Bx · 신뢰도 계산기' },
 ];
 
-export function mountAnalysisView(container, ctx, subTab = null) {
+export function mountAnalysisView(container, ctx, subTab = null, payload = null) {
   if (subTab && SUB_TABS.some(t => t.id === subTab)) localState.subTab = subTab;
+  const handoff = payload?.fromDegradation || (typeof window !== 'undefined' && window.__reaHandoff?.target === 'analysis' ? window.__reaHandoff : null);
+  if (handoff && Array.isArray(handoff.rows) && handoff.rows.length > 0) {
+    if (typeof window !== 'undefined' && window.__reaHandoff?.target === 'analysis') window.__reaHandoff = null;
+    localState.dataMode = 'standard';
+    localState.useGroups = false;
+    localState.selectedDist = 'auto';
+    localState.rawRows = handoff.rows.map(r => r.slice());
+    localState.subTab = 'input';
+    setTimeout(() => showToast(`${handoff.sourceLabel || '열화 분석'}에서 추정 수명 ${handoff.rows.length}건을 불러왔습니다.`), 80);
+  }
   renderShell(container, ctx);
 }
 
@@ -325,12 +363,23 @@ function readRowsFromGrid() {
   return _hot.getData();
 }
 
+function getExcludeColIdx(mode, useGroups) {
+  if (mode === 'competing') return 4;
+  return useGroups ? 4 : 3;
+}
+
 function toObservationRows(gridRows, mode, useGroups) {
   const groups = {};
   const single = [];
+  let excludedCount = 0;
+  const exIdx = getExcludeColIdx(mode, useGroups);
 
   for (const r of gridRows) {
     if (!r || r[0] === null || r[0] === '') continue;
+    if (r[exIdx] === true || r[exIdx] === 'true') {
+      excludedCount++;
+      continue;
+    }
     let obs = null;
     let grpIdx = 3;
 
@@ -347,6 +396,13 @@ function toObservationRows(gridRows, mode, useGroups) {
           obs = { type: start === 0 ? 'left' : 'interval', start, end, count };
         }
       }
+    } else if (mode === 'competing') {
+      const time = parseFloat(r[0]);
+      const event = normalizeEventCode(r[1]);
+      const count = parseFloat(r[2]) || 1;
+      const modeName = String(r[3] ?? '').trim();
+      if (!Number.isFinite(time) || time <= 0 || count <= 0) continue;
+      obs = { time, event, count, mode: event === 'F' ? (modeName || '미지정') : '' };
     } else {
       const time = parseFloat(r[0]);
       const event = normalizeEventCode(r[1]);
@@ -356,13 +412,13 @@ function toObservationRows(gridRows, mode, useGroups) {
     }
     if (!obs) continue;
     single.push(obs);
-    if (useGroups) {
+    if (useGroups && mode !== 'competing') {
       const gName = String(r[grpIdx] || 'A').trim() || 'A';
       if (!groups[gName]) groups[gName] = [];
       groups[gName].push(obs);
     }
   }
-  return { single, groups };
+  return { single, groups, excludedCount };
 }
 
 function buildLifeDerivationLatex(r) {
@@ -391,7 +447,7 @@ function buildLifeDerivationLatex(r) {
 function renderInputTab(body, shellContainer, ctx) {
   const unit = ctx.state.unit;
   const unitShort = unit === '시간' ? 'h' : unit;
-  const modeTxt = localState.dataMode === 'interval' ? '구간 중단' : '일반 F/C';
+  const modeTxt = localState.dataMode === 'interval' ? '구간 중단' : localState.dataMode === 'competing' ? '경쟁 위험' : '일반 F/C';
   const ciTxt = localState.ciMethod === 'likelihood' ? 'Profile LR' : 'Wald';
   const advSummary = `${modeTxt} · ${localState.confidence}% · ${ciTxt}${localState.useGroups ? ' · A/B 비교' : ''}`;
 
@@ -407,6 +463,7 @@ function renderInputTab(body, shellContainer, ctx) {
           <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
           <div class="menu-popover">
             <button type="button" id="ana-paste" class="menu-item">클립보드 붙여넣기</button>
+            <button type="button" id="ana-date-paste" class="menu-item">날짜 원본(시작일~고장일) 변환</button>
             <label class="menu-item">Excel / CSV 파일<input type="file" id="ana-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
             <button type="button" id="ana-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
           </div>
@@ -422,10 +479,11 @@ function renderInputTab(body, shellContainer, ctx) {
         <div class="adv-panel-body">
           <div class="grid-2">
             <div>
-              ${labelWithHelp('데이터 형식', '정확 고장/우측 중단(일반) 또는 점검 구간(Interval) 데이터를 선택합니다.', 'ana-mode')}
+              ${labelWithHelp('데이터 형식', '정확 고장/우측 중단(일반), 점검 구간(Interval), 다중 고장모드(경쟁 위험)를 선택합니다.', 'ana-mode')}
               <select id="ana-mode">
                 <option value="standard"${localState.dataMode === 'standard' ? ' selected' : ''}>일반 (고장 F / 중단 C)</option>
                 <option value="interval"${localState.dataMode === 'interval' ? ' selected' : ''}>구간 관측중단 (Start ~ End)</option>
+                <option value="competing"${localState.dataMode === 'competing' ? ' selected' : ''}>경쟁 위험 (고장모드 분리)</option>
               </select>
             </div>
             <div>
@@ -476,18 +534,33 @@ function renderInputTab(body, shellContainer, ctx) {
       return;
     }
     const isInt = localState.dataMode === 'interval';
+    const isCR = localState.dataMode === 'competing';
     const headers = isInt
       ? [`시작 (${unitShort})`, `종료 (${unitShort}, *=중단)`, '개수']
       : [`시간 (${unitShort})`, '이벤트(F/C)', '개수'];
     const cols = isInt
       ? [{ type: 'numeric' }, { type: 'text' }, { type: 'numeric' }]
       : [{ type: 'numeric' }, { type: 'dropdown', source: ['F', 'C'] }, { type: 'numeric' }];
-    if (localState.useGroups) {
+    if (isCR) {
+      headers.push('고장모드');
+      cols.push({ type: 'text' });
+    } else if (localState.useGroups) {
       headers.push('그룹');
       cols.push({ type: 'text' });
     }
+    const exCol = cols.length;
+    headers.push('제외');
+    cols.push({ type: 'checkbox' });
+
+    const normData = rows.map(r => {
+      const copy = r.slice();
+      while (copy.length < cols.length) copy.push(copy.length === exCol ? false : '');
+      if (typeof copy[exCol] !== 'boolean') copy[exCol] = copy[exCol] === true || copy[exCol] === 'true';
+      return copy.slice(0, cols.length);
+    });
+
     _hot = new window.Handsontable(el, {
-      data: rows.map(r => r.slice()),
+      data: normData,
       colHeaders: headers,
       rowHeaders: true,
       height: 290,
@@ -496,6 +569,20 @@ function renderInputTab(body, shellContainer, ctx) {
       minSpareRows: 2,
       licenseKey: 'non-commercial-and-evaluation',
       columns: cols,
+      cells(row, col) {
+        const inst = this.instance;
+        const val = inst.getDataAtCell(row, exCol);
+        if (val === true && col !== exCol) {
+          return { className: 'excluded-cell' };
+        }
+        return {};
+      },
+      afterChange(changes, source) {
+        if (source === 'loadData' || !changes) return;
+        if (changes.some(([, col]) => col === exCol)) {
+          this.render();
+        }
+      },
     });
   };
 
@@ -504,35 +591,121 @@ function renderInputTab(body, shellContainer, ctx) {
   const renderSummary = () => {
     const advSumEl = body.querySelector('#ana-adv-sum');
     if (advSumEl) {
-      const mTxt = localState.dataMode === 'interval' ? '구간 중단' : '일반 F/C';
+      const mTxt = localState.dataMode === 'interval' ? '구간 중단' : localState.dataMode === 'competing' ? '경쟁 위험' : '일반 F/C';
       const cTxt = localState.ciMethod === 'likelihood' ? 'Profile LR' : 'Wald';
-      advSumEl.textContent = `${mTxt} · ${localState.confidence}% · ${cTxt}${localState.useGroups ? ' · A/B 비교' : ''}`;
+      advSumEl.textContent = `${mTxt} · ${localState.confidence}% · ${cTxt}${localState.useGroups && localState.dataMode !== 'competing' ? ' · A/B 비교' : ''}`;
     }
 
     const sumEl = body.querySelector('#ana-summary');
+    if (localState.dataMode === 'competing' && localState.competingResult) {
+      const cr = localState.competingResult;
+      const activeNames = Array.isArray(localState.activeModes) && localState.activeModes.length > 0
+        ? localState.activeModes
+        : cr.activeDefault;
+      const sysNow = evaluateCompetingSystem(cr.modes, activeNames);
+      const insight = explainCompetingRisks(cr, unit);
+      const baseB10 = cr.systemAll.b10;
+      const deltaTxt = (baseB10 && sysNow.b10 && sysNow.b10 !== baseB10)
+        ? `${(sysNow.b10 / baseB10).toFixed(2)}배 (+${fmtNum(sysNow.b10 - baseB10, 1)}${unitShort})`
+        : '기준 (전체 활성)';
+
+      sumEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
+          <h3 class="section-title" style="margin:0">경쟁 위험(Competing Risks) — ${escHtml(DIST_LABELS[cr.distribution] || cr.distribution)}</h3>
+          <select id="cr-dist-sel" style="width:auto;height:30px;font-size:0.8rem">
+            ${['weibull', 'lognormal', 'normal', 'exponential'].map(k => `<option value="${k}"${cr.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k])}</option>`).join('')}
+          </select>
+        </div>
+        ${renderMetricStrip([
+          { label: '시스템 B10 (현재)', value: sysNow.b10 ? `${fmtNum(sysNow.b10, 1)}${unitShort}` : '—', tone: 'accent', sub: deltaTxt },
+          { label: '시스템 B50 (중앙)', value: sysNow.b50 ? `${fmtNum(sysNow.b50, 1)}${unitShort}` : '—' },
+          { label: '고장모드 수', value: `${cr.summary.nEstimableModes} / ${cr.summary.nModes}`, sub: `고장 ${cr.summary.totalFailures}F / 중단 ${cr.summary.totalCensored}C` },
+        ])}
+        ${renderInsightCard(insight, 'competing-risks')}
+        <div class="whatif-chip-bar">
+          <span class="muted-text" style="font-size:0.78rem;margin-right:0.25rem">What-if 모드 제거 시뮬레이션:</span>
+          ${cr.modes.filter(m => m.estimable).map(m => `
+            <label class="whatif-chip${activeNames.includes(m.mode) ? ' active' : ''}">
+              <input type="checkbox" class="js-cr-toggle" data-mode="${escHtml(m.mode)}"${activeNames.includes(m.mode) ? ' checked' : ''}>
+              <span>${escHtml(m.mode)} (${m.nFailures}건)</span>
+            </label>`).join('')}
+        </div>
+        <div class="chart-container" style="height:260px;margin:0.75rem 0"><canvas id="cr-chart"></canvas></div>
+        <div class="table-wrapper">
+          <table data-export-table="competing-risks.csv">
+            <thead>
+              <tr><th>고장모드</th><th>고장(비중)</th><th>단독 B10</th><th>MTTF</th><th>제거 시 시스템 B10</th><th>개선 배수</th></tr>
+            </thead>
+            <tbody>
+              ${cr.modes.map(m => {
+                const w = cr.whatIfByMode.find(x => x.mode === m.mode);
+                const mB10 = m.result?.bxLife?.B10?.estimate;
+                return `<tr>
+                  <td><strong>${escHtml(m.mode)}</strong>${w?.dominant ? ' <span class="badge-star">지배</span>' : ''}</td>
+                  <td class="nowrap-cell">${m.nFailures}건 (${m.sharePct.toFixed(1)}%)</td>
+                  <td class="nowrap-cell">${m.estimable && mB10 ? fmtNum(mB10, 1) + unitShort : (m.reason || '—')}</td>
+                  <td class="nowrap-cell">${m.estimable ? fmtNum(m.result.mttf, 1) + unitShort : '—'}</td>
+                  <td class="nowrap-cell">${w?.b10Without ? fmtNum(w.b10Without, 1) + unitShort : '—'}</td>
+                  <td class="nowrap-cell">${w?.ratio ? `<strong>${w.ratio.toFixed(2)}배</strong>` : '—'}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+      bindCommonInteractions(sumEl);
+      Charts.drawCompetingRisks('cr-chart', cr, sysNow, unit);
+      sumEl.querySelector('#cr-dist-sel')?.addEventListener('change', (e) => {
+        localState.selectedDist = e.target.value;
+        run(false);
+      });
+      sumEl.querySelectorAll('.js-cr-toggle').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const checked = Array.from(sumEl.querySelectorAll('.js-cr-toggle'))
+            .filter(c => c.checked)
+            .map(c => c.dataset.mode);
+          if (checked.length === 0) {
+            chk.checked = true;
+            showToast('최소 1개 이상의 고장모드는 활성 상태여야 합니다.');
+            return;
+          }
+          localState.activeModes = checked;
+          renderSummary();
+        });
+      });
+      return;
+    }
+
     if (localState.useGroups && localState.groupResult) {
       const gr = localState.groupResult;
       const insight = explainGroupComparison(gr, unit);
       const ov = gr.contourOverlap;
-      const badge = ov === false
+      const lrt = gr.lrt;
+      const rCI = gr.b10RatioCI;
+      const pair = gr.pairwise?.[0];
+      const badge = (lrt?.significant || ov === false)
         ? '<span class="ab-badge ab-diff">통계적 유의차 있음</span>'
-        : ov === true
-        ? '<span class="ab-badge ab-same">신뢰영역 중첩</span>'
-        : '';
+        : '<span class="ab-badge ab-same">신뢰영역 중첩 / 미확정</span>';
 
       sumEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.7rem">
           <h3 class="section-title" style="margin:0">그룹(A/B) 수명 비교 — ${escHtml(DIST_LABELS[gr.distribution] || gr.distribution)}</h3>
           ${badge}
         </div>
+        ${renderMetricStrip([
+          { label: '우도비 검정 (LRT p)', value: lrt ? (lrt.pValue < 0.0001 ? '< 0.0001' : lrt.pValue.toFixed(4)) : '—', tone: lrt?.significant ? 'success' : 'warning', sub: lrt ? `D=${lrt.stat.toFixed(2)}, df=${lrt.df}` : '' },
+          { label: 'B10 개선 배수 (B/A)', value: pair?.b10Ratio ? `${pair.b10Ratio.toFixed(2)}배` : '—', tone: 'accent', sub: rCI ? `${Math.round(gr.confidence * 100)}% CI: ${rCI[0].toFixed(2)}~${rCI[1].toFixed(2)}` : '' },
+          { label: 'Contour 겹침', value: ov === false ? '분리됨' : ov === true ? '겹침' : '—' },
+        ])}
         ${renderInsightCard(insight, 'ab-compare')}
         <div class="seg-tabs">
           <button type="button" class="seg-btn active" data-pane="cdf">비교표 · F(t) 곡선</button>
+          <button type="button" class="seg-btn" data-pane="prob">확률지 오버레이</button>
           <button type="button" class="seg-btn" data-pane="contour">Contour 겹침 검정</button>
         </div>
         <div class="seg-pane active" data-pane="cdf">
           <div class="table-wrapper" style="margin-bottom:0.85rem">
-            <table>
+            <table data-export-table="ab-comparison.csv">
               <thead><tr><th>그룹</th><th>B10 (${Math.round(gr.confidence * 100)}% CI)</th><th>MTTF</th><th>데이터</th></tr></thead>
               <tbody>${gr.groups.map(g => {
                 const b10 = g.result.bxLife?.B10;
@@ -547,6 +720,9 @@ function renderInputTab(body, shellContainer, ctx) {
           </div>
           <div class="chart-container" style="height:250px"><canvas id="ab-cdf"></canvas></div>
         </div>
+        <div class="seg-pane" data-pane="prob">
+          <div class="chart-container" style="height:290px"><canvas id="ab-prob"></canvas></div>
+        </div>
         <div class="seg-pane" data-pane="contour">
           <div class="chart-container" style="height:290px"><canvas id="ab-contour"></canvas></div>
         </div>
@@ -554,6 +730,7 @@ function renderInputTab(body, shellContainer, ctx) {
       bindCommonInteractions(sumEl);
       initSegmentTabs(sumEl, () => Charts.resizeAll());
       Charts.drawMultiGroupCDF('ab-cdf', gr.groups, unit);
+      Charts.drawMultiGroupProbPlot('ab-prob', gr.groups, DIST_LABELS[gr.distribution] || gr.distribution, unit);
       Charts.drawMultiGroupContour('ab-contour', gr.groups);
       return;
     }
@@ -611,7 +788,7 @@ function renderInputTab(body, shellContainer, ctx) {
       </div>
       <div class="seg-pane active" data-pane="comp">
         <div class="table-wrapper">
-          <table>
+          <table data-export-table="life-distribution-comparison.csv">
             <thead><tr><th>분포 (행 클릭으로 변경)</th><th>${termHelp('AICc ↓', '표본 크기를 보정한 정보량 기준입니다. 값이 작을수록 적합도가 높습니다.')}</th><th>BIC ↓</th><th>${termHelp('수정 AD ↓', 'Anderson-Darling 적합도 통계량(꼬리 가중). 작을수록 적합합니다.')}</th><th>-2LL</th></tr></thead>
             <tbody>${compRows}</tbody>
           </table>
@@ -673,9 +850,18 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.confidence = parseFloat(body.querySelector('#ana-conf').value) || 95;
       localState.ciMethod = body.querySelector('#ana-cimethod').value;
       localState.targetB10 = (body.querySelector('#ana-target-b10')?.value ?? '').trim();
-      const { single, groups } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
+      const { single, groups, excludedCount } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
 
-      if (localState.useGroups && Object.keys(groups).length >= 2) {
+      if (localState.dataMode === 'competing') {
+        localState.competingResult = analyzeCompetingRisks(single, {
+          distribution: localState.selectedDist === 'auto' ? 'weibull' : localState.selectedDist,
+          confidence: localState.confidence / 100,
+        });
+        localState.activeModes = localState.competingResult.activeDefault.slice();
+        localState.groupResult = null;
+        localState.result = localState.competingResult.modes.find(m => m.estimable)?.result || null;
+      } else if (localState.useGroups && Object.keys(groups).length >= 2) {
+        localState.competingResult = null;
         localState.groupResult = compareGroups(groups, {
           distribution: localState.selectedDist === 'auto' ? 'weibull' : localState.selectedDist,
           confidence: localState.confidence / 100,
@@ -683,12 +869,16 @@ function renderInputTab(body, shellContainer, ctx) {
         });
         localState.result = localState.groupResult.groups[0].result;
       } else {
+        localState.competingResult = null;
         localState.groupResult = null;
         localState.result = analyze(single, {
           distribution: localState.selectedDist,
           confidence: localState.confidence / 100,
           ciMethod: localState.ciMethod,
         });
+      }
+      if (excludedCount > 0) {
+        showToast(`제외 체크된 ${excludedCount}개 행을 건너뛰고 분석했습니다.`);
       }
       renderSummary();
     } catch (e) {
@@ -711,7 +901,9 @@ function renderInputTab(body, shellContainer, ctx) {
 
   body.querySelector('#ana-mode').addEventListener('change', (e) => {
     localState.dataMode = e.target.value;
-    localState.rawRows = localState.dataMode === 'interval' ? SAMPLES.interval.rows.map(r => r.slice()) : SAMPLES.electronic.rows.map(r => r.slice());
+    if (localState.dataMode === 'interval') localState.rawRows = SAMPLES.interval.rows.map(r => r.slice());
+    else if (localState.dataMode === 'competing') { localState.useGroups = false; body.querySelector('#ana-use-groups').checked = false; localState.rawRows = SAMPLES.competing.rows.map(r => r.slice()); }
+    else localState.rawRows = SAMPLES.electronic.rows.map(r => r.slice());
     localState.selectedDist = 'auto';
     initGrid(localState.rawRows);
     run(false);
@@ -763,6 +955,35 @@ function renderInputTab(body, shellContainer, ctx) {
     if (!_hot || _hot.countRows() <= 2) return;
     localState.rawRows = _hot.getData().slice(0, -1);
     _hot.loadData(localState.rawRows);
+  });
+  body.querySelector('#ana-date-paste').addEventListener('click', () => {
+    openPasteModal({
+      title: `날짜 원본 데이터 변환 (현재 단위: ${unit})`,
+      placeholder: '2024-01-10\t2024-04-15\tF\t1\n2024-01-15\t2024-06-20\tF\t1\n2024-02-01\t2024-09-01\tC\t3',
+      onApply: (text) => {
+        const res = convertDateRowsToLife(text, unit);
+        if (res.rows.length === 0) {
+          showToast('변환 가능한 유효 날짜 행(시작일, 고장/기준일)이 없습니다.');
+          return;
+        }
+        const rows = res.rows.map(r => {
+          if (localState.dataMode === 'competing') return [r.time, r.event, r.count, r.extra || '미지정', false];
+          if (localState.useGroups) return [r.time, r.event, r.count, r.extra || 'A', false];
+          return [r.time, r.event, r.count, false];
+        });
+        if (localState.dataMode === 'interval') {
+          localState.dataMode = 'standard';
+          body.querySelector('#ana-mode').value = 'standard';
+          initGrid(rows);
+        }
+        const loadedCount = rows.length;
+        const copy = rows.map(r => r.slice());
+        localState.rawRows = copy.map(r => r.slice());
+        if (_hot) _hot.loadData(copy);
+        showToast(`${loadedCount}개 날짜 행을 ${unit} 단위로 변환해 분석했습니다.${res.skippedCount > 0 ? ` (${res.skippedCount}행 스킵)` : ''}`);
+        run(false);
+      },
+    });
   });
   body.querySelector('#ana-paste').addEventListener('click', () => {
     openPasteModal({

@@ -142,6 +142,9 @@ function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+const AUTO_DRAFT_KEY = 'rea-autodraft-v2';
+let _draftTimer = null;
+
 function collectSessionData() {
   const views = {};
   for (const [key, def] of Object.entries(VIEWS)) {
@@ -150,15 +153,48 @@ function collectSessionData() {
     }
   }
   return {
-    version: '2.1',
+    version: '2.3',
     state: { ...state },
     hash: window.location.hash || `#${currentTab || 'guide'}`,
     views,
   };
 }
 
+function saveAutoDraftNow() {
+  try {
+    localStorage.setItem(AUTO_DRAFT_KEY, JSON.stringify(collectSessionData()));
+  } catch {
+    // 저장 공간 부족 또는 사설 브라우징 모드 시 무시
+  }
+}
+
+function scheduleAutoDraft() {
+  clearTimeout(_draftTimer);
+  _draftTimer = setTimeout(saveAutoDraftNow, 500);
+}
+
+function restoreAutoDraft() {
+  try {
+    const raw = localStorage.getItem(AUTO_DRAFT_KEY);
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object') return false;
+    if (data.views && typeof data.views === 'object') {
+      for (const [key, def] of Object.entries(VIEWS)) {
+        if (typeof def.restoreSnap === 'function' && data.views[key]) {
+          try { def.restoreSnap(data.views[key]); } catch { /* 손상된 뷰 스냅샷 무시 */ }
+        }
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function init() {
   applyTheme(state.theme);
+  const restored = restoreAutoDraft();
 
   const unitSel = document.getElementById('global-unit-select');
   if (unitSel) {
@@ -166,6 +202,7 @@ function init() {
     unitSel.addEventListener('change', (e) => {
       state.unit = e.target.value;
       localStorage.setItem('rea-unit', state.unit);
+      scheduleAutoDraft();
       const { subTab } = parseHash();
       navigateTo(state.activeTab, subTab || currentSubTab, null, false);
     });
@@ -182,6 +219,16 @@ function init() {
       closeHeaderMenu();
       applyTheme(state.theme === 'black' ? 'white' : 'black');
       Charts.applyTheme();
+      scheduleAutoDraft();
+    });
+  }
+
+  const resetDraftBtn = document.getElementById('btn-reset-draft');
+  if (resetDraftBtn) {
+    resetDraftBtn.addEventListener('click', () => {
+      closeHeaderMenu();
+      try { localStorage.removeItem(AUTO_DRAFT_KEY); } catch { /* 무시 */ }
+      window.location.reload();
     });
   }
 
@@ -242,8 +289,15 @@ function init() {
     }
   });
 
+  document.addEventListener('change', scheduleAutoDraft);
+  document.addEventListener('input', scheduleAutoDraft);
+  window.addEventListener('beforeunload', saveAutoDraftNow);
+
   const initial = parseHash();
   navigateTo(initial.tab, initial.subTab, null, false);
+  if (restored) {
+    showToast('이전 작업 초안을 자동 복원했습니다. (설정 > 임시저장 초안 초기화 가능)');
+  }
 }
 
 if (document.readyState === 'loading') {

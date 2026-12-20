@@ -17,6 +17,7 @@ import {
   explainDegradation,
   explainADT,
   explainGroupComparison,
+  explainCompetingRisks,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
 import { renderBetaBadge, termHelp } from '../js/ui/components.js';
@@ -174,10 +175,50 @@ const abIns = explainGroupComparison({
     { name: '기존(A)', result: { bxLife: { B10: { estimate: 120 } }, mttf: 300, dataSummary: { nFailures: 7, nCensored: 2 } } },
     { name: '개선(B)', result: { bxLife: { B10: { estimate: 420 } }, mttf: 750, dataSummary: { nFailures: 7, nCensored: 2 } } },
   ],
-  pairwise: [{ groupA: '기존(A)', groupB: '개선(B)', contourOverlap: false, b10A: 120, b10B: 420, b10Ratio: 3.5 }],
+  pairwise: [{
+    groupA: '기존(A)', groupB: '개선(B)', contourOverlap: false, b10A: 120, b10B: 420, b10Ratio: 3.5,
+    b10RatioCI: [1.9, 6.2],
+    lrt: { stat: 12.4, df: 2, pValue: 0.002, significant: true },
+  }],
 });
-check('explainGroupComparison flags significant difference when contours do not overlap',
-  abIns.headline.includes('유의미한 수명 차이'));
+check('explainGroupComparison flags significant difference with LRT p-value & ratio CI',
+  abIns.headline.includes('유의미한 수명 차이') &&
+  abIns.headline.includes('0.0020') &&
+  abIns.implications.some(l => l.includes('우도비 검정'))
+);
+
+const crIns = explainCompetingRisks({
+  distribution: 'weibull',
+  summary: { nModes: 2, nEstimableModes: 2 },
+  systemAll: { b10: 210 },
+  modes: [
+    { mode: '솔더크랙', nFailures: 6, sharePct: 60, estimable: true, result: { bxLife: { B10: { estimate: 250 } }, mttf: 420 } },
+    { mode: 'IC소손', nFailures: 4, sharePct: 40, estimable: true, result: { bxLife: { B10: { estimate: 480 } }, mttf: 780 } },
+  ],
+  whatIfByMode: [
+    { mode: '솔더크랙', b10Without: 480, gain: 270, ratio: 2.29, dominant: true },
+    { mode: 'IC소손', b10Without: 250, gain: 40, ratio: 1.19, dominant: false },
+  ],
+});
+check('explainCompetingRisks highlights dominant failure mode and improvement ratio',
+  crIns.headline.includes('솔더크랙') && crIns.headline.includes('2.29배')
+);
+
+const adtGllIns = explainADT({
+  Ea: 0.65, EaCI: [0.58, 0.72], altR2: 0.96, useTemp: 40, b_use: 1e-4, confidence: 0.95,
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 40 }, { name: '전압(V)', type: 'log', useVal: 5 }],
+  stressParams: [
+    { shortLabel: 'Ea', label: '온도 활성화 에너지 (Ea)', unit: 'eV', value: 0.65, ci: [0.58, 0.72] },
+    { shortLabel: 'n', label: '전압 가속 지수 (n)', unit: '', value: 2.0, ci: [1.8, 2.2] },
+  ],
+  bootstrapSims: 300,
+  bootstrapB10CI: [18000, 34000],
+  distributionFit: { bxLife: { B10: { estimate: 25000 } } },
+});
+check('explainADT formats multi-stress GLL parameters and Bootstrap CI',
+  adtGllIns.headline.includes('n=2.000') &&
+  adtGllIns.implications.some(l => l.includes('Parametric Bootstrap'))
+);
 
 // ── [2] Static Integrity Audit across ALL js/ files & index.html ──
 console.log('\n[2] Static ES Module Integrity Audit');

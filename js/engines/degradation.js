@@ -14,7 +14,35 @@
 
 import { CONSTANTS } from '../core/constants.js';
 import { tPPF } from '../core/special-math.js';
+import { solveLinear, invMatrix, cholesky } from '../core/optimizer.js';
+import { transformStressValue } from './alt-analysis.js';
 import { analyze as analyzeLife } from './life-analysis.js';
+
+function createMulberry32(seed = 20260401) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function sampleStdNormal(rng) {
+  let u = 0, v = 0;
+  while (u === 0) u = rng();
+  while (v === 0) v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function quantileArr(sorted, q) {
+  if (!sorted.length) return null;
+  const pos = q * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (pos - lo) * (sorted[hi] - sorted[lo]);
+}
 
 const K_B = CONSTANTS.BOLTZMANN_EV;
 const K_OFF = CONSTANTS.KELVIN_OFFSET;
@@ -375,37 +403,88 @@ export function analyzeGeneral(data, {
 }
 
 /**
- * 2. 가속 열화 시험 (ADT) 분석 — Arrhenius + 개별 시료 물리 AF 외삽
+ * 2. 가속 열화 시험 (ADT) 분석 — Arrhenius / IPL / Peck / Arrhenius×IPL / 다요인 GLL + 개별 시료 물리 AF 외삽
  *    지원 경로: linear, exponential, sqrt
+ *    Ref: Meeker & Escobar (1998), Ch. 21; Nelson (1990), Ch. 11
  */
+function calcUnitPseudoTime(pr, afUnit, threshold, direction, pathModel) {
+  if (!Number.isFinite(afUnit) || afUnit <= 0) return Infinity;
+  const bUseUnit = pathModel === 'sqrt' ? pr.b / Math.sqrt(afUnit) : pr.b / afUnit;
+  if (pathModel === 'exponential') {
+    if (pr.a > 0 && threshold > 0) {
+      const ratio = threshold / pr.a;
+      const validRatio = (direction === 'increasing' && ratio > 1) || (direction === 'decreasing' && ratio < 1);
+      if (validRatio && bUseUnit !== 0) return Math.log(ratio) / bUseUnit;
+    }
+    return Infinity;
+  }
+  if (pathModel === 'sqrt') {
+    const g = (threshold - pr.a) / bUseUnit;
+    return g > 0 ? g * g : Infinity;
+  }
+  return (threshold - pr.a) / bUseUnit;
+}
+
 export function analyzeADT(data, {
   threshold,
   direction = 'increasing',
   useTemp = 25,
+  stressSpecs = null,
   pathModel = 'linear',
   lifetimeDist = 'weibull',
   confidence = 0.9,
+  bootstrapSims = 0,
+  bootstrapSeed = 20260401,
 } = {}) {
   if (!Number.isFinite(threshold)) throw new Error('유효한 고장 임계값(Threshold)을 입력하세요.');
   if (!['linear', 'exponential', 'sqrt'].includes(pathModel)) {
     throw new Error(`지원하지 않는 ADT 경로 모델: ${pathModel}`);
   }
-  const tkUse = useTemp + K_OFF;
-  if (tkUse <= 0) throw new Error('사용 온도는 절대영도보다 높아야 합니다.');
+
+  const effectiveSpecs = Array.isArray(stressSpecs) && stressSpecs.length > 0
+    ? stressSpecs.map(s => ({
+        name: String(s.name || '스트레스'),
+        type: s.type || 'reciprocal_k',
+        useVal: Number(s.useVal),
+      }))
+    : [{ name: '온도 (°C)', type: 'reciprocal_k', useVal: Number(useTemp) }];
+
+  const p = effectiveSpecs.length;
+  for (const sp of effectiveSpecs) {
+    transformStressValue(sp.useVal, sp.type);
+  }
+  const xUse = effectiveSpecs.map(sp => transformStressValue(sp.useVal, sp.type));
 
   const units = {};
   for (const d of data || []) {
-    const stress = Number(d.stress);
     const time = Number(d.time);
     const value = Number(d.value);
-    if (!Number.isFinite(stress) || !Number.isFinite(time) || !Number.isFinite(value)) continue;
-    if (!units[d.id]) units[d.id] = { id: d.id, stress, points: [] };
+    if (!Number.isFinite(time) || !Number.isFinite(value)) continue;
+
+    let rawStresses;
+    if (Array.isArray(d.stresses)) {
+      rawStresses = d.stresses.slice(0, p).map(Number);
+    } else if (p === 1) {
+      rawStresses = [Number(d.stress)];
+    } else {
+      rawStresses = [Number(d.stress), Number(d.stress2)];
+    }
+    if (rawStresses.length < p || rawStresses.some(v => !Number.isFinite(v))) continue;
+
+    if (!units[d.id]) {
+      units[d.id] = {
+        id: d.id,
+        stress: rawStresses[0],
+        rawStresses,
+        points: [],
+      };
+    }
     units[d.id].points.push({ time, value });
   }
 
   const unitList = Object.values(units);
-  if (unitList.length < 3) {
-    throw new Error('가속열화 분석에는 최소 3개 이상의 시료 데이터가 필요합니다.');
+  if (unitList.length < p + 2) {
+    throw new Error(`가속열화 분석(스트레스 ${p}요인)에는 최소 ${p + 2}개 이상의 시료 데이터가 필요합니다.`);
   }
 
   const pathResults = [];
@@ -415,7 +494,7 @@ export function analyzeADT(data, {
 
     let fit;
     if (pathModel === 'exponential') {
-      if (u.points.some(p => p.value <= 0)) continue;
+      if (u.points.some(pt => pt.value <= 0)) continue;
       fit = fitLinearTransform(u.points, t => t, y => Math.log(y), Y => Math.exp(Y));
     } else if (pathModel === 'sqrt') {
       fit = fitLinearTransform(u.points, t => Math.sqrt(Math.max(t, 0)));
@@ -427,10 +506,16 @@ export function analyzeADT(data, {
     const validDir = direction === 'increasing' ? fit.b > 0 : fit.b < 0;
     if (!validDir) continue;
 
+    const xVals = effectiveSpecs.map((sp, j) => transformStressValue(u.rawStresses[j], sp.type));
+    const tempIdx = effectiveSpecs.findIndex(sp => sp.type === 'reciprocal_k');
+    const tempK = tempIdx >= 0 ? u.rawStresses[tempIdx] + K_OFF : NaN;
+
     pathResults.push({
       id: u.id,
       stress: u.stress,
-      tempK: u.stress + K_OFF,
+      rawStresses: u.rawStresses,
+      xVals,
+      tempK,
       a: pathModel === 'exponential' ? Math.exp(fit.a) : fit.a,
       aRaw: fit.a,
       b: fit.b,
@@ -440,89 +525,165 @@ export function analyzeADT(data, {
     });
   }
 
-  if (pathResults.length < 3) {
-    throw new Error('유효한 열화 방향성을 갖는 시료가 3개 미만입니다.');
+  if (pathResults.length < p + 2) {
+    throw new Error(`유효한 열화 방향성을 갖는 시료가 ${p + 2}개 미만입니다.`);
   }
 
-  const stressLevels = [...new Set(pathResults.map(p => p.stress))].sort((a, b) => a - b);
-  if (stressLevels.length < 2) {
-    throw new Error('Arrhenius 가속 적합을 위해 최소 2개 이상의 서로 다른 온도가 필요합니다.');
-  }
-
-  // 개별 시료 기반 Arrhenius OLS: ln(|b_i|) = α + β * (1000 / T_{K,i})
-  // 여기서 β = -Ea / (1000 * k_B)  =>  Ea = -β * 1000 * k_B
-  // (시료 수에 따른 자연 가중치 반영 + 정확한 자유도 df = n - 2)
-  const xs = pathResults.map(pr => 1000 / pr.tempK);
+  // 다중 선형회귀 OLS (GLL 일반식): ln(|b_i|) = α_0 + Σ α_j * x_{i,j}
+  const n = pathResults.length;
+  const dim = p + 1;
+  const X = pathResults.map(pr => [1, ...pr.xVals]);
   const ys = pathResults.map(pr => Math.log(pr.absB));
-  const n = xs.length;
-  const xMean = xs.reduce((s, v) => s + v, 0) / n;
-  const yMean = ys.reduce((s, v) => s + v, 0) / n;
 
-  let sxx = 0, sxy = 0, syy = 0;
-  for (let i = 0; i < n; i++) {
-    const dx = xs[i] - xMean;
-    const dy = ys[i] - yMean;
-    sxx += dx * dx;
-    sxy += dx * dy;
-    syy += dy * dy;
+  // 각 스트레스 요인 수준 다양성 사전 점검
+  for (let j = 0; j < p; j++) {
+    const uniq = new Set(pathResults.map(pr => pr.xVals[j].toFixed(10)));
+    if (uniq.size < 2) {
+      throw new Error(`스트레스 요인 "${effectiveSpecs[j].name}"에 최소 2개 이상의 서로 다른 수준이 필요합니다.`);
+    }
   }
-  if (sxx < 1e-18) throw new Error('온도 분산이 0이라 활성화 에너지를 추정할 수 없습니다.');
 
-  const slope = sxy / sxx;
-  const intercept = yMean - slope * xMean;
-  const ssRes = ys.reduce((s, y, i) => s + (y - (intercept + slope * xs[i])) ** 2, 0);
+  // 중심화 설계행렬로 수치 안정성 확보 (다중공선성/특이행렬 진단 포함)
+  const xMeans = new Array(p).fill(0);
+  const xScales = new Array(p).fill(1);
+  for (let j = 0; j < p; j++) {
+    xMeans[j] = pathResults.reduce((s, pr) => s + pr.xVals[j], 0) / n;
+    const varJ = pathResults.reduce((s, pr) => s + (pr.xVals[j] - xMeans[j]) ** 2, 0) / n;
+    const sdJ = Math.sqrt(varJ);
+    if (sdJ < 1e-12) {
+      throw new Error(`스트레스 요인 "${effectiveSpecs[j].name}"의 분산이 0이어서 가속 파라미터를 추정할 수 없습니다.`);
+    }
+    xScales[j] = sdJ;
+  }
+
+  const Z = pathResults.map(pr => [1, ...pr.xVals.map((xv, j) => (xv - xMeans[j]) / xScales[j])]);
+  const ZtZ = Array.from({ length: dim }, () => new Array(dim).fill(0));
+  const Zty = new Array(dim).fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let r = 0; r < dim; r++) {
+      Zty[r] += Z[i][r] * ys[i];
+      for (let c = 0; c < dim; c++) ZtZ[r][c] += Z[i][r] * Z[i][c];
+    }
+  }
+
+  const invZtZ = invMatrix(ZtZ);
+  const coefStd = invZtZ ? solveLinear(ZtZ, Zty) : null;
+  if (!invZtZ || !coefStd || coefStd.some(v => !Number.isFinite(v))) {
+    throw new Error('스트레스 수준 조합이 부족하거나 선형 종속(다중공선성)이어서 가속 모델을 추정할 수 없습니다. 각 스트레스 요인에 독립적인 조합을 입력하세요.');
+  }
+  // 공선성 경고/방어 (표준화 VIF = n * (Z^T Z)^{-1}_{jj} > 1e4 시 차단)
+  if (invZtZ.slice(1).some((row, idx) => !Number.isFinite(row[idx + 1]) || row[idx + 1] * n > 1e4)) {
+    throw new Error('스트레스 요인 간 다중공선성이 너무 높아 회귀 계수를 안정적으로 추정할 수 없습니다. 서로 다른 스트레스 조합을 추가하세요.');
+  }
+
+  // 원시 공간 계수로 역변환
+  const alphaCoefs = coefStd.slice(1).map((cj, j) => cj / xScales[j]);
+  const intercept = coefStd[0] - alphaCoefs.reduce((s, aj, j) => s + aj * xMeans[j], 0);
+  const coefVector = [intercept, ...alphaCoefs];
+
+  // 예측값 & R² / Adjusted R²
+  const yMean = ys.reduce((s, v) => s + v, 0) / n;
+  const syy = ys.reduce((s, y) => s + (y - yMean) ** 2, 0);
+  let ssRes = 0;
+  for (let i = 0; i < n; i++) {
+    let pred = intercept;
+    for (let j = 0; j < p; j++) pred += alphaCoefs[j] * pathResults[i].xVals[j];
+    pathResults[i].predLnB = pred;
+    ssRes += (ys[i] - pred) ** 2;
+  }
   const altR2 = syy > 0 ? Math.max(0, 1 - ssRes / syy) : 1;
+  const df = n - dim;
+  const altAdjR2 = (syy > 0 && df > 0) ? Math.max(-1, 1 - (ssRes / df) / (syy / (n - 1))) : altR2;
+  const s2 = df > 0 ? ssRes / df : 0;
+  const tCrit = df > 0 ? tPPF((1 + confidence) / 2, df) : null;
 
   const timeScalePower = pathModel === 'sqrt' ? 2 : 1;
-  const factorEa = 1000 * K_B * timeScalePower;
-  const Ea = -slope * factorEa;
+
+  // 스트레스별 물리 파라미터 & Student-t CI
+  const stressParams = effectiveSpecs.map((spec, j) => {
+    const aj = alphaCoefs[j];
+    const seAj = df > 0 ? Math.sqrt(Math.max(0, s2 * invZtZ[j + 1][j + 1])) / xScales[j] : null;
+    const ciA = (seAj !== null && tCrit !== null) ? [aj - tCrit * seAj, aj + tCrit * seAj] : [null, null];
+
+    if (spec.type === 'reciprocal_k') {
+      const factor = 1000 * K_B * timeScalePower;
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: 'Ea',
+        shortLabel: 'Ea',
+        label: `${spec.name} 활성화 에너지 (Ea)`,
+        unit: 'eV',
+        coef: aj,
+        coefSE: seAj,
+        value: -aj * factor,
+        se: seAj !== null ? seAj * factor : null,
+        ci: ciA[0] !== null ? [-ciA[1] * factor, -ciA[0] * factor] : [null, null],
+      };
+    }
+    if (spec.type === 'log') {
+      // 속도 ∝ S^n => ln|b| = ... + (n / timeScalePower) * ln(S)
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: 'n',
+        shortLabel: 'n',
+        label: `${spec.name} 가속 지수 (n)`,
+        unit: '',
+        coef: aj,
+        coefSE: seAj,
+        value: aj * timeScalePower,
+        se: seAj !== null ? seAj * timeScalePower : null,
+        ci: ciA[0] !== null ? [ciA[0] * timeScalePower, ciA[1] * timeScalePower] : [null, null],
+      };
+    }
+    return {
+      name: spec.name,
+      type: spec.type,
+      symbol: spec.type === 'linear' ? 'B' : 'C',
+      shortLabel: spec.type === 'linear' ? 'B' : 'C',
+      label: `${spec.name} 가속 계수 (${spec.type === 'linear' ? 'B' : 'C'})`,
+      unit: '',
+      coef: aj,
+      coefSE: seAj,
+      value: aj * timeScalePower,
+      se: seAj !== null ? seAj * timeScalePower : null,
+      ci: ciA[0] !== null ? [ciA[0] * timeScalePower, ciA[1] * timeScalePower] : [null, null],
+    };
+  });
+
+  const thermalParam = stressParams.find(sp => sp.type === 'reciprocal_k') || null;
+  const Ea = thermalParam ? thermalParam.value : null;
+  const EaSE = thermalParam ? thermalParam.se : null;
+  const EaCI = thermalParam ? thermalParam.ci : [null, null];
+  const slope = alphaCoefs[0];
   const A = Math.exp(intercept);
 
-  let EaSE = null;
-  let EaCI = [null, null];
-  if (n > 2) {
-    const s2 = ssRes / (n - 2);
-    const slopeSE = Math.sqrt(Math.max(0, s2 / sxx));
-    EaSE = slopeSE * factorEa;
-    const tCrit = tPPF((1 + confidence) / 2, n - 2);
-    EaCI = [Ea - tCrit * EaSE, Ea + tCrit * EaSE];
-  }
+  // 사용 조건에서의 평균 열화 속도
+  let lnBUse = intercept;
+  for (let j = 0; j < p; j++) lnBUse += alphaCoefs[j] * xUse[j];
+  const bUseMean = Math.exp(lnBUse);
 
-  // 사용 온도에서의 평균 열화 속도
-  const bUseMean = A * Math.exp(slope * (1000 / tkUse));
-
-  // 각 시료의 개별 물리 AF 외삽:
-  //   - linear / exponential: b_use,i = b_i / AF(T_i -> T_use)
-  //   - sqrt (확산):          b_use,i = b_i / sqrt(AF(T_i -> T_use))
+  // 각 시료의 개별 물리 AF 외삽 (GLL 일반식)
   const sign = direction === 'increasing' ? 1 : -1;
   const pseudoLifetimes = [];
   const unitsWithLifetimes = [];
 
   for (const pr of pathResults) {
-    const afUnit = Math.exp((Ea / K_B) * (1 / tkUse - 1 / pr.tempK));
-    const bUseUnit = pathModel === 'sqrt' ? pr.b / Math.sqrt(afUnit) : pr.b / afUnit;
-    let tPseudo = Infinity;
-
-    if (pathModel === 'exponential') {
-      if (pr.a > 0 && threshold > 0) {
-        const ratio = threshold / pr.a;
-        const validRatio = (direction === 'increasing' && ratio > 1) || (direction === 'decreasing' && ratio < 1);
-        if (validRatio && bUseUnit !== 0) {
-          tPseudo = Math.log(ratio) / bUseUnit;
-        }
-      }
-    } else if (pathModel === 'sqrt') {
-      const g = (threshold - pr.a) / bUseUnit;
-      if (g > 0) tPseudo = g * g;
-    } else {
-      tPseudo = (threshold - pr.a) / bUseUnit;
+    let lnRateRatio = 0;
+    for (let j = 0; j < p; j++) {
+      lnRateRatio += alphaCoefs[j] * (pr.xVals[j] - xUse[j]);
     }
+    const afUnit = Math.exp(timeScalePower * lnRateRatio);
+    const bUseUnit = pathModel === 'sqrt' ? pr.b / Math.sqrt(afUnit) : pr.b / afUnit;
+    const tPseudo = calcUnitPseudoTime(pr, afUnit, threshold, direction, pathModel);
 
     if (Number.isFinite(tPseudo) && tPseudo > 0) {
       pseudoLifetimes.push(tPseudo);
       unitsWithLifetimes.push({
         id: pr.id,
         stress: pr.stress,
+        rawStresses: pr.rawStresses,
         a: pr.a,
         b_est: pr.b,
         af: afUnit,
@@ -532,11 +693,25 @@ export function analyzeADT(data, {
     }
   }
 
-  // 스트레스 수준별 기하평균 열화 속도 (차트 표시용)
-  const stressAverages = stressLevels.map(stress => {
-    const group = pathResults.filter(p => p.stress === stress);
-    const geoMean = Math.exp(group.reduce((s, p) => s + Math.log(p.absB), 0) / group.length);
-    return { stress, tempK: stress + K_OFF, invTK: 1 / (stress + K_OFF), meanSlope: geoMean, nUnits: group.length };
+  // 스트레스 수준별 기하평균 열화 속도 (차트/요약 표시용)
+  const avgGroups = new Map();
+  for (const pr of pathResults) {
+    const key = pr.rawStresses.join('|');
+    if (!avgGroups.has(key)) avgGroups.set(key, { rawStresses: pr.rawStresses, stress: pr.stress, group: [] });
+    avgGroups.get(key).group.push(pr);
+  }
+  const stressAverages = Array.from(avgGroups.values()).map(({ rawStresses, stress, group }) => {
+    const geoMean = Math.exp(group.reduce((s, item) => s + Math.log(item.absB), 0) / group.length);
+    const tempIdx = effectiveSpecs.findIndex(sp => sp.type === 'reciprocal_k');
+    const tempK = tempIdx >= 0 ? rawStresses[tempIdx] + K_OFF : NaN;
+    return {
+      stress,
+      rawStresses,
+      tempK,
+      invTK: Number.isFinite(tempK) ? 1 / tempK : NaN,
+      meanSlope: geoMean,
+      nUnits: group.length,
+    };
   });
 
   // 가상 수명 분포 적합 (Weibull & Lognormal + Fisher CI)
@@ -556,27 +731,18 @@ export function analyzeADT(data, {
     }
   }
 
-  // Ea 하한 기준 보수적 B10 (2단계 근사법의 Ea 불확실성 보완용)
+  // Ea 하한 기준 보수적 B10 (단일 온도 또는 Arrhenius 포함 모델)
   const conservativeEa = (EaCI[0] !== null && Number.isFinite(EaCI[0]) && EaCI[0] > 0) ? EaCI[0] : null;
   let conservativeB10 = null;
-  if (conservativeEa !== null) {
+  if (conservativeEa !== null && thermalParam) {
+    const consIdx = stressParams.findIndex(sp => sp.type === 'reciprocal_k');
+    const consAlpha = alphaCoefs.slice();
+    consAlpha[consIdx] = -conservativeEa / (1000 * K_B * timeScalePower);
     const consLifetimes = [];
     for (const pr of pathResults) {
-      const afC = Math.exp((conservativeEa / K_B) * (1 / tkUse - 1 / pr.tempK));
-      const bUseC = pathModel === 'sqrt' ? pr.b / Math.sqrt(afC) : pr.b / afC;
-      let tC = Infinity;
-      if (pathModel === 'exponential') {
-        if (pr.a > 0 && threshold > 0) {
-          const ratio = threshold / pr.a;
-          const validRatio = (direction === 'increasing' && ratio > 1) || (direction === 'decreasing' && ratio < 1);
-          if (validRatio && bUseC !== 0) tC = Math.log(ratio) / bUseC;
-        }
-      } else if (pathModel === 'sqrt') {
-        const g = (threshold - pr.a) / bUseC;
-        if (g > 0) tC = g * g;
-      } else {
-        tC = (threshold - pr.a) / bUseC;
-      }
+      let lnR = 0;
+      for (let j = 0; j < p; j++) lnR += consAlpha[j] * (pr.xVals[j] - xUse[j]);
+      const tC = calcUnitPseudoTime(pr, Math.exp(timeScalePower * lnR), threshold, direction, pathModel);
       if (Number.isFinite(tC) && tC > 0) consLifetimes.push(tC);
     }
     if (consLifetimes.length >= 3) {
@@ -596,27 +762,79 @@ export function analyzeADT(data, {
     }
   }
 
+  // 선택적 Parametric Bootstrap CI (회귀 계수 불확실성 → 사용조건 B10/B50 CI 전파)
+  let bootstrapB10CI = [null, null];
+  let bootstrapB50CI = [null, null];
+  const nBoot = Math.max(0, Math.round(Number(bootstrapSims) || 0));
+  if (nBoot >= 50 && df > 0 && s2 > 0) {
+    const covStdScaled = invZtZ.map(row => row.map(v => v * s2));
+    const L = cholesky(covStdScaled);
+    if (L) {
+      const rng = createMulberry32(bootstrapSeed);
+      const b10Draws = [];
+      const b50Draws = [];
+      for (let m = 0; m < nBoot; m++) {
+        const zVec = Array.from({ length: dim }, () => sampleStdNormal(rng));
+        const cDraw = coefStd.map((val, r) => {
+          let delta = 0;
+          for (let c = 0; c <= r; c++) delta += L[r][c] * zVec[c];
+          return val + delta;
+        });
+        const aDraw = cDraw.slice(1).map((cj, j) => cj / xScales[j]);
+        const drawTimes = [];
+        for (const pr of pathResults) {
+          let lnR = 0;
+          for (let j = 0; j < p; j++) lnR += aDraw[j] * (pr.xVals[j] - xUse[j]);
+          if (Math.abs(timeScalePower * lnR) > 35) continue;
+          const tD = calcUnitPseudoTime(pr, Math.exp(timeScalePower * lnR), threshold, direction, pathModel);
+          if (Number.isFinite(tD) && tD > 0) drawTimes.push(tD);
+        }
+        if (drawTimes.length >= 3) {
+          drawTimes.sort((a, b) => a - b);
+          b10Draws.push(quantileArr(drawTimes, 0.1));
+          b50Draws.push(quantileArr(drawTimes, 0.5));
+        }
+      }
+      if (b10Draws.length >= Math.floor(nBoot * 0.5)) {
+        b10Draws.sort((a, b) => a - b);
+        b50Draws.sort((a, b) => a - b);
+        const lo = (1 - confidence) / 2;
+        const hi = 1 - lo;
+        bootstrapB10CI = [quantileArr(b10Draws, lo), quantileArr(b10Draws, hi)];
+        bootstrapB50CI = [quantileArr(b50Draws, lo), quantileArr(b50Draws, hi)];
+      }
+    }
+  }
+
   const sortedPseudo = pseudoLifetimes.slice().sort((a, b) => a - b);
   const midP = Math.floor(sortedPseudo.length / 2);
   const sampleMedian = sortedPseudo.length === 0
     ? null
     : (sortedPseudo.length % 2 === 1 ? sortedPseudo[midP] : 0.5 * (sortedPseudo[midP - 1] + sortedPseudo[midP]));
   const medianLifetime = distributionFit?.bxLife?.B50?.estimate ?? sampleMedian;
+  const primaryUseVal = effectiveSpecs[0].useVal;
 
   return {
     pathResults,
     stressAverages,
+    stressSpecs: effectiveSpecs,
+    stressParams,
+    coefVector,
     Ea,
     EaSE,
     EaCI,
     conservativeEa,
     conservativeB10,
+    bootstrapSims: nBoot,
+    bootstrapB10CI,
+    bootstrapB50CI,
     medianLifetime,
     A,
     intercept,
     slope,
     altR2,
-    useTemp,
+    altAdjR2,
+    useTemp: thermalParam ? effectiveSpecs[stressParams.indexOf(thermalParam)].useVal : primaryUseVal,
     b_use: bUseMean * sign,
     pseudoLifetimes,
     unitsWithLifetimes,
