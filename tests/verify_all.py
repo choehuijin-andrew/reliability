@@ -1,0 +1,805 @@
+"""
+verify_all.py — Gold-Standard Automated Verification Suite for REA v2.0 ES Modules
+Compares js/core/* and js/engines/* (via Node.js) against scipy 1.16.3, reliability 0.9.0,
+and published standards (JEDEC, IPC-9701A, ISO 2859-1).
+
+Run: py tests/verify_all.py
+"""
+
+import json
+import math
+import subprocess
+import sys
+import numpy as np
+from scipy import stats
+from scipy.optimize import minimize
+from scipy.special import gamma as sp_gamma
+import reliability.Fitters as RF
+import reliability.ALT_fitters as RAF
+
+K_B = 8.617333262145e-5
+PASS_COUNT = 0
+FAIL_COUNT = 0
+
+
+def check(name, cond, detail=""):
+    global PASS_COUNT, FAIL_COUNT
+    if cond:
+        PASS_COUNT += 1
+        print(f"  [PASS] {name}")
+    else:
+        FAIL_COUNT += 1
+        print(f"  [FAIL] {name} -- {detail}")
+
+
+def rel_err(a, b):
+    return abs(a - b) / max(abs(b), 1e-12)
+
+
+def build_inputs():
+    rng = np.random.default_rng(2026)
+
+    # Uncensored & Right-censored Weibull datasets
+    uncens_f = [120, 185, 240, 310, 385, 460, 540, 650, 790, 950, 1180, 1450]
+    cens_f = [100, 150, 220, 310, 400, 520, 680, 850]
+    cens_c = [900, 900, 900, 900]
+
+    # Interval-censored dataset
+    interval_rows = [
+        {"type": "left", "start": 0, "end": 100, "count": 3},
+        {"type": "interval", "start": 100, "end": 200, "count": 7},
+        {"type": "interval", "start": 200, "end": 400, "count": 12},
+        {"type": "interval", "start": 400, "end": 700, "count": 9},
+        {"type": "right", "start": 700, "end": None, "count": 19},
+    ]
+
+    # Mixture dataset (40% early beta=0.8 eta=80 + 60% wearout beta=4.0 eta=800)
+    n1, n2 = 80, 120
+    m1 = 80 * rng.weibull(0.8, n1)
+    m2 = 800 * rng.weibull(4.0, n2)
+    mixture_rows = [{"time": float(t), "event": "F"} for t in np.concatenate([m1, m2])]
+
+    # ALT Arrhenius synthetic dataset (beta=2.0, Ea=0.7 eV, a0=-14)
+    alt_temps = [85, 105, 125]
+    alt_groups = []
+    for tc in alt_temps:
+        tk = tc + 273.15
+        eta = math.exp(-14.0 + (0.7 / K_B) / tk)
+        ts = eta * rng.weibull(2.0, 15)
+        alt_groups.append({"stressValues": [tc], "failures": [float(t) for t in ts], "censored": []})
+
+    # ALT IPL Voltage-only synthetic dataset (beta=2.2, n=4.0, ln(eta)=12 - 4*ln(V))
+    alt_ipl = []
+    for v in [10, 15, 22]:
+        eta = math.exp(12.0 - 4.0 * math.log(v))
+        ts = eta * rng.weibull(2.2, 15)
+        alt_ipl.append({"stressValues": [v], "failures": [float(t) for t in ts], "censored": []})
+
+    # ALT GLL Temp+Voltage synthetic dataset (beta=2.0, Ea=0.65, n=2.5)
+    alt_gll = []
+    gll_conds = [(85, 10), (85, 15), (105, 10), (125, 10), (125, 15)]
+    for tc, v in gll_conds:
+        tk = tc + 273.15
+        eta = math.exp(-8.0 + (0.65 / K_B) / tk - 2.5 * math.log(v))
+        ts = eta * rng.weibull(2.0, 12)
+        alt_gll.append({"stressValues": [tc, v], "failures": [float(t) for t in ts], "censored": []})
+
+    # Big 100,000-unit Nevada dataset (0.2% failure rate -> catches 83x downsampling bug!)
+    sales_big = [20000, 20000, 20000, 20000, 20000]
+    eta_true, beta_true = 450.0, 1.4
+    def w_cdf(t):
+        return 0.0 if t <= 0 else 1.0 - math.exp(-(t / eta_true) ** beta_true)
+    matrix_big = []
+    for i, s in enumerate(sales_big):
+        row = [s] + [0] * 6
+        for j in range(i + 1, 7):
+            age = j - i
+            p_int = w_cdf(age) - w_cdf(age - 1)
+            row[j] = int(round(s * p_int))
+        matrix_big.append(row)
+
+    # Pure wear-out Nevada dataset (beta=2.5, NO calendar seasonality)
+    eta_w, beta_w = 22.0, 2.5
+    sales_w = [10000] * 12
+    matrix_w = []
+    for i, s in enumerate(sales_w):
+        row = [s] + [0] * 12
+        for j in range(i + 1, 13):
+            age = j - i
+            p_int = (1 - math.exp(-(age / eta_w) ** beta_w)) - (1 - math.exp(-((age - 1) / eta_w) ** beta_w))
+            row[j] = int(round(s * p_int))
+        matrix_w.append(row)
+
+    # General degradation: Lloyd-Lipow increasing path D(t) = 120 - 500/t (b = -500 < 0, increasing!)
+    deg_lloyd = []
+    for uid, b_val in [("U1", -480), ("U2", -520), ("U3", -560), ("U4", -440)]:
+        for t in [10, 20, 40, 80, 120]:
+            deg_lloyd.append({"id": uid, "time": t, "value": 120.0 + b_val / t})
+
+    # ADT Linear synthetic dataset (Ea = 0.6 eV, A = 5e5)
+    adt_lin = []
+    for uid, temp, mult in [
+        ("L1", 85, 0.90), ("L2", 85, 1.00), ("L3", 85, 1.12),
+        ("L4", 105, 0.92), ("L5", 105, 1.05), ("L6", 105, 1.08),
+        ("L7", 125, 0.95), ("L8", 125, 1.00), ("L9", 125, 1.10),
+    ]:
+        b = 5e5 * math.exp(-0.6 / (K_B * (temp + 273.15))) * mult
+        for t in [0, 100, 200, 300, 400]:
+            adt_lin.append({"id": uid, "stress": temp, "time": t, "value": 10.0 + b * t})
+
+    # ADT Exponential synthetic dataset (Ea = 0.6 eV, identical initial value a=1.0, different unit slopes!)
+    adt_exp = []
+    for uid, temp, mult in [
+        ("E1", 85, 0.80), ("E2", 85, 1.00), ("E3", 85, 1.25),
+        ("E4", 105, 0.85), ("E5", 105, 1.05), ("E6", 105, 1.20),
+        ("E7", 125, 0.82), ("E8", 125, 1.00), ("E9", 125, 1.22),
+    ]:
+        b = 5e5 * math.exp(-0.6 / (K_B * (temp + 273.15))) * mult
+        for t in [0, 50, 100, 150, 200]:
+            adt_exp.append({"id": uid, "stress": temp, "time": t, "value": 1.0 * math.exp(b * t)})
+
+    # ADT Sqrt true diffusion model (Ea = 0.60 eV, D = 10 + sqrt(k(T)*t))
+    adt_sqrt = []
+    for uid, temp, mult in [
+        ("S1", 85, 0.90), ("S2", 85, 1.00), ("S3", 85, 1.10),
+        ("S4", 105, 0.92), ("S5", 105, 1.00), ("S6", 105, 1.08),
+        ("S7", 125, 0.95), ("S8", 125, 1.00), ("S9", 125, 1.05),
+    ]:
+        k_t = 1e7 * math.exp(-0.6 / (K_B * (temp + 273.15))) * mult
+        for t in [0, 100, 200, 300, 400]:
+            adt_sqrt.append({"id": uid, "stress": temp, "time": t, "value": 10.0 + math.sqrt(k_t * t)})
+
+    # General degradation with t=0, 4 valid units (even median test) + 1 already-failed unit
+    deg_zero_time = [
+        {"id": "U1", "time": 0, "value": 10}, {"id": "U1", "time": 200, "value": 26}, {"id": "U1", "time": 400, "value": 43}, {"id": "U1", "time": 600, "value": 59}, {"id": "U1", "time": 800, "value": 76},
+        {"id": "U2", "time": 0, "value": 11}, {"id": "U2", "time": 200, "value": 24}, {"id": "U2", "time": 400, "value": 38}, {"id": "U2", "time": 600, "value": 51}, {"id": "U2", "time": 800, "value": 65},
+        {"id": "U3", "time": 0, "value": 9},  {"id": "U3", "time": 200, "value": 28}, {"id": "U3", "time": 400, "value": 48}, {"id": "U3", "time": 600, "value": 68}, {"id": "U3", "time": 800, "value": 86},
+        {"id": "U4", "time": 0, "value": 10}, {"id": "U4", "time": 200, "value": 22}, {"id": "U4", "time": 400, "value": 35}, {"id": "U4", "time": 600, "value": 49}, {"id": "U4", "time": 800, "value": 61},
+        {"id": "U_FAIL", "time": 0, "value": 105}, {"id": "U_FAIL", "time": 200, "value": 115},
+    ]
+
+    # Large time-scale Gompertz curve (t = 0..800): D(t) = exp(5.0 - 2.0 * exp(-3.0 * t / 800))
+    deg_gompertz = []
+    for t in [0, 100, 200, 300, 400, 500, 600, 700, 800]:
+        deg_gompertz.append({"id": "G1", "time": t, "value": math.exp(5.0 - 2.0 * math.exp(-3.0 * t / 800.0))})
+
+    return {
+        "normalX": [-7.0, -3.5, -1.96, 0.0, 1.64485, 3.5, 7.0],
+        "normalSFX": [-5.0, 0.0, 1.96, 5.0, 7.0],
+        "normalP": [1e-6, 0.001, 0.05, 0.5, 0.9, 0.95, 0.975, 0.999, 1 - 1e-6],
+        "chi2Cases": [[0.5, 1], [3.841459, 1], [4.60517, 2], [11.0705, 5], [30.0, 20]],
+        "chi2PPFCases": [[0.9, 1], [0.95, 1], [0.9, 2], [0.95, 2], [0.9, 6], [0.99, 10], [0.5, 5]],
+        "binomCases": [[0, 22, 0.1], [1, 38, 0.1], [2, 100, 0.05], [5, 5000, 0.002], [10, 50000, 0.0003]],
+        "poisCases": [[0, 2.3], [3, 4.5], [10, 8.0], [50, 45.0]],
+        "gammaX": [0.5, 1.0, 1.5, 2.5, 5.0, 10.0],
+        "tCases": [[0.95, 5], [0.975, 10], [0.99, 20], [0.05, 7]],
+
+        "srCases": [[0.9, 0.9], [0.95, 0.9], [0.9, 0.99]],
+        "binPlanCases": [[0.9, 0.9, 0], [0.9, 0.9, 1], [0.9, 0.9, 2], [0.95, 0.95, 5]],
+        "ltpdCases": [[2, 5, 0], [5, 10, 1], [1, 10, 2]],
+        "findLTPDCases": [[22, 0, 0.10], [38, 1, 0.10], [125, 3, 0.10]],
+        "wbxCases": [
+            {"beta": 2.0, "targetBxLife": 20000, "bxPercent": 10, "testTime": 10000, "confidence": 0.9, "allowedFailures": 0, "testType": "type1_binomial"},
+            {"beta": 2.0, "targetBxLife": 20000, "bxPercent": 10, "testTime": 10000, "confidence": 0.9, "allowedFailures": 1, "testType": "type1_binomial"},
+            {"beta": 2.0, "targetBxLife": 20000, "bxPercent": 10, "testTime": 10000, "confidence": 0.9, "allowedFailures": 1, "testType": "type2_chi2"},
+            {"beta": 2.0, "targetBxLife": 20000, "bxPercent": 10, "testTime": 20000, "confidence": 0.9, "allowedFailures": 2, "testType": "type1_binomial"},
+        ],
+        "ltfrCases": [
+            {"targetFR": 1.0, "testTime": 1000, "confidence": 0.9, "allowedFailures": 0, "frUnit": "pct1kh"},
+            {"targetFR": 0.001, "testTime": 1000, "confidence": 0.9, "allowedFailures": 1, "frUnit": "pct1h"},
+            {"targetFR": 1000, "testTime": 1000, "confidence": 0.9, "allowedFailures": 0, "frUnit": "FIT"},
+            {"targetFR": 1e-5, "testTime": 1000, "confidence": 0.9, "allowedFailures": 2, "frUnit": "perHour"},
+        ],
+
+        "uncensRows": [{"time": t, "event": "F"} for t in uncens_f],
+        "censRows": [{"time": t, "event": "F"} for t in cens_f] + [{"time": t, "event": "C"} for t in cens_c],
+        "intervalRows": interval_rows,
+        "kmTieRows": [
+            {"time": 10, "event": "F", "count": 2},
+            {"time": 10, "event": "C", "count": 1},
+            {"time": 20, "event": "F", "count": 1},
+            {"time": 30, "event": "C", "count": 2},
+            {"time": 40, "event": "F", "count": 3},
+            {"time": 50, "event": "C", "count": 1},
+        ],
+        "mixtureRows": mixture_rows,
+        "altArrheniusGroups": alt_groups,
+        "altIPLGroups": alt_ipl,
+        "altGLLGroups": alt_gll,
+        "warrantyBig": {"sales": sales_big, "matrix": matrix_big},
+        "warrantyWearout": {"sales": sales_w, "matrix": matrix_w},
+        "degLloydData": deg_lloyd,
+        "adtLinearData": adt_lin,
+        "adtExpData": adt_exp,
+        "adtSqrtData": adt_sqrt,
+        "degZeroTimeData": deg_zero_time,
+        "degGompertzData": deg_gompertz,
+        "abGroupA": [{"time": t, "event": "F"} for t in [110, 160, 210, 260, 310, 360, 420]] + [{"time": 480, "event": "C"} for _ in range(2)],
+        "abGroupB": [{"time": t, "event": "F"} for t in [1200, 1350, 1500, 1650, 1800, 1950, 2100]] + [{"time": 2300, "event": "C"} for _ in range(2)],
+        "abGroupA2": [{"time": t, "event": "F"} for t in [120, 155, 225, 250, 320, 355, 410]] + [{"time": 480, "event": "C"} for _ in range(2)],
+        "jmpNevada": {
+            "sales": [10000, 10000, 10000, 10000, 10000],
+            "matrix": [
+                [10000, 0, 5, 10, 16, 22, 29],
+                [10000, None, 0, 6, 11, 17, 23],
+                [10000, None, None, 0, 5, 12, 18],
+                [10000, None, None, None, 0, 6, 13],
+                [10000, None, None, None, None, 0, 5],
+            ],
+        },
+    }
+
+
+def main():
+    inp = build_inputs()
+    proc = subprocess.run(
+        ["node", "tests/run_js_engines.mjs"],
+        input=json.dumps(inp),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    js = json.loads(proc.stdout)
+
+    # ── Group 1: Special Math ──
+    print("\n[1] Special Math vs scipy.stats (< 1e-8)")
+    sm = js["specialMath"]
+    for x, v in zip(inp["normalX"], sm["normalCDF"]):
+        ref = float(stats.norm.cdf(x))
+        check(f"normalCDF({x})", abs(v - ref) < 1e-10, f"js={v}, py={ref}")
+    for x, v in zip(inp["normalSFX"], sm["normalSF"]):
+        ref = float(stats.norm.sf(x))
+        check(f"normalSF({x})", rel_err(v, ref) < 1e-8, f"js={v}, py={ref}")
+    for p, v in zip(inp["normalP"], sm["normalPPF"]):
+        ref = float(stats.norm.ppf(p))
+        check(f"normalPPF({p})", rel_err(v, ref) < 1e-10, f"js={v}, py={ref}")
+    for (x, df), v in zip(inp["chi2Cases"], sm["chi2CDF"]):
+        ref = float(stats.chi2.cdf(x, df))
+        check(f"chi2CDF({x}, df={df})", abs(v - ref) < 1e-10, f"js={v}, py={ref}")
+    for (p, df), v in zip(inp["chi2PPFCases"], sm["chi2PPF"]):
+        ref = float(stats.chi2.ppf(p, df))
+        check(f"chi2PPF({p}, df={df})", rel_err(v, ref) < 1e-10, f"js={v}, py={ref}")
+    for (k, n, p), v in zip(inp["binomCases"], sm["binomialCDF"]):
+        ref = float(stats.binom.cdf(k, n, p))
+        check(f"binomialCDF({k}, {n}, {p})", abs(v - ref) < 1e-10, f"js={v}, py={ref}")
+    for (k, lam), v in zip(inp["poisCases"], sm["poissonCDF"]):
+        ref = float(stats.poisson.cdf(k, lam))
+        check(f"poissonCDF({k}, {lam})", abs(v - ref) < 1e-10, f"js={v}, py={ref}")
+    for z, v in zip(inp["gammaX"], sm["gamma"]):
+        ref = float(sp_gamma(z))
+        check(f"gamma({z})", rel_err(v, ref) < 1e-10, f"js={v}, py={ref}")
+    for (p, df), v in zip(inp["tCases"], sm["tPPF"]):
+        ref = float(stats.t.ppf(p, df))
+        check(f"tPPF({p}, df={df})", rel_err(v, ref) < 1e-8, f"js={v}, py={ref}")
+
+    # ── Group 2: Sample Planning & ISO 2859-1 ──
+    print("\n[2] Sample Planning & ISO 2859-1 AQL")
+    sp = js["samplePlanning"]
+    for (c, r), n_js in zip(inp["srCases"], sp["successRun"]):
+        n_py = math.ceil(math.log(1 - c) / math.log(r))
+        check(f"SuccessRun(C={c}, R={r})", n_js == n_py, f"js={n_js}, py={n_py}")
+    for (c, r, k), n_js in zip(inp["binPlanCases"], sp["binomial"]):
+        n_py = k + 1
+        while stats.binom.cdf(k, n_py, 1 - r) > 1 - c:
+            n_py += 1
+        check(f"Binomial(C={c}, R={r}, c={k})", n_js == n_py, f"js={n_js}, py={n_py}")
+    for (p, b, k), res in zip(inp["ltpdCases"], sp["ltpd"]):
+        n_py = k + 1
+        while stats.binom.cdf(k, n_py, p / 100) > b / 100:
+            n_py += 1
+        check(f"LTPD(p={p}%, b={b}%, c={k})", res["n"] == n_py, f"js={res['n']}, py={n_py}")
+    for (n, k, b), p_js in zip(inp["findLTPDCases"], sp["findLTPD"]):
+        prob_at = float(stats.binom.cdf(k, n, p_js / 100))
+        check(f"findLTPDForNC({n}, {k}, {b})", abs(prob_at - b) < 1e-8, f"cdf={prob_at}")
+    for case, res in zip(inp["wbxCases"], sp["weibullBx"]):
+        eta = case["targetBxLife"] / (-math.log(1 - case["bxPercent"] / 100)) ** (1 / case["beta"])
+        p_t = 1 - math.exp(-(case["testTime"] / eta) ** case["beta"])
+        if case["testType"] == "type2_chi2":
+            expected = math.ceil(stats.chi2.ppf(case["confidence"], 2 * (case["allowedFailures"] + 1)) / (2 * (case["testTime"] / eta) ** case["beta"]))
+        else:
+            expected = case["allowedFailures"] + 1
+            while stats.binom.cdf(case["allowedFailures"], expected, p_t) > 1 - case["confidence"]:
+                expected += 1
+        check(f"WeibullBx({case['testType']}, c={case['allowedFailures']})", res["n"] == expected, f"js={res['n']}, py={expected}")
+    unit_scale = {"pct1kh": 1e-5, "pct1h": 1e-2, "FIT": 1e-9, "perHour": 1.0}
+    for case, res in zip(inp["ltfrCases"], sp["ltfr"]):
+        lam = case["targetFR"] * unit_scale[case["frUnit"]]
+        expected = math.ceil(stats.chi2.ppf(case["confidence"], 2 * (case["allowedFailures"] + 1)) / (2 * lam) / case["testTime"])
+        check(f"LTFR({case['frUnit']}, c={case['allowedFailures']})", res["n"] == expected, f"js={res['n']}, py={expected}")
+
+    # AQL Code Letter K Normal verification
+    k_expected = {
+        0.1: (125, 0, 1), 0.15: (80, 0, 1), 0.25: (200, 1, 2), 0.4: (125, 1, 2),
+        0.65: (125, 2, 3), 1.0: (125, 3, 4), 1.5: (125, 5, 6), 2.5: (125, 7, 8),
+        4.0: (125, 10, 11), 6.5: (125, 14, 15), 10: (125, 21, 22), 15: (80, 21, 22),
+    }
+    k_map = {r["aql"]: (r["n"], r["ac"], r["re"]) for r in sp["aqlKNormal"]}
+    for aql, exp in k_expected.items():
+        check(f"ISO 2859-1 Normal K AQL={aql}", k_map[aql] == exp, f"js={k_map[aql]}, exp={exp}")
+    st = sp["aqlSTight"]
+    check("ISO 2859-1 Tightened S AQL=0.025 (n=3150, Ac=1, Re=2)", (st["n"], st["ac"], st["re"]) == (3150, 1, 2), f"js={st}")
+    kr = sp["aqlKReduced"]
+    check("ISO 2859-1 Reduced K AQL=2.5 (gap rule)", kr["n"] == 50 and kr["hasGap"], f"js={kr}")
+    check(f"AQL exhaustive lookup ({sp['aqlTotal']} cells, 0 errors)", len(sp["aqlErrors"]) == 0, f"errors={sp['aqlErrors'][:5]}")
+
+    # ── Group 3: Acceleration ──
+    print("\n[3] Acceleration Models & Reference Benchmarks")
+    ac = js["acceleration"]
+    py_arr = math.exp((0.7 / K_B) * (1 / (55 + 273.15) - 1 / (125 + 273.15)))
+    py_peck = (85 / 60) ** 3.0 * math.exp((0.9 / K_B) * (1 / (30 + 273.15) - 1 / (85 + 273.15)))
+    py_cm = (100 / 20) ** 1.9
+    py_ipl = (5.0 / 3.3) ** 7.0
+    py_eyr = ((125 + 273.15) / (55 + 273.15)) * math.exp((0.7 / K_B) * (1 / (55 + 273.15) - 1 / (125 + 273.15))) * math.exp(1.2 * (1.5 - 1.0))
+    py_eyr0 = ((125 + 273.15) / (55 + 273.15)) * math.exp((0.7 / K_B) * (1 / (55 + 273.15) - 1 / (125 + 273.15))) * math.exp(1.2 * (1.5 - 0.0))
+    py_nl = (1 / 24) ** 0.33 * (100 / 20) ** 1.9 * math.exp((0.123 / K_B) * (1 / (50 + 273.15) - 1 / (125 + 273.15)))
+    py_ap = math.exp((0.7 / K_B) * (1 / (40 + 273.15) - 1 / (100 + 273.15))) * (10 / 5) ** 2.5
+
+    check("calcArrhenius", rel_err(ac["arrhenius"], py_arr) < 1e-10, f"js={ac['arrhenius']}, py={py_arr}")
+    check("calcPeck", rel_err(ac["peck"], py_peck) < 1e-10, f"js={ac['peck']}, py={py_peck}")
+    check("calcCoffinManson", rel_err(ac["coffinManson"], py_cm) < 1e-10, f"js={ac['coffinManson']}, py={py_cm}")
+    check("calcInversePower", rel_err(ac["inversePower"], py_ipl) < 1e-10, f"js={ac['inversePower']}, py={py_ipl}")
+    check("calcEyring", rel_err(ac["eyring"], py_eyr) < 1e-10, f"js={ac['eyring']}, py={py_eyr}")
+    check("calcEyring (sUse=0 bug fixed)", rel_err(ac["eyringZeroUse"], py_eyr0) < 1e-10, f"js={ac['eyringZeroUse']}, py={py_eyr0}")
+    check("calcNorrisLandzberg", rel_err(ac["norrisLandzberg"], py_nl) < 1e-10, f"js={ac['norrisLandzberg']}, py={py_nl}")
+    check("calcArrheniusPower", rel_err(ac["arrheniusPower"], py_ap) < 1e-10, f"js={ac['arrheniusPower']}, py={py_ap}")
+    for m, rc in ac["refChecks"].items():
+        check(f"verifyReference({m})", rc["verified"] is True, f"rc={rc}")
+    check("Validation catches Ts<=Tu, V=0, RH>100, reversed CM/IPL/Eyring", all(ac["invalidCaught"].values()), f"{ac['invalidCaught']}")
+    check("designTest(c=0 vs c=1 consistency)", ac["designTimeC1"]["requiredTestTime"] > 0 and ac["designSampleC1"]["requiredSampleSize"] >= 2)
+    check("designTest(life roundtrip)", ac["designLifeC0"]["certifiedBxLife"] > 0)
+    peck_curve = ac["peckSameTempCurve"]
+    check("generateAFvsStress(peck same temperature anchor af=1.0)",
+          len(peck_curve) > 0 and peck_curve[0]["stress"] == 60 and peck_curve[0]["af"] == 1.0 and
+          all(math.isfinite(p["af"]) and p["af"] >= 1.0 for p in peck_curve),
+          f"first={peck_curve[0] if peck_curve else None}, len={len(peck_curve)}")
+    bom = ac["bomParse"]
+    check("parseTabularText strips leading UTF-8 BOM on headerless CSV",
+          bom["headers"] is None and len(bom["rows"]) == 2 and bom["rows"][0][0] == 100 and bom["rows"][1][0] == 200,
+          f"bom={bom}")
+
+    # ── Group 4: Life Analysis vs reliability 0.9.0 ──
+    print("\n[4] Life Analysis & Inference vs reliability 0.9.0")
+    la = js["lifeAnalysis"]
+    cens_f = [r["time"] for r in inp["censRows"] if r["event"] == "F"]
+    cens_c = [r["time"] for r in inp["censRows"] if r["event"] == "C"]
+    uncens_f = [r["time"] for r in inp["uncensRows"]]
+
+    rw_u = RF.Fit_Weibull_2P(failures=uncens_f, show_probability_plot=False, print_results=False)
+    check("Uncensored Weibull MLE vs reliability",
+          rel_err(la["uncens"]["weibull"]["params"]["alpha"], rw_u.alpha) < 1e-4 and
+          rel_err(la["uncens"]["weibull"]["params"]["beta"], rw_u.beta) < 1e-4,
+          f"js={la['uncens']['weibull']['params']}, py=({rw_u.alpha}, {rw_u.beta})")
+
+    rln_u = RF.Fit_Lognormal_2P(failures=uncens_f, show_probability_plot=False, print_results=False)
+    check("Uncensored Lognormal MLE vs reliability",
+          rel_err(la["uncens"]["lognormal"]["params"]["mu"], rln_u.mu) < 1e-4 and
+          rel_err(la["uncens"]["lognormal"]["params"]["sigma"], rln_u.sigma) < 1e-4,
+          f"js={la['uncens']['lognormal']['params']}, py=({rln_u.mu}, {rln_u.sigma})")
+
+    rn_u = RF.Fit_Normal_2P(failures=uncens_f, show_probability_plot=False, print_results=False)
+    check("Uncensored Normal MLE vs reliability",
+          rel_err(la["uncens"]["normal"]["params"]["mu"], rn_u.mu) < 1e-4 and
+          rel_err(la["uncens"]["normal"]["params"]["sigma"], rn_u.sigma) < 1e-4,
+          f"js={la['uncens']['normal']['params']}, py=({rn_u.mu}, {rn_u.sigma})")
+
+    re_u = RF.Fit_Exponential_1P(failures=uncens_f, show_probability_plot=False, print_results=False)
+    check("Uncensored Exponential MLE vs reliability",
+          rel_err(la["uncens"]["exponential"]["params"]["lambda"], re_u.Lambda) < 1e-4,
+          f"js={la['uncens']['exponential']['params']}, py={re_u.Lambda}")
+
+    rw_c = RF.Fit_Weibull_2P(failures=cens_f, right_censored=cens_c, show_probability_plot=False, print_results=False, CI=0.9)
+    check("Right-censored Weibull MLE vs reliability",
+          rel_err(la["cens"]["weibull"]["params"]["alpha"], rw_c.alpha) < 1e-4 and
+          rel_err(la["cens"]["weibull"]["params"]["beta"], rw_c.beta) < 1e-4,
+          f"js={la['cens']['weibull']['params']}, py=({rw_c.alpha}, {rw_c.beta})")
+
+    rln_c = RF.Fit_Lognormal_2P(failures=cens_f, right_censored=cens_c, show_probability_plot=False, print_results=False)
+    check("Right-censored Lognormal MLE vs reliability",
+          rel_err(la["cens"]["lognormal"]["params"]["mu"], rln_c.mu) < 1e-4 and
+          rel_err(la["cens"]["lognormal"]["params"]["sigma"], rln_c.sigma) < 1e-4,
+          f"js={la['cens']['lognormal']['params']}, py=({rln_c.mu}, {rln_c.sigma})")
+
+    rn_c = RF.Fit_Normal_2P(failures=cens_f, right_censored=cens_c, show_probability_plot=False, print_results=False)
+    check("Right-censored Normal MLE vs reliability",
+          rel_err(la["cens"]["normal"]["params"]["mu"], rn_c.mu) < 1e-4 and
+          rel_err(la["cens"]["normal"]["params"]["sigma"], rn_c.sigma) < 1e-4,
+          f"js={la['cens']['normal']['params']}, py=({rn_c.mu}, {rn_c.sigma})")
+
+    re_c = RF.Fit_Exponential_1P(failures=cens_f, right_censored=cens_c, show_probability_plot=False, print_results=False)
+    check("Right-censored Exponential MLE vs reliability",
+          rel_err(la["cens"]["exponential"]["params"]["lambda"], re_c.Lambda) < 1e-4,
+          f"js={la['cens']['exponential']['params']}, py={re_c.Lambda}")
+
+    # Fisher CI exact analytic check for right-censored Weibull
+    a_h, b_h = rw_c.alpha, rw_c.beta
+    all_t = np.array(cens_f + cens_c, dtype=float)
+    z_a = all_t / a_h
+    zb = z_a ** b_h
+    lnz = np.log(z_a)
+    H_exact = np.array([
+        [b_h ** 2 * np.sum(zb), -b_h * np.sum(zb * (1 + b_h * lnz)) + b_h * len(cens_f)],
+        [-b_h * np.sum(zb * (1 + b_h * lnz)) + b_h * len(cens_f), b_h * np.sum(zb * lnz * (1 + b_h * lnz)) - b_h * np.sum(np.log(np.array(cens_f) / a_h))],
+    ])
+    cov_exact = np.linalg.inv(H_exact)
+    z90 = stats.norm.ppf(0.95)
+    exp_a_lo = a_h * math.exp(-z90 * math.sqrt(cov_exact[0, 0]))
+    exp_b_hi = b_h * math.exp(z90 * math.sqrt(cov_exact[1, 1]))
+    fci = la["cens"]["weibull"]["fisherCI"]
+    check("Fisher CI (Weibull censored) vs exact analytic Hessian",
+          rel_err(fci["alphaLower"], exp_a_lo) < 1e-3 and rel_err(fci["betaUpper"], exp_b_hi) < 1e-3,
+          f"js=({fci['alphaLower']:.3f}, {fci['betaUpper']:.3f}), py=({exp_a_lo:.3f}, {exp_b_hi:.3f})")
+
+    # Profile LR CI sanity & bracket check (weibull censored)
+    plr = la["cens"]["weibull"]["profileLRCI"]
+    check("Profile LR CI (Weibull censored) valid & brackets MLE",
+          plr["alphaLower"] < a_h < plr["alphaUpper"] and plr["betaLower"] < b_h < plr["betaUpper"],
+          f"plr={plr}")
+    # Verify exact -2*(profLL(betaUpper) - llMax) == chi2(0.9, 1)
+    def prof_ll_beta(beta_val):
+        def nll_a(u):
+            a = math.exp(u[0])
+            ll = sum(math.log(beta_val) - u[0] + (beta_val - 1) * math.log(t / a) - (t / a) ** beta_val for t in cens_f)
+            ll -= sum((t / a) ** beta_val for t in cens_c)
+            return -ll
+        return -minimize(nll_a, [math.log(a_h)], method="Nelder-Mead", options={"xatol": 1e-10, "fatol": 1e-10}).fun
+    lrt_val = -2 * (prof_ll_beta(plr["betaUpper"]) - la["cens"]["weibull"]["ll"])
+    chi2_1_90 = float(stats.chi2.ppf(0.9, 1))
+    check("Profile LR CI satisfies exact LRT = χ²(1, 0.90)",
+          abs(lrt_val - chi2_1_90) < 1e-3, f"LRT={lrt_val:.6f}, chi2={chi2_1_90:.6f}")
+
+    # Contour plot for Weibull, Lognormal, AND Normal
+    check("Contour Plot supported for Weibull, Lognormal, Normal",
+          la["cens"]["weibull"]["hasContour"] and la["cens"]["lognormal"]["hasContour"] and la["cens"]["normal"]["hasContour"],
+          f"W={la['cens']['weibull']['nContourPts']}, LN={la['cens']['lognormal']['nContourPts']}, N={la['cens']['normal']['nContourPts']}")
+
+    # Interval-censored Weibull MLE vs scipy
+    def nll_int(p):
+        a, b = math.exp(p[0]), math.exp(p[1])
+        ll = 0.0
+        for row in inp["intervalRows"]:
+            c = row["count"]
+            if row["type"] == "left":
+                ll += c * math.log(1 - math.exp(-(row["end"] / a) ** b))
+            elif row["type"] == "interval":
+                f1 = 1 - math.exp(-(row["start"] / a) ** b)
+                f2 = 1 - math.exp(-(row["end"] / a) ** b)
+                ll += c * math.log(f2 - f1)
+            else:
+                ll -= c * (row["start"] / a) ** b
+        return -ll
+    ri = minimize(nll_int, [math.log(600), math.log(1.5)], method="BFGS")
+    check("Interval-censored Weibull MLE vs scipy",
+          rel_err(la["interval"]["params"]["alpha"], math.exp(ri.x[0])) < 1e-4 and
+          rel_err(la["interval"]["params"]["beta"], math.exp(ri.x[1])) < 1e-4,
+          f"js={la['interval']['params']}, py=({math.exp(ri.x[0])}, {math.exp(ri.x[1])})")
+    check("Interval customCalculate B10 CI matches analyze() identically",
+          rel_err(la["interval"]["customB10"]["lower"], la["interval"]["b10"]["lower"]) < 1e-8 and
+          rel_err(la["interval"]["customB10"]["upper"], la["interval"]["b10"]["upper"]) < 1e-8,
+          f"custom={la['interval']['customB10']}, base={la['interval']['b10']}")
+
+    # Kaplan-Meier tie handling check
+    # At t=10: n=10, d=2, c=1 -> S=8/10=0.8; next n=7
+    # At t=20: n=7, d=1 -> S=0.8*6/7=0.6857142857; next n=6
+    # At t=30: c=2 -> next n=4
+    # At t=40: n=4, d=3 -> S=0.6857142857*1/4=0.1714285714
+    km_s = la["kmTie"]["survival"]
+    km_exp = [0.8, 0.8 * 6 / 7, 0.8 * (6 / 7) * (1 / 4)]
+    check("Kaplan-Meier exact tie handling",
+          all(abs(a - b) < 1e-10 for a, b in zip(km_s, km_exp)), f"js={km_s}, py={km_exp}")
+
+    # Median Ranks keeps ALL 12 points (never drops last failure!)
+    check("Median Ranks keeps all 12 uncensored failures (no F=1 drop)",
+          len(la["mrUncens"]["times"]) == 12 and la["mrUncens"]["fValues"][-1] < 1.0,
+          f"len={len(la['mrUncens']['times'])}, lastF={la['mrUncens']['fValues'][-1]}")
+
+    # Classical AD identity check on uncensored data
+    u_sorted = sorted(uncens_f)
+    n_u = len(u_sorted)
+    a_u, b_u = la["uncens"]["weibull"]["params"]["alpha"], la["uncens"]["weibull"]["params"]["beta"]
+    zs = [1 - math.exp(-(t / a_u) ** b_u) for t in u_sorted]
+    ad_classic = -n_u - sum((2 * (i + 1) - 1) * (math.log(zs[i]) + math.log(1 - zs[n_u - 1 - i])) for i in range(n_u)) / n_u
+    check("Modified AD equals classical AD on uncensored data",
+          abs(la["adUncens"] - ad_classic) < 1e-6, f"js={la['adUncens']:.6f}, classic={ad_classic:.6f}")
+    check("computeAICc returns Infinity when n <= k + 1 (no tiny-sample reversal)",
+          la["aiccTinyIsInf"] and la["aiccValidCompare"])
+
+    # Mixture recovery
+    mp = la["mixture"]["params"]
+    check("Weibull Mixture recovers bimodal components",
+          0.2 < mp["p"] < 0.6 and mp["alpha1"] < 200 and mp["alpha2"] > 500,
+          f"params={mp}")
+
+    # ── Group 5: ALT Analysis vs reliability 0.9.0 ──
+    print("\n[5] ALT Analysis (Standardized Hessian + Weibull/Lognormal/IPL/GLL)")
+    alt = js["alt"]
+    f_alt, s_alt = [], []
+    for g in inp["altArrheniusGroups"]:
+        tk = g["stressValues"][0] + 273.15
+        for t in g["failures"]:
+            f_alt.append(t)
+            s_alt.append(tk)
+    r_alt_w = RAF.Fit_Weibull_Exponential(failures=f_alt, failure_stress=s_alt, show_probability_plot=False, print_results=False)
+    # Exact centered scipy MLE (note: reliability 0.9.0's uncentered ALT fitter achieves slightly lower LL; we assert JS matches exact global MLE AND beats/matches reliability's LL!)
+    inv_t = np.array([1000.0 / tk for tk in s_alt])
+    x_mean = float(np.mean(inv_t))
+    x_std = float(np.std(inv_t))
+    z_alt = (inv_t - x_mean) / x_std
+    t_arr = np.array(f_alt)
+    def nll_alt_c(q):
+        b = math.exp(q[0])
+        le = q[1] + q[2] * z_alt
+        return -float(np.sum(q[0] - le + (b - 1) * (np.log(t_arr) - le) - (t_arr / np.exp(le)) ** b))
+    rc = minimize(nll_alt_c, [math.log(2.0), float(np.mean(np.log(t_arr))), 0.0], method="BFGS", options={"gtol": 1e-10})
+    beta_py = math.exp(rc.x[0])
+    ea_py = rc.x[2] / x_std * 1000 * K_B
+    ll_py = -float(rc.fun)
+    check("ALT Arrhenius-Weibull vs exact scipy centered MLE (beta, Ea, LL)",
+          rel_err(alt["arrheniusWeibull"]["beta"], beta_py) < 1e-4 and
+          rel_err(alt["arrheniusWeibull"]["Ea"], ea_py) < 1e-4 and
+          alt["arrheniusWeibull"]["ll"] >= r_alt_w.loglik - 1e-6,
+          f"js=({alt['arrheniusWeibull']['beta']:.4f}, {alt['arrheniusWeibull']['Ea']:.4f}, ll={alt['arrheniusWeibull']['ll']:.4f}), py=({beta_py:.4f}, {ea_py:.4f}, ll={ll_py:.4f}), rel_ll={r_alt_w.loglik:.4f}")
+
+    # Verify SE(Ea) matches Python centered Hessian within 1e-3
+    eps = 1e-5
+    Hc = np.zeros((3, 3))
+    for i in range(3):
+        for j in range(3):
+            if i == j:
+                xp = rc.x.copy(); xp[i] += eps; xm = rc.x.copy(); xm[i] -= eps
+                Hc[i, i] = (nll_alt_c(xp) - 2 * nll_alt_c(rc.x) + nll_alt_c(xm)) / eps ** 2
+            else:
+                xpp = rc.x.copy(); xpp[i] += eps; xpp[j] += eps
+                xpm = rc.x.copy(); xpm[i] += eps; xpm[j] -= eps
+                xmp = rc.x.copy(); xmp[i] -= eps; xmp[j] += eps
+                xmm = rc.x.copy(); xmm[i] -= eps; xmm[j] -= eps
+                Hc[i, j] = (nll_alt_c(xpp) - nll_alt_c(xpm) - nll_alt_c(xmp) + nll_alt_c(xmm)) / (4 * eps ** 2)
+    se_ea_py = math.sqrt(np.linalg.inv(Hc)[2, 2]) / x_std * 1000 * K_B
+    check("ALT SE(Ea) matches centered Hessian (71% error bug eliminated!)",
+          rel_err(alt["arrheniusWeibull"]["EaSE"], se_ea_py) < 1e-3,
+          f"js={alt['arrheniusWeibull']['EaSE']:.6f}, py={se_ea_py:.6f}")
+
+    r_alt_ln = RAF.Fit_Lognormal_Exponential(failures=f_alt, failure_stress=s_alt, show_probability_plot=False, print_results=False)
+    def nll_alt_ln(q):
+        s = math.exp(q[0])
+        mu = q[1] + q[2] * z_alt
+        zz = (np.log(t_arr) - mu) / s
+        return -float(np.sum(-np.log(t_arr) - q[0] - 0.5 * (math.log(2 * math.pi) + zz ** 2)))
+    rcln = minimize(nll_alt_ln, [math.log(0.6), float(np.mean(np.log(t_arr))), 0.0], method="BFGS", options={"gtol": 1e-10})
+    sig_py = math.exp(rcln.x[0])
+    ea_ln_py = rcln.x[2] / x_std * 1000 * K_B
+    check("ALT Arrhenius-Lognormal vs exact scipy centered MLE (sigma, Ea, LL)",
+          rel_err(alt["arrheniusLognormal"]["sigma"], sig_py) < 1e-4 and
+          rel_err(alt["arrheniusLognormal"]["Ea"], ea_ln_py) < 1e-4 and
+          alt["arrheniusLognormal"]["ll"] >= r_alt_ln.loglik - 1e-6,
+          f"js=({alt['arrheniusLognormal']['sigma']:.4f}, {alt['arrheniusLognormal']['Ea']:.4f}), py=({sig_py:.4f}, {ea_ln_py:.4f}), rel=({r_alt_ln.sigma:.4f}, {r_alt_ln.a * K_B:.4f})")
+
+    check("ALT IPL Voltage-only recovers exponent n ≈ 4.0",
+          abs(alt["iplVoltageOnly"]["n"] - 4.0) < 0.8,
+          f"n={alt['iplVoltageOnly']['n']:.4f}, CI={alt['iplVoltageOnly']['nCI']}")
+    check("ALT GLL Temp+Voltage recovers Ea ≈ 0.65 & n ≈ 2.5",
+          abs(alt["gllTempVolt"]["Ea"] - 0.65) < 0.15 and abs(alt["gllTempVolt"]["n"] - 2.5) < 0.8,
+          f"Ea={alt['gllTempVolt']['Ea']:.4f}, n={alt['gllTempVolt']['n']:.4f}")
+    check("ALT rejects zero-variance (single-level) stress factor", alt["altConstantCaught"] is True)
+
+    # ── Group 6: Warranty (100,000-unit lossless interval MLE) ──
+    print("\n[6] Warranty Analysis (100k Lossless Interval MLE, PI vs CI, Age-Adjusted Seasonality)")
+    wr = js["warranty"]
+    def nll_nevada(p):
+        eta, beta = math.exp(p[0]), math.exp(p[1])
+        ll = 0.0
+        for i, s in enumerate(inp["warrantyBig"]["sales"]):
+            row = inp["warrantyBig"]["matrix"][i]
+            max_obs = 6 - i
+            cf = 0
+            for j in range(i + 1, 7):
+                cnt = row[j]
+                if cnt <= 0:
+                    continue
+                age = j - i
+                f1 = 0.0 if age == 1 else (1 - math.exp(-((age - 1) / eta) ** beta))
+                f2 = 1 - math.exp(-(age / eta) ** beta)
+                ll += cnt * math.log(max(f2 - f1, 1e-300))
+                cf += cnt
+            surv = s - cf
+            if max_obs > 0 and surv > 0:
+                ll -= surv * (max_obs / eta) ** beta
+        return -ll
+    rw_big = minimize(nll_nevada, [math.log(400), math.log(1.4)], method="BFGS")
+    eta_py, beta_py = math.exp(rw_big.x[0]), math.exp(rw_big.x[1])
+    check("100k-unit Nevada Weibull MLE (no 83x downsampling distortion!)",
+          rel_err(wr["bigWeibull"]["params"]["eta"], eta_py) < 1e-3 and
+          rel_err(wr["bigWeibull"]["params"]["beta"], beta_py) < 1e-3,
+          f"js={wr['bigWeibull']['params']}, py=({eta_py:.2f}, {beta_py:.4f})")
+    check("Warranty forecast PI wider than CI & uses Fisher Cov",
+          wr["bigForecast"]["usedFisherCov"] and
+          (wr["bigForecast"]["pi"][1] - wr["bigForecast"]["pi"][0]) >= (wr["bigForecast"]["ci"][1] - wr["bigForecast"]["ci"][0]),
+          f"CI={wr['bigForecast']['ci']}, PI={wr['bigForecast']['pi']}")
+    check("Warranty Exponential forecast uses real Fisher Cov (no fake ±5%)",
+          wr["bigExp"]["usedFisherCov"] and wr["bigExp"]["ci"][1] > wr["bigExp"]["ci"][0],
+          f"used={wr['bigExp']['usedFisherCov']}, CI={wr['bigExp']['ci']}")
+
+    si_adj = wr["seasonalityAdjusted"]["seasonalIndices"]
+    si_raw = wr["seasonalityUnadjusted"]["seasonalIndices"]
+    check("Age-adjusted seasonality stays ~1.0 on pure wear-out (β=2.5)",
+          all(0.85 <= v <= 1.15 for v in si_adj),
+          f"adjusted={si_adj}, unadjusted={si_raw}")
+
+    # ── Group 7: Degradation & ADT ──
+    print("\n[7] Degradation & ADT Analysis")
+    dg = js["degradation"]
+    # Lloyd-Lipow D(t) = 120 + b/t = 100 -> t = b / (-20) (all positive finite!)
+    expected_lloyd = {"U1": 24.0, "U2": 26.0, "U3": 28.0, "U4": 22.0}
+    for u in dg["lloydLifetimes"]:
+        exp_t = expected_lloyd[u["id"]]
+        check(f"Lloyd-Lipow increasing path {u['id']} lifetime (direction fix)",
+              u["lifetime"] is not None and rel_err(u["lifetime"], exp_t) < 1e-4,
+              f"js={u}")
+    check("ADT Linear recovers Ea ≈ 0.60 eV & valid CI",
+          rel_err(dg["adtLinear"]["Ea"], 0.6) < 1e-2 and dg["adtLinear"]["EaCI"][0] < 0.6 < dg["adtLinear"]["EaCI"][1],
+          f"js={dg['adtLinear']}")
+    check("ADT Exponential recovers Ea ≈ 0.60 eV & finite β (no variance collapse!)",
+          rel_err(dg["adtExp"]["Ea"], 0.6) < 1e-2 and
+          dg["adtExp"]["beta"] is not None and 1.0 < dg["adtExp"]["beta"] < 30.0,
+          f"js={dg['adtExp']}")
+    check("ADT Sqrt diffusion recovers Ea ≈ 0.60 eV & time AF matches tPseudo/tStress",
+          rel_err(dg["adtSqrt"]["Ea"], 0.6) < 1e-2 and
+          rel_err(dg["adtSqrt"]["sampleAF"], dg["adtSqrt"]["sampleRatio"]) < 1e-4,
+          f"js={dg['adtSqrt']}")
+    check("General degradation excludes log model when t=0 exists",
+          dg["degZeroHasLog"] is False)
+    zl = dg["degZeroLifetimes"]
+    check("General degradation computes exact even median",
+          abs(dg["degZeroMedian"] - 0.5 * (zl[1] + zl[2])) < 1e-6,
+          f"median={dg['degZeroMedian']}, lifetimes={zl}")
+    check("General degradation marks already-failed initial unit cleanly",
+          dg["degZeroAlreadyFailedStatus"] == "already_failed",
+          f"status={dg['degZeroAlreadyFailedStatus']}")
+    check("Gompertz scale-invariant fit recovers R² > 0.99 on t=0..800",
+          dg["degGompertzR2"] is not None and dg["degGompertzR2"] > 0.99,
+          f"r2={dg['degGompertzR2']}")
+
+    # ── Group 8: JMP Parity Suite ──
+    print("\n[8] JMP Parity Suite (Dual Weibull, Profile LR B10/CDF, A/B Contours, JMP Nevada, Multinomial)")
+    jp = js["jmpParity"]
+    chi2_1_95 = float(stats.chi2.ppf(0.95, 1))
+
+    # 8.1 Weibull Dual Location-Scale Parameterization check
+    fci_j = jp["weibull"]["fisherCI"]
+    check("JMP Weibull Extreme Value Location/Scale matches α, β exactly",
+          abs(fci_j["evLocation"] - math.log(jp["weibull"]["params"]["alpha"])) < 1e-10 and
+          abs(fci_j["evScale"] - 1.0 / jp["weibull"]["params"]["beta"]) < 1e-10 and
+          abs(fci_j["evLocationLower"] - math.log(fci_j["alphaLower"])) < 1e-10 and
+          abs(fci_j["evScaleUpper"] - 1.0 / fci_j["betaLower"]) < 1e-10)
+
+    # 8.2 Exact Profile LR LRT check for Weibull B10 (95%)
+    def prof_ll_w_b10(t10):
+        logq = math.log(-math.log(0.9))
+        u = math.log(t10)
+        def nll_b(v):
+            b = math.exp(v[0])
+            la = u - logq / b
+            a = math.exp(la)
+            ll = sum(v[0] - la + (b - 1) * (math.log(t) - la) - (t / a) ** b for t in cens_f)
+            ll -= sum((t / a) ** b for t in cens_c)
+            return -ll
+        return -minimize(nll_b, [math.log(jp["weibull"]["params"]["beta"])], method="Nelder-Mead", options={"xatol": 1e-10, "fatol": 1e-10}).fun
+
+    lrt_w_lo = -2 * (prof_ll_w_b10(jp["weibull"]["b10"]["lower"]) - jp["weibull"]["ll"])
+    lrt_w_hi = -2 * (prof_ll_w_b10(jp["weibull"]["b10"]["upper"]) - jp["weibull"]["ll"])
+    check("JMP Profile LR Weibull B10 bounds satisfy exact LRT = χ²(1, 0.95)",
+          abs(lrt_w_lo - chi2_1_95) < 2e-3 and abs(lrt_w_hi - chi2_1_95) < 2e-3,
+          f"lrt_lo={lrt_w_lo:.5f}, lrt_hi={lrt_w_hi:.5f}, chi2={chi2_1_95:.5f}")
+
+    # 8.3 Exact Profile LR LRT check for Weibull CDF F(400) (95%)
+    def prof_ll_w_cdf(p_val, t0=400.0):
+        w = math.log(-math.log(1 - p_val))
+        lt0 = math.log(t0)
+        def nll_b(v):
+            b = math.exp(v[0])
+            la = lt0 - w / b
+            a = math.exp(la)
+            ll = sum(v[0] - la + (b - 1) * (math.log(t) - la) - (t / a) ** b for t in cens_f)
+            ll -= sum((t / a) ** b for t in cens_c)
+            return -ll
+        return -minimize(nll_b, [math.log(jp["weibull"]["params"]["beta"])], method="Nelder-Mead", options={"xatol": 1e-10, "fatol": 1e-10}).fun
+
+    c_f400 = jp["weibull"]["custom"][1]
+    lrt_f_lo = -2 * (prof_ll_w_cdf(c_f400["lower"]) - jp["weibull"]["ll"])
+    lrt_f_hi = -2 * (prof_ll_w_cdf(c_f400["upper"]) - jp["weibull"]["ll"])
+    check("JMP Profile LR Weibull F(400) bounds satisfy exact LRT = χ²(1, 0.95)",
+          abs(lrt_f_lo - chi2_1_95) < 2e-3 and abs(lrt_f_hi - chi2_1_95) < 2e-3,
+          f"lrt_lo={lrt_f_lo:.5f}, lrt_hi={lrt_f_hi:.5f}, chi2={chi2_1_95:.5f}")
+
+    # 8.4 Exact Profile LR LRT check for Lognormal B10 (95%)
+    def prof_ll_ln_b10(t10):
+        zp = float(stats.norm.ppf(0.1))
+        u = math.log(t10)
+        def nll_s(v):
+            s = math.exp(v[0])
+            mu = u - s * zp
+            ll = sum(-math.log(t) - v[0] - 0.5 * (math.log(2 * math.pi) + ((math.log(t) - mu) / s) ** 2) for t in cens_f)
+            ll += sum(math.log(max(float(stats.norm.sf((math.log(t) - mu) / s)), 1e-300)) for t in cens_c)
+            return -ll
+        return -minimize(nll_s, [math.log(jp["lognormal"]["params"]["sigma"])], method="Nelder-Mead", options={"xatol": 1e-10, "fatol": 1e-10}).fun
+
+    lrt_ln_lo = -2 * (prof_ll_ln_b10(jp["lognormal"]["b10"]["lower"]) - jp["lognormal"]["ll"])
+    lrt_ln_hi = -2 * (prof_ll_ln_b10(jp["lognormal"]["b10"]["upper"]) - jp["lognormal"]["ll"])
+    check("JMP Profile LR Lognormal B10 bounds satisfy exact LRT = χ²(1, 0.95)",
+          abs(lrt_ln_lo - chi2_1_95) < 2e-3 and abs(lrt_ln_hi - chi2_1_95) < 2e-3,
+          f"lrt_lo={lrt_ln_lo:.5f}, lrt_hi={lrt_ln_hi:.5f}, chi2={chi2_1_95:.5f}")
+
+    # 8.5 customCalculate LR B10 == analyze() LR B10 & R(400) = 1 - F(400)
+    check("customCalculate (likelihood) matches analyze() B10 & R=1-F",
+          rel_err(jp["weibull"]["custom"][0]["lower"], jp["weibull"]["b10"]["lower"]) < 1e-8 and
+          abs(jp["weibull"]["custom"][2]["lower"] - (1 - c_f400["upper"])) < 1e-8)
+
+    # 8.6 A/B Contour Overlap test
+    check("A/B Contour overlap distinguishes different vs similar designs",
+          jp["abDiffOverlap"] is False and jp["abSameOverlap"] is True,
+          f"diffOverlap={jp['abDiffOverlap']}, sameOverlap={jp['abSameOverlap']}")
+
+    # 8.7 JMP Standard Nevada (ageMode='jmp_next_month') exact MLE vs scipy
+    def nll_jmp_nev(p):
+        eta, beta = math.exp(p[0]), math.exp(p[1])
+        sales = inp["jmpNevada"]["sales"]
+        mat = inp["jmpNevada"]["matrix"]
+        ll = 0.0
+        for i, s in enumerate(sales):
+            max_obs = 6 - 1 - i
+            cf = 0
+            for j in range(i + 2, 7):
+                cnt = mat[i][j] or 0
+                if cnt <= 0:
+                    continue
+                age = j - (i + 1)
+                f1 = 0.0 if age == 1 else (1 - math.exp(-((age - 1) / eta) ** beta))
+                f2 = 1 - math.exp(-(age / eta) ** beta)
+                ll += cnt * math.log(max(f2 - f1, 1e-300))
+                cf += cnt
+            surv = s - cf
+            if max_obs > 0 and surv > 0:
+                ll -= surv * (max_obs / eta) ** beta
+        return -ll
+    rj = minimize(nll_jmp_nev, [math.log(200), math.log(1.5)], method="BFGS")
+    check("JMP Standard Nevada (next-month age=1) MLE vs scipy",
+          rel_err(jp["jmpNevWeibull"]["params"]["eta"], math.exp(rj.x[0])) < 1e-3 and
+          rel_err(jp["jmpNevWeibull"]["params"]["beta"], math.exp(rj.x[1])) < 1e-3,
+          f"js={jp['jmpNevWeibull']['params']}, py=({math.exp(rj.x[0]):.2f}, {math.exp(rj.x[1]):.4f})")
+
+    # 8.8 Deterministic Seed + PI >= Plug-in + Multinomial <= Poisson width at high p
+    w_mult = jp["fcSeed1"]["plugin"][1] - jp["fcSeed1"]["plugin"][0]
+    w_pois = jp["fcPois"]["plugin"][1] - jp["fcPois"]["plugin"][0]
+    w_pi = jp["fcSeed1"]["pi"][1] - jp["fcSeed1"]["pi"][0]
+    check("JMP Forecast Random Seed reproducibility",
+          jp["fcSeed1"]["pi"] == jp["fcSeed2"]["pi"] and jp["fcSeed1"]["plugin"] == jp["fcSeed2"]["plugin"])
+    check("JMP Prediction Interval >= Plug-in Interval",
+          w_pi >= w_mult - 1, f"PI_width={w_pi:.1f}, Plugin_width={w_mult:.1f}")
+    check("JMP Multinomial variance <= Poisson approx at high failure prob",
+          w_mult < w_pois, f"Multinomial_width={w_mult:.1f}, Poisson_width={w_pois:.1f}")
+
+    # 8.9 8-month JMP seasonality guard, sensitivity parity, integer Multinomial w/ seasonality & lastCalendarCol
+    check("Warranty 8M JMP sample disables seasonality & stays 1.0",
+          jp["jmp8Season"]["canApplySeasonality"] is False and all(v == 1.0 for v in jp["jmp8Season"]["seasonalIndices"]),
+          f"season={jp['jmp8Season']}")
+    check("Warranty sensitivity 24M matches main forecast (seasonality OFF)",
+          abs(jp["jmp8FcOffTotal"] - jp["jmp8SensOff24"]) < 1e-6,
+          f"fc={jp['jmp8FcOffTotal']}, sens={jp['jmp8SensOff24']}")
+    check("Warranty sensitivity 24M matches main forecast (seasonality ON)",
+          abs(jp["jmp8FcOnTotal"] - jp["jmp8SensOn24"]) < 1e-6,
+          f"fc={jp['jmp8FcOnTotal']}, sens={jp['jmp8SensOn24']}")
+    check("Warranty Multinomial PI/Plug-in bounds stay integer under seasonality",
+          all(abs(v - round(v)) < 1e-9 for v in jp["jmp8FcOnPI"] + jp["jmp8FcOnPlugin"]),
+          f"PI={jp['jmp8FcOnPI']}, Plugin={jp['jmp8FcOnPlugin']}")
+    check("Warranty lastCalendarCol properly shifts calendar seasonality index",
+          abs(jp["jmp8FcOnTotal"] - jp["jmp8FcOnWrongBaseTotal"]) > 1.0,
+          f"col8={jp['jmp8FcOnTotal']}, col7={jp['jmp8FcOnWrongBaseTotal']}")
+
+    print(f"\n==========================================")
+    print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
+    print(f"==========================================")
+    sys.exit(0 if FAIL_COUNT == 0 else 1)
+
+
+if __name__ == "__main__":
+    main()

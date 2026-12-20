@@ -1,0 +1,595 @@
+/**
+ * warranty-view.js — 필드 Warranty 분석 탭 (JMP Reliability Forecast 기준)
+ * - JMP 표준 Nevada 인덱싱(익월 = 1개월 [0,1]) 기본 및 단순 기준 전환
+ * - Multinomial 정밀 시뮬레이션(기본) / Poisson 근사 전환
+ * - Prediction Interval / Plug-in Interval / Expected CI 및 Random Seed
+ */
+
+import {
+  preprocessNevada,
+  fitDistributions,
+  forecastWithCI,
+  analyzeSeasonality,
+  generateBatchHeatmap,
+  analyzeWarrantySensitivity,
+} from '../../engines/warranty.js';
+import { parseTabularText } from '../../core/parser.js';
+import { explainWarranty } from '../../insights/explainer.js';
+import {
+  escHtml,
+  fmtNum,
+  fmtInt,
+  labelWithHelp,
+  renderMetricStrip,
+  renderInsightCard,
+  initSegmentTabs,
+  formulaStep,
+  renderInlineError,
+  clearInlineError,
+  bindCommonInteractions,
+  openPasteModal,
+  showToast,
+} from '../components.js';
+import { Charts } from '../charts.js';
+
+let _hot = null;
+
+function makeSampleNevada() {
+  // JMP 표준 Nevada (col 1 = 출하 당월, col 2 = 익월 age 1, ...)
+  return [
+    [10000, '', 8, 12, 18, 25, 31, 38, 44],
+    [12000, '', '', 10, 15, 21, 29, 36, 45],
+    [11000, '', '', '', 9, 14, 20, 28, 35],
+    [13000, '', '', '', '', 11, 17, 25, 33],
+    [15000, '', '', '', '', '', 14, 22, 31],
+    [14000, '', '', '', '', '', '', 12, 19],
+    [16000, '', '', '', '', '', '', '', 15],
+  ];
+}
+
+function makeBigSampleNevada() {
+  return [
+    [20000, 0, 1, 2, 3, 4, 5],
+    [20000, '', 0, 1, 2, 3, 4],
+    [20000, '', '', 0, 1, 2, 3],
+    [20000, '', '', '', 0, 1, 2],
+    [20000, '', '', '', '', 0, 1],
+  ];
+}
+
+const localState = {
+  step: 'input',
+  ageMode: 'jmp_next_month',
+  confidence: 95,
+  warrantyMonths: 24,
+  forecastMonths: 12,
+  unitCost: 50000,
+  futureMonthly: 12000,
+  chartMode: 'failures',
+  intervalType: 'prediction',
+  usePoissonApprox: false,
+  applySeasonality: false,
+  seed: '',
+  matrix: makeSampleNevada(),
+  preprocessed: null,
+  sales: [],
+  returnsMatrix: [],
+  fits: [],
+  selectedFit: null,
+  forecastRes: null,
+  seasonality: null,
+  heatmap: null,
+};
+
+function flushGrid() {
+  if (_hot) {
+    try {
+      localState.matrix = _hot.getData().map(r => r.slice());
+    } catch {
+      // 그리드 정리 중 오류 무시
+    }
+  }
+}
+
+export function getSessionSnapshot() {
+  flushGrid();
+  return {
+    step: localState.step,
+    ageMode: localState.ageMode,
+    confidence: localState.confidence,
+    warrantyMonths: localState.warrantyMonths,
+    forecastMonths: localState.forecastMonths,
+    unitCost: localState.unitCost,
+    futureMonthly: localState.futureMonthly,
+    chartMode: localState.chartMode,
+    intervalType: localState.intervalType,
+    usePoissonApprox: localState.usePoissonApprox,
+    applySeasonality: localState.applySeasonality,
+    seed: localState.seed,
+    matrix: (localState.matrix || []).map(r => r.slice()),
+  };
+}
+
+export function restoreSessionSnapshot(snap) {
+  if (!snap || typeof snap !== 'object') return;
+  const { matrix, ...rest } = snap;
+  Object.assign(localState, rest);
+  if (Array.isArray(matrix) && matrix.length > 0) {
+    localState.matrix = matrix.map(r => r.slice());
+  }
+  localState.preprocessed = null;
+  localState.fits = [];
+  localState.selectedFit = null;
+  localState.forecastRes = null;
+  localState.seasonality = null;
+  localState.heatmap = null;
+}
+
+export function mountWarrantyView(container, ctx, subTab = null) {
+  if (['input', 'fitted', 'forecast'].includes(subTab)) localState.step = subTab;
+  renderShell(container, ctx);
+}
+
+export function unmountWarrantyView() {
+  flushGrid();
+  if (_hot) { _hot.destroy(); _hot = null; }
+  Charts.destroyAll();
+}
+
+function renderShell(container, ctx) {
+  flushGrid();
+  if (_hot) { _hot.destroy(); _hot = null; }
+  Charts.destroyAll();
+
+  container.innerHTML = `
+    <div class="sub-tabs">
+      <button type="button" class="sub-tab-btn${localState.step === 'input' ? ' active' : ''}" data-step="input">1. Nevada 데이터 입력</button>
+      <button type="button" class="sub-tab-btn${localState.step === 'fitted' ? ' active' : ''}" data-step="fitted">2. 분포 적합 (무손실 구간 MLE)</button>
+      <button type="button" class="sub-tab-btn${localState.step === 'forecast' ? ' active' : ''}" data-step="forecast">3. JMP 예측 시뮬레이션 &amp; 심화 분석</button>
+    </div>
+    <div id="war-body"></div>
+  `;
+
+  container.querySelectorAll('.sub-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      flushGrid();
+      localState.step = btn.dataset.step;
+      if (ctx.syncSubTab) ctx.syncSubTab('warranty', localState.step);
+      renderShell(container, ctx);
+    });
+  });
+
+  const body = container.querySelector('#war-body');
+  if (localState.step === 'input') renderInputStep(body, container, ctx);
+  else if (localState.step === 'fitted') renderFittedStep(body, container, ctx);
+  else renderForecastStep(body, ctx);
+}
+
+function renderInputStep(body, shellContainer, ctx) {
+  const ageTxt = localState.ageMode === 'jmp_next_month' ? 'JMP 표준' : '단순 기준';
+  body.innerHTML = `
+    <div class="glass-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem">
+        <h3 class="section-title" style="margin:0">Nevada 차트 (1열: 출하량, 2열~: 월별 반품량)</h3>
+        <div class="toolbar-compact" style="margin-top:0">
+          <details class="compact-menu">
+            <summary class="btn btn-secondary btn-xs">샘플 ▾</summary>
+            <div class="menu-popover">
+              <button type="button" id="war-sample" class="menu-item">기본 샘플</button>
+              <button type="button" id="war-sample-big" class="menu-item">10만 대 샘플</button>
+            </div>
+          </details>
+          <details class="compact-menu">
+            <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
+            <div class="menu-popover">
+              <button type="button" id="war-paste" class="menu-item">클립보드 붙여넣기</button>
+              <label class="menu-item">Excel / CSV 파일<input type="file" id="war-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+            </div>
+          </details>
+          <div class="btn-group-inline">
+            <button type="button" id="war-add-row" class="btn btn-secondary btn-xs">행 +</button>
+            <button type="button" id="war-del-row" class="btn btn-secondary btn-xs">행 −</button>
+            <button type="button" id="war-add-col" class="btn btn-secondary btn-xs">열 +</button>
+            <button type="button" id="war-del-col" class="btn btn-secondary btn-xs">열 −</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="align-items:end;margin-bottom:0.5rem">
+        <div>${labelWithHelp('보증 기간 (개월)', '비워두면 전체 기간 기준 분석', 'war-wm')}<input type="number" id="war-wm" value="${localState.warrantyMonths}" min="1" step="1"></div>
+        <div><button type="button" id="war-run" class="btn btn-primary" style="width:100%">무손실 분포 적합 →</button></div>
+      </div>
+
+      <details class="adv-panel" style="margin-bottom:0.75rem">
+        <summary>전처리 옵션 (${ageTxt} · 신뢰수준 ${localState.confidence}%)</summary>
+        <div class="adv-panel-body">
+          <div class="grid-2">
+            <div>
+              ${labelWithHelp('Nevada 경과월 기준', 'JMP Reliability Forecast 기본은 출하 익월을 1개월([0,1])로 계산합니다.', 'war-agemode')}
+              <select id="war-agemode">
+                <option value="jmp_next_month"${localState.ageMode === 'jmp_next_month' ? ' selected' : ''}>JMP 표준 (익월=1개월)</option>
+                <option value="same_month_age1"${localState.ageMode === 'same_month_age1' ? ' selected' : ''}>단순 기준 (j - i)</option>
+              </select>
+            </div>
+            <div>${labelWithHelp('신뢰수준 (JMP 기본 95%)', '예측 구간 수준', 'war-conf')}<div class="input-with-unit"><input type="number" id="war-conf" value="${localState.confidence}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div></div>
+          </div>
+        </div>
+      </details>
+
+      <div id="war-hot" style="max-width:100%;overflow:hidden"></div>
+      <div id="war-err" style="display:none;margin-top:0.75rem"></div>
+    </div>
+  `;
+
+  const initGrid = (mat) => {
+    if (_hot) { _hot.destroy(); _hot = null; }
+    const el = body.querySelector('#war-hot');
+    const maxCols = Math.max(...mat.map(r => r.length), 6);
+    const norm = mat.map(r => [...r, ...Array(Math.max(0, maxCols - r.length)).fill('')]);
+    const colHeaders = ['출하량', ...Array.from({ length: maxCols - 1 }, (_, i) => `M${i + 1}`)];
+    if (typeof window.Handsontable !== 'undefined') {
+      _hot = new window.Handsontable(el, {
+        data: norm,
+        colHeaders,
+        rowHeaders: (idx) => `출하 ${idx + 1}기`,
+        height: 300,
+        width: '100%',
+        stretchH: 'all',
+        licenseKey: 'non-commercial-and-evaluation',
+        type: 'numeric',
+      });
+    }
+  };
+  initGrid(localState.matrix);
+
+  body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); initGrid(localState.matrix); });
+  body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); initGrid(localState.matrix); });
+  body.querySelector('#war-add-row').addEventListener('click', () => {
+    if (!_hot) return;
+    const cols = _hot.countCols();
+    localState.matrix = [..._hot.getData(), Array(cols).fill('')];
+    initGrid(localState.matrix);
+  });
+  body.querySelector('#war-del-row').addEventListener('click', () => {
+    if (!_hot || _hot.countRows() <= 2) return;
+    localState.matrix = _hot.getData().slice(0, -1);
+    initGrid(localState.matrix);
+  });
+  body.querySelector('#war-add-col').addEventListener('click', () => {
+    if (!_hot) return;
+    localState.matrix = _hot.getData().map(r => [...r, '']);
+    initGrid(localState.matrix);
+  });
+  body.querySelector('#war-del-col').addEventListener('click', () => {
+    if (!_hot || _hot.countCols() <= 3) return;
+    localState.matrix = _hot.getData().map(r => r.slice(0, -1));
+    initGrid(localState.matrix);
+  });
+  body.querySelector('#war-paste').addEventListener('click', () => {
+    openPasteModal({
+      title: 'Nevada 차트 붙여넣기',
+      placeholder: '10000\t\t8\t12\t18\n12000\t\t\t10\t15',
+      onApply: (text) => {
+        const parsed = parseTabularText(text);
+        if (parsed.rows.length > 0) {
+          localState.matrix = parsed.rows;
+          initGrid(localState.matrix);
+          showToast(`${parsed.rows.length}개 출하 코호트를 불러왔습니다.`);
+        }
+      },
+    });
+  });
+  body.querySelector('#war-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || typeof window.XLSX === 'undefined') {
+      e.target.value = '';
+      return;
+    }
+    const wb = window.XLSX.read(await file.arrayBuffer());
+    const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+    const dataOnly = rows.filter(r => r.length >= 2 && Number.isFinite(Number(r[0])) && Number(r[0]) > 0);
+    if (dataOnly.length > 0) {
+      localState.matrix = dataOnly;
+      initGrid(localState.matrix);
+      showToast(`${file.name}에서 ${dataOnly.length}개 행을 불러왔습니다.`);
+    }
+    e.target.value = '';
+  });
+
+  body.querySelector('#war-run').addEventListener('click', () => {
+    const errEl = body.querySelector('#war-err');
+    clearInlineError(errEl);
+    try {
+      if (!_hot) throw new Error('그리드가 준비되지 않았습니다.');
+      const raw = _hot.getData();
+      localState.matrix = raw;
+      localState.ageMode = body.querySelector('#war-agemode').value;
+      localState.warrantyMonths = parseInt(body.querySelector('#war-wm').value, 10) || null;
+      localState.confidence = parseFloat(body.querySelector('#war-conf').value) || 95;
+
+      const sales = [];
+      const returnsMatrix = [];
+      for (let i = 0; i < raw.length; i++) {
+        const sVal = parseFloat(raw[i][0]);
+        if (!Number.isFinite(sVal) || sVal <= 0) continue;
+        sales.push(sVal);
+        returnsMatrix.push(raw[i].map((v, colIdx) => {
+          if (colIdx === 0) return sVal;
+          if (colIdx - 1 < i) return null;
+          const n = parseFloat(v);
+          return Number.isFinite(n) ? n : 0;
+        }));
+      }
+
+      const prep = preprocessNevada(sales, returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode });
+      const fits = fitDistributions(prep, localState.confidence / 100);
+      localState.sales = sales;
+      localState.returnsMatrix = returnsMatrix;
+      localState.preprocessed = prep;
+      localState.fits = fits;
+      localState.selectedFit = fits[0];
+      localState.seasonality = analyzeSeasonality(sales, returnsMatrix, fits[0], { ageMode: localState.ageMode });
+      localState.heatmap = generateBatchHeatmap(sales, returnsMatrix, { ageMode: localState.ageMode });
+      localState.step = 'fitted';
+      if (ctx.syncSubTab) ctx.syncSubTab('warranty', localState.step);
+      renderShell(shellContainer, ctx);
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+    }
+  });
+  bindCommonInteractions(body);
+}
+
+function renderFittedStep(body, shellContainer, ctx) {
+  const prep = localState.preprocessed;
+  const fit = localState.selectedFit;
+  if (!prep || !fit) {
+    body.innerHTML = `<div class="glass-card empty-state">먼저 "1. Nevada 데이터 입력"에서 데이터를 분석해 주세요.</div>`;
+    return;
+  }
+  const s = prep.summary;
+  const insight = explainWarranty(prep, fit, null, localState.seasonality, localState.heatmap);
+  const compRows = localState.fits.map(f => `
+    <tr class="js-war-dist${f.name === fit.name ? ' row-selected' : ''}" data-dist="${escHtml(f.name)}" style="cursor:pointer">
+      <td><strong>${escHtml(f.displayName)}</strong>${f.best ? ' <span class="badge-star">최적</span>' : ''}</td>
+      <td>${fmtNum(f.aicc, 2)}</td>
+      <td>${fmtNum(f.mttf, 1)}개월</td>
+      <td>${f.b10 ? fmtNum(f.b10, 1) + '개월' : '—'}</td>
+    </tr>`).join('');
+
+  body.innerHTML = `
+    <div class="glass-card" style="margin-bottom:1rem">
+      ${renderMetricStrip([
+        { label: '총 출하 대수', value: fmtInt(s.totalUnits) },
+        { label: '누적 반품(고장)', value: fmtInt(s.totalFailures), tone: 'danger' },
+        { label: '현재 고장률', value: `${s.failureRatePct.toFixed(2)}%`, tone: 'warning' },
+        { label: '선택 분포 B10', value: fit.b10 ? `${fmtNum(fit.b10, 1)}개월` : '—', tone: 'accent' },
+      ])}
+      ${renderInsightCard(insight, 'war-fit')}
+    </div>
+    <div class="grid-cols-1-2">
+      <div class="glass-card">
+        <h3 class="section-title">분포 적합도 비교 (${prep.ageMode === 'jmp_next_month' ? 'JMP 표준 Nevada' : '단순 기준'})</h3>
+        <div class="table-wrapper">
+          <table>
+            <thead><tr><th>분포</th><th>AICc ↓</th><th>MTTF</th><th>B10</th></tr></thead>
+            <tbody>${compRows}</tbody>
+          </table>
+        </div>
+        <button type="button" id="war-go-fc" class="btn btn-primary" style="width:100%;margin-top:1rem">JMP 예측 시뮬레이션 →</button>
+      </div>
+      <div class="glass-card">
+        <h4 class="chart-title">누적 불신뢰도 F(t) — ${escHtml(fit.displayName)}</h4>
+        <div class="chart-container" style="height:260px"><canvas id="war-cdf"></canvas></div>
+      </div>
+    </div>
+  `;
+
+  bindCommonInteractions(body);
+  const pd = fit.analysisResult?.plotData;
+  if (pd) Charts.drawLifeCurve('war-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: 'F(t) 누적 고장률', color: '#ef4444', unit: '개월', yAsPercent: true, yTitle: 'F(t) (%)' });
+
+  body.querySelectorAll('.js-war-dist').forEach(tr => {
+    tr.addEventListener('click', () => {
+      localState.selectedFit = localState.fits.find(f => f.name === tr.dataset.dist) || fit;
+      localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode });
+      renderFittedStep(body, shellContainer, ctx);
+    });
+  });
+  body.querySelector('#war-go-fc').addEventListener('click', () => {
+    localState.step = 'forecast';
+    if (ctx.syncSubTab) ctx.syncSubTab('warranty', localState.step);
+    renderShell(shellContainer, ctx);
+  });
+}
+
+function renderForecastStep(body) {
+  const prep = localState.preprocessed;
+  const fit = localState.selectedFit;
+  if (!prep || !fit) {
+    body.innerHTML = `<div class="glass-card empty-state">먼저 데이터 입력 및 분포 적합을 완료해 주세요.</div>`;
+    return;
+  }
+
+  const intTxt = localState.intervalType === 'plugin' ? 'Plug-in' : localState.intervalType === 'expected_ci' ? 'Expected CI' : 'PI';
+  const simTxt = localState.usePoissonApprox ? 'Poisson' : 'Multinomial';
+  const seedTxt = localState.seed ? ` · Seed ${localState.seed}` : '';
+
+  body.innerHTML = `
+    <div class="glass-card" style="margin-bottom:1rem">
+      <div class="grid-4" style="align-items:end">
+        <div>${labelWithHelp('예측 기간 (개월)', '향후 몇 개월을 예측할지 설정합니다.', 'fc-months')}<input type="number" id="fc-months" value="${localState.forecastMonths}" min="1" max="60" step="1"></div>
+        <div>${labelWithHelp('향후 월 생산량', '매월 추가 출하될 예상 대수입니다.', 'fc-prod')}<input type="number" id="fc-prod" value="${localState.futureMonthly}" min="0" step="100"></div>
+        <div>${labelWithHelp('건당 AS 비용 (원)', '수리·교체 1건당 평균 비용입니다.', 'fc-cost')}<input type="number" id="fc-cost" value="${localState.unitCost}" min="0" step="1000"></div>
+        <div><button type="button" id="fc-run" class="btn btn-primary" style="width:100%">예측 실행</button></div>
+      </div>
+
+      <details class="adv-panel">
+        <summary>시뮬레이션 옵션 (<span id="fc-adv-sum">${intTxt} · ${simTxt}${seedTxt}</span>)</summary>
+        <div class="adv-panel-body">
+          <div class="grid-3">
+            <div>
+              ${labelWithHelp('구간 유형 (JMP)', 'PI는 모수 오차+미래 랜덤성, Plug-in은 분포 고정 랜덤성만 반영합니다.', 'fc-inttype')}
+              <select id="fc-inttype">
+                <option value="prediction"${localState.intervalType === 'prediction' ? ' selected' : ''}>Prediction Interval (JMP 기본)</option>
+                <option value="plugin"${localState.intervalType === 'plugin' ? ' selected' : ''}>Plug-in Interval (분포 고정)</option>
+                <option value="expected_ci"${localState.intervalType === 'expected_ci' ? ' selected' : ''}>Expected CI (기대값 모수)</option>
+              </select>
+            </div>
+            <div>
+              ${labelWithHelp('시뮬레이션 분포', 'JMP 기본은 정확한 Multinomial(순차 이항)이며 Poisson 근사로 전환 가능합니다.', 'fc-simdist')}
+              <select id="fc-simdist">
+                <option value="multinomial"${!localState.usePoissonApprox ? ' selected' : ''}>Multinomial (JMP 정밀)</option>
+                <option value="poisson"${localState.usePoissonApprox ? ' selected' : ''}>Poisson 근사</option>
+              </select>
+            </div>
+            <div>${labelWithHelp('Random Seed (선택)', '숫자를 입력하면 재현 가능한 동일 결과를 얻습니다.', 'fc-seed')}<input type="number" id="fc-seed" value="${escHtml(localState.seed)}" placeholder="자동"></div>
+          </div>
+          <div style="margin-top:0.65rem;display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+            <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;cursor:pointer;margin:0">
+              <input type="checkbox" id="fc-use-season"${localState.applySeasonality && localState.seasonality?.canApplySeasonality ? ' checked' : ''}${localState.seasonality?.canApplySeasonality ? '' : ' disabled'} style="width:auto">
+              연령 보정 계절성 반영 (기본 OFF: 순수 JMP 예측)
+            </label>
+            ${localState.seasonality?.canApplySeasonality ? '' : `<span class="muted-text" style="font-size:0.74rem">(관측 기간 12개월 이상 시 활성화)</span>`}
+          </div>
+        </div>
+      </details>
+    </div>
+    <div id="fc-output"></div>
+  `;
+
+  const runForecast = () => {
+    localState.forecastMonths = parseInt(body.querySelector('#fc-months').value, 10) || 12;
+    localState.futureMonthly = parseFloat(body.querySelector('#fc-prod').value) || 0;
+    localState.unitCost = parseFloat(body.querySelector('#fc-cost').value) || 0;
+    localState.intervalType = body.querySelector('#fc-inttype').value;
+    localState.usePoissonApprox = body.querySelector('#fc-simdist').value === 'poisson';
+    localState.applySeasonality = Boolean(body.querySelector('#fc-use-season')?.checked);
+    localState.seed = body.querySelector('#fc-seed').value.trim();
+    const seedVal = localState.seed === '' ? null : parseInt(localState.seed, 10);
+    const activeSeason = (localState.applySeasonality && localState.seasonality?.canApplySeasonality)
+      ? localState.seasonality.seasonalIndices
+      : null;
+
+    const futureArr = Array(localState.forecastMonths).fill(localState.futureMonthly);
+    const fc = forecastWithCI(fit, prep.summary.totalCensored, futureArr, localState.forecastMonths, localState.unitCost, {
+      confidence: localState.confidence / 100,
+      intervalType: localState.intervalType,
+      usePoissonApprox: localState.usePoissonApprox,
+      warrantyMonths: localState.warrantyMonths,
+      cohortsData: prep.cohorts,
+      seasonalIndices: activeSeason,
+      lastCalendarCol: prep.maxJ,
+      nSims: 600,
+      seed: Number.isFinite(seedVal) ? seedVal : null,
+    });
+    localState.forecastRes = fc;
+    const sens = analyzeWarrantySensitivity(
+      fit.name,
+      fit.params,
+      prep.summary.totalCensored,
+      futureArr,
+      localState.forecastMonths,
+      localState.unitCost,
+      null,
+      prep.cohorts,
+      [6, 12, 18, 24, 36, 48],
+      activeSeason,
+      prep.maxJ
+    );
+    const insight = explainWarranty(prep, fit, fc, localState.seasonality, localState.heatmap);
+
+    const activeF = localState.intervalType === 'plugin' ? fc.totalFailures_Plugin
+      : localState.intervalType === 'expected_ci' ? fc.totalFailures_CI : fc.totalFailures_PI;
+    const activeC = localState.intervalType === 'plugin' ? fc.totalCost_Plugin
+      : localState.intervalType === 'expected_ci' ? fc.totalCost_CI : fc.totalCost_PI;
+    const bandName = localState.intervalType === 'plugin' ? 'Plug-in' : localState.intervalType === 'expected_ci' ? 'CI' : 'PI';
+
+    const hm = localState.heatmap;
+    const hmHtml = hm ? `<div class="table-wrapper"><table class="heatmap-table"><thead><tr><th>배치</th><th>출하</th>${Array.from({ length: hm.maxServiceAge }, (_, i) => `<th>${i + 1}M</th>`).join('')}</tr></thead><tbody>${
+      hm.heatmapData.map(c => `<tr><td>${escHtml(c.cohortName)}</td><td>${fmtInt(c.sales)}</td>${
+        c.rates.map(rt => rt.isActive ? `<td class="${rt.anomaly ? 'hm-anomaly' : ''}" title="${rt.anomaly ? '이상 배치 (평균+2σ 초과)' : ''}">${rt.rate.toFixed(2)}%</td>` : '<td class="hm-empty">—</td>').join('')
+      }</tr>`).join('')
+    }</tbody></table></div>` : '';
+
+    const fcAdv = body.querySelector('#fc-adv-sum');
+    if (fcAdv) {
+      const sTxt = localState.usePoissonApprox ? 'Poisson' : 'Multinomial';
+      fcAdv.textContent = `${bandName} · ${sTxt}${localState.seed ? ` · Seed ${localState.seed}` : ''}`;
+    }
+
+    const formulaHtml = formulaStep('기존 생존 코호트 조건부 구간 고장 확률', `p_{i,m} = \\frac{F(T_i + m) - F(T_i + m - 1)}{1 - F(T_i)}`) +
+      formulaStep('다항분포 예측 시뮬레이션', `(N_{i,1},\\dots,N_{i,M},\\text{surv}) \\sim \\text{Multinomial}(n_i^*;\\, p_{i,1},\\dots,p_{i,M}, 1-\\textstyle\\sum p_{i,m})`);
+
+    const outEl = body.querySelector('#fc-output');
+    outEl.innerHTML = `
+      <div class="glass-card">
+        ${renderMetricStrip([
+          { label: '예상 총 고장 (기대치)', value: `${fmtNum(fc.totalFailures, 1)}건`, tone: 'accent' },
+          { label: `고장 ${bandName} 상한 (${Math.round(fc.confidence * 100)}%)`, value: `${fmtInt(activeF[1])}건`, tone: 'danger' },
+          { label: '예상 총 비용', value: `${fmtInt(fc.totalCost)}원` },
+          { label: `비용 ${bandName} 상한`, value: `${fmtInt(activeC[1])}원`, tone: 'warning' },
+        ])}
+        ${renderInsightCard(insight, 'war-fc')}
+
+        <div class="seg-tabs">
+          <button type="button" class="seg-btn active" data-pane="trend">예측 추이</button>
+          <button type="button" class="seg-btn" data-pane="season">계절성 · 보증 민감도</button>
+          <button type="button" class="seg-btn" data-pane="heatmap">배치 히트맵</button>
+        </div>
+
+        <div class="seg-pane active" data-pane="trend">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem">
+            <h4 class="chart-title" style="margin:0">예측 추이 (${bandName} / 기대값 CI)</h4>
+            <select id="fc-mode" style="width:auto">
+              <option value="failures"${localState.chartMode === 'failures' ? ' selected' : ''}>월별 고장 건수</option>
+              <option value="cost"${localState.chartMode === 'cost' ? ' selected' : ''}>월별 비용</option>
+              <option value="cumFailures"${localState.chartMode === 'cumFailures' ? ' selected' : ''}>누적 고장 건수</option>
+              <option value="cumCost"${localState.chartMode === 'cumCost' ? ' selected' : ''}>누적 비용</option>
+            </select>
+          </div>
+          <div class="chart-container" style="height:290px"><canvas id="war-fc-chart"></canvas></div>
+          <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
+            <summary class="accordion-summary">조건부 보증 고장 확률 &amp; Multinomial 수식</summary>
+            <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
+          </details>
+        </div>
+
+        <div class="seg-pane" data-pane="season">
+          <div class="grid-2">
+            <div>
+              <h4 class="chart-title">연령 보정 계절성 (O/E 비율)</h4>
+              <div class="chart-container" style="height:240px"><canvas id="war-season-chart"></canvas></div>
+            </div>
+            <div>
+              <h4 class="chart-title">보증 기간별 민감도</h4>
+              <div class="table-wrapper"><table><thead><tr><th>보증 기간</th><th>예상 고장</th><th>예상 비용</th></tr></thead><tbody>${
+                sens.map(x => `<tr><td>${x.period}개월</td><td>${fmtNum(x.totalFailures, 1)}건</td><td>${fmtInt(x.totalCost)}원</td></tr>`).join('')
+              }</tbody></table></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="seg-pane" data-pane="heatmap">
+          <h4 class="chart-title">배치(Cohort)별 누적 고장률 (빨강: 평균+2σ 초과)</h4>
+          ${hmHtml}
+        </div>
+      </div>
+    `;
+
+    bindCommonInteractions(outEl);
+    initSegmentTabs(outEl, (paneId) => {
+      if (paneId === 'trend' || paneId === 'season') Charts.resizeAll();
+    });
+    Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType);
+    if (localState.seasonality) Charts.drawSeasonality('war-season-chart', localState.seasonality);
+    outEl.querySelector('#fc-mode').addEventListener('change', (e) => {
+      localState.chartMode = e.target.value;
+      Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType);
+    });
+  };
+
+  body.querySelector('#fc-run').addEventListener('click', runForecast);
+  bindCommonInteractions(body);
+  runForecast();
+}

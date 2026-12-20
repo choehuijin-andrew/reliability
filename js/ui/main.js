@@ -1,0 +1,254 @@
+/**
+ * main.js — REA 애플리케이션 진입점 및 탭 라우터
+ */
+
+import { Charts } from './charts.js';
+import { downloadJSON, readJSONFile, showToast } from './components.js';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js';
+import {
+  mountPlanningView,
+  unmountPlanningView,
+  getSessionSnapshot as getPlanningSnap,
+  restoreSessionSnapshot as restorePlanningSnap,
+} from './views/planning-view.js';
+import {
+  mountAccelerationView,
+  unmountAccelerationView,
+  getSessionSnapshot as getAccelerationSnap,
+  restoreSessionSnapshot as restoreAccelerationSnap,
+} from './views/acceleration-view.js';
+import {
+  mountAnalysisView,
+  unmountAnalysisView,
+  getSessionSnapshot as getAnalysisSnap,
+  restoreSessionSnapshot as restoreAnalysisSnap,
+} from './views/analysis-view.js';
+import {
+  mountWarrantyView,
+  unmountWarrantyView,
+  getSessionSnapshot as getWarrantySnap,
+  restoreSessionSnapshot as restoreWarrantySnap,
+} from './views/warranty-view.js';
+import {
+  mountDegradationView,
+  unmountDegradationView,
+  getSessionSnapshot as getDegradationSnap,
+  restoreSessionSnapshot as restoreDegradationSnap,
+} from './views/degradation-view.js';
+
+const VIEWS = {
+  guide: { mount: mountGuideView, unmount: unmountGuideView },
+  planning: {
+    mount: mountPlanningView,
+    unmount: unmountPlanningView,
+    getSnap: getPlanningSnap,
+    restoreSnap: restorePlanningSnap,
+  },
+  acceleration: {
+    mount: mountAccelerationView,
+    unmount: unmountAccelerationView,
+    getSnap: getAccelerationSnap,
+    restoreSnap: restoreAccelerationSnap,
+  },
+  analysis: {
+    mount: mountAnalysisView,
+    unmount: unmountAnalysisView,
+    getSnap: getAnalysisSnap,
+    restoreSnap: restoreAnalysisSnap,
+  },
+  warranty: {
+    mount: mountWarrantyView,
+    unmount: unmountWarrantyView,
+    getSnap: getWarrantySnap,
+    restoreSnap: restoreWarrantySnap,
+  },
+  degradation: {
+    mount: mountDegradationView,
+    unmount: unmountDegradationView,
+    getSnap: getDegradationSnap,
+    restoreSnap: restoreDegradationSnap,
+  },
+};
+
+const state = {
+  activeTab: 'guide',
+  theme: localStorage.getItem('rea-theme') || 'white',
+  unit: localStorage.getItem('rea-unit') || '시간',
+};
+
+let currentTab = null;
+let currentSubTab = null;
+let _suppressHashEvent = false;
+
+function applyTheme(theme) {
+  state.theme = theme;
+  localStorage.setItem('rea-theme', theme);
+  document.body.setAttribute('data-theme', theme);
+  const label = document.getElementById('theme-btn-text');
+  if (label) label.textContent = theme === 'black' ? 'White 테마' : 'Black 테마';
+}
+
+function updateActiveNav(tabId) {
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === tabId);
+  });
+}
+
+function parseHash() {
+  const raw = (window.location.hash || '').replace(/^#\/?/, '').trim();
+  if (!raw) return { tab: 'guide', subTab: null };
+  const [tab, subTab] = raw.split('/');
+  return { tab: VIEWS[tab] ? tab : 'guide', subTab: subTab || null };
+}
+
+function syncSubTab(tabId, subTab) {
+  if (!VIEWS[tabId]) return;
+  currentTab = tabId;
+  currentSubTab = subTab || null;
+  const targetHash = subTab ? `#${tabId}/${subTab}` : `#${tabId}`;
+  if (window.location.hash !== targetHash) {
+    _suppressHashEvent = true;
+    window.location.hash = targetHash;
+    setTimeout(() => { _suppressHashEvent = false; }, 0);
+  }
+}
+
+function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
+  if (!VIEWS[tabId]) tabId = 'guide';
+  if (currentTab && VIEWS[currentTab]) {
+    VIEWS[currentTab].unmount();
+  }
+  Charts.destroyAll();
+
+  currentTab = tabId;
+  currentSubTab = subTab || null;
+  state.activeTab = tabId;
+  updateActiveNav(tabId);
+
+  if (updateHash) {
+    const targetHash = subTab ? `#${tabId}/${subTab}` : `#${tabId}`;
+    if (window.location.hash !== targetHash) {
+      _suppressHashEvent = true;
+      window.location.hash = targetHash;
+      setTimeout(() => { _suppressHashEvent = false; }, 0);
+    }
+  }
+
+  const container = document.getElementById('tab-content');
+  if (!container) return;
+  container.innerHTML = '';
+
+  VIEWS[tabId].mount(container, { state, navigateTo, syncSubTab }, subTab, payload);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function collectSessionData() {
+  const views = {};
+  for (const [key, def] of Object.entries(VIEWS)) {
+    if (typeof def.getSnap === 'function') {
+      views[key] = def.getSnap();
+    }
+  }
+  return {
+    version: '2.1',
+    state: { ...state },
+    hash: window.location.hash || `#${currentTab || 'guide'}`,
+    views,
+  };
+}
+
+function init() {
+  applyTheme(state.theme);
+
+  const unitSel = document.getElementById('global-unit-select');
+  if (unitSel) {
+    unitSel.value = state.unit;
+    unitSel.addEventListener('change', (e) => {
+      state.unit = e.target.value;
+      localStorage.setItem('rea-unit', state.unit);
+      const { subTab } = parseHash();
+      navigateTo(state.activeTab, subTab || currentSubTab, null, false);
+    });
+  }
+
+  const headerMenu = document.getElementById('header-menu');
+  const closeHeaderMenu = () => {
+    if (headerMenu) headerMenu.removeAttribute('open');
+  };
+
+  const themeBtn = document.getElementById('theme-toggle-btn');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', () => {
+      closeHeaderMenu();
+      applyTheme(state.theme === 'black' ? 'white' : 'black');
+      const { subTab } = parseHash();
+      navigateTo(state.activeTab, subTab || currentSubTab, null, false);
+    });
+  }
+
+  const saveBtn = document.getElementById('session-save-btn');
+  if (saveBtn) {
+    saveBtn.addEventListener('click', () => {
+      closeHeaderMenu();
+      downloadJSON('rea-session.json', collectSessionData());
+      showToast('현재 입력 데이터와 설정이 JSON 세션으로 저장되었습니다.');
+    });
+  }
+
+  const loadInput = document.getElementById('session-load-input');
+  if (loadInput) {
+    loadInput.addEventListener('change', async (e) => {
+      closeHeaderMenu();
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const data = await readJSONFile(file);
+        if (data?.state?.theme) applyTheme(data.state.theme);
+        if (data?.state?.unit) {
+          state.unit = data.state.unit;
+          localStorage.setItem('rea-unit', state.unit);
+          if (unitSel) unitSel.value = state.unit;
+        }
+        if (data?.views && typeof data.views === 'object') {
+          for (const [key, def] of Object.entries(VIEWS)) {
+            if (typeof def.restoreSnap === 'function' && data.views[key]) {
+              def.restoreSnap(data.views[key]);
+            }
+          }
+        }
+        if (typeof data?.hash === 'string') {
+          _suppressHashEvent = true;
+          window.location.hash = data.hash;
+          setTimeout(() => { _suppressHashEvent = false; }, 0);
+        }
+        const { tab, subTab } = parseHash();
+        navigateTo(tab, subTab, null, false);
+        showToast('세션 데이터와 설정을 복원했습니다.');
+      } catch {
+        showToast('올바른 JSON 세션 파일이 아닙니다.');
+      }
+      loadInput.value = '';
+    });
+  }
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => navigateTo(btn.dataset.tab));
+  });
+
+  window.addEventListener('hashchange', () => {
+    if (_suppressHashEvent) return;
+    const { tab, subTab } = parseHash();
+    if (tab !== currentTab || subTab !== currentSubTab) {
+      navigateTo(tab, subTab, null, false);
+    }
+  });
+
+  const initial = parseHash();
+  navigateTo(initial.tab, initial.subTab, null, false);
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}

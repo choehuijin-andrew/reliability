@@ -1,0 +1,409 @@
+/**
+ * run_js_engines.mjs — Node.js headless runner for REA v2.0 ES modules
+ * Outputs JSON test results to stdout for verification by tests/verify_all.py
+ */
+
+import * as SM from '../js/core/special-math.js';
+import * as SP from '../js/engines/sample-planning.js';
+import * as ACC from '../js/engines/acceleration.js';
+import * as LA from '../js/engines/life-analysis.js';
+import * as ALT from '../js/engines/alt-analysis.js';
+import * as W from '../js/engines/warranty.js';
+import * as DEG from '../js/engines/degradation.js';
+import { computeModifiedAD, computeKaplanMeier, computeMedianRanks } from '../js/core/inference.js';
+import { normalizeObservations, Weibull, computeAICc } from '../js/core/distributions.js';
+import { parseTabularText } from '../js/core/parser.js';
+
+// Read JSON input payload from stdin
+const chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+
+const out = {};
+
+// 1. Special Math
+out.specialMath = {
+  normalCDF: input.normalX.map(x => SM.normalCDF(x)),
+  normalSF: input.normalSFX.map(x => SM.normalSF(x)),
+  normalPPF: input.normalP.map(p => SM.normalPPF(p)),
+  chi2CDF: input.chi2Cases.map(([x, df]) => SM.chi2CDF(x, df)),
+  chi2PPF: input.chi2PPFCases.map(([p, df]) => SM.chi2PPF(p, df)),
+  binomialCDF: input.binomCases.map(([k, n, p]) => SM.binomialCDF(k, n, p)),
+  poissonCDF: input.poisCases.map(([k, lam]) => SM.poissonCDF(k, lam)),
+  gamma: input.gammaX.map(z => SM.gamma(z)),
+  tPPF: input.tCases.map(([p, df]) => SM.tPPF(p, df)),
+};
+
+// 2. Sample Planning & AQL
+const aqlErrors = [];
+let aqlTotal = 0;
+for (const type of ['Normal', 'Tightened', 'Reduced']) {
+  const letters = SP.AQLStandards.getLettersForType(type);
+  for (const ltr of letters) {
+    for (const aql of SP.AQLStandards.AQL_VALUES) {
+      aqlTotal++;
+      try {
+        const plan = SP.AQLStandards.getSamplingPlan(ltr, aql, type);
+        if (!plan || plan.n <= 0 || plan.ac < 0 || plan.re <= plan.ac) {
+          aqlErrors.push({ type, ltr, aql, err: 'invalid plan' });
+        }
+      } catch (e) {
+        aqlErrors.push({ type, ltr, aql, err: e.message });
+      }
+    }
+  }
+}
+
+out.samplePlanning = {
+  successRun: input.srCases.map(([c, r]) => SP.calculateSuccessRun(c, r)),
+  binomial: input.binPlanCases.map(([c, r, k]) => SP.calculateBinomialSampleSize(c, r, k)),
+  ltpd: input.ltpdCases.map(([p, b, k]) => SP.calculateLTPD(p, b, k)),
+  findLTPD: input.findLTPDCases.map(([n, k, b]) => SP.findLTPDForNC(n, k, b)),
+  weibullBx: input.wbxCases.map(c => SP.calculateWeibullBxSampleSize(c)),
+  ltfr: input.ltfrCases.map(c => SP.calculateLTFR(c)),
+  aqlKNormal: SP.AQLStandards.AQL_VALUES.map(aql => {
+    const p = SP.AQLStandards.getSamplingPlan('K', aql, 'Normal');
+    return { aql, n: p.n, usedCode: p.usedCode, ac: p.ac, re: p.re };
+  }),
+  aqlSTight: SP.AQLStandards.getSamplingPlan('S', 0.025, 'Tightened'),
+  aqlKReduced: SP.AQLStandards.getSamplingPlan('K', 2.5, 'Reduced'),
+  aqlTotal,
+  aqlErrors,
+};
+
+// 3. Acceleration
+const refChecks = {};
+for (const [model, ref] of Object.entries(ACC.REFERENCE_DATA)) {
+  const af = ACC.computeAF(model, ref.inputs);
+  refChecks[model] = ACC.verifyReference(model, ref.inputs, af);
+}
+
+const invalidCaught = {};
+try { ACC.calcArrhenius(0.7, 85, 55); invalidCaught.tempOrder = false; } catch { invalidCaught.tempOrder = true; }
+try { ACC.calcInversePower(2, 0, 5); invalidCaught.zeroVolt = false; } catch { invalidCaught.zeroVolt = true; }
+try { ACC.calcPeck(0.9, 3, 30, 60, 85, 110); invalidCaught.rhOver100 = false; } catch { invalidCaught.rhOver100 = true; }
+try { ACC.calcCoffinManson(1.9, 100, 50); invalidCaught.cmOrder = false; } catch { invalidCaught.cmOrder = true; }
+try { ACC.calcInversePower(5, 10, 5); invalidCaught.iplOrder = false; } catch { invalidCaught.iplOrder = true; }
+try { ACC.calcEyring(0.7, 85, 55, 1.2, 1.0, 1.5); invalidCaught.eyringOrder = false; } catch { invalidCaught.eyringOrder = true; }
+
+out.acceleration = {
+  arrhenius: ACC.calcArrhenius(0.7, 55, 125),
+  peck: ACC.calcPeck(0.9, 3.0, 30, 60, 85, 85),
+  coffinManson: ACC.calcCoffinManson(1.9, 20, 100),
+  inversePower: ACC.calcInversePower(7.0, 3.3, 5.0),
+  eyring: ACC.calcEyring(0.7, 55, 125, 1.2, 1.0, 1.5),
+  eyringZeroUse: ACC.calcEyring(0.7, 55, 125, 1.2, 0.0, 1.5),
+  norrisLandzberg: ACC.calcNorrisLandzberg(1.9, 1.0, 24.0, 20, 100, 50, 125, 0.123, 0.33),
+  arrheniusPower: ACC.calcArrheniusPower(0.7, 2.5, 40, 100, 5, 10),
+  designTimeC0: ACC.designTest({ af: 10, beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9, n: 10, allowedFailures: 0, goal: 'test_time' }),
+  designTimeC1: ACC.designTest({ af: 10, beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9, n: 20, allowedFailures: 1, goal: 'test_time' }),
+  designSampleC1: ACC.designTest({ af: 10, beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9, testTime: 1000, allowedFailures: 1, goal: 'sample_size' }),
+  designLifeC0: ACC.designTest({ af: 10, beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9, n: 10, testTime: 1000, allowedFailures: 0, goal: 'life' }),
+  peckSameTempCurve: ACC.generateAFvsStress('peck', { tUse: 85, tStress: 85, rhUse: 60, rhStress: 85, ea: 0.9, nPeck: 3 }),
+  bomParse: parseTabularText('\uFEFF100,F,1\n200,C,2'),
+  refChecks,
+  invalidCaught,
+};
+
+// 4. Life Analysis & Inference
+const fitSummary = (rows, dist, conf = 0.9) => {
+  const r = LA.analyze(rows, { distribution: dist, confidence: conf, includeMixture: false, computeProfileLR: true, generatePlots: true });
+  return {
+    dist: r.distribution,
+    params: r.params,
+    ll: r.ll,
+    mttf: r.mttf,
+    b10: r.bxLife.B10,
+    fisherCI: r.fisherCI,
+    profileLRCI: r.profileLRCI,
+    hasContour: Boolean(r.contourData && r.contourData.contourPoints.length > 20),
+    nContourPts: r.contourData?.contourPoints.length ?? 0,
+    probPlotLen: r.probPlot?.xPts.length ?? 0,
+    ad: r.comparison.find(c => c.dist === r.distribution)?.ad ?? null,
+  };
+};
+
+const normTie = normalizeObservations(input.kmTieRows);
+const normUncens = normalizeObservations(input.uncensRows);
+const wUncens = LA.analyze(input.uncensRows, { distribution: 'weibull', confidence: 0.9, includeMixture: false, computeProfileLR: false, generatePlots: false });
+const wCens = LA.analyze(input.censRows, { distribution: 'weibull', confidence: 0.9, includeMixture: false, computeProfileLR: false, generatePlots: false });
+const intervalRes = LA.analyze(input.intervalRows, { distribution: 'weibull', confidence: 0.9, includeMixture: false, computeProfileLR: false, generatePlots: false });
+const customInt = LA.customCalculate(intervalRes, [{ type: 'B-life', value: 10 }, { type: 'Probability', value: 200 }, { type: 'Reliability', value: 200 }]);
+const mixRes = LA.analyze(input.mixtureRows, { distribution: 'weibull_mixture', confidence: 0.9, includeMixture: true, computeProfileLR: false, generatePlots: false });
+
+out.lifeAnalysis = {
+  uncens: {
+    weibull: fitSummary(input.uncensRows, 'weibull'),
+    lognormal: fitSummary(input.uncensRows, 'lognormal'),
+    normal: fitSummary(input.uncensRows, 'normal'),
+    exponential: fitSummary(input.uncensRows, 'exponential'),
+  },
+  cens: {
+    weibull: fitSummary(input.censRows, 'weibull'),
+    lognormal: fitSummary(input.censRows, 'lognormal'),
+    normal: fitSummary(input.censRows, 'normal'),
+    exponential: fitSummary(input.censRows, 'exponential'),
+  },
+  interval: {
+    params: intervalRes.params,
+    ll: intervalRes.ll,
+    b10: intervalRes.bxLife.B10,
+    customB10: customInt[0],
+  },
+  kmTie: computeKaplanMeier(normTie.obs),
+  mrUncens: computeMedianRanks(normUncens.obs),
+  adUncens: computeModifiedAD(normUncens.obs, t => Weibull.cdf(t, wUncens.params.alpha, wUncens.params.beta)),
+  adCens: computeModifiedAD(normalizeObservations(input.censRows).obs, t => Weibull.cdf(t, wCens.params.alpha, wCens.params.beta)),
+  mixture: { params: mixRes.params, ll: mixRes.ll },
+  aiccTinyIsInf: !Number.isFinite(computeAICc(-10, 2, 3)) && computeAICc(-10, 2, 3) > 0,
+  aiccValidCompare: computeAICc(-10, 1, 3) < computeAICc(-10, 2, 3),
+};
+
+// 5. ALT Analysis
+const altW = ALT.fitALT(
+  input.altArrheniusGroups,
+  [{ name: '온도', type: 'reciprocal_k', useVal: 55 }],
+  { distribution: 'weibull', confidence: 0.95 }
+);
+const altLN = ALT.fitALT(
+  input.altArrheniusGroups,
+  [{ name: '온도', type: 'reciprocal_k', useVal: 55 }],
+  { distribution: 'lognormal', confidence: 0.95 }
+);
+const altIPL = ALT.fitALT(
+  input.altIPLGroups,
+  [{ name: '전압', type: 'log', useVal: 5 }],
+  { distribution: 'weibull', confidence: 0.95 }
+);
+const altGLL = ALT.fitALT(
+  input.altGLLGroups,
+  [
+    { name: '온도', type: 'reciprocal_k', useVal: 40 },
+    { name: '전압', type: 'log', useVal: 5 },
+  ],
+  { distribution: 'weibull', confidence: 0.95 }
+);
+
+let altConstantCaught = false;
+try {
+  ALT.fitALT(
+    [
+      { stressValues: [85, 10], failures: [100, 120, 140] },
+      { stressValues: [105, 10], failures: [40, 50, 60] },
+    ],
+    [{ name: '온도', type: 'reciprocal_k', useVal: 55 }, { name: '전압', type: 'log', useVal: 5 }],
+    { distribution: 'weibull' }
+  );
+} catch {
+  altConstantCaught = true;
+}
+
+out.alt = {
+  altConstantCaught,
+  arrheniusWeibull: {
+    beta: altW.beta,
+    a0: altW.a0,
+    a1: altW.aCoefs[0],
+    Ea: altW.Ea,
+    EaSE: altW.EaSE,
+    EaCI: altW.EaCI,
+    ll: altW.ll,
+    b10Use: altW.useCondition?.bxLife?.B10,
+  },
+  arrheniusLognormal: {
+    sigma: altLN.sigma,
+    a0: altLN.a0,
+    a1: altLN.aCoefs[0],
+    Ea: altLN.Ea,
+    EaSE: altLN.EaSE,
+    ll: altLN.ll,
+  },
+  iplVoltageOnly: {
+    beta: altIPL.beta,
+    n: altIPL.stressParameters[0].value,
+    nCI: [altIPL.stressParameters[0].lower, altIPL.stressParameters[0].upper],
+    ll: altIPL.ll,
+  },
+  gllTempVolt: {
+    beta: altGLL.beta,
+    Ea: altGLL.stressParameters[0].value,
+    n: altGLL.stressParameters[1].value,
+    ll: altGLL.ll,
+    b10Use: altGLL.useCondition?.bxLife?.B10,
+  },
+};
+
+// 6. Warranty
+const wPrep = W.preprocessNevada(input.warrantyBig.sales, input.warrantyBig.matrix);
+const wFits = W.fitDistributions(wPrep, 0.9);
+const wWeibull = wFits.find(f => f.name === 'weibull');
+const wExp = wFits.find(f => f.name === 'exponential');
+const wFcWeibull = W.forecastWithCI(wWeibull, wPrep.summary.totalCensored, [10000, 10000, 10000], 6, 50000, {
+  confidence: 0.9, cohortsData: wPrep.cohorts, nSims: 500, seed: 42,
+});
+const wFcExp = W.forecastWithCI(wExp, wPrep.summary.totalCensored, [10000, 10000, 10000], 6, 50000, {
+  confidence: 0.9, cohortsData: wPrep.cohorts, nSims: 500, seed: 42,
+});
+
+const wSeasonPrep = W.preprocessNevada(input.warrantyWearout.sales, input.warrantyWearout.matrix);
+const wSeasonFits = W.fitDistributions(wSeasonPrep, 0.9);
+const wSeasonBest = wSeasonFits.find(f => f.name === 'weibull');
+const wSeasonAdj = W.analyzeSeasonality(input.warrantyWearout.sales, input.warrantyWearout.matrix, wSeasonBest);
+const wSeasonRaw = W.analyzeSeasonality(input.warrantyWearout.sales, input.warrantyWearout.matrix, null);
+
+out.warranty = {
+  bigSummary: wPrep.summary,
+  bigWeibull: { params: wWeibull.params, ll: wWeibull.ll },
+  bigExp: { params: wExp.params, usedFisherCov: wFcExp.usedFisherCov, ci: wFcExp.totalFailures_CI, pi: wFcExp.totalFailures_PI },
+  bigForecast: {
+    totalFailures: wFcWeibull.totalFailures,
+    ci: wFcWeibull.totalFailures_CI,
+    pi: wFcWeibull.totalFailures_PI,
+    usedFisherCov: wFcWeibull.usedFisherCov,
+  },
+  seasonalityAdjusted: wSeasonAdj,
+  seasonalityUnadjusted: wSeasonRaw,
+};
+
+// 7. Degradation & ADT
+const degLloyd = DEG.analyzeGeneral(input.degLloydData, {
+  threshold: 100, direction: 'increasing', selectedModel: 'lloyd', lifetimeDistModel: 'weibull', confidence: 0.9,
+});
+const adtLin = DEG.analyzeADT(input.adtLinearData, {
+  threshold: 50, direction: 'increasing', useTemp: 25, pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.9,
+});
+const adtExp = DEG.analyzeADT(input.adtExpData, {
+  threshold: 2.0, direction: 'increasing', useTemp: 25, pathModel: 'exponential', lifetimeDist: 'weibull', confidence: 0.9,
+});
+const adtSqrt = DEG.analyzeADT(input.adtSqrtData, {
+  threshold: 50, direction: 'increasing', useTemp: 25, pathModel: 'sqrt', lifetimeDist: 'weibull', confidence: 0.9,
+});
+const degZeroTime = DEG.analyzeGeneral(input.degZeroTimeData, {
+  threshold: 100, direction: 'increasing', selectedModel: 'linear', lifetimeDistModel: 'weibull', confidence: 0.9,
+});
+const degGompertz = DEG.analyzeGeneral(input.degGompertzData, {
+  threshold: 100, direction: 'increasing', selectedModel: 'gompertz', lifetimeDistModel: 'weibull', confidence: 0.9,
+});
+
+out.degradation = {
+  lloydLifetimes: degLloyd.units.map(u => ({ id: u.id, lifetime: u.lifetime, status: u.status, b: u.bestModel?.b })),
+  adtLinear: {
+    Ea: adtLin.Ea,
+    EaCI: adtLin.EaCI,
+    altR2: adtLin.altR2,
+    nUnits: adtLin.unitsWithLifetimes.length,
+    beta: adtLin.distributionFit?.params?.beta ?? null,
+    b10: adtLin.distributionFit?.bxLife?.B10 ?? null,
+  },
+  adtExp: {
+    Ea: adtExp.Ea,
+    EaCI: adtExp.EaCI,
+    altR2: adtExp.altR2,
+    nUnits: adtExp.unitsWithLifetimes.length,
+    pseudoLifetimes: adtExp.pseudoLifetimes,
+    beta: adtExp.distributionFit?.params?.beta ?? null,
+    b10: adtExp.distributionFit?.bxLife?.B10 ?? null,
+  },
+  adtSqrt: {
+    Ea: adtSqrt.Ea,
+    EaCI: adtSqrt.EaCI,
+    altR2: adtSqrt.altR2,
+    sampleAF: adtSqrt.unitsWithLifetimes[1]?.af ?? null,
+    sampleRatio: adtSqrt.unitsWithLifetimes[1]
+      ? adtSqrt.unitsWithLifetimes[1].tPseudo / (((50 - adtSqrt.pathResults[1].a) / adtSqrt.pathResults[1].b) ** 2)
+      : null,
+  },
+  degZeroHasLog: degZeroTime.globalModels.some(m => m.model === 'log'),
+  degZeroLifetimes: degZeroTime.lifetimes.slice().sort((a, b) => a - b),
+  degZeroMedian: degZeroTime.summary.medianLifetime,
+  degZeroAlreadyFailedStatus: degZeroTime.units.find(u => u.id === 'U_FAIL')?.status ?? null,
+  degGompertzR2: degGompertz.globalModels.find(m => m.model === 'gompertz')?.r2 ?? null,
+};
+
+// 8. JMP Parity Suite (Life Distribution LR CI + Dual Weibull + A/B Contours + JMP Nevada + Multinomial)
+const jmpW = LA.analyze(input.censRows, { distribution: 'weibull', confidence: 0.95, ciMethod: 'likelihood', includeMixture: false, computeProfileLR: true, generatePlots: false });
+const jmpLN = LA.analyze(input.censRows, { distribution: 'lognormal', confidence: 0.95, ciMethod: 'likelihood', includeMixture: false, computeProfileLR: true, generatePlots: false });
+const jmpN = LA.analyze(input.censRows, { distribution: 'normal', confidence: 0.95, ciMethod: 'likelihood', includeMixture: false, computeProfileLR: true, generatePlots: false });
+const jmpCustomB10 = LA.customCalculate(jmpW, [{ type: 'B-life', value: 10 }, { type: 'Probability', value: 400 }, { type: 'Reliability', value: 400 }], { ciMethod: 'likelihood' });
+
+const abDiff = LA.compareGroups({ A: input.abGroupA, B: input.abGroupB }, { distribution: 'weibull', confidence: 0.95 });
+const abSame = LA.compareGroups({ A: input.abGroupA, B: input.abGroupA2 }, { distribution: 'weibull', confidence: 0.95 });
+
+const jmpNevPrep = W.preprocessNevada(input.jmpNevada.sales, input.jmpNevada.matrix, null, { ageMode: 'jmp_next_month' });
+const jmpNevFits = W.fitDistributions(jmpNevPrep, 0.95);
+const jmpNevW = jmpNevFits.find(f => f.name === 'weibull');
+
+// 8-month JMP sample seasonality guard check
+const jmp8Sales = [10000, 12000, 11000, 13000, 15000, 14000, 16000];
+const jmp8Mat = [
+  [10000, null, 8, 12, 18, 25, 31, 38, 44],
+  [12000, null, null, 10, 15, 21, 29, 36, 45],
+  [11000, null, null, null, 9, 14, 20, 28, 35],
+  [13000, null, null, null, null, 11, 17, 25, 33],
+  [15000, null, null, null, null, null, 14, 22, 31],
+  [14000, null, null, null, null, null, null, 12, 19],
+  [16000, null, null, null, null, null, null, null, 15],
+];
+const jmp8Prep = W.preprocessNevada(jmp8Sales, jmp8Mat, 24, { ageMode: 'jmp_next_month' });
+const jmp8Fits = W.fitDistributions(jmp8Prep, 0.95);
+const jmp8Best = jmp8Fits[0];
+const jmp8Season = W.analyzeSeasonality(jmp8Sales, jmp8Mat, jmp8Best, { ageMode: 'jmp_next_month' });
+const jmp8Future = Array(12).fill(12000);
+const jmp8FcOff = W.forecastWithCI(jmp8Best, jmp8Prep.summary.totalCensored, jmp8Future, 12, 50000, {
+  confidence: 0.95, warrantyMonths: 24, cohortsData: jmp8Prep.cohorts, seasonalIndices: null, lastCalendarCol: jmp8Prep.maxJ, nSims: 200, seed: 77,
+});
+const jmp8SensOff = W.analyzeWarrantySensitivity(
+  jmp8Best.name, jmp8Best.params, jmp8Prep.summary.totalCensored, jmp8Future, 12, 50000,
+  null, jmp8Prep.cohorts, [6, 12, 18, 24, 36, 48], null, jmp8Prep.maxJ
+);
+const customSI = [1.2, 1.0, 0.9, 0.8, 1.0, 1.1, 1.3, 1.0, 0.9, 0.8, 1.0, 1.0];
+const jmp8FcOn = W.forecastWithCI(jmp8Best, jmp8Prep.summary.totalCensored, jmp8Future, 12, 50000, {
+  confidence: 0.95, warrantyMonths: 24, cohortsData: jmp8Prep.cohorts, seasonalIndices: customSI, lastCalendarCol: 8, nSims: 401, seed: 77,
+});
+const jmp8SensOn = W.analyzeWarrantySensitivity(
+  jmp8Best.name, jmp8Best.params, jmp8Prep.summary.totalCensored, jmp8Future, 12, 50000,
+  null, jmp8Prep.cohorts, [6, 12, 18, 24, 36, 48], customSI, 8
+);
+const jmp8FcOnDefaultBase = W.forecast(
+  jmp8Best.name, jmp8Best.params, jmp8Prep.summary.totalCensored, jmp8Future, 12, 50000,
+  24, null, jmp8Prep.cohorts, customSI, 7
+);
+
+// High-failure-probability Multinomial vs Poisson variance test
+const hiFit = {
+  name: 'weibull',
+  params: { eta: 6.0, alpha: 6.0, beta: 1.5 },
+  analysisResult: { fisherCI: { covMatrix: [[0.002, 0], [0, 0.002]] } },
+};
+const fcSeed1 = W.forecastWithCI(hiFit, 1000, [], 6, 100, {
+  confidence: 0.95, intervalType: 'prediction', usePoissonApprox: false, averageAge: 0.5, nSims: 600, seed: 12345,
+});
+const fcSeed2 = W.forecastWithCI(hiFit, 1000, [], 6, 100, {
+  confidence: 0.95, intervalType: 'prediction', usePoissonApprox: false, averageAge: 0.5, nSims: 600, seed: 12345,
+});
+const fcPois = W.forecastWithCI(hiFit, 1000, [], 6, 100, {
+  confidence: 0.95, intervalType: 'prediction', usePoissonApprox: true, averageAge: 0.5, nSims: 600, seed: 12345,
+});
+
+out.jmpParity = {
+  weibull: { params: jmpW.params, ll: jmpW.ll, fisherCI: jmpW.fisherCI, profileLRCI: jmpW.profileLRCI, b10: jmpW.bxLife.B10, custom: jmpCustomB10 },
+  lognormal: { params: jmpLN.params, ll: jmpLN.ll, b10: jmpLN.bxLife.B10 },
+  normal: { params: jmpN.params, ll: jmpN.ll, b10: jmpN.bxLife.B10 },
+  abDiffOverlap: abDiff.contourOverlap,
+  abSameOverlap: abSame.contourOverlap,
+  jmpNevSummary: jmpNevPrep.summary,
+  jmpNevWeibull: { params: jmpNevW.params, ll: jmpNevW.ll },
+  fcSeed1: { pi: fcSeed1.totalFailures_PI, plugin: fcSeed1.totalFailures_Plugin, ci: fcSeed1.totalFailures_CI, total: fcSeed1.totalFailures },
+  fcSeed2: { pi: fcSeed2.totalFailures_PI, plugin: fcSeed2.totalFailures_Plugin },
+  fcPois: { pi: fcPois.totalFailures_PI, plugin: fcPois.totalFailures_Plugin },
+  jmp8Season,
+  jmp8FcOffTotal: jmp8FcOff.totalFailures,
+  jmp8SensOff24: jmp8SensOff.find(x => x.period === 24)?.totalFailures ?? null,
+  jmp8FcOnTotal: jmp8FcOn.totalFailures,
+  jmp8SensOn24: jmp8SensOn.find(x => x.period === 24)?.totalFailures ?? null,
+  jmp8FcOnPI: jmp8FcOn.totalFailures_PI,
+  jmp8FcOnPlugin: jmp8FcOn.totalFailures_Plugin,
+  jmp8FcOnWrongBaseTotal: jmp8FcOnDefaultBase.totalFailures,
+};
+
+console.log(JSON.stringify(out));

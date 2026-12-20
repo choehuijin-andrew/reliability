@@ -1,26 +1,28 @@
 /**
- * RE-Suite Static — 상수 정의
+ * constants.js — 물리·수치 상수 및 차트 색상 토큰
+ * REA v2.0 (Pure ES Module, Zero DOM/CDN dependency)
+ *
+ * Ref: CODATA 2018 — Boltzmann constant k_B = 8.617333262145e-5 eV/K
  */
-const CONSTANTS = {
-    // 물리 상수
-    BOLTZMANN_EV: 8.617333262145e-5,  // eV/K (볼츠만 상수)
 
-    // 차트 색상 (의미론적)
-    CHART_COLORS: {
-        reliability: '#22c55e',  // R(t) — 초록: 생존
-        failure:     '#ef4444',  // F(t) — 빨강: 고장
-        density:     '#f59e0b',  // f(t) — 노랑: 발생
-        hazard:      '#a78bfa',  // h(t) — 보라: 위험도
-        accent:      '#38bdf8',  // 기본 액센트
-        ci:          'rgba(56, 189, 248, 0.15)', // 신뢰구간 영역
-    },
+export const CONSTANTS = {
+  // 물리 상수
+  BOLTZMANN_EV: 8.617333262145e-5, // eV/K (CODATA 2018)
+  KELVIN_OFFSET: 273.15,
 
-    // MLE 최적화
-    MLE_MAX_ITER: 500,
-    MLE_TOL: 1e-8,
-    MIN_SAMPLE_FOR_MLE: 3,
-    PLOT_POINTS: 200,
+  // 통계/수치 상수
+  MIN_SAMPLE_FOR_MLE: 3,
+  MIN_FAILURES_FOR_MIXTURE: 5,
+  MAX_SAMPLE_SEARCH: 100000,
+  PLOT_POINTS: 300,
 
-    // 시료수 계획
-    MAX_SAMPLE_SEARCH: 100000,
+  // 의미론적 차트 색상
+  CHART_COLORS: {
+    reliability: '#16a34a', // R(t) — 초록: 생존
+    failure: '#ef4444',     // F(t) — 빨강: 고장
+    density: '#d97706',     // f(t) — 주황: 밀도
+    hazard: '#7c3aed',      // h(t) — 보라: 위험률
+    accent: '#1e3a8a',      // 기본 액센트
+    ci: 'rgba(30, 58, 138, 0.14)',
+  },
 };

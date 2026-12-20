@@ -1,0 +1,345 @@
+/**
+ * components.js — 공용 UI 컴포넌트, 포맷터, 인사이트 카드, KaTeX & 클립보드 헬퍼
+ */
+
+export function escHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function fmtNum(v, digits = 2) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  const abs = Math.abs(v);
+  if (abs > 0 && (abs < 1e-4 || abs >= 1e7)) return v.toExponential(3);
+  if (abs >= 1000) return v.toLocaleString('ko-KR', { maximumFractionDigits: Math.min(digits, 1) });
+  return v.toFixed(digits);
+}
+
+export function fmtInt(v) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  return Math.round(v).toLocaleString('ko-KR');
+}
+
+export function fmtPct(v, digits = 1) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  return `${(v * 100).toFixed(digits)}%`;
+}
+
+export function fmtCI(lo, hi, digits = 1, unit = '') {
+  if (lo === null || hi === null || !Number.isFinite(lo) || !Number.isFinite(hi)) return '—';
+  return `[${fmtNum(lo, digits)} ~ ${fmtNum(hi, digits)}]${unit}`;
+}
+
+export function helpTooltip(text) {
+  return `<span class="tooltip-container" tabindex="0">
+    <button class="help-btn" type="button" aria-label="도움말">?</button>
+    <div class="tooltip-popup">${text}</div>
+  </span>`;
+}
+
+export function labelWithHelp(labelText, helpText, forId = '') {
+  return `<div class="label-row">
+    <span class="tooltip-container" tabindex="0">
+      <label class="label-help-trigger"${forId ? ` for="${escHtml(forId)}"` : ''}>${escHtml(labelText)}</label>
+      <div class="tooltip-popup">${helpText}</div>
+    </span>
+  </div>`;
+}
+
+/**
+ * 단일 가로 KPI 요약 바 (얇은 1px 세로 구분선)
+ * @param {Array<{label:string, value:string, sub?:string, tone?:string}>} items
+ */
+export function renderMetricStrip(items = []) {
+  if (!items.length) return '';
+  return `<div class="metric-strip">
+    ${items.map(it => `
+      <div class="metric-item">
+        <div class="metric-label">${escHtml(it.label)}</div>
+        <div class="metric-value${it.tone ? ` ${escHtml(it.tone)}` : ''}">${escHtml(it.value)}</div>
+        ${it.sub ? `<div class="metric-sub">${escHtml(it.sub)}</div>` : ''}
+      </div>`).join('')}
+  </div>`;
+}
+
+const RISK_META = {
+  ok: { icon: '✓', label: '정상' },
+  info: { icon: 'i', label: '참고' },
+  warning: { icon: '!', label: '주의' },
+  danger: { icon: '!', label: '경고' },
+};
+
+/**
+ * 슬림 3단 동적 인사이트 카드
+ * - 핵심 결론(1~2줄) + 주의/경고 배너
+ * - ok/info는 1줄 컴팩트 칩
+ * - 실무 시사점 목록은 클릭 전개(<details>)
+ */
+export function renderInsightCard(insight, copyKey = 'insight') {
+  if (!insight) return '';
+  const imps = insight.implications || [];
+  const impItems = imps.map(line => `<li>${escHtml(line)}</li>`).join('');
+
+  const risks = insight.risks || [];
+  const urgentRisks = risks.filter(r => r.level === 'warning' || r.level === 'danger');
+  const calmRisks = risks.filter(r => r.level === 'ok' || r.level === 'info');
+
+  const urgentHtml = urgentRisks.map(r => {
+    const meta = RISK_META[r.level] || RISK_META.warning;
+    return `<div class="risk-item risk-${escHtml(r.level)}">
+      <span class="risk-badge">${meta.icon}</span>
+      <div>
+        <strong>${escHtml(r.title)}</strong>
+        <p>${escHtml(r.detail)}</p>
+      </div>
+    </div>`;
+  }).join('');
+
+  const calmHtml = calmRisks.length > 0
+    ? `<div class="risk-chips-row">${calmRisks.map(r => {
+        const meta = RISK_META[r.level] || RISK_META.info;
+        return `<span class="risk-chip risk-chip-${escHtml(r.level)}" title="${escHtml(r.detail)}"><b>${meta.icon}</b> ${escHtml(r.title)}</span>`;
+      }).join('')}</div>`
+    : '';
+
+  return `<section class="insight-card" data-copy-key="${escHtml(copyKey)}">
+    <div class="insight-header">
+      <span class="insight-tag">핵심 결론</span>
+      <button type="button" class="btn btn-secondary btn-xs js-copy-report" data-copy-text="${escHtml(insight.reportText || '')}">
+        보고서 요약 복사
+      </button>
+    </div>
+    <p class="insight-headline">${escHtml(insight.headline)}</p>
+    ${calmHtml}
+    ${urgentHtml ? `<div class="insight-risks">${urgentHtml}</div>` : ''}
+    ${impItems ? `<details class="insight-details">
+      <summary>실무 시사점 및 권장 조치 (${imps.length}건)</summary>
+      <ul class="insight-list">${impItems}</ul>
+    </details>` : ''}
+  </section>`;
+}
+
+/**
+ * 결과 영역 세그먼트 탭 바인딩
+ */
+export function initSegmentTabs(root, onActivate = null) {
+  if (!root) return;
+  root.querySelectorAll('.seg-tabs').forEach(tabBar => {
+    const buttons = tabBar.querySelectorAll('.seg-btn');
+    const scope = tabBar.parentElement || root;
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const paneId = btn.dataset.pane;
+        buttons.forEach(b => b.classList.toggle('active', b === btn));
+        scope.querySelectorAll(':scope > .seg-pane').forEach(p => {
+          p.classList.toggle('active', p.dataset.pane === paneId);
+        });
+        if (typeof onActivate === 'function') onActivate(paneId);
+      });
+    });
+  });
+}
+
+export function formulaStep(label, latex) {
+  let rendered = `<span class="katex-pending">${escHtml(latex)}</span>`;
+  if (typeof window !== 'undefined' && window.katex) {
+    try {
+      rendered = window.katex.renderToString(latex, { throwOnError: false, displayMode: true });
+    } catch {
+      rendered = `<span class="katex-pending">${escHtml(latex)}</span>`;
+    }
+  }
+  return `<div class="formula-step">
+    ${label ? `<div class="formula-step-label">${escHtml(label)}</div>` : ''}
+    <div class="formula-step-math" data-latex="${escHtml(latex)}">${rendered}</div>
+  </div>`;
+}
+
+export function renderFormulaAccordion(title, stepsHtml, sectionId = '') {
+  return `<details class="accordion-details js-katex-accordion">
+    <summary class="accordion-summary">${escHtml(title)}</summary>
+    <div class="accordion-content">
+      <div${sectionId ? ` id="${escHtml(sectionId)}"` : ''} class="formula-section">${stepsHtml}</div>
+    </div>
+  </details>`;
+}
+
+export function downloadJSON(filename, obj) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function readJSONFile(file) {
+  const text = await file.text();
+  return JSON.parse(text);
+}
+
+export function renderKaTeX(el) {
+  if (!el || typeof window === 'undefined') return;
+  if (!window.katex) {
+    window.addEventListener('load', () => renderKaTeX(el), { once: true });
+    return;
+  }
+  el.querySelectorAll('[data-latex]').forEach(node => {
+    if (node.querySelector('.katex')) return;
+    try {
+      window.katex.render(node.dataset.latex, node, { throwOnError: false, displayMode: true });
+    } catch {
+      // 렌더링 실패 시 원문 유지
+    }
+  });
+  if (typeof window.renderMathInElement === 'function') {
+    try {
+      window.renderMathInElement(el, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '$', right: '$', display: false },
+        ],
+        throwOnError: false,
+      });
+    } catch {
+      // 보조 렌더링 실패 시 원문 유지
+    }
+  }
+}
+
+export function renderInlineError(el, msg) {
+  if (!el) return;
+  el.innerHTML = `<div class="field-error" role="alert"><strong>입력 오류:</strong> ${escHtml(msg)}</div>`;
+  el.style.display = 'block';
+}
+
+export function clearInlineError(el) {
+  if (!el) return;
+  el.innerHTML = '';
+  el.style.display = 'none';
+}
+
+export function showToast(msg) {
+  if (typeof document === 'undefined') return;
+  let el = document.getElementById('rea-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'rea-toast';
+    el.className = 'toast-banner';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+export async function copyTextToClipboard(text) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('클립보드에 복사되었습니다.');
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast('클립보드에 복사되었습니다.');
+    } catch {
+      showToast('복사에 실패했습니다. 텍스트를 직접 선택해 복사해 주세요.');
+    }
+    ta.remove();
+  }
+}
+
+/**
+ * 컨테이너 내 공통 인터랙션 바인딩 (툴팁 터치 토글, 보고서 복사 버튼)
+ */
+export function bindCommonInteractions(root) {
+  if (!root) return;
+  root.querySelectorAll('.js-copy-report').forEach(btn => {
+    btn.addEventListener('click', () => {
+      copyTextToClipboard(btn.getAttribute('data-copy-text') || '');
+    });
+  });
+  root.querySelectorAll('.js-katex-accordion').forEach(det => {
+    if (det.open) renderKaTeX(det);
+    det.addEventListener('toggle', () => {
+      if (det.open) renderKaTeX(det);
+    });
+  });
+  if (root.querySelector('[data-latex] .katex-pending')) {
+    renderKaTeX(root);
+  }
+  root.querySelectorAll('.compact-menu .menu-item').forEach(item => {
+    item.addEventListener('click', () => {
+      const det = item.closest('.compact-menu');
+      if (det) det.removeAttribute('open');
+    });
+  });
+  root.querySelectorAll('.tooltip-container .help-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const popup = btn.nextElementSibling;
+      if (!popup) return;
+      const isOpen = popup.classList.contains('show');
+      document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
+      if (!isOpen) popup.classList.add('show');
+    });
+  });
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
+    document.querySelectorAll('.compact-menu[open], #header-menu[open]').forEach(det => {
+      if (!det.contains(e.target)) det.removeAttribute('open');
+    });
+  });
+}
+
+/**
+ * 인라인 붙여넣기 모달 헬퍼 (브라우저 prompt/alert 대체)
+ */
+export function openPasteModal({ title, placeholder, onApply }) {
+  const existing = document.getElementById('rea-paste-modal');
+  if (existing) existing.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'rea-paste-modal';
+  modal.className = 'modal-backdrop';
+  modal.innerHTML = `<div class="modal-dialog">
+    <div class="modal-head">
+      <h3>${escHtml(title)}</h3>
+      <button type="button" class="btn btn-secondary btn-xs js-close">닫기</button>
+    </div>
+    <p class="muted-text" style="margin:0.5rem 0;">엑셀·CSV에서 복사한 데이터를 그대로 붙여넣으세요. 탭·쉼표·세미콜론·공백을 자동 인식합니다.</p>
+    <textarea class="paste-area" placeholder="${escHtml(placeholder)}"></textarea>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary js-close">취소</button>
+      <button type="button" class="btn btn-primary js-apply">그리드에 적용</button>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+
+  const close = () => modal.remove();
+  modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
+  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  modal.querySelector('.js-apply').addEventListener('click', () => {
+    const text = modal.querySelector('.paste-area').value;
+    if (text.trim()) onApply(text);
+    close();
+  });
+  modal.querySelector('.paste-area').focus();
+}

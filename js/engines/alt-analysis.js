@@ -1,0 +1,461 @@
+/**
+ * alt-analysis.js — 가속 수명 시험 데이터 분석 (ALT 동시 MLE) 엔진
+ * REA v2.0 (Pure ES Module, Zero DOM/CDN dependency)
+ *
+ * Ref: Meeker & Escobar (1998), Statistical Methods for Reliability Data, Ch. 18 & 19
+ * Ref: ReliaSoft ALTA v21 Reference Manual
+ *
+ * 핵심 개선 사항:
+ *   1) 스트레스 중심화/스케일링(표준화)으로 Hessian 조건수 10^6 -> 10^1 정상화
+ *   2) Jacobian 변환 J @ Cov_std @ J^T로 원래 파라미터 공분산·신뢰구간 정확 산출
+ *   3) Weibull & Lognormal 동시 지원
+ *   4) 온도 강제 제거: Arrhenius(단독), IPL(전압 단독), Coffin-Manson(ΔT 단독), 다차원 GLL 모두 지원
+ */
+
+import { CONSTANTS } from '../core/constants.js';
+import { normalSF, normalPPF } from '../core/special-math.js';
+import {
+  multiStartMinimize,
+  centralHessian,
+  invMatrix,
+  solveLinear,
+  matMul,
+  matTranspose,
+} from '../core/optimizer.js';
+import { Weibull, Lognormal } from '../core/distributions.js';
+
+const K_B = CONSTANTS.BOLTZMANN_EV;
+const K_OFF = CONSTANTS.KELVIN_OFFSET;
+const LOG2PI = Math.log(2 * Math.PI);
+
+/**
+ * 스트레스 원시값을 선형화 공간으로 변환
+ * - reciprocal_k: 1000 / (T_C + 273.15)  (스케일 1000/K로 수치 안정성 확보)
+ * - log:          ln(S)
+ * - linear:       S
+ * - reciprocal:   1 / S
+ */
+export function transformStressValue(raw, type) {
+  const v = Number(raw);
+  if (!Number.isFinite(v)) throw new Error(`유효하지 않은 스트레스 값: ${raw}`);
+  switch (type) {
+    case 'reciprocal_k': {
+      const tk = v + K_OFF;
+      if (tk <= 0) throw new Error(`온도는 -273.15°C보다 높아야 합니다 (입력값: ${v}).`);
+      return 1000 / tk;
+    }
+    case 'log':
+      if (v <= 0) throw new Error(`로그 변환 스트레스는 0보다 커야 합니다 (입력값: ${v}).`);
+      return Math.log(v);
+    case 'linear':
+      return v;
+    case 'reciprocal':
+      if (v === 0) throw new Error('역수 변환 스트레스는 0이 될 수 없습니다.');
+      return 1 / v;
+    default:
+      throw new Error(`알 수 없는 스트레스 변환 유형: ${type}`);
+  }
+}
+
+function arrMean(arr) {
+  return arr.reduce((s, v) => s + v, 0) / arr.length;
+}
+
+function arrStd(arr, mean) {
+  if (arr.length < 2) return 1;
+  const v = arr.reduce((s, x) => s + (x - mean) * (x - mean), 0) / arr.length;
+  const sd = Math.sqrt(v);
+  return sd > 1e-12 ? sd : 1;
+}
+
+function fitOLS(y, X) {
+  const n = X.length;
+  const p = X[0].length;
+  const A = Array.from({ length: p }, () => new Array(p).fill(0));
+  const b = new Array(p).fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < p; j++) {
+      b[j] += X[i][j] * y[i];
+      for (let k = 0; k < p; k++) A[j][k] += X[i][j] * X[i][k];
+    }
+  }
+  return solveLinear(A, b);
+}
+
+/**
+ * ALT 동시 MLE 적합
+ *
+ * @param {Array} rawGroups
+ *   각 원소: { stressValues: number[], failures: number[], censored?: number[], count? }
+ *   (호환용: temp_C, stress2 형태도 지원)
+ * @param {Array} stressSpecs
+ *   각 원소: { name: string, type: 'reciprocal_k'|'log'|'linear'|'reciprocal', useVal: number }
+ * @param {Object} options
+ *   { distribution: 'weibull'|'lognormal', confidence: 0.90 }
+ */
+export function fitALT(rawGroups, stressSpecs, options = {}) {
+  const distribution = options.distribution ?? 'weibull';
+  const confidence = options.confidence ?? 0.9;
+  if (!['weibull', 'lognormal'].includes(distribution)) {
+    throw new Error(`지원하지 않는 ALT 분포: ${distribution}`);
+  }
+  if (!Array.isArray(stressSpecs) || stressSpecs.length < 1) {
+    throw new Error('최소 1개 이상의 스트레스 요인 정의가 필요합니다.');
+  }
+  if (confidence <= 0 || confidence >= 1) {
+    throw new Error('신뢰수준은 0과 1 사이여야 합니다.');
+  }
+
+  const p = stressSpecs.length;
+  const groups = [];
+  let totalFailures = 0;
+  let totalCensored = 0;
+
+  for (const g of rawGroups || []) {
+    let rawVals;
+    if (Array.isArray(g.stressValues)) {
+      rawVals = g.stressValues;
+    } else if (g.temp_C !== undefined) {
+      rawVals = p === 1 ? [g.temp_C] : [g.temp_C, ...(g.stress2 !== undefined ? [g.stress2] : [])];
+    } else {
+      continue;
+    }
+    if (rawVals.length < p) continue;
+
+    const xVals = stressSpecs.map((spec, j) => transformStressValue(rawVals[j], spec.type));
+    const failures = (g.failures || []).map(Number).filter(v => Number.isFinite(v) && v > 0);
+    const censored = (g.censored || []).map(Number).filter(v => Number.isFinite(v) && v > 0);
+    if (failures.length === 0 && censored.length === 0) continue;
+
+    totalFailures += failures.length;
+    totalCensored += censored.length;
+    groups.push({
+      rawStresses: rawVals.slice(0, p).map(Number),
+      xVals,
+      failures,
+      censored,
+    });
+  }
+
+  if (groups.length < p + 1) {
+    throw new Error(`동시 MLE 분석에는 최소 ${p + 1}개 이상의 서로 다른 스트레스 조건 그룹이 필요합니다 (현재: ${groups.length}개).`);
+  }
+  if (totalFailures < 2) {
+    throw new Error('최소 2건 이상의 고장 데이터가 필요합니다.');
+  }
+
+  // 스트레스별 평균·표준편차 계산 (관측치 가중치 기반 → 완벽한 조건수 확보)
+  const xMeans = new Array(p).fill(0);
+  const xScales = new Array(p).fill(1);
+  for (let j = 0; j < p; j++) {
+    const weighted = [];
+    for (const g of groups) {
+      const cnt = g.failures.length + g.censored.length;
+      for (let k = 0; k < cnt; k++) weighted.push(g.xVals[j]);
+    }
+    xMeans[j] = arrMean(weighted);
+    const rawVar = weighted.reduce((s, x) => s + (x - xMeans[j]) * (x - xMeans[j]), 0) / weighted.length;
+    const rawSd = Math.sqrt(rawVar);
+    if (rawSd <= 1e-12) {
+      throw new Error(`스트레스 요인 "${stressSpecs[j].name}"의 조건이 단일 값뿐이어서 가속 효과를 추정할 수 없습니다. 최소 2개 이상의 서로 다른 수준을 입력하세요.`);
+    }
+    xScales[j] = rawSd;
+  }
+
+  // 표준화된 설계 변수 z_ij = (x_ij - mean_j) / scale_j
+  for (const g of groups) {
+    g.zVals = g.xVals.map((xj, j) => (xj - xMeans[j]) / xScales[j]);
+  }
+
+  // OLS 초기값 (실패 시간 로그 평균 기반)
+  const yOLS = [];
+  const XOLS = [];
+  for (const g of groups) {
+    const pool = g.failures.length > 0 ? g.failures : g.censored;
+    for (const t of pool) {
+      yOLS.push(Math.log(t));
+      XOLS.push([1, ...g.zVals]);
+    }
+  }
+  const olsCoefs = fitOLS(yOLS, XOLS) || [arrMean(yOLS), ...new Array(p).fill(0)];
+
+  // 표준화된 목적함수: params = [lnShape, c0, c1, ..., cp]
+  // Weibull:   ln(eta) = c0 + Σ c_j z_j, shape = beta
+  // Lognormal: mu      = c0 + Σ c_j z_j, shape = sigma
+  const negLLStd = (params) => {
+    const lnShape = params[0];
+    if (lnShape < -6 || lnShape > 6) return 1e30;
+    const shape = Math.exp(lnShape);
+    const c0 = params[1];
+    let nll = 0;
+
+    for (const g of groups) {
+      let loc = c0;
+      for (let j = 0; j < p; j++) loc += params[j + 2] * g.zVals[j];
+      if (!Number.isFinite(loc) || loc > 50 || loc < -50) return 1e30;
+
+      if (distribution === 'weibull') {
+        const lnEta = loc;
+        const beta = shape;
+        for (const t of g.failures) {
+          const lnz = Math.log(t) - lnEta;
+          const u = beta * lnz;
+          if (u > 700) return 1e30;
+          const h = u < -700 ? 0 : Math.exp(u);
+          nll -= lnShape - lnEta + (beta - 1) * lnz - h;
+        }
+        for (const t of g.censored) {
+          const u = beta * (Math.log(t) - lnEta);
+          if (u > 700) return 1e30;
+          nll += u < -700 ? 0 : Math.exp(u);
+        }
+      } else {
+        const mu = loc;
+        const sigma = shape;
+        for (const t of g.failures) {
+          const lnT = Math.log(t);
+          const z = (lnT - mu) / sigma;
+          nll -= -lnT - lnShape - 0.5 * (LOG2PI + z * z);
+        }
+        for (const t of g.censored) {
+          const z = (Math.log(t) - mu) / sigma;
+          nll -= Math.log(Math.max(normalSF(z), 1e-300));
+        }
+      }
+      if (!Number.isFinite(nll)) return 1e30;
+    }
+    return nll;
+  };
+
+  const guesses = distribution === 'weibull'
+    ? [
+        [Math.log(1.5), ...olsCoefs],
+        [Math.log(0.8), ...olsCoefs],
+        [Math.log(3.0), ...olsCoefs],
+      ]
+    : [
+        [Math.log(0.5), ...olsCoefs],
+        [Math.log(1.0), ...olsCoefs],
+        [Math.log(0.25), ...olsCoefs],
+      ];
+
+  const opt = multiStartMinimize(negLLStd, guesses, { maxIter: 500, nmMaxIter: 5000 + 1000 * p });
+  if (!opt) throw new Error('ALT MLE 최적화에 수렴하지 못했습니다. 스트레스 조건 및 데이터를 확인하세요.');
+
+  const lnShapeHat = opt.x[0];
+  const shapeHat = Math.exp(lnShapeHat);
+  const c0Hat = opt.x[1];
+  const cHat = opt.x.slice(2); // 길이 p
+
+  // 원래 파라미터로 역변환:
+  // a_j = c_j / s_j,   a_0 = c_0 - Σ a_j * mean_j
+  const aHat = cHat.map((cj, j) => cj / xScales[j]);
+  const a0Hat = c0Hat - aHat.reduce((s, aj, j) => s + aj * xMeans[j], 0);
+
+  // 표준화 공간에서 중앙차분 Hessian 계산 → 정확한 공분산 행렬 확보
+  const dim = p + 2;
+  const Hstd = centralHessian(negLLStd, opt.x, 1e-5);
+  const covStd = invMatrix(Hstd);
+
+  // Jacobian J = ∂(lnShape, a0, a1, ..., ap) / ∂(lnShape, c0, c1, ..., cp)
+  let covOrig = null;
+  let stdErrStd = new Array(dim).fill(null);
+  let stdErrOrig = new Array(dim).fill(null);
+  if (covStd && covStd.every((row, i) => Number.isFinite(row[i]) && row[i] >= 0)) {
+    stdErrStd = covStd.map((row, i) => Math.sqrt(Math.max(0, row[i])));
+    const J = Array.from({ length: dim }, () => new Array(dim).fill(0));
+    J[0][0] = 1; // lnShape
+    J[1][1] = 1; // ∂a0/∂c0 = 1
+    for (let j = 0; j < p; j++) {
+      J[1][j + 2] = -xMeans[j] / xScales[j]; // ∂a0/∂c_j
+      J[j + 2][j + 2] = 1 / xScales[j];      // ∂a_j/∂c_j
+    }
+    covOrig = matMul(matMul(J, covStd), matTranspose(J));
+    stdErrOrig = covOrig.map((row, i) => Math.sqrt(Math.max(0, row[i])));
+  }
+
+  const z = normalPPF((1 + confidence) / 2);
+
+  // 스트레스별 물리적 파라미터 해석 및 신뢰구간
+  const stressParameters = stressSpecs.map((spec, j) => {
+    const coef = aHat[j];
+    const se = stdErrOrig[j + 2];
+    const ciCoef = se !== null ? [coef - z * se, coef + z * se] : [null, null];
+
+    if (spec.type === 'reciprocal_k') {
+      // ln(eta) = ... + a_j * (1000 / T_K)  =>  a_j * 1000 = Ea / k_B
+      const factor = 1000 * K_B;
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: 'Ea',
+        label: `${spec.name} 활성화 에너지 (Ea)`,
+        unit: 'eV',
+        coef,
+        coefSE: se,
+        value: coef * factor,
+        se: se !== null ? se * factor : null,
+        lower: ciCoef[0] !== null ? ciCoef[0] * factor : null,
+        upper: ciCoef[1] !== null ? ciCoef[1] * factor : null,
+      };
+    }
+    if (spec.type === 'log') {
+      // ln(eta) = ... + a_j * ln(S)  =>  life ∝ S^(-n), n = -a_j
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: 'n',
+        label: `${spec.name} 가속 지수 (n)`,
+        unit: '',
+        coef,
+        coefSE: se,
+        value: -coef,
+        se,
+        lower: ciCoef[1] !== null ? -ciCoef[1] : null,
+        upper: ciCoef[0] !== null ? -ciCoef[0] : null,
+      };
+    }
+    if (spec.type === 'linear') {
+      // ln(eta) = ... + a_j * S  =>  AF = exp(B * (S_s - S_u)), B = -a_j
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: 'B',
+        label: `${spec.name} 지수 가속계수 (B)`,
+        unit: '',
+        coef,
+        coefSE: se,
+        value: -coef,
+        se,
+        lower: ciCoef[1] !== null ? -ciCoef[1] : null,
+        upper: ciCoef[0] !== null ? -ciCoef[0] : null,
+      };
+    }
+    // reciprocal: ln(eta) = ... + a_j / S
+    return {
+      name: spec.name,
+      type: spec.type,
+      symbol: 'C',
+      label: `${spec.name} 역수 계수 (C)`,
+      unit: '',
+      coef,
+      coefSE: se,
+      value: coef,
+      se,
+      lower: ciCoef[0],
+      upper: ciCoef[1],
+    };
+  });
+
+  // 사용 조건(useVal) 수명 예측 및 Delta Method CI
+  const hasUseVals = stressSpecs.every(s => Number.isFinite(Number(s.useVal)));
+  let useCondition = null;
+  if (hasUseVals) {
+    const xUse = stressSpecs.map(s => transformStressValue(s.useVal, s.type));
+    const zUse = xUse.map((xv, j) => (xv - xMeans[j]) / xScales[j]);
+    let locUse = c0Hat;
+    for (let j = 0; j < p; j++) locUse += cHat[j] * zUse[j];
+
+    // Gradient of locUse wrt [lnShape, c0, c1, ..., cp]
+    const gradLoc = [0, 1, ...zUse];
+    const calcVar = (gVec) => {
+      if (!covStd) return null;
+      let v = 0;
+      for (let i = 0; i < dim; i++) {
+        for (let k = 0; k < dim; k++) v += gVec[i] * gVec[k] * covStd[i][k];
+      }
+      return Math.max(0, v);
+    };
+
+    const varLoc = calcVar(gradLoc);
+    const seLoc = varLoc !== null ? Math.sqrt(varLoc) : null;
+
+    const bxLife = {};
+    for (const frac of [0.01, 0.05, 0.1, 0.5]) {
+      const key = `B${Math.round(frac * 100)}`;
+      let qOffset, gVec;
+      if (distribution === 'weibull') {
+        const logQ = Math.log(-Math.log1p(-frac));
+        qOffset = logQ / shapeHat;
+        // ln(t_Bx) = locUse + exp(-lnShape) * logQ
+        gVec = [-qOffset, 1, ...zUse];
+      } else {
+        const zp = normalPPF(frac);
+        qOffset = shapeHat * zp;
+        // ln(t_Bx) = locUse + exp(lnShape) * zp
+        gVec = [qOffset, 1, ...zUse];
+      }
+      const lnTBx = locUse + qOffset;
+      const vBx = calcVar(gVec);
+      const seBx = vBx !== null ? Math.sqrt(vBx) : null;
+      bxLife[key] = {
+        estimate: Math.exp(lnTBx),
+        lower: seBx !== null ? Math.exp(lnTBx - z * seBx) : null,
+        upper: seBx !== null ? Math.exp(lnTBx + z * seBx) : null,
+      };
+    }
+
+    const scaleUse = Math.exp(locUse);
+    const mttf = distribution === 'weibull'
+      ? Weibull.mttf(scaleUse, shapeHat)
+      : Lognormal.mttf(locUse, shapeHat);
+
+    useCondition = {
+      useValues: stressSpecs.map(s => Number(s.useVal)),
+      locationLog: locUse,
+      etaOrMedian: scaleUse,
+      etaOrMedianCI: seLoc !== null ? [Math.exp(locUse - z * seLoc), Math.exp(locUse + z * seLoc)] : [null, null],
+      mttf,
+      bxLife,
+      groupAFs: groups.map(g => {
+        let locG = c0Hat;
+        for (let j = 0; j < p; j++) locG += cHat[j] * g.zVals[j];
+        return {
+          rawStresses: g.rawStresses,
+          scale: Math.exp(locG),
+          af: Math.exp(locUse - locG),
+          nFailures: g.failures.length,
+          nCensored: g.censored.length,
+        };
+      }),
+    };
+  }
+
+  const shapeSE = stdErrStd[0];
+  const shapeCI = shapeSE !== null
+    ? [shapeHat * Math.exp(-z * shapeSE), shapeHat * Math.exp(z * shapeSE)]
+    : [null, null];
+
+  const firstThermal = stressParameters.find(sp => sp.type === 'reciprocal_k') || null;
+
+  return {
+    distribution,
+    stressSpecs,
+    a0: a0Hat,
+    aCoefs: aHat,
+    shape: shapeHat,
+    shapeName: distribution === 'weibull' ? 'beta' : 'sigma',
+    shapeCI,
+    beta: distribution === 'weibull' ? shapeHat : null,
+    sigma: distribution === 'lognormal' ? shapeHat : null,
+    Ea: firstThermal?.value ?? null,
+    EaSE: firstThermal?.se ?? null,
+    EaCI: firstThermal ? [firstThermal.lower, firstThermal.upper] : [null, null],
+    stressParameters,
+    covStd,
+    covOrig,
+    ll: -opt.fval,
+    negLL: opt.fval,
+    confidence,
+    useCondition,
+    dataSummary: {
+      nGroups: groups.length,
+      nFailures: totalFailures,
+      nCensored: totalCensored,
+      nTotal: totalFailures + totalCensored,
+    },
+    groups,
+    // 표준화 정보 (재예측/차트용)
+    scaling: { xMeans, xScales, c0: c0Hat, cCoefs: cHat },
+  };
+}

@@ -1,0 +1,711 @@
+/**
+ * explainer.js — 계산 결과 기반 동적 3단 해설 및 시사점 생성기
+ *
+ * 반환 형식(공통):
+ * {
+ *   headline: string,
+ *   implications: string[],
+ *   risks: Array<{ level: 'ok'|'info'|'warning'|'danger', title: string, detail: string }>,
+ *   reportText: string,
+ * }
+ */
+
+import { formatReportSummary } from './report-text.js';
+
+function fmtVal(v, digits = 1) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  const abs = Math.abs(v);
+  if (abs > 0 && (abs < 0.001 || abs >= 1e7)) return v.toExponential(3);
+  if (abs >= 1000) return Math.round(v).toLocaleString('ko-KR');
+  return v.toFixed(digits);
+}
+
+function fmtPct(v, digits = 1) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  return `${(v * 100).toFixed(digits)}%`;
+}
+
+// ──────────────────────────────────────────────────────────────
+// 1. 시료수 계획 해설
+// ──────────────────────────────────────────────────────────────
+export function explainSamplePlan(mode, inputs, result, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  let headline = '';
+  let metrics = [];
+  let title = '시료수 계획 분석 요약';
+
+  if (mode === 'success_run') {
+    const { confidence, reliability, allowedFailures, nextCN } = inputs;
+    const n = result.n;
+    title = '무고장 보증 시료수 계획';
+    headline = `신뢰수준 ${confidence}%로 목표 신뢰도 ${reliability}%를 보증하려면 최소 ${n.toLocaleString('ko-KR')}개를 시험해 고장이 ${allowedFailures}개 이하여야 합니다.`;
+    implications.push(
+      allowedFailures === 0
+        ? '무고장(c=0) 설계는 최소 시료수로 보증이 가능하지만, 시험 중 단 1건의 고장만 발생해도 즉시 불합격 처리됩니다.'
+        : `허용 고장수(c=${allowedFailures})를 두어 우발 고장 리스크를 일부 흡수하는 대신 더 많은 시료가 필요합니다.`
+    );
+    if (Number.isFinite(nextCN) && nextCN > n) {
+      implications.push(
+        `만약 허용 고장수를 c=${allowedFailures + 1}로 1건 완화하면 필요 시료수는 ${n.toLocaleString('ko-KR')}개 → ${nextCN.toLocaleString('ko-KR')}개(+${(nextCN - n).toLocaleString('ko-KR')}개)로 늘어납니다.`
+      );
+    }
+    if (n > 100) {
+      risks.push({
+        level: 'warning',
+        title: '대규모 시료 부담',
+        detail: `시료 ${n.toLocaleString('ko-KR')}개는 비용·시간 부담이 큽니다. Weibull 분포 기반 가속 시험(Weibull Bx)으로 시험 시간을 늘려 시료수를 줄이는 방안을 검토하세요.`,
+      });
+    } else {
+      risks.push({
+        level: 'ok',
+        title: '실무 적용 적합',
+        detail: 'Exact Binomial(이항분포 정밀 계산) 기준으로 포아송 근사 오차가 없습니다.',
+      });
+    }
+    metrics = [
+      { label: '신뢰수준(C) / 목표 신뢰도(R)', value: `${confidence}% / ${reliability}%` },
+      { label: '허용 고장수(c)', value: `${allowedFailures}개` },
+      { label: '필요 시료수(n)', value: `${n.toLocaleString('ko-KR')}개` },
+    ];
+  } else if (mode === 'ltpd') {
+    const { ltpdPercent, betaPercent, allowedFailures } = inputs;
+    const { n, nPoisson } = result;
+    title = 'LTPD 샘플링 검사 계획';
+    headline = `불량률이 ${ltpdPercent}%인 나쁜 로트를 잘못 합격시킬 확률을 ${betaPercent}% 이하로 차단하려면 최소 ${n.toLocaleString('ko-KR')}개를 검사해 불량 ${allowedFailures}개 이하여야 합니다.`;
+    implications.push(
+      `이 기준은 소비자 관점의 보증선(제2종 오류 β=${betaPercent}%)을 Exact Binomial(정밀 이항분포)로 엄격히 통제합니다.`
+    );
+    if (nPoisson !== n) {
+      implications.push(`참고: 포아송 근사값은 ${nPoisson.toLocaleString('ko-KR')}개로, 정밀 이항분포 대비 ${nPoisson - n > 0 ? '+' : ''}${nPoisson - n}개 차이가 납니다.`);
+    }
+    risks.push({
+      level: n > 300 ? 'warning' : 'ok',
+      title: n > 300 ? '검사 비용 주의' : '정밀 계산 완료',
+      detail: n > 300
+        ? '전수검사 대비 실효성과 허용 고장수(c)를 조정하거나 로트 품질 관리(AQL)와의 연계를 검토하세요.'
+        : '정밀 이항분포 누적확률(Exact Binomial CDF)로 산출되어 소표본에서도 정확합니다.',
+    });
+    metrics = [
+      { label: 'LTPD / 소비자 위험(β)', value: `${ltpdPercent}% / ${betaPercent}%` },
+      { label: '허용 불량수(c)', value: `${allowedFailures}개` },
+      { label: '필요 검사 수량(n)', value: `${n.toLocaleString('ko-KR')}개 (포아송 참고: ${nPoisson.toLocaleString('ko-KR')}개)` },
+    ];
+  } else if (mode === 'weibull_bx') {
+    const { beta, targetBxLife, bxPercent, testTime, confidence, allowedFailures, testType } = inputs;
+    const { n, nExactBinomial, nChi2Approx, eta, pTest } = result;
+    title = 'Weibull Bx 수명 보증 시료수';
+    headline = `B${bxPercent} 수명 ${fmtVal(targetBxLife, 0)}${unit}을 신뢰수준 ${Math.round(confidence * 100)}%로 보증하기 위해, ${fmtVal(testTime, 0)}${unit} 시험 시 최소 ${n.toLocaleString('ko-KR')}개(허용 고장 ${allowedFailures}개)가 필요합니다.`;
+    implications.push(
+      `가정한 Weibull 분포(β=${beta})에서 목표 수명에 대응하는 특성 수명(η)은 약 ${fmtVal(eta, 0)}${unit}이며, 시험 종료 시점의 허용 가능 누적 고장확률은 ${fmtPct(pTest, 2)}입니다.`
+    );
+    if (allowedFailures > 0 && nExactBinomial !== nChi2Approx) {
+      implications.push(
+        `비복원 고정시간(Type-I 정밀 이항분포) 기준 ${nExactBinomial}개 vs 복원/Type-II(χ² 근사) 기준 ${nChi2Approx}개입니다. 일반 시험은 Type-I(${nExactBinomial}개)이 더 안전합니다.`
+      );
+    }
+    if (beta > 1.5) {
+      implications.push(`형상모수 β=${beta}가 높아 시험 시간을 조금만 늘려도 필요 시료수가 크게 줄어듭니다. 아래 트레이드오프 차트를 확인하세요.`);
+    }
+    risks.push({
+      level: beta < 1 ? 'warning' : 'info',
+      title: testType === 'type1_binomial' ? 'Type-I 정밀 계산 적용' : 'Type-II χ² 근사 적용',
+      detail: beta < 1
+        ? 'β < 1(초기 고장형) 가정에서는 시험 시간을 늘려도 시료수 절감 효과가 작습니다. 실제 β 근거를 반드시 확인하세요.'
+        : '계산 결과는 입력한 형상모수(β)가 정확하다는 전제 위에 성립합니다. 과거 유사 제품이나 ALT 데이터를 참조하세요.',
+    });
+    if (n <= 0) {
+      risks.push({
+        level: 'danger',
+        title: '탐색 한도 초과',
+        detail: `시험 시간(${fmtVal(testTime, 0)}${unit})이 목표 수명 대비 너무 짧아 필요 시료수가 100,000개를 초과합니다. 시험 시간을 늘리거나 가속 시험을 설계하세요.`,
+      });
+    }
+    metrics = [
+      { label: '목표 수명 / β', value: `B${bxPercent} = ${fmtVal(targetBxLife, 0)}${unit} / β = ${beta}` },
+      { label: '추정 특성수명(η)', value: `${fmtVal(eta, 0)}${unit}` },
+      { label: '필요 시료수(n)', value: `${n > 0 ? n.toLocaleString('ko-KR') + '개' : '100,000개 초과'}` },
+    ];
+  } else if (mode === 'ltfr') {
+    const { targetFR, frUnit, testTime, confidence, allowedFailures } = inputs;
+    const { n, totalTime, mtbf } = result;
+    const unitMap = { pct1kh: '%/1,000h', pct1h: '%/h', FIT: 'FIT', perHour: '/h' };
+    title = 'LTFR 고장률 보증 시료수';
+    headline = `목표 고장률 ${targetFR} ${unitMap[frUnit] || frUnit} 이하(MTBF ≥ ${fmtVal(mtbf, 0)}h)를 신뢰수준 ${Math.round(confidence * 100)}%로 입증하려면 총 누적 시험시간 ${fmtVal(totalTime, 0)} unit·h, 시료 최소 ${n.toLocaleString('ko-KR')}개가 필요합니다.`;
+    implications.push(
+      `고장률이 일정하다는 전제 하에 시료수(n)와 시험시간(t)을 곱한 누적 시간(n × t ≥ ${fmtVal(totalTime, 0)}h)만 채우면 되므로 일정에 맞게 유연하게 조정할 수 있습니다.`
+    );
+    risks.push({
+      level: 'warning',
+      title: '지수분포(β = 1) 가정 주의',
+      detail: 'LTFR 공식은 마모 고장(β > 1)이나 초기 고장(β < 1)이 없는 일정 고장률 구간에서만 유효합니다. 마모형 부품은 Weibull Bx를 사용하세요.',
+    });
+    metrics = [
+      { label: '목표 고장률 / MTBF', value: `${targetFR} ${unitMap[frUnit] || frUnit} / ${fmtVal(mtbf, 0)}h` },
+      { label: '총 필요 누적 시간', value: `${fmtVal(totalTime, 0)} unit·h` },
+      { label: '필요 시료수(n)', value: `${n.toLocaleString('ko-KR')}개 (${fmtVal(testTime, 0)}h 기준)` },
+    ];
+  } else if (mode === 'aql') {
+    const { lotSize, level, aql, type } = inputs;
+    title = `ISO 2859-1 AQL 샘플링 (${type})`;
+    headline = `로트 ${lotSize.toLocaleString('ko-KR')}개(${level}, AQL ${aql}%) 검사 시 ${result.effectiveN.toLocaleString('ko-KR')}개를 뽑아 불량이 ${result.ac}개 이하면 합격, ${result.re}개 이상이면 불합격입니다.`;
+    implications.push(
+      `이 계획은 평균 불량률이 ${aql}% 이하인 양호한 로트가 부당하게 거절되지 않도록 보호하는 생산자 중심 기준입니다. 소비자 유출 위험(LTPD)을 알고 싶다면 "LTPD 연계 검증" 버튼을 눌러 확인하세요.`
+    );
+    if (result.arrowDir) {
+      risks.push({
+        level: 'info',
+        title: `화살표 전환 적용 (${result.arrowPath})`,
+        detail: `코드 ${result.code} 위치에 직접 계획이 없어 ISO 2859-1 화살표 규칙에 따라 코드 ${result.usedCode}(n=${result.n})의 기준을 채택했습니다.`,
+      });
+    }
+    if (result.hasGap) {
+      risks.push({
+        level: 'info',
+        title: '수월한검사 공백 구간 규칙',
+        detail: result.gapNote,
+      });
+    }
+    if (result.fullInspectionRequired) {
+      risks.push({
+        level: 'warning',
+        title: '전수검사 필요',
+        detail: `규격 시료수(${result.n.toLocaleString('ko-KR')}개)가 로트 크기(${lotSize.toLocaleString('ko-KR')}개) 이상이므로 전수검사를 수행해야 합니다.`,
+      });
+    } else {
+      risks.push({
+        level: 'ok',
+        title: 'ISO 2859-1 규격 일치',
+        detail: '표 I 및 표 II-A/II-B(코드 S 포함)/II-C 기준이 적용되었습니다.',
+      });
+    }
+    metrics = [
+      { label: '로트 크기 / 코드', value: `${lotSize.toLocaleString('ko-KR')} / ${result.code}${result.arrowDir ? ' → ' + result.usedCode : ''}` },
+      { label: '샘플 수(n) / Ac / Re', value: `${result.effectiveN.toLocaleString('ko-KR')} / ${result.ac} / ${result.re}` },
+    ];
+  }
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title, metrics, headline, implications, risks }),
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 2. 가속 시험 설계 해설
+// ──────────────────────────────────────────────────────────────
+export function explainAccelerationDesign(model, params, af, designRes, refCheck, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const bx = params.bxPercent ?? 10;
+  const C = Math.round((params.confidence ?? 0.9) * 100);
+  const c = designRes.allowedFailures ?? 0;
+
+  let headline = '';
+  if (designRes.goal === 'test_time') {
+    headline = `가속계수 ${fmtVal(af, 2)}배 조건에서 시료 ${designRes.n}개로 ${fmtVal(designRes.requiredTestTime, 1)}${unit} 동안 고장 ${c}개 이하를 유지하면 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%)이 보증됩니다.`;
+    const speedup = (1 - Math.pow(0.5, 1 / params.beta)) * 100;
+    implications.push(
+      `시료수를 2배(${designRes.n}개 → ${designRes.n * 2}개)로 늘리면 필요 시험시간이 약 ${speedup.toFixed(1)}% 단축됩니다(β=${params.beta} 기준).`
+    );
+  } else if (designRes.goal === 'sample_size') {
+    headline = `가속계수 ${fmtVal(af, 2)}배로 ${fmtVal(designRes.testTime, 0)}${unit} 시험하여 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%)을 보증하려면 최소 ${designRes.requiredSampleSize}개의 시료(고장 ${c}개 이하)가 필요합니다.`;
+    implications.push(
+      `시험 중 고장 0건을 가정할 때(c=0) 최소 시료수로 검증되지만, 단 1대 고장에도 불합격하므로 여유 시료를 확보해 두는 것이 실무적으로 안전합니다.`
+    );
+  } else {
+    headline = `가속계수 ${fmtVal(af, 2)}배로 시료 ${designRes.n}개를 ${fmtVal(designRes.testTime, 0)}${unit} 동안 통과(고장 ${c}개 이하)하면 B${bx} 수명 최대 ${fmtVal(designRes.certifiedBxLife, 0)}${unit}(신뢰수준 ${C}%)까지 인정됩니다.`;
+    implications.push(
+      `보증 수명은 특성수명 η_use = ${fmtVal(designRes.etaUse, 0)}${unit}을 바탕으로 계산되었습니다.`
+    );
+  }
+
+  implications.push(`가속 시험 1${unit}은 실제 사용 환경의 약 ${fmtVal(af, 2)}${unit}에 해당합니다.`);
+
+  if (af > 100) {
+    risks.push({
+      level: 'danger',
+      title: '과가속 위험 (AF > 100배)',
+      detail: `가속계수(${fmtVal(af, 1)}배)가 지나치게 높습니다. 열폭주·상변화 등 현장에서 발생하지 않는 비정상 고장 메커니즘을 유발할 수 있으니 스트레스 수준을 낮추세요.`,
+    });
+  } else if (af < 2) {
+    risks.push({
+      level: 'warning',
+      title: '가속 효과 미미 (AF < 2배)',
+      detail: '스트레스 조건이 사용 조건과 가까워 시험 기간 단축 효과가 작습니다. 허용 한도 내에서 스트레스를 높이는 방안을 검토하세요.',
+    });
+  } else {
+    risks.push({
+      level: 'ok',
+      title: '적정 가속 범위',
+      detail: `가속계수 ${fmtVal(af, 2)}배는 일반적으로 물리적 고장 메커니즘이 유지되는지 검토 가능한 합리적 수준입니다.`,
+    });
+  }
+
+  if (refCheck?.matchedInputs) {
+    risks.push({
+      level: refCheck.verified ? 'ok' : 'danger',
+      title: refCheck.verified ? '표준 문헌 수치 검증 일치' : '표준 문헌 수치 불일치',
+      detail: `${refCheck.source} 기준값 ${refCheck.targetVal.toFixed(4)} vs 계산값 ${af.toFixed(4)} (상대오차 ${(refCheck.relError * 100).toFixed(5)}%)`,
+    });
+  }
+
+  const metrics = [
+    { label: '가속 모델 / AF', value: `${model} / ${fmtVal(af, 2)}×` },
+    { label: '신뢰수준 / 허용 고장', value: `${C}% / c = ${c}` },
+    {
+      label: designRes.goal === 'test_time' ? '필요 시험시간' : designRes.goal === 'sample_size' ? '필요 시료수' : '보증 가능 수명',
+      value: designRes.goal === 'test_time'
+        ? `${fmtVal(designRes.requiredTestTime, 1)}${unit}`
+        : designRes.goal === 'sample_size'
+        ? `${designRes.requiredSampleSize}개`
+        : `${fmtVal(designRes.certifiedBxLife, 0)}${unit}`,
+    },
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '가속 수명 시험 설계 요약', metrics, headline, implications, risks }),
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 3. 가속 수명 데이터 분석 (ALT MLE) 해설
+// ──────────────────────────────────────────────────────────────
+export function explainALT(result, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const b10 = result.useCondition?.bxLife?.B10;
+  const distLabel = result.distribution === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P';
+
+  const headline = b10
+    ? `${distLabel} 동시 MLE 결과, 사용 조건의 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}(${Math.round(result.confidence * 100)}% CI: ${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}${unit})로 추정됩니다.`
+    : `${distLabel} 동시 MLE 추정이 완료되었습니다. 사용 조건을 입력하면 현장 수명(B10) 예측을 확인할 수 있습니다.`;
+
+  for (const sp of result.stressParameters) {
+    if (sp.symbol === 'Ea') {
+      implications.push(`추정 활성화 에너지 Ea = ${fmtVal(sp.value, 3)} eV (CI: ${fmtVal(sp.lower, 3)} ~ ${fmtVal(sp.upper, 3)} eV). 전자부품 열화에서는 보통 0.5~1.0 eV 범위가 일반적입니다.`);
+      if (sp.value < 0.2 || sp.value > 1.8) {
+        risks.push({
+          level: 'warning',
+          title: '비전형적 활성화 에너지(Ea)',
+          detail: `Ea = ${fmtVal(sp.value, 3)} eV는 일반적 물리 범위(0.2~1.8 eV)를 벗어납니다. 고온에서 고장 모드가 바뀌었거나 데이터 입력 오류일 수 있습니다.`,
+        });
+      }
+    } else if (sp.symbol === 'n') {
+      implications.push(`${sp.name} 가속 지수 n = ${fmtVal(sp.value, 3)} (CI: ${fmtVal(sp.lower, 3)} ~ ${fmtVal(sp.upper, 3)}). 스트레스가 2배 커지면 수명은 약 2^n = ${fmtVal(Math.pow(2, Math.max(0, sp.value)), 1)}배 짧아집니다.`);
+    } else {
+      implications.push(`${sp.label} = ${fmtVal(sp.value, 4)} (CI: ${fmtVal(sp.lower, 4)} ~ ${fmtVal(sp.upper, 4)}).`);
+    }
+  }
+
+  if (result.distribution === 'weibull' && result.beta !== null) {
+    if (result.beta < 0.9) {
+      implications.push(`공통 형상모수 β = ${result.beta.toFixed(2)} (< 1): 초기 결함형 고장이 지배적입니다.`);
+    } else if (result.beta <= 1.1) {
+      implications.push(`공통 형상모수 β = ${result.beta.toFixed(2)} (≈ 1): 우발 고장형 패턴입니다.`);
+    } else {
+      implications.push(`공통 형상모수 β = ${result.beta.toFixed(2)} (> 1): 뚜렷한 마모 고장형으로 정상적인 가속 열화 거동입니다.`);
+    }
+  }
+
+  const maxAF = result.useCondition?.groupAFs
+    ? Math.max(...result.useCondition.groupAFs.map(g => g.af))
+    : 0;
+  if (maxAF > 100) {
+    risks.push({
+      level: 'warning',
+      title: '장거리 외삽 주의',
+      detail: `사용 조건까지의 최대 가속계수가 ${fmtVal(maxAF, 1)}배입니다. 가속 조건 간 고장 모드가 동일한지 파손 분석(FA)으로 확인하세요.`,
+    });
+  }
+  if (result.dataSummary.nFailures < 10) {
+    risks.push({
+      level: 'warning',
+      title: '소표본 고장 데이터',
+      detail: `전체 고장 수가 ${result.dataSummary.nFailures}건으로 적어 가속 파라미터 신뢰구간이 넓습니다.`,
+    });
+  }
+  if (b10 && b10.lower > 0 && b10.upper / b10.lower > 3) {
+    risks.push({
+      level: 'warning',
+      title: '넓은 수명 예측 구간',
+      detail: `B10 상한/하한 비율이 ${(b10.upper / b10.lower).toFixed(1)}배입니다. 의사결정 시 하한값(${fmtVal(b10.lower, 0)}${unit}) 기준의 보수적 판단을 권장합니다.`,
+    });
+  }
+  if (risks.length === 0) {
+    risks.push({
+      level: 'ok',
+      title: '통계적 추정 안정',
+      detail: '표준화 Hessian 기반 정확한 신뢰구간이 산출되었으며 외삽 위험이 크지 않습니다.',
+    });
+  }
+
+  const metrics = [
+    { label: '분포 / 고장 수', value: `${distLabel} / ${result.dataSummary.nFailures}F ${result.dataSummary.nCensored}C` },
+    ...result.stressParameters.map(sp => ({ label: sp.label, value: `${fmtVal(sp.value, 4)} ${sp.unit}`.trim() })),
+    ...(b10 ? [{ label: '사용조건 B10 (CI)', value: `${fmtVal(b10.estimate, 0)}${unit} [${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}]` }] : []),
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: 'ALT 가속 수명 데이터 분석 요약', metrics, headline, implications, risks }),
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 4. 신뢰성 수명 분석 해설
+// ──────────────────────────────────────────────────────────────
+const DIST_NAMES = {
+  weibull: 'Weibull 2P',
+  lognormal: 'Lognormal 2P',
+  normal: 'Normal 2P',
+  exponential: 'Exponential 1P',
+  weibull_mixture: 'Weibull Mixture (이중/경쟁 고장)',
+};
+
+export function explainLifeAnalysis(result, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const dName = DIST_NAMES[result.distribution] || result.distribution;
+  const b10 = result.bxLife?.B10;
+  const C = Math.round((result.confidence ?? 0.95) * 100);
+  const ciMethodLabel = result.ciMethod === 'likelihood' ? 'Profile LR' : 'Wald';
+  const mttfFailPct = (result.mttfF ?? 0) * 100;
+
+  const headline = b10
+    ? `[${dName}] 제품 100대 중 10대가 고장나는 시점(B10)은 약 ${fmtVal(b10.estimate, 1)}${unit}${b10.lower !== null ? ` (${C}% ${ciMethodLabel} CI: ${fmtVal(b10.lower, 1)} ~ ${fmtVal(b10.upper, 1)}${unit})` : ''}입니다.`
+    : `[${dName}] 평균 수명(MTTF)은 약 ${fmtVal(result.mttf, 1)}${unit}입니다.`;
+
+  implications.push(
+    `평균 수명(MTTF = ${fmtVal(result.mttf, 1)}${unit}) 시점에는 이미 약 ${mttfFailPct.toFixed(1)}%가 고장난 상태입니다. 보증기간·교체 주기는 MTTF가 아닌 B10(${b10 ? fmtVal(b10.estimate, 1) : '—'}${unit}) 이하로 잡아야 안전합니다.`
+  );
+
+  if (result.betaInterpretation) {
+    implications.push(result.betaInterpretation.message);
+  } else if (result.distribution === 'weibull_mixture') {
+    const p = result.params;
+    implications.push(
+      `서로 다른 2개의 고장 모드(초기 비중 ${(p.p * 100).toFixed(1)}%, η₁=${fmtVal(p.alpha1, 1)} / 후기 비중 ${((1 - p.p) * 100).toFixed(1)}%, η₂=${fmtVal(p.alpha2, 1)})가 섞여 있습니다. 고장품 파손 분석으로 원인을 분리해 보세요.`
+    );
+  }
+
+  // 분포 우위 해석 (ΔAICc)
+  const dAIC = result.deltaAICcSecond;
+  if (dAIC !== null && dAIC !== undefined) {
+    const second = result.comparison?.[1];
+    const secondName = second ? (DIST_NAMES[second.dist] || second.dist) : '2위 분포';
+    if (dAIC < 2) {
+      implications.push(`1위와 2위(${secondName})의 AICc 차이가 ${dAIC.toFixed(2)}(< 2)로 통계적 우열이 미미합니다. 부품의 물리적 고장 메커니즘에 맞는 분포를 선택하세요.`);
+    } else if (dAIC < 7) {
+      implications.push(`1위 분포가 2위(${secondName})보다 AICc 기준 ${dAIC.toFixed(2)}점 우수합니다(보통 수준의 통계적 근거).`);
+    } else {
+      implications.push(`1위 분포가 2위(${secondName})보다 AICc 기준 ${dAIC.toFixed(2)}점 앞서 통계적으로 뚜렷하게 적합합니다.`);
+    }
+  }
+
+  // 위험 신호등 진단
+  const { nFailures, nCensored, nTotal } = result.dataSummary;
+  const censRatio = nTotal > 0 ? nCensored / nTotal : 0;
+
+  if (nFailures < 5) {
+    risks.push({
+      level: 'warning',
+      title: `소표본 고장 (${nFailures}건)`,
+      detail: '고장 건수가 5건 미만이라 추정 오차가 큽니다. 고급 추론 탭의 Profile LR 신뢰구간을 함께 확인하세요.',
+    });
+  }
+  if (censRatio >= 0.8) {
+    risks.push({
+      level: 'warning',
+      title: `높은 중도절단 비율 (${(censRatio * 100).toFixed(1)}%)`,
+      detail: '대부분의 시료가 아직 고장나지 않아 장기 수명(B50, MTTF) 외삽 불확실성이 매우 큽니다.',
+    });
+  }
+  if (b10 && b10.lower > 0 && b10.upper / b10.lower > 3) {
+    risks.push({
+      level: 'warning',
+      title: '넓은 B10 신뢰구간',
+      detail: `상한/하한 비율이 ${(b10.upper / b10.lower).toFixed(1)}배입니다. 보수적 보증이 필요하면 하한(${fmtVal(b10.lower, 1)}${unit}) 기준을 사용하세요.`,
+    });
+  }
+  if (risks.length === 0) {
+    risks.push({
+      level: 'ok',
+      title: '데이터 품질 양호',
+      detail: `고장 ${nFailures}건 / 중단 ${nCensored}건으로 분포 적합과 신뢰구간 산출이 안정적입니다.`,
+    });
+  }
+
+  const metrics = [
+    { label: '선택 분포', value: dName },
+    { label: 'B10 수명', value: b10 ? `${fmtVal(b10.estimate, 1)}${unit}` : '—' },
+    { label: 'MTTF (고장률%)', value: `${fmtVal(result.mttf, 1)}${unit} (F=${mttfFailPct.toFixed(1)}%)` },
+    { label: '데이터 구성', value: `${nFailures}F / ${nCensored}C (총 ${nTotal})` },
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '신뢰성 수명 분석 요약', metrics, headline, implications, risks }),
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 5. Warranty 분석 해설
+// ──────────────────────────────────────────────────────────────
+export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonality, heatmap) {
+  const risks = [];
+  const implications = [];
+  const s = preprocessed.summary;
+  const distName = selectedFit?.displayName || selectedFit?.name || 'Weibull';
+
+  let headline = `누적 출하 ${s.totalUnits.toLocaleString('ko-KR')}대 중 ${s.totalFailures.toLocaleString('ko-KR')}건이 반품(고장률 ${s.failureRatePct.toFixed(2)}%)되었습니다.`;
+  if (forecastRes) {
+    const months = forecastRes.monthly.length;
+    const simLabel = forecastRes.simulationMethod === 'poisson_approx' ? 'Poisson 근사' : 'Multinomial 정밀(JMP 기본)';
+    headline += ` 향후 ${months}개월 예상 보증 고장은 평균 ${fmtVal(forecastRes.totalFailures, 1)}건(비용 약 ${fmtVal(forecastRes.totalCost, 0)}원)입니다.`;
+    implications.push(
+      forecastRes.totalCost_CI && forecastRes.totalCost_PI
+        ? `JMP 기준 구간 해석(${simLabel}): 기대치 CI(${fmtVal(forecastRes.totalCost_CI[0], 0)} ~ ${fmtVal(forecastRes.totalCost_CI[1], 0)}원) < Plug-in(${forecastRes.totalCost_Plugin ? fmtVal(forecastRes.totalCost_Plugin[0], 0) + ' ~ ' + fmtVal(forecastRes.totalCost_Plugin[1], 0) + '원' : '—'}) ≤ Prediction Interval 상한(약 ${fmtVal(forecastRes.totalCost_PI[1], 0)}원). 예산 상한은 PI 상한을 권장합니다.`
+        : `예상 비용은 약 ${fmtVal(forecastRes.totalCost, 0)}원입니다.`
+    );
+    implications.push(
+      `월간 고장이 가장 집중되는 시점은 향후 ${forecastRes.peakMonth}개월차(예상 ${fmtVal(forecastRes.peakFailures, 1)}건)입니다. 해당 시점에 맞춘 예비품 확보가 필요합니다.`
+    );
+  }
+
+  if (selectedFit?.name === 'weibull' && selectedFit.params?.beta) {
+    const b = selectedFit.params.beta;
+    implications.push(
+      b < 0.9
+        ? `적합 형상모수 β=${b.toFixed(2)}(초기 고장형): 신규 출하 직후 AS가 몰리므로 초기 공정 품질·출하검사 강화가 가장 효과적입니다.`
+        : b <= 1.1
+        ? `적합 형상모수 β=${b.toFixed(2)}(우발 고장형): 사용 기간 내내 일정한 비율로 반품이 발생합니다.`
+        : `적합 형상모수 β=${b.toFixed(2)}(마모 고장형): 보증 후반부에 반품이 급증하므로 보증 기간 설정 및 내구 개선이 중요합니다.`
+    );
+  }
+
+  if (seasonality?.description) {
+    const maxSI = Math.max(...(seasonality.seasonalIndices || [1]));
+    if (maxSI > 1.2) {
+      risks.push({ level: 'warning', title: '계절성 변동 감지', detail: seasonality.description });
+    } else {
+      risks.push({ level: 'ok', title: '계절성 안정', detail: seasonality.description });
+    }
+  }
+
+  // 이상 배치 탐색
+  const anomalies = [];
+  if (heatmap?.heatmapData) {
+    for (const c of heatmap.heatmapData) {
+      const bad = c.rates.filter(r => r.anomaly);
+      if (bad.length > 0) {
+        anomalies.push(`${c.cohortName}(${bad.map(b => b.age + '개월').join(', ')})`);
+      }
+    }
+  }
+  if (anomalies.length > 0) {
+    risks.push({
+      level: 'danger',
+      title: `이상 출하 배치 ${anomalies.length}개 감지`,
+      detail: `평균 + 2σ를 초과한 배치: ${anomalies.slice(0, 5).join(' / ')}. 해당 시점의 부품 LOT 변경이나 공정 이슈를 추적하세요.`,
+    });
+  }
+
+  if (s.totalFailures < 10) {
+    risks.push({
+      level: 'warning',
+      title: '반품 데이터 부족',
+      detail: `반품 건수가 ${s.totalFailures}건으로 적어 장기 예측 변동 폭이 클 수 있습니다.`,
+    });
+  }
+
+  const metrics = [
+    { label: '적합 분포 / 데이터', value: `${distName} / ${s.totalUnits.toLocaleString('ko-KR')}대 (${s.totalFailures.toLocaleString('ko-KR')}F)` },
+    ...(forecastRes ? [
+      {
+        label: `예상 총 고장 (PI ${Math.round((forecastRes.confidence ?? 0.95) * 100)}%)`,
+        value: forecastRes.totalFailures_PI
+          ? `${fmtVal(forecastRes.totalFailures, 1)}건 [${fmtVal(forecastRes.totalFailures_PI[0], 0)} ~ ${fmtVal(forecastRes.totalFailures_PI[1], 0)}]`
+          : `${fmtVal(forecastRes.totalFailures, 1)}건`,
+      },
+      {
+        label: '예상 총 비용 (PI 상한)',
+        value: forecastRes.totalCost_PI
+          ? `${fmtVal(forecastRes.totalCost, 0)}원 (상한 ${fmtVal(forecastRes.totalCost_PI[1], 0)}원)`
+          : `${fmtVal(forecastRes.totalCost, 0)}원`,
+      },
+    ] : []),
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: 'Warranty 분석 및 예측 요약', metrics, headline, implications, risks }),
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 6. 일반 열화 분석 해설
+// ──────────────────────────────────────────────────────────────
+export function explainDegradation(result, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const s = result.summary;
+  const bestG = result.globalModels?.[0];
+  const ld = result.lifetimeDist;
+  const b10 = ld?.bxLife?.B10;
+
+  const headline = b10
+    ? `열화 추세 기반 추정 B10 수명은 약 ${fmtVal(b10.estimate, 1)}${unit} (중앙 수명: ${fmtVal(s.medianLifetime, 1)}${unit})입니다.`
+    : `시료 ${s.nUnits}대 중 ${s.nLifetimesEstimated}대의 임계값 도달 수명이 추정되었습니다 (중앙 수명: ${fmtVal(s.medianLifetime, 1)}${unit}).`;
+
+  if (bestG) {
+    implications.push(`전체 데이터에 가장 잘 맞는 열화 경로는 ${bestG.label} 모델(R² = ${bestG.r2.toFixed(4)})입니다.`);
+  }
+  if (s.nCensoredUnits > 0) {
+    implications.push(`${s.nCensoredUnits}개 시료는 현재 추세로 임계값에 도달하지 않아 우측 관측중단으로 반영했습니다.`);
+  }
+  if (ld?.betaInterpretation) {
+    implications.push(ld.betaInterpretation.message);
+  }
+
+  if (bestG && bestG.r2 < 0.85) {
+    risks.push({
+      level: 'warning',
+      title: `낮은 열화 경로 적합도 (R² = ${bestG.r2.toFixed(2)})`,
+      detail: '측정 잡음이 크거나 모델이 맞지 않을 수 있습니다. 다른 경로 모델(Power, Lloyd-Lipow 등)과 비교하세요.',
+    });
+  }
+  risks.push({
+    level: 'info',
+    title: '열화 외삽 불확실성 안내',
+    detail: '가상 고장시간(Pseudo Lifetime)은 경로 회귀 추정에 기반하므로 실제 고장 시험보다 신뢰구간이 다소 좁게 보일 수 있습니다 (Meeker & Escobar, Ch. 21).',
+  });
+
+  const metrics = [
+    { label: '시료 / 추정 수명 수', value: `${s.nUnits}대 / ${s.nLifetimesEstimated}대` },
+    { label: '최적 경로 모델 (R²)', value: bestG ? `${bestG.label} (${bestG.r2.toFixed(4)})` : '—' },
+    { label: '중앙 / B10 수명', value: `${fmtVal(s.medianLifetime, 1)}${unit} / ${b10 ? fmtVal(b10.estimate, 1) + unit : '—'}` },
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '일반 열화 분석 요약', metrics, headline, implications, risks }),
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 7. 가속 열화 분석 (ADT) 해설
+// ──────────────────────────────────────────────────────────────
+export function explainADT(result, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const b10 = result.distributionFit?.bxLife?.B10;
+
+  const headline = b10
+    ? `사용 온도 ${result.useTemp}°C 외삽 결과, 추정 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit} (Ea = ${result.Ea.toFixed(3)} eV)입니다.`
+    : `활성화 에너지 Ea = ${result.Ea.toFixed(3)} eV로 추정되었으며, 사용 온도 ${result.useTemp}°C에서의 열화 속도는 ${result.b_use.toExponential(3)}/${unit}입니다.`;
+
+  implications.push(
+    `개별 시료별 물리적 가속계수(b_i / AF_i)로 외삽하여 시료 간 품질 산포가 보존된 가상 수명 분포를 산출했습니다.`
+  );
+  if (result.EaCI && result.EaCI[0] !== null) {
+    implications.push(`활성화 에너지 ${Math.round(result.confidence * 100)}% 신뢰구간(Student-t): [${result.EaCI[0].toFixed(3)} ~ ${result.EaCI[1].toFixed(3)} eV].`);
+  }
+
+  if (result.altR2 < 0.85) {
+    risks.push({
+      level: 'warning',
+      title: `Arrhenius 적합도 낮음 (R² = ${result.altR2.toFixed(3)})`,
+      detail: '온도별 열화 속도 산포가 크거나 비-아레니우스(복합 메커니즘) 거동일 수 있습니다.',
+    });
+  } else {
+    risks.push({
+      level: 'ok',
+      title: `Arrhenius 적합 우수 (R² = ${result.altR2.toFixed(3)})`,
+      detail: '온도와 열화 속도 간 선형 아레니우스 관계가 안정적으로 성립합니다.',
+    });
+  }
+  if (result.Ea < 0.2 || result.Ea > 1.8) {
+    risks.push({
+      level: 'warning',
+      title: 'Ea 범위 점검 필요',
+      detail: `Ea = ${result.Ea.toFixed(3)} eV는 일반적 열적 열화 범위(0.2~1.8 eV)를 벗어납니다.`,
+    });
+  }
+
+  const metrics = [
+    { label: '활성화 에너지 (Ea)', value: `${result.Ea.toFixed(4)} eV` },
+    { label: 'Arrhenius R²', value: result.altR2.toFixed(4) },
+    { label: `B10 (${result.useTemp}°C)`, value: b10 ? `${fmtVal(b10.estimate, 0)}${unit}` : '—' },
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '가속열화시험(ADT) 분석 요약', metrics, headline, implications, risks }),
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 8. 다중 그룹(A/B) 수명 비교 해설
+// ──────────────────────────────────────────────────────────────
+export function explainGroupComparison(compResult, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const pair = compResult.pairwise?.[0];
+  const C = Math.round((compResult.confidence ?? 0.95) * 100);
+  const dName = DIST_NAMES[compResult.distribution] || compResult.distribution;
+
+  let headline = `${compResult.groups.length}개 그룹을 동일 분포(${dName})로 비교했습니다.`;
+  if (pair) {
+    const ratioTxt = pair.b10Ratio ? `${pair.b10Ratio.toFixed(2)}배` : '—';
+    if (pair.contourOverlap === false) {
+      headline = `두 그룹(${pair.groupA} vs ${pair.groupB})의 ${C}% 공동 신뢰영역(Contour)이 겹치지 않아 통계적으로 유의미한 수명 차이가 있습니다 (B10 비율: ${ratioTxt}).`;
+      risks.push({
+        level: 'ok',
+        title: '통계적 유의차 확인',
+        detail: `${pair.groupA}의 B10(${fmtVal(pair.b10A, 1)}${unit})과 ${pair.groupB}의 B10(${fmtVal(pair.b10B, 1)}${unit}) 간 차이가 신뢰수준 ${C}%에서 유의합니다.`,
+      });
+    } else if (pair.contourOverlap === true) {
+      headline = `두 그룹(${pair.groupA} vs ${pair.groupB})의 ${C}% Contour가 겹칩니다 (B10 비율: ${ratioTxt}). 현재 표본만으로는 통계적으로 뚜렷한 차이라고 단정하기 어렵습니다.`;
+      risks.push({
+        level: 'warning',
+        title: '신뢰영역 중첩 (유의차 미확정)',
+        detail: '시료 수가 적어 우연에 의한 차이일 수 있습니다. 추가 시험 시료를 확보하거나 고장 메커니즘 개선 여부를 함께 검토하세요.',
+      });
+    }
+  }
+
+  for (const g of compResult.groups) {
+    const b10 = g.result.bxLife?.B10;
+    implications.push(
+      `그룹 ${g.name}: B10 = ${b10 ? fmtVal(b10.estimate, 1) + unit : '—'}, MTTF = ${fmtVal(g.result.mttf, 1)}${unit} (${g.result.dataSummary.nFailures}F / ${g.result.dataSummary.nCensored}C)`
+    );
+  }
+
+  const metrics = compResult.groups.map(g => ({
+    label: `그룹 ${g.name} B10`,
+    value: g.result.bxLife?.B10 ? `${fmtVal(g.result.bxLife.B10.estimate, 1)}${unit}` : '—',
+  }));
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '다중 그룹(A/B) 수명 비교 요약', metrics, headline, implications, risks }),
+  };
+}

@@ -1,0 +1,633 @@
+/**
+ * planning-view.js — 시료수 계획 탭 (무고장 보증, LTPD, Weibull Bx, LTFR, ISO 2859-1 AQL)
+ */
+
+import {
+  calculateBinomialSampleSize,
+  calculateLTPD,
+  findLTPDForNC,
+  calculateWeibullBxSampleSize,
+  calculateLTFR,
+  generateOCCurve,
+  generateNCMatrix,
+  generateBxTradeoff,
+  AQLStandards,
+} from '../../engines/sample-planning.js';
+import { binomialCDF } from '../../core/special-math.js';
+import { explainSamplePlan } from '../../insights/explainer.js';
+import {
+  escHtml,
+  fmtInt,
+  labelWithHelp,
+  renderMetricStrip,
+  renderInsightCard,
+  initSegmentTabs,
+  formulaStep,
+  renderInlineError,
+  clearInlineError,
+  bindCommonInteractions,
+  renderKaTeX,
+} from '../components.js';
+import { Charts } from '../charts.js';
+
+const localState = {
+  subTab: 'success_run',
+  lastAqlLink: null,
+  sr: { conf: 90, rel: 90, c: 0 },
+  ltpd: { p: 2, beta: 5, c: 0 },
+  wbx: { beta: 2, life: 20000, bx: 10, time: 10000, conf: 90, c: 0, type: 'type1_binomial' },
+  ltfr: { fr: 1, unit: 'pct1kh', time: 1000, conf: 90, c: 0 },
+  aql: { lot: 1500, level: 'II', val: 1.0, type: 'Normal' },
+};
+
+const SUB_TABS = [
+  { id: 'success_run', label: '무고장 보증' },
+  { id: 'ltpd', label: 'LTPD' },
+  { id: 'weibull_bx', label: 'Weibull Bx' },
+  { id: 'ltfr', label: 'LTFR' },
+  { id: 'aql', label: 'AQL (ISO 2859-1)' },
+];
+
+export function getSessionSnapshot() {
+  return {
+    subTab: localState.subTab,
+    sr: { ...localState.sr },
+    ltpd: { ...localState.ltpd },
+    wbx: { ...localState.wbx },
+    ltfr: { ...localState.ltfr },
+    aql: { ...localState.aql },
+  };
+}
+
+export function restoreSessionSnapshot(snap) {
+  if (!snap || typeof snap !== 'object') return;
+  if (snap.subTab && SUB_TABS.some(t => t.id === snap.subTab)) localState.subTab = snap.subTab;
+  if (snap.sr) Object.assign(localState.sr, snap.sr);
+  if (snap.ltpd) Object.assign(localState.ltpd, snap.ltpd);
+  if (snap.wbx) Object.assign(localState.wbx, snap.wbx);
+  if (snap.ltfr) Object.assign(localState.ltfr, snap.ltfr);
+  if (snap.aql) Object.assign(localState.aql, snap.aql);
+}
+
+export function mountPlanningView(container, ctx, subTab = null, payload = null) {
+  if (subTab && SUB_TABS.some(t => t.id === subTab)) {
+    localState.subTab = subTab;
+  }
+  if (payload?.ltpdFromAql) {
+    localState.lastAqlLink = payload.ltpdFromAql;
+    localState.ltpd.p = parseFloat(payload.ltpdFromAql.ltpdPct.toFixed(2));
+    localState.ltpd.beta = 10;
+    localState.ltpd.c = payload.ltpdFromAql.c;
+    localState.subTab = 'ltpd';
+  }
+  renderShell(container, ctx);
+}
+
+export function unmountPlanningView() {
+  Charts.destroyAll();
+}
+
+function renderShell(container, ctx) {
+  container.innerHTML = `
+    <div class="sub-tabs">
+      ${SUB_TABS.map(t => `
+        <button type="button" class="sub-tab-btn${localState.subTab === t.id ? ' active' : ''}" data-subtab="${t.id}">
+          ${escHtml(t.label)}
+        </button>`).join('')}
+    </div>
+    <div id="plan-sub-body"></div>
+  `;
+
+  container.querySelectorAll('.sub-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      Charts.destroyAll();
+      localState.subTab = btn.dataset.subtab;
+      if (ctx.syncSubTab) ctx.syncSubTab('planning', localState.subTab);
+      renderShell(container, ctx);
+    });
+  });
+
+  const body = container.querySelector('#plan-sub-body');
+  if (localState.subTab === 'success_run') renderSuccessRun(body, ctx);
+  else if (localState.subTab === 'ltpd') renderLTPD(body, ctx);
+  else if (localState.subTab === 'weibull_bx') renderWeibullBx(body, ctx);
+  else if (localState.subTab === 'ltfr') renderLTFR(body, ctx);
+  else renderAQL(body, ctx);
+}
+
+function renderSuccessRun(body, ctx) {
+  const s = localState.sr;
+  body.innerHTML = `<div class="grid-cols-1-2">
+    <div class="glass-card">
+      <h3 class="section-title">무고장 보증 (Binomial)</h3>
+      ${labelWithHelp('신뢰수준 (C)', '통계적 확신 정도입니다. 보통 90% 또는 95%를 사용합니다.', 'sr-conf')}
+      <div class="input-with-unit"><input type="number" id="sr-conf" value="${s.conf}" min="1" max="99.99" step="1"><span class="input-unit">%</span></div>
+
+      <div style="margin-top:0.75rem">
+      ${labelWithHelp('목표 신뢰도 (R)', '보증하려는 생존 확률입니다. R=90%는 불량률 10% 이하를 의미합니다.', 'sr-rel')}
+      <div class="input-with-unit"><input type="number" id="sr-rel" value="${s.rel}" min="1" max="99.99" step="0.1"><span class="input-unit">%</span></div>
+      </div>
+
+      <div style="margin-top:0.75rem">
+      ${labelWithHelp('허용 고장수 (c)', '시험 중 허용할 최대 고장 개수입니다. c=0이 최소 시료수를 요구합니다.', 'sr-c')}
+      <input type="number" id="sr-c" value="${s.c}" min="0" max="20" step="1">
+      </div>
+
+      <div id="sr-err" style="display:none;margin-top:0.75rem"></div>
+      <button type="button" id="sr-run" class="btn btn-primary" style="width:100%;margin-top:1rem">시료수 계산</button>
+    </div>
+    <div id="sr-result" class="glass-card"></div>
+  </div>`;
+
+  const run = () => {
+    const errEl = body.querySelector('#sr-err');
+    clearInlineError(errEl);
+    try {
+      const C = parseFloat(body.querySelector('#sr-conf').value);
+      const R = parseFloat(body.querySelector('#sr-rel').value);
+      const c = parseInt(body.querySelector('#sr-c').value, 10);
+      localState.sr = { conf: C, rel: R, c };
+
+      const n = calculateBinomialSampleSize(C / 100, R / 100, c);
+      if (n < 0) throw new Error('탐색 한도(100,000개)를 초과했습니다. 목표 신뢰도나 신뢰수준을 조정하세요.');
+      const nextCN = calculateBinomialSampleSize(C / 100, R / 100, c + 1);
+      const ncMatrix = generateNCMatrix(C / 100, R / 100, 5);
+      const ocData = generateOCCurve(n, c);
+      const insight = explainSamplePlan('success_run', { confidence: C, reliability: R, allowedFailures: c, nextCN }, { n }, ctx.state.unit);
+
+      const steps = c === 0
+        ? formulaStep('무고장 보증 공식 (c = 0)', `n = \\left\\lceil \\frac{\\ln(1-C)}{\\ln(R)} \\right\\rceil = \\left\\lceil \\frac{\\ln(${(1 - C / 100).toFixed(4)})}{\\ln(${(R / 100).toFixed(4)})} \\right\\rceil = ${n}`)
+        : formulaStep('정밀 이항분포 조건 (c > 0)', `\\sum_{k=0}^{${c}} \\binom{n}{k} p^k (1-p)^{n-k} \\le 1-C,\\quad p=${(1 - R / 100).toFixed(4)},\\; C=${(C / 100).toFixed(4)} \\Rightarrow n=${n}`);
+
+      const resEl = body.querySelector('#sr-result');
+      resEl.innerHTML = `
+        ${renderMetricStrip([
+          { label: '필요 시료수 (n)', value: `${fmtInt(n)}개`, tone: 'accent', sub: `허용 고장 c=${c}` },
+          { label: '신뢰수준 (C)', value: `${C}%` },
+          { label: '목표 신뢰도 (R)', value: `${R}%`, tone: 'success' },
+        ])}
+        ${renderInsightCard(insight, 'sr')}
+        <div class="seg-tabs">
+          <button type="button" class="seg-btn active" data-pane="chart">OC 곡선</button>
+          <button type="button" class="seg-btn" data-pane="detail">시료수표 · 수식</button>
+        </div>
+        <div class="seg-pane active" data-pane="chart">
+          <div class="chart-container" style="height:260px"><canvas id="sr-oc-chart"></canvas></div>
+        </div>
+        <div class="seg-pane" data-pane="detail">
+          <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <table>
+              <thead><tr><th>허용 고장수 (c)</th><th>필요 시료수 (n)</th></tr></thead>
+              <tbody>${ncMatrix.map(row => `<tr${row.c === c ? ' class="row-selected"' : ''}>
+                <td>${row.c}</td><td><strong>${row.n > 0 ? fmtInt(row.n) : '한도 초과'}</strong></td>
+              </tr>`).join('')}</tbody>
+            </table>
+          </div>
+          <div class="formula-section">${steps}</div>
+        </div>
+      `;
+      bindCommonInteractions(resEl);
+      initSegmentTabs(resEl, (paneId) => {
+        if (paneId === 'chart') Charts.resizeAll();
+        if (paneId === 'detail') renderKaTeX(resEl);
+      });
+      Charts.drawOCCurve('sr-oc-chart', ocData, n, c, 100 - R, 1 - C / 100);
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+    }
+  };
+
+  body.querySelector('#sr-run').addEventListener('click', run);
+  bindCommonInteractions(body);
+  run();
+}
+
+function renderLTPD(body, ctx) {
+  const prefill = localState.lastAqlLink;
+  localState.lastAqlLink = null;
+  const s = localState.ltpd;
+  const banner = prefill
+    ? `<div class="info-box info" style="margin-bottom:0.8rem">AQL 연계: n=${prefill.n}, Ac=${prefill.c} 조건의 LTPD(β=10%)는 약 <strong>${prefill.ltpdPct.toFixed(2)}%</strong>입니다.</div>`
+    : '';
+
+  body.innerHTML = `<div class="grid-cols-1-2">
+    <div class="glass-card">
+      <h3 class="section-title">LTPD (소비자 위험)</h3>
+      ${banner}
+      ${labelWithHelp('허용 불량률 (LTPD, p)', '소비자가 받아들일 수 없는 최대 불량률 상한입니다.', 'ltpd-p')}
+      <div class="input-with-unit"><input type="number" id="ltpd-p" value="${s.p}" min="0.01" max="50" step="0.1"><span class="input-unit">%</span></div>
+
+      <div style="margin-top:0.75rem">
+      ${labelWithHelp('소비자 위험 (β)', '불량 로트를 잘못 합격시킬 최대 허용 확률입니다. 보통 5% 또는 10%입니다.', 'ltpd-beta')}
+      <div class="input-with-unit"><input type="number" id="ltpd-beta" value="${s.beta}" min="0.1" max="50" step="0.1"><span class="input-unit">%</span></div>
+      </div>
+
+      <div style="margin-top:0.75rem">
+      ${labelWithHelp('허용 불량수 (c)', '검사 시 허용할 최대 불량 개수입니다.', 'ltpd-c')}
+      <input type="number" id="ltpd-c" value="${s.c}" min="0" max="20" step="1">
+      </div>
+
+      <div id="ltpd-err" style="display:none;margin-top:0.75rem"></div>
+      <button type="button" id="ltpd-run" class="btn btn-primary" style="width:100%;margin-top:1rem">검사 수량 계산</button>
+    </div>
+    <div id="ltpd-result" class="glass-card"></div>
+  </div>`;
+
+  const run = () => {
+    const errEl = body.querySelector('#ltpd-err');
+    clearInlineError(errEl);
+    try {
+      const p = parseFloat(body.querySelector('#ltpd-p').value);
+      const beta = parseFloat(body.querySelector('#ltpd-beta').value);
+      const c = parseInt(body.querySelector('#ltpd-c').value, 10);
+      localState.ltpd = { p, beta, c };
+
+      const res = calculateLTPD(p, beta, c);
+      if (res.n < 0) throw new Error('탐색 한도(100,000개)를 초과했습니다.');
+      const ocData = generateOCCurve(res.n, c, Math.min(0.5, Math.max(0.15, (p / 100) * 3)));
+      const insight = explainSamplePlan('ltpd', { ltpdPercent: p, betaPercent: beta, allowedFailures: c }, res, ctx.state.unit);
+
+      const steps =
+        formulaStep('Exact Binomial 공식 (권장)', `P(X \\le ${c} \\mid n, p=${(p / 100).toFixed(4)}) \\le ${(beta / 100).toFixed(3)} \\Rightarrow n=${res.n}`) +
+        formulaStep('참고: 포아송 근사 공식', `n_{\\text{Poisson}} = \\left\\lceil \\frac{\\chi^2(${(1 - beta / 100).toFixed(3)},\\,${res.df})}{2 \\times ${(p / 100).toFixed(4)}} \\right\\rceil = ${res.nPoisson}`);
+
+      const resEl = body.querySelector('#ltpd-result');
+      resEl.innerHTML = `
+        ${renderMetricStrip([
+          { label: '필요 검사 수량 (Exact)', value: `${fmtInt(res.n)}개`, tone: 'accent' },
+          { label: '포아송 근사 (참고)', value: `${fmtInt(res.nPoisson)}개` },
+          { label: 'LTPD / β', value: `${p}% / ${beta}%` },
+        ])}
+        ${renderInsightCard(insight, 'ltpd')}
+        <div class="seg-tabs">
+          <button type="button" class="seg-btn active" data-pane="chart">OC 곡선</button>
+          <button type="button" class="seg-btn" data-pane="formula">계산 공식</button>
+        </div>
+        <div class="seg-pane active" data-pane="chart">
+          <div class="chart-container" style="height:260px"><canvas id="ltpd-oc-chart"></canvas></div>
+        </div>
+        <div class="seg-pane" data-pane="formula">
+          <div class="formula-section">${steps}</div>
+        </div>
+      `;
+      bindCommonInteractions(resEl);
+      initSegmentTabs(resEl, (paneId) => {
+        if (paneId === 'chart') Charts.resizeAll();
+        if (paneId === 'formula') renderKaTeX(resEl);
+      });
+      Charts.drawOCCurve('ltpd-oc-chart', ocData, res.n, c, p, beta / 100);
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+    }
+  };
+
+  body.querySelector('#ltpd-run').addEventListener('click', run);
+  bindCommonInteractions(body);
+  run();
+}
+
+function renderWeibullBx(body, ctx) {
+  const unit = ctx.state.unit;
+  const s = localState.wbx;
+  body.innerHTML = `<div class="grid-cols-1-2">
+    <div class="glass-card">
+      <h3 class="section-title">Weibull Bx 수명 보증</h3>
+      ${labelWithHelp('형상모수 (β)', 'β < 1 초기고장, β ≈ 1 우발고장, β > 1 마모고장.', 'wbx-beta')}
+      <input type="number" id="wbx-beta" value="${s.beta}" min="0.1" step="0.1">
+
+      <div style="margin-top:0.75rem">
+      ${labelWithHelp(`목표 Bx 수명 (${unit})`, '예: B10=20,000이면 10% 고장 시점이 20,000 이상임을 보증합니다.', 'wbx-life')}
+      <div class="input-with-unit"><input type="number" id="wbx-life" value="${s.life}" min="1" step="100"><span class="input-unit">${escHtml(unit)}</span></div>
+      </div>
+
+      <div style="margin-top:0.75rem">
+      ${labelWithHelp(`시험 시간 (${unit})`, '실제 또는 가속 등가 시험 시간입니다.', 'wbx-time')}
+      <div class="input-with-unit"><input type="number" id="wbx-time" value="${s.time}" min="1" step="100"><span class="input-unit">${escHtml(unit)}</span></div>
+      </div>
+
+      <details class="adv-panel" id="wbx-adv">
+        <summary>보증 옵션 (<span id="wbx-adv-sum">B${s.bx} · ${s.conf}% · c=${s.c}</span>)</summary>
+        <div class="adv-panel-body">
+          <div class="grid-2">
+            <div>
+              ${labelWithHelp('Bx 고장률 (%)', 'B1=1%, B5=5%, B10=10%', 'wbx-bx')}
+              <div class="input-with-unit"><input type="number" id="wbx-bx" value="${s.bx}" min="0.1" max="50" step="0.5"><span class="input-unit">%</span></div>
+            </div>
+            <div>
+              ${labelWithHelp('신뢰수준 (C)', '보통 90% 또는 95%', 'wbx-conf')}
+              <div class="input-with-unit"><input type="number" id="wbx-conf" value="${s.conf}" min="1" max="99.99" step="1"><span class="input-unit">%</span></div>
+            </div>
+          </div>
+          <div style="margin-top:0.65rem">
+            ${labelWithHelp('허용 고장수 (c)', 'c=0 무고장 보증', 'wbx-c')}
+            <input type="number" id="wbx-c" value="${s.c}" min="0" max="20" step="1">
+          </div>
+          <div style="margin-top:0.65rem">
+            ${labelWithHelp('계산 기준 (시험 방식)', '고정시간 비복원 시험은 Type-I(Exact Binomial)이 정확합니다.', 'wbx-type')}
+            <select id="wbx-type">
+              <option value="type1_binomial"${s.type === 'type1_binomial' ? ' selected' : ''}>Type-I 고정시간 (Exact Binomial)</option>
+              <option value="type2_chi2"${s.type === 'type2_chi2' ? ' selected' : ''}>Type-II / 복원 (χ² 근사)</option>
+            </select>
+          </div>
+        </div>
+      </details>
+
+      <div id="wbx-err" style="display:none;margin-top:0.75rem"></div>
+      <button type="button" id="wbx-run" class="btn btn-primary" style="width:100%;margin-top:1rem">시료수 계산</button>
+    </div>
+    <div id="wbx-result" class="glass-card"></div>
+  </div>`;
+
+  const run = () => {
+    const errEl = body.querySelector('#wbx-err');
+    clearInlineError(errEl);
+    try {
+      const beta = parseFloat(body.querySelector('#wbx-beta').value);
+      const life = parseFloat(body.querySelector('#wbx-life').value);
+      const bx = parseFloat(body.querySelector('#wbx-bx').value);
+      const time = parseFloat(body.querySelector('#wbx-time').value);
+      const conf = parseFloat(body.querySelector('#wbx-conf').value);
+      const c = parseInt(body.querySelector('#wbx-c').value, 10);
+      const type = body.querySelector('#wbx-type').value;
+      localState.wbx = { beta, life, bx, time, conf, c, type };
+      const sum = body.querySelector('#wbx-adv-sum');
+      if (sum) sum.textContent = `B${bx} · ${conf}% · c=${c}`;
+
+      const inputs = {
+        beta,
+        targetBxLife: life,
+        bxPercent: bx,
+        testTime: time,
+        confidence: conf / 100,
+        allowedFailures: c,
+        testType: type,
+      };
+      const res = calculateWeibullBxSampleSize(inputs);
+      const tradeoff = generateBxTradeoff(inputs).map(d => ({ x: d.t, y: d.n }));
+      const insight = explainSamplePlan('weibull_bx', inputs, res, unit);
+
+      const steps =
+        formulaStep('1. 목표 특성수명(η) 역산', `\\eta = \\frac{${inputs.targetBxLife}}{(-\\ln(1-${(inputs.bxPercent / 100).toFixed(4)}))^{1/${inputs.beta}}} = ${res.eta.toFixed(1)}`) +
+        formulaStep('2. 시험 종료 시점 고장 확률', `p_{test} = 1 - \\exp\\!\\left(-\\left(\\frac{${inputs.testTime}}{${res.eta.toFixed(1)}}\\right)^{${inputs.beta}}\\right) = ${res.pTest.toFixed(6)}`) +
+        formulaStep('3. 필요 시료수 (Type-I vs Type-II)', `n_{\\text{Binomial}} = ${res.nExactBinomial},\\quad n_{\\chi^2} = \\left\\lceil \\frac{${res.chi2Val.toFixed(4)}}{2(${inputs.testTime}/${res.eta.toFixed(1)})^{${inputs.beta}}} \\right\\rceil = ${res.nChi2Approx}`);
+
+      const resEl = body.querySelector('#wbx-result');
+      resEl.innerHTML = `
+        ${renderMetricStrip([
+          { label: '필요 시료수 (n)', value: res.n > 0 ? `${fmtInt(res.n)}개` : '초과', tone: 'accent' },
+          { label: 'Type-I (Exact)', value: res.nExactBinomial > 0 ? `${fmtInt(res.nExactBinomial)}개` : '초과' },
+          { label: 'Type-II (χ²)', value: `${fmtInt(res.nChi2Approx)}개` },
+        ])}
+        ${renderInsightCard(insight, 'wbx')}
+        <div class="seg-tabs">
+          <button type="button" class="seg-btn active" data-pane="chart">시간-시료수 트레이드오프</button>
+          <button type="button" class="seg-btn" data-pane="formula">계산 공식</button>
+        </div>
+        <div class="seg-pane active" data-pane="chart">
+          <div class="chart-container" style="height:260px"><canvas id="wbx-chart"></canvas></div>
+        </div>
+        <div class="seg-pane" data-pane="formula">
+          <div class="formula-section">${steps}</div>
+        </div>
+      `;
+      bindCommonInteractions(resEl);
+      initSegmentTabs(resEl, (paneId) => {
+        if (paneId === 'chart') Charts.resizeAll();
+        if (paneId === 'formula') renderKaTeX(resEl);
+      });
+      Charts.drawTradeoff('wbx-chart', tradeoff, {
+        xLabel: `시험 시간 (${unit})`,
+        yLabel: '필요 시료수 (n)',
+        highlightPoint: res.n > 0 ? { x: inputs.testTime, y: res.n } : null,
+      });
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+    }
+  };
+
+  body.querySelector('#wbx-run').addEventListener('click', run);
+  bindCommonInteractions(body);
+  run();
+}
+
+function renderLTFR(body, ctx) {
+  const unit = ctx.state.unit;
+  const s = localState.ltfr;
+  body.innerHTML = `<div class="grid-cols-1-2">
+    <div class="glass-card">
+      <h3 class="section-title">LTFR (고장률 기반)</h3>
+      ${labelWithHelp('목표 고장률 상한', '보증하려는 최대 고장률과 단위를 선택하세요.', 'ltfr-fr')}
+      <div class="grid-2">
+        <input type="number" id="ltfr-fr" value="${s.fr}" min="0.000001" step="0.1">
+        <select id="ltfr-unit">
+          <option value="pct1kh"${s.unit === 'pct1kh' ? ' selected' : ''}>% / 1,000h</option>
+          <option value="FIT"${s.unit === 'FIT' ? ' selected' : ''}>FIT (10⁻⁹/h)</option>
+          <option value="pct1h"${s.unit === 'pct1h' ? ' selected' : ''}>% / h</option>
+          <option value="perHour"${s.unit === 'perHour' ? ' selected' : ''}>/ h</option>
+        </select>
+      </div>
+
+      <div style="margin-top:0.75rem">
+      ${labelWithHelp('1대당 시험 시간 (h)', '총 누적 시험시간을 이 시간으로 나누어 시료수를 구합니다.', 'ltfr-time')}
+      <div class="input-with-unit"><input type="number" id="ltfr-time" value="${s.time}" min="1" step="100"><span class="input-unit">h</span></div>
+      </div>
+
+      <div class="grid-2" style="margin-top:0.75rem">
+        <div>
+          ${labelWithHelp('신뢰수준 (C)', '보통 90% 또는 95%', 'ltfr-conf')}
+          <div class="input-with-unit"><input type="number" id="ltfr-conf" value="${s.conf}" min="1" max="99.99" step="1"><span class="input-unit">%</span></div>
+        </div>
+        <div>
+          ${labelWithHelp('허용 고장수 (c)', 'c=0 무고장 보증', 'ltfr-c')}
+          <input type="number" id="ltfr-c" value="${s.c}" min="0" max="20" step="1">
+        </div>
+      </div>
+
+      <div id="ltfr-err" style="display:none;margin-top:0.75rem"></div>
+      <button type="button" id="ltfr-run" class="btn btn-primary" style="width:100%;margin-top:1rem">시료수 계산</button>
+    </div>
+    <div id="ltfr-result" class="glass-card"></div>
+  </div>`;
+
+  const run = () => {
+    const errEl = body.querySelector('#ltfr-err');
+    clearInlineError(errEl);
+    try {
+      const fr = parseFloat(body.querySelector('#ltfr-fr').value);
+      const frUnit = body.querySelector('#ltfr-unit').value;
+      const time = parseFloat(body.querySelector('#ltfr-time').value);
+      const conf = parseFloat(body.querySelector('#ltfr-conf').value);
+      const c = parseInt(body.querySelector('#ltfr-c').value, 10);
+      localState.ltfr = { fr, unit: frUnit, time, conf, c };
+
+      const inputs = {
+        targetFR: fr,
+        frUnit,
+        testTime: time,
+        confidence: conf / 100,
+        allowedFailures: c,
+      };
+      const res = calculateLTFR(inputs);
+      const insight = explainSamplePlan('ltfr', inputs, res, unit);
+      const steps =
+        formulaStep('총 누적 시험시간 공식', `T_{\\text{total}} = \\frac{\\chi^2(${(inputs.confidence * 100).toFixed(0)}\\%,\\,${res.df})}{2\\lambda} = \\frac{${res.chi2Val.toFixed(4)}}{2 \\times ${res.lambda.toExponential(3)}} = ${Math.round(res.totalTime).toLocaleString()} \\text{ h}`) +
+        formulaStep('필요 시료수', `n = \\left\\lceil \\frac{T_{\\text{total}}}{t_{\\text{test}}} \\right\\rceil = \\left\\lceil \\frac{${Math.round(res.totalTime)}}{${inputs.testTime}} \\right\\rceil = ${res.n}`);
+
+      const resEl = body.querySelector('#ltfr-result');
+      resEl.innerHTML = `
+        ${renderMetricStrip([
+          { label: '필요 시료수 (n)', value: `${fmtInt(res.n)}개`, tone: 'accent' },
+          { label: '총 누적 시험시간', value: `${fmtInt(res.totalTime)}h` },
+          { label: '목표 MTBF', value: `${fmtInt(res.mtbf)}h`, tone: 'success' },
+        ])}
+        ${renderInsightCard(insight, 'ltfr')}
+        <div class="formula-section" style="margin-top:0.85rem">${steps}</div>
+      `;
+      bindCommonInteractions(resEl);
+      renderKaTeX(resEl);
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+    }
+  };
+
+  body.querySelector('#ltfr-run').addEventListener('click', run);
+  bindCommonInteractions(body);
+  run();
+}
+
+function renderAQL(body, ctx) {
+  const s = localState.aql;
+  body.innerHTML = `
+    <div class="glass-card" style="margin-bottom:1rem">
+      <div class="grid-4" style="align-items:end">
+        <div>
+          ${labelWithHelp('로트 크기 (N)', '검사 대상 생산/입고 로트의 전체 수량입니다.', 'aql-lot')}
+          <input type="number" id="aql-lot" value="${s.lot}" min="2" step="1">
+        </div>
+        <div>
+          ${labelWithHelp('검사 수준', '일반검사 II(GII)가 업계 표준입니다.', 'aql-level')}
+          <select id="aql-level">
+            <option value="S-1"${s.level === 'S-1' ? ' selected' : ''}>S-1 (특수)</option>
+            <option value="S-2"${s.level === 'S-2' ? ' selected' : ''}>S-2 (특수)</option>
+            <option value="S-3"${s.level === 'S-3' ? ' selected' : ''}>S-3 (특수)</option>
+            <option value="S-4"${s.level === 'S-4' ? ' selected' : ''}>S-4 (특수)</option>
+            <option value="I"${s.level === 'I' ? ' selected' : ''}>GI (일반 I)</option>
+            <option value="II"${s.level === 'II' ? ' selected' : ''}>GII (일반 II · 표준)</option>
+            <option value="III"${s.level === 'III' ? ' selected' : ''}>GIII (일반 III)</option>
+          </select>
+        </div>
+        <div>
+          ${labelWithHelp('AQL (%)', '합격품질수준(평균 불량률 상한)입니다.', 'aql-val')}
+          <select id="aql-val">
+            ${AQLStandards.AQL_VALUES.map(v => `<option value="${v}"${Math.abs(v - s.val) < 1e-9 ? ' selected' : ''}>${v}%</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          ${labelWithHelp('검사 엄격도', '보통(Normal) · 까다로운(Tightened) · 수월한(Reduced)', 'aql-type')}
+          <select id="aql-type">
+            <option value="Normal"${s.type === 'Normal' ? ' selected' : ''}>보통 (Normal)</option>
+            <option value="Tightened"${s.type === 'Tightened' ? ' selected' : ''}>까다로운 (Tightened)</option>
+            <option value="Reduced"${s.type === 'Reduced' ? ' selected' : ''}>수월한 (Reduced)</option>
+          </select>
+        </div>
+      </div>
+      <div id="aql-err" style="display:none;margin-top:0.75rem"></div>
+    </div>
+    <div id="aql-output"></div>
+  `;
+
+  const run = () => {
+    const errEl = body.querySelector('#aql-err');
+    clearInlineError(errEl);
+    try {
+      const lotSize = parseInt(body.querySelector('#aql-lot').value, 10) || 2;
+      const level = body.querySelector('#aql-level').value;
+      const aql = parseFloat(body.querySelector('#aql-val').value);
+      const type = body.querySelector('#aql-type').value;
+      localState.aql = { lot: lotSize, level, val: aql, type };
+
+      const { letter, range } = AQLStandards.getCodeLetter(lotSize, level);
+      const plan = AQLStandards.getSamplingPlan(letter, aql, type, lotSize);
+      const insight = explainSamplePlan('aql', { lotSize, level, aql, type }, plan, ctx.state.unit);
+      const table = AQLStandards.getTable(type);
+      const letters = AQLStandards.getLettersForType(type);
+
+      const outEl = body.querySelector('#aql-output');
+      outEl.innerHTML = `
+        <div class="glass-card">
+          ${renderMetricStrip([
+            { label: '코드 문자', value: `${plan.code}${plan.arrowDir ? ` → ${plan.usedCode}` : ''}`, tone: 'accent', sub: `로트 ${range}` },
+            { label: '샘플 수 (n)', value: `${fmtInt(plan.effectiveN)}개` },
+            { label: '합격 판정 (Ac)', value: `${plan.ac}`, tone: 'success' },
+            { label: '불합격 판정 (Re)', value: `${plan.re}`, tone: 'danger' },
+          ])}
+          ${renderInsightCard(insight, 'aql')}
+
+          <div class="seg-tabs">
+            <button type="button" class="seg-btn active" data-pane="oc">OC 곡선 · 검증</button>
+            <button type="button" class="seg-btn" data-pane="master">ISO 2859-1 마스터 표</button>
+          </div>
+
+          <div class="seg-pane active" data-pane="oc">
+            <div class="chart-container" style="height:250px"><canvas id="aql-oc-chart"></canvas></div>
+            <button type="button" id="aql-to-ltpd" class="btn btn-secondary btn-sm" style="margin-top:0.85rem">
+              이 계획의 소비자 위험(LTPD, β=10%) 역산 검증 →
+            </button>
+          </div>
+
+          <div class="seg-pane" data-pane="master">
+            <div class="table-wrapper">
+              <table class="aql-full-table">
+                <thead>
+                  <tr>
+                    <th>코드</th><th>n</th>
+                    ${AQLStandards.AQL_VALUES.map(v => `<th class="${Math.abs(v - aql) < 1e-6 ? 'aql-highlight-col' : ''}">${v}%</th>`).join('')}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${letters.map(ltr => {
+                    const isUsedRow = ltr === plan.usedCode;
+                    const nVal = AQLStandards.getSampleSize(ltr, type);
+                    const row = table[ltr] || {};
+                    return `<tr class="${isUsedRow ? 'aql-highlight-row' : ''}">
+                      <td class="${ltr === letter ? 'aql-highlight-code' : ''}"><strong>${ltr}</strong></td>
+                      <td>${nVal}</td>
+                      ${AQLStandards.AQL_VALUES.map(v => {
+                        const isCol = Math.abs(v - aql) < 1e-6;
+                        const cell = row[String(v)];
+                        const cls = isUsedRow && isCol ? 'aql-highlight-cell' : (isCol ? 'aql-highlight-col' : '');
+                        const txt = Array.isArray(cell) ? `${cell[0]}-${cell[1]}` : (cell === 'D' ? '↓' : cell === 'U' ? '↑' : '-');
+                        return `<td class="${cls}">${txt}</td>`;
+                      }).join('')}
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+
+      bindCommonInteractions(outEl);
+      initSegmentTabs(outEl, (paneId) => {
+        if (paneId === 'oc') Charts.resizeAll();
+      });
+      const aqlOcData = generateOCCurve(plan.effectiveN, plan.ac, Math.min(0.5, Math.max(0.1, (aql / 100) * 6)));
+      const paAtAql = binomialCDF(plan.ac, plan.effectiveN, aql / 100);
+      Charts.drawOCCurve('aql-oc-chart', aqlOcData, plan.effectiveN, plan.ac, aql, paAtAql);
+      outEl.querySelector('#aql-to-ltpd').addEventListener('click', () => {
+        const ltpdPct = findLTPDForNC(plan.effectiveN, plan.ac, 0.10);
+        ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: plan.effectiveN, c: plan.ac, ltpdPct } });
+      });
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+    }
+  };
+
+  ['#aql-lot', '#aql-level', '#aql-val', '#aql-type'].forEach(sel => {
+    body.querySelector(sel).addEventListener('change', run);
+    body.querySelector(sel).addEventListener('input', run);
+  });
+  bindCommonInteractions(body);
+  run();
+}

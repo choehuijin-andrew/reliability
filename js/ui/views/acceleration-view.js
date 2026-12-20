@@ -1,0 +1,994 @@
+/**
+ * acceleration-view.js — 가속 수명 시험 탭 (시험 설계 + ALT 동시 MLE 데이터 분석)
+ */
+
+import {
+  computeAF,
+  designTest,
+  generateTradeoff,
+  generateAFvsStress,
+  REFERENCE_DATA,
+  verifyReference,
+} from '../../engines/acceleration.js';
+import { fitALT } from '../../engines/alt-analysis.js';
+import { parseTabularText } from '../../core/parser.js';
+import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js';
+import {
+  escHtml,
+  fmtNum,
+  fmtInt,
+  fmtCI,
+  labelWithHelp,
+  renderMetricStrip,
+  renderInsightCard,
+  initSegmentTabs,
+  renderKaTeX,
+  formulaStep,
+  renderInlineError,
+  clearInlineError,
+  bindCommonInteractions,
+  openPasteModal,
+  showToast,
+} from '../components.js';
+import { Charts } from '../charts.js';
+
+let _altHot = null;
+
+const localState = {
+  subTab: 'design',
+  model: 'arrhenius',
+  goal: 'test_time',
+  ea: 0.7,
+  tUse: 55,
+  tStress: 125,
+  rhUse: 60,
+  rhStress: 85,
+  nPeck: 3.0,
+  dtUse: 20,
+  dtStress: 100,
+  m: 1.9,
+  vUse: 3.3,
+  vStress: 5.0,
+  nPower: 7.0,
+  b: 1.2,
+  sUse: 1.0,
+  sStress: 1.5,
+  fUse: 1.0,
+  fStress: 24.0,
+  tMaxUse: 50,
+  tMaxStress: 125,
+  nlEa: 0.123,
+  nFreq: 0.33,
+  beta: 1.5,
+  targetLife: 20000,
+  bxPercent: 10,
+  confidence: 90,
+  nSample: 10,
+  testTime: 1000,
+  allowedFailures: 0,
+  // ALT Analysis
+  designPane: 'charts',
+  altDist: 'weibull',
+  altPreset: 'arrhenius',
+  altConf: 95,
+  altStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  altRows: null,
+  altResult: null,
+};
+
+const ALT_PRESETS = {
+  arrhenius: {
+    label: 'Arrhenius (온도 단독)',
+    stresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+    rows: [
+      [85, 820, 'F', 1], [85, 1150, 'F', 1], [85, 1490, 'F', 1], [85, 1820, 'F', 1], [85, 2200, 'C', 1],
+      [105, 290, 'F', 1], [105, 380, 'F', 1], [105, 470, 'F', 1], [105, 560, 'F', 1], [105, 680, 'F', 1],
+      [125, 95, 'F', 1], [125, 130, 'F', 1], [125, 165, 'F', 1], [125, 210, 'F', 1], [125, 240, 'F', 1],
+    ],
+  },
+  ipl: {
+    label: 'IPL (전압 단독)',
+    stresses: [{ name: '전압(V)', type: 'log', useVal: 5 }],
+    rows: [
+      [10, 1450, 'F', 1], [10, 1890, 'F', 1], [10, 2340, 'F', 1], [10, 2780, 'F', 1], [10, 3100, 'C', 1],
+      [15, 380, 'F', 1], [15, 490, 'F', 1], [15, 610, 'F', 1], [15, 720, 'F', 1], [15, 810, 'F', 1],
+      [20, 115, 'F', 1], [20, 155, 'F', 1], [20, 195, 'F', 1], [20, 230, 'F', 1], [20, 265, 'F', 1],
+    ],
+  },
+  peck: {
+    label: 'Peck (온도 + 습도)',
+    stresses: [
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
+      { name: '습도(%RH)', type: 'log', useVal: 60 },
+    ],
+    rows: [
+      [65, 70, 2800, 'F', 1], [65, 70, 3600, 'F', 1], [65, 70, 4400, 'F', 1],
+      [65, 85, 1400, 'F', 1], [65, 85, 1850, 'F', 1], [65, 85, 2300, 'F', 1],
+      [85, 70, 580, 'F', 1], [85, 70, 740, 'F', 1], [85, 70, 910, 'F', 1],
+      [85, 85, 280, 'F', 1], [85, 85, 370, 'F', 1], [85, 85, 450, 'F', 1],
+    ],
+  },
+  temp_volt: {
+    label: '복합 (온도 + 전압)',
+    stresses: [
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
+      { name: '전압(V)', type: 'log', useVal: 5 },
+    ],
+    rows: [
+      [85, 10, 1900, 'F', 1], [85, 10, 2500, 'F', 1], [85, 10, 3100, 'F', 1],
+      [85, 15, 720, 'F', 1], [85, 15, 960, 'F', 1], [85, 15, 1180, 'F', 1],
+      [125, 10, 240, 'F', 1], [125, 10, 310, 'F', 1], [125, 10, 390, 'F', 1],
+      [125, 15, 92, 'F', 1], [125, 15, 125, 'F', 1], [125, 15, 155, 'F', 1],
+    ],
+  },
+};
+
+function cloneAltPresetRows(key) {
+  const preset = ALT_PRESETS[key] || ALT_PRESETS.arrhenius;
+  return preset.rows.map(r => r.slice());
+}
+
+if (!localState.altRows) {
+  localState.altRows = cloneAltPresetRows(localState.altPreset);
+}
+
+function flushAltGrid() {
+  if (_altHot) {
+    try {
+      localState.altRows = _altHot.getData().map(r => r.slice());
+    } catch {
+      // 그리드 정리 중 오류 무시
+    }
+  }
+}
+
+export function getSessionSnapshot() {
+  flushAltGrid();
+  const { altResult, ...rest } = localState;
+  return {
+    ...rest,
+    altStresses: localState.altStresses.map(s => ({ ...s })),
+    altRows: (localState.altRows || []).map(r => r.slice()),
+  };
+}
+
+export function restoreSessionSnapshot(snap) {
+  if (!snap || typeof snap !== 'object') return;
+  const { altResult, altStresses, altRows, ...rest } = snap;
+  Object.assign(localState, rest);
+  if (Array.isArray(altStresses) && altStresses.length > 0) {
+    localState.altStresses = altStresses.map(s => ({ ...s }));
+  }
+  if (Array.isArray(altRows) && altRows.length > 0) {
+    localState.altRows = altRows.map(r => r.slice());
+  }
+  localState.altResult = null;
+}
+
+export function mountAccelerationView(container, ctx, subTab = null, payload = null) {
+  if (subTab === 'design' || subTab === 'analysis') localState.subTab = subTab;
+  if (payload?.model) localState.model = payload.model;
+  renderShell(container, ctx);
+}
+
+export function unmountAccelerationView() {
+  flushAltGrid();
+  if (_altHot) {
+    _altHot.destroy();
+    _altHot = null;
+  }
+  Charts.destroyAll();
+}
+
+function renderShell(container, ctx) {
+  flushAltGrid();
+  if (_altHot) { _altHot.destroy(); _altHot = null; }
+  Charts.destroyAll();
+  container.innerHTML = `
+    <div class="sub-tabs">
+      <button type="button" class="sub-tab-btn${localState.subTab === 'design' ? ' active' : ''}" data-sub="design">가속 시험 설계 (AF 계산)</button>
+      <button type="button" class="sub-tab-btn${localState.subTab === 'analysis' ? ' active' : ''}" data-sub="analysis">가속 데이터 분석 (ALT MLE)</button>
+    </div>
+    <div id="acc-sub-body"></div>
+  `;
+  container.querySelectorAll('.sub-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      flushAltGrid();
+      localState.subTab = btn.dataset.sub;
+      if (ctx.syncSubTab) ctx.syncSubTab('acceleration', localState.subTab);
+      renderShell(container, ctx);
+    });
+  });
+
+  const body = container.querySelector('#acc-sub-body');
+  if (localState.subTab === 'design') renderDesign(body, ctx);
+  else renderALTAnalysis(body, ctx);
+}
+
+function modelInputsHtml(m) {
+  const num = (id, label, val, help, unit = '', step = '0.1') => `
+    <div style="margin-top:0.7rem">
+      ${labelWithHelp(label, help, id)}
+      <div class="input-with-unit">
+        <input type="number" id="${id}" value="${val}" step="${step}">
+        ${unit ? `<span class="input-unit">${escHtml(unit)}</span>` : ''}
+      </div>
+    </div>`;
+
+  if (m === 'arrhenius') {
+    return num('acc-ea', '활성화 에너지 (Ea)', localState.ea, '반도체 마모 0.7 eV, 부식 0.9 eV, EM 0.6 eV', 'eV', '0.05')
+      + `<div class="grid-2">${num('acc-tu', '사용 온도', localState.tUse, '실제 현장 동작 온도', '°C', '1')}${num('acc-ts', '시험 온도', localState.tStress, '가속 챔버 온도 (> 사용 온도)', '°C', '1')}</div>`;
+  }
+  if (m === 'peck') {
+    return num('acc-ea', '활성화 에너지 (Ea)', localState.ea, '수분 부식 대표값 0.9 eV', 'eV', '0.05')
+      + num('acc-n-peck', '습도 지수 (n)', localState.nPeck, 'Peck(1986) 표준값 2.7~3.0', '', '0.1')
+      + `<div class="grid-2">${num('acc-tu', '사용 온도', localState.tUse, '현장 온도', '°C', '1')}${num('acc-ts', '시험 온도', localState.tStress, '가속 온도', '°C', '1')}</div>`
+      + `<div class="grid-2">${num('acc-rhu', '사용 습도', localState.rhUse, '현장 상대습도', '%RH', '1')}${num('acc-rhs', '시험 습도', localState.rhStress, '가속 상대습도', '%RH', '1')}</div>`;
+  }
+  if (m === 'coffin_manson') {
+    return num('acc-m', '피로 지수 (m)', localState.m, 'SnPb 솔더 1.9, 무연 솔더 2.2~2.5', '', '0.1')
+      + `<div class="grid-2">${num('acc-dtu', '사용 온도폭 (ΔTu)', localState.dtUse, '현장 1사이클 온도차', '°C', '1')}${num('acc-dts', '시험 온도폭 (ΔTs)', localState.dtStress, '열충격 시험 온도차', '°C', '1')}</div>`;
+  }
+  if (m === 'inverse_power') {
+    return num('acc-np', '가속 지수 (n)', localState.nPower, 'TDDB 7~9, MLCC 6, 베어링 3', '', '0.1')
+      + `<div class="grid-2">${num('acc-vu', '사용 스트레스', localState.vUse, '정격 전압/전류/하중', '', '0.1')}${num('acc-vs', '시험 스트레스', localState.vStress, '가속 전압/전류/하중', '', '0.1')}</div>`;
+  }
+  if (m === 'eyring') {
+    return num('acc-ea', '활성화 에너지 (Ea)', localState.ea, '열 활성화 에너지', 'eV', '0.05')
+      + `<div class="grid-2">${num('acc-tu', '사용 온도', localState.tUse, '현장 온도', '°C', '1')}${num('acc-ts', '시험 온도', localState.tStress, '시험 온도', '°C', '1')}</div>`
+      + num('acc-ey-b', '비열 계수 (B)', localState.b, '비열 스트레스 민감도 계수 (0이면 열 단독)', '', '0.1')
+      + `<div class="grid-2">${num('acc-ey-su', '사용 비열값', localState.sUse, '0 기준 입력 가능', '', '0.1')}${num('acc-ey-ss', '시험 비열값', localState.sStress, '가속 비열값', '', '0.1')}</div>`;
+  }
+  if (m === 'norris_landzberg') {
+    return `<div class="grid-2">${num('acc-m', '피로 지수 (m)', localState.m, '솔더 열피로 지수', '', '0.1')}${num('acc-nl-ea', '활성화 에너지 (Ea)', localState.nlEa, '표준 0.123 eV', 'eV', '0.005')}</div>`
+      + `<div class="grid-2">${num('acc-dtu', '사용 ΔT', localState.dtUse, '현장 온도폭', '°C', '1')}${num('acc-dts', '시험 ΔT', localState.dtStress, '시험 온도폭', '°C', '1')}</div>`
+      + `<div class="grid-2">${num('acc-fu', '사용 주파수', localState.fUse, 'cycle/day', 'cpd', '0.5')}${num('acc-fs', '시험 주파수', localState.fStress, 'cycle/day', 'cpd', '1')}</div>`
+      + `<div class="grid-2">${num('acc-tmu', '사용 Tmax', localState.tMaxUse, '최고 온도', '°C', '1')}${num('acc-tms', '시험 Tmax', localState.tMaxStress, '최고 온도', '°C', '1')}</div>`;
+  }
+  // arrhenius_power
+  return `<div class="grid-2">${num('acc-ea', 'Ea', localState.ea, '열 활성화 에너지', 'eV', '0.05')}${num('acc-np', '지수 (n)', localState.nPower, '전압/하중 지수', '', '0.1')}</div>`
+    + `<div class="grid-2">${num('acc-tu', '사용 온도', localState.tUse, '현장 온도', '°C', '1')}${num('acc-ts', '시험 온도', localState.tStress, '시험 온도', '°C', '1')}</div>`
+    + `<div class="grid-2">${num('acc-vu', '사용 전압/하중', localState.vUse, '정격 조건', '', '0.1')}${num('acc-vs', '시험 전압/하중', localState.vStress, '가속 조건', '', '0.1')}</div>`;
+}
+
+function readModelParams(body, m) {
+  const g = (id) => parseFloat(body.querySelector(`#${id}`)?.value);
+  if (m === 'arrhenius') {
+    localState.ea = g('acc-ea'); localState.tUse = g('acc-tu'); localState.tStress = g('acc-ts');
+    return { ea: localState.ea, tUse: localState.tUse, tStress: localState.tStress };
+  }
+  if (m === 'peck') {
+    localState.ea = g('acc-ea'); localState.nPeck = g('acc-n-peck');
+    localState.tUse = g('acc-tu'); localState.tStress = g('acc-ts');
+    localState.rhUse = g('acc-rhu'); localState.rhStress = g('acc-rhs');
+    return { ea: localState.ea, nPeck: localState.nPeck, tUse: localState.tUse, tStress: localState.tStress, rhUse: localState.rhUse, rhStress: localState.rhStress };
+  }
+  if (m === 'coffin_manson') {
+    localState.m = g('acc-m'); localState.dtUse = g('acc-dtu'); localState.dtStress = g('acc-dts');
+    return { m: localState.m, dtUse: localState.dtUse, dtStress: localState.dtStress };
+  }
+  if (m === 'inverse_power') {
+    localState.nPower = g('acc-np'); localState.vUse = g('acc-vu'); localState.vStress = g('acc-vs');
+    return { n: localState.nPower, vUse: localState.vUse, vStress: localState.vStress };
+  }
+  if (m === 'eyring') {
+    localState.ea = g('acc-ea'); localState.tUse = g('acc-tu'); localState.tStress = g('acc-ts');
+    localState.b = g('acc-ey-b'); localState.sUse = g('acc-ey-su'); localState.sStress = g('acc-ey-ss');
+    return { ea: localState.ea, tUse: localState.tUse, tStress: localState.tStress, b: localState.b, sUse: localState.sUse, sStress: localState.sStress };
+  }
+  if (m === 'norris_landzberg') {
+    localState.m = g('acc-m'); localState.nlEa = g('acc-nl-ea');
+    localState.dtUse = g('acc-dtu'); localState.dtStress = g('acc-dts');
+    localState.fUse = g('acc-fu'); localState.fStress = g('acc-fs');
+    localState.tMaxUse = g('acc-tmu'); localState.tMaxStress = g('acc-tms');
+    return { m: localState.m, ea: localState.nlEa, dtUse: localState.dtUse, dtStress: localState.dtStress, fUse: localState.fUse, fStress: localState.fStress, tMaxUse: localState.tMaxUse, tMaxStress: localState.tMaxStress, nFreq: localState.nFreq };
+  }
+  localState.ea = g('acc-ea'); localState.nPower = g('acc-np');
+  localState.tUse = g('acc-tu'); localState.tStress = g('acc-ts');
+  localState.vUse = g('acc-vu'); localState.vStress = g('acc-vs');
+  return { ea: localState.ea, n: localState.nPower, tUse: localState.tUse, tStress: localState.tStress, vUse: localState.vUse, vStress: localState.vStress };
+}
+
+const INDUSTRY_PRESETS = {
+  arrhenius: [
+    { name: '반도체 소자 고온 마모 (HTOL)', param: 'Ea = 0.7 eV', source: 'JEDEC JESD91A / MIL-338B', apply: { ea: 0.7 } },
+    { name: '패키지 전극 부식 (HAST)', param: 'Ea = 0.9 eV', source: 'JESD22-A110 / Peck(1986)', apply: { ea: 0.9 } },
+    { name: '솔더 조인트 크리프 (HTSL)', param: 'Ea = 0.5 eV', source: 'IPC-9701A', apply: { ea: 0.5 } },
+    { name: '일렉트로마이그레이션 (EM)', param: 'Ea = 0.6 eV', source: 'JEDEC JESD63 / Black(1969)', apply: { ea: 0.6 } },
+    { name: '게이트 산화막 파괴 (TDDB)', param: 'Ea = 1.0 eV', source: 'JEDEC JESD92', apply: { ea: 1.0 } },
+    { name: '커패시터 10°C 법칙 근사', param: 'Ea = 0.98 eV', source: 'MIL-HDBK-217F', apply: { ea: 0.98 } },
+  ],
+  peck: [
+    { name: '표준 에폭시 패키지 부식', param: 'Ea = 0.9, n = 3.0', source: 'Peck(1986) / JESD91A', apply: { ea: 0.9, nPeck: 3.0 } },
+    { name: '고습 민감 센서/보호막', param: 'Ea = 0.7, n = 4.0', source: 'NASA-TM-2018', apply: { ea: 0.7, nPeck: 4.0 } },
+  ],
+  coffin_manson: [
+    { name: '유연 솔더 (SnPb) 피로', param: 'm = 1.9', source: 'IPC-9701A', apply: { m: 1.9 } },
+    { name: '무연 솔더 (SAC305) 피로', param: 'm = 2.2', source: 'IPC-9701A / JESD91A', apply: { m: 2.2 } },
+    { name: '와이어 본딩 열피로', param: 'm = 3.5', source: 'MIL-HDBK-338B', apply: { m: 3.5 } },
+  ],
+  inverse_power: [
+    { name: '게이트 유전막 TDDB 전압', param: 'n = 8.0', source: 'JEDEC JESD92', apply: { nPower: 8.0 } },
+    { name: 'MLCC 전압 가속', param: 'n = 6.0', source: 'MIL-217F / Murata', apply: { nPower: 6.0 } },
+    { name: 'EM 전류 밀도 지수', param: 'n = 1.5', source: 'JEDEC JESD63', apply: { nPower: 1.5 } },
+    { name: '볼베어링 접촉 피로 (L10)', param: 'n = 3.0', source: 'ISO 281', apply: { nPower: 3.0 } },
+  ],
+  eyring: [
+    { name: '반도체 전압+온도 표준', param: 'Ea = 0.7, B = 1.2', source: 'JEDEC JEP122G', apply: { ea: 0.7, b: 1.2 } },
+    { name: '습도 지수 근사', param: 'Ea = 0.8, B = 0.044', source: 'MIL-HDBK-338B', apply: { ea: 0.8, b: 0.044 } },
+  ],
+  norris_landzberg: [
+    { name: 'SnPb 공정 솔더', param: 'm = 1.9, Ea = 0.123', source: 'IPC-9701A', apply: { m: 1.9, nlEa: 0.123 } },
+    { name: 'SAC305 무연 솔더', param: 'm = 2.2, Ea = 0.123', source: 'JESD91A', apply: { m: 2.2, nlEa: 0.123 } },
+  ],
+  arrhenius_power: [
+    { name: '반도체 온도+전압 복합', param: 'Ea = 0.7, n = 4.0', source: 'JEDEC JESD91A', apply: { ea: 0.7, nPower: 4.0 } },
+  ],
+};
+
+function openPresetModal(model, onApply) {
+  const rows = INDUSTRY_PRESETS[model] || INDUSTRY_PRESETS.arrhenius;
+  const old = document.getElementById('rea-ref-modal');
+  if (old) old.remove();
+  const modal = document.createElement('div');
+  modal.id = 'rea-ref-modal';
+  modal.className = 'modal-backdrop';
+  modal.innerHTML = `<div class="modal-dialog modal-dialog-wide">
+    <div class="modal-head">
+      <h3>국제 규격 표준 파라미터 가이드 (${escHtml(model)})</h3>
+      <button type="button" class="btn btn-secondary btn-xs js-close">닫기</button>
+    </div>
+    <p class="muted-text" style="margin:0.5rem 0 0.75rem">적용 버튼을 누르면 해당 규격의 대표 상수가 입력칸에 자동 반영됩니다.</p>
+    <div class="table-wrapper">
+      <table class="modal-table">
+        <thead><tr><th>고장 메커니즘 / 용도</th><th>대표값</th><th>근거 규격</th><th>적용</th></tr></thead>
+        <tbody>${rows.map((r, i) => `<tr>
+          <td><strong>${escHtml(r.name)}</strong></td>
+          <td>${escHtml(r.param)}</td>
+          <td class="muted-text">${escHtml(r.source)}</td>
+          <td><button type="button" class="btn btn-primary btn-xs js-apply-preset" data-idx="${i}">적용</button></td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+  const close = () => modal.remove();
+  modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
+  modal.addEventListener('click', e => { if (e.target === modal) close(); });
+  modal.querySelectorAll('.js-apply-preset').forEach(b => {
+    b.addEventListener('click', () => {
+      onApply(rows[Number(b.dataset.idx)].apply);
+      close();
+    });
+  });
+}
+
+function buildAccDerivationLatex(model, p, af, dRes, unit) {
+  const K = '8.6173\\times 10^{-5}';
+  let afStep = '';
+  if (model === 'arrhenius') {
+    const Tu = (p.tUse + 273.15).toFixed(2), Ts = (p.tStress + 273.15).toFixed(2);
+    afStep = formulaStep('1. Arrhenius 가속 계수', `AF = \\exp\\!\\left[\\frac{${p.ea}}{${K}}\\left(\\frac{1}{${Tu}}-\\frac{1}{${Ts}}\\right)\\right] = ${af.toFixed(4)}`);
+  } else if (model === 'peck') {
+    const Tu = (p.tUse + 273.15).toFixed(2), Ts = (p.tStress + 273.15).toFixed(2);
+    afStep = formulaStep('1. Peck (온도+습도) 가속 계수', `AF = \\left(\\frac{${p.rhStress}}{${p.rhUse}}\\right)^{${p.nPeck}} \\exp\\!\\left[\\frac{${p.ea}}{${K}}\\left(\\frac{1}{${Tu}}-\\frac{1}{${Ts}}\\right)\\right] = ${af.toFixed(4)}`);
+  } else if (model === 'coffin_manson') {
+    afStep = formulaStep('1. Coffin-Manson 가속 계수 (사이클 기준 AF_cycles)', `AF_{\\text{cycles}} = \\left(\\frac{${p.dtStress}}{${p.dtUse}}\\right)^{${p.m}} = ${af.toFixed(4)}`);
+  } else if (model === 'inverse_power') {
+    afStep = formulaStep('1. Inverse Power Law 가속 계수', `AF = \\left(\\frac{${p.vStress}}{${p.vUse}}\\right)^{${p.n}} = ${af.toFixed(4)}`);
+  } else if (model === 'eyring') {
+    const Tu = (p.tUse + 273.15).toFixed(2), Ts = (p.tStress + 273.15).toFixed(2);
+    afStep = formulaStep('1. Eyring 가속 계수 (NIST / JEDEC JEP122G)', `AF = \\frac{${Ts}}{${Tu}}\\exp\\!\\left[\\frac{${p.ea}}{${K}}\\left(\\frac{1}{${Tu}}-\\frac{1}{${Ts}}\\right)\\right]\\exp\\![${p.b}(${p.sStress}-${p.sUse})] = ${af.toFixed(4)}`);
+  } else if (model === 'norris_landzberg') {
+    afStep = formulaStep('1. Norris-Landzberg 가속 계수 (사이클 기준 AF_cycles)', `AF_{\\text{cycles}} = \\left(\\frac{${p.fUse}}{${p.fStress}}\\right)^{${p.nFreq}}\\left(\\frac{${p.dtStress}}{${p.dtUse}}\\right)^{${p.m}}\\exp\\!\\left[\\frac{${p.ea}}{${K}}\\left(\\frac{1}{${(p.tMaxUse + 273.15).toFixed(2)}}-\\frac{1}{${(p.tMaxStress + 273.15).toFixed(2)}}\\right)\\right] = ${af.toFixed(4)}`);
+  } else {
+    afStep = formulaStep('1. 복합 (Arrhenius × IPL) 가속 계수', `AF = AF_{\\text{Arr}} \\times AF_{\\text{IPL}} = ${af.toFixed(4)}`);
+  }
+
+  const etaStep = formulaStep('2. 목표 특성수명(η_use) 역산', `\\eta_{\\text{use}} = \\frac{L_{B${localState.bxPercent}}}{(-\\ln(1-${(localState.bxPercent / 100).toFixed(3)}))^{1/${localState.beta}}} = ${dRes.etaUse.toFixed(1)}\\,\\text{${escHtml(unit)}}`);
+  const goalStep = dRes.goal === 'test_time'
+    ? formulaStep('3. 필요 가속 시험 시간', `t_{\\text{test}} = ${dRes.requiredTestTime.toFixed(2)}\\,\\text{${escHtml(unit)}} \\quad (n=${dRes.n},\\; c=${dRes.allowedFailures})`)
+    : dRes.goal === 'sample_size'
+    ? formulaStep('3. 필요 시료 수 (Exact Binomial)', `n_{\\text{req}} = ${dRes.requiredSampleSize} \\quad (t_{\\text{test}}=${dRes.testTime},\\; c=${dRes.allowedFailures})`)
+    : formulaStep('3. 보증 가능 수명', `B_{${localState.bxPercent},\\text{cert}} = ${dRes.certifiedBxLife.toFixed(1)}\\,\\text{${escHtml(unit)}}`);
+  return afStep + etaStep + goalStep;
+}
+
+function renderDesign(body, ctx) {
+  const unit = ctx.state.unit;
+  const hasRef = Boolean(REFERENCE_DATA[localState.model]);
+
+  body.innerHTML = `<div class="grid-cols-1-2">
+    <div class="glass-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.35rem;flex-wrap:wrap;margin-bottom:0.5rem">
+        <h3 class="section-title" style="margin:0">가속 모델 &amp; 조건</h3>
+        <div style="display:flex;gap:0.3rem;flex-wrap:wrap">
+          <button type="button" id="acc-open-guide" class="btn btn-secondary btn-xs">표준 가이드</button>
+          ${hasRef ? `<button type="button" id="acc-load-ref" class="btn btn-secondary btn-xs">문헌 검증값</button>` : ''}
+        </div>
+      </div>
+
+      ${labelWithHelp('가속 모델 선택', '고장 메커니즘에 맞는 물리 모델을 선택하세요.', 'acc-model')}
+      <select id="acc-model">
+        <option value="arrhenius"${localState.model === 'arrhenius' ? ' selected' : ''}>Arrhenius (온도)</option>
+        <option value="peck"${localState.model === 'peck' ? ' selected' : ''}>Peck (온도 + 습도)</option>
+        <option value="coffin_manson"${localState.model === 'coffin_manson' ? ' selected' : ''}>Coffin-Manson (열사이클)</option>
+        <option value="inverse_power"${localState.model === 'inverse_power' ? ' selected' : ''}>Inverse Power Law (전압/하중)</option>
+        <option value="eyring"${localState.model === 'eyring' ? ' selected' : ''}>Eyring (온도 + 비열)</option>
+        <option value="norris_landzberg"${localState.model === 'norris_landzberg' ? ' selected' : ''}>Norris-Landzberg (열사이클+주파수)</option>
+        <option value="arrhenius_power"${localState.model === 'arrhenius_power' ? ' selected' : ''}>복합 (Arrhenius × IPL)</option>
+      </select>
+
+      <div id="acc-model-fields">${modelInputsHtml(localState.model)}</div>
+
+      <hr class="divider">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem">
+        <span style="font-size:0.82rem;font-weight:600;color:var(--text-secondary)">입증 시험 설계 목표</span>
+      </div>
+      <select id="acc-goal">
+        <option value="test_time"${localState.goal === 'test_time' ? ' selected' : ''}>필요 시험 시간 계산</option>
+        <option value="sample_size"${localState.goal === 'sample_size' ? ' selected' : ''}>필요 시료 수 계산</option>
+        <option value="life"${localState.goal === 'life' ? ' selected' : ''}>보증 가능 수명 역산</option>
+      </select>
+
+      <div id="acc-goal-fields" style="margin-top:0.65rem"></div>
+
+      <details class="adv-panel">
+        <summary>보증 기준 (<span id="acc-adv-sum">β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}</span>)</summary>
+        <div class="adv-panel-body">
+          <div class="grid-2">
+            <div>${labelWithHelp('형상모수 (β)', 'Weibull 형상모수', 'acc-beta')}<input type="number" id="acc-beta" value="${localState.beta}" min="0.1" step="0.1"></div>
+            <div>${labelWithHelp('신뢰수준 (C)', '보통 90%', 'acc-conf')}<div class="input-with-unit"><input type="number" id="acc-conf" value="${localState.confidence}" min="1" max="99.9" step="1"><span class="input-unit">%</span></div></div>
+          </div>
+          <div class="grid-2" style="margin-top:0.65rem">
+            <div>${labelWithHelp('Bx 기준 (%)', 'B10 = 10%', 'acc-bx')}<div class="input-with-unit"><input type="number" id="acc-bx" value="${localState.bxPercent}" min="0.1" max="50" step="0.5"><span class="input-unit">%</span></div></div>
+            <div>${labelWithHelp('허용 고장수 (c)', '0 = 무고장 보증', 'acc-c')}<input type="number" id="acc-c" value="${localState.allowedFailures}" min="0" max="20" step="1"></div>
+          </div>
+        </div>
+      </details>
+
+      <div id="acc-err" style="display:none;margin-top:0.75rem"></div>
+      <button type="button" id="acc-run" class="btn btn-primary" style="width:100%;margin-top:0.95rem">가속 계수 및 시험 설계 계산</button>
+    </div>
+
+    <div id="acc-result" class="glass-card">
+      <div id="acc-kpi-area"></div>
+      <div id="acc-slider-area"></div>
+      <div id="acc-detail-area"></div>
+    </div>
+  </div>`;
+
+  const syncSliderArea = () => {
+    const sliderArea = body.querySelector('#acc-slider-area');
+    if (!sliderArea) return;
+    if (localState.goal !== 'test_time') {
+      sliderArea.innerHTML = '';
+      return;
+    }
+    const existing = sliderArea.querySelector('#acc-slider');
+    const minVal = localState.allowedFailures + 1;
+    if (existing) {
+      existing.min = String(minVal);
+      const clamped = Math.max(minVal, Math.min(100, localState.nSample));
+      existing.value = String(clamped);
+      const lbl = sliderArea.querySelector('#acc-slider-label');
+      if (lbl) lbl.textContent = String(localState.nSample);
+      return;
+    }
+    sliderArea.innerHTML = `
+      <div class="slider-box">
+        <div style="display:flex;justify-content:space-between;font-size:0.84rem">
+          <span>실시간 시료수 트레이드오프 조정</span>
+          <strong>n = <span id="acc-slider-label">${localState.nSample}</span>개</strong>
+        </div>
+        <input type="range" id="acc-slider" min="${minVal}" max="100" value="${Math.max(minVal, Math.min(100, localState.nSample))}">
+      </div>`;
+    const slider = sliderArea.querySelector('#acc-slider');
+    slider.addEventListener('input', () => {
+      const val = parseInt(slider.value, 10);
+      localState.nSample = val;
+      const nInput = body.querySelector('#acc-n');
+      if (nInput) nInput.value = val;
+      const lbl = sliderArea.querySelector('#acc-slider-label');
+      if (lbl) lbl.textContent = val;
+      run(true);
+    });
+  };
+
+  const renderGoalFields = () => {
+    const gf = body.querySelector('#acc-goal-fields');
+    if (localState.goal === 'test_time') {
+      gf.innerHTML = `<div class="grid-2">
+        <div>${labelWithHelp(`목표 B${localState.bxPercent} 수명`, '보증 목표', 'acc-life')}<div class="input-with-unit"><input type="number" id="acc-life" value="${localState.targetLife}" step="100"><span class="input-unit">${escHtml(unit)}</span></div></div>
+        <div>${labelWithHelp('시료 수 (n)', '투입 수량', 'acc-n')}<input type="number" id="acc-n" value="${localState.nSample}" min="1" step="1"></div>
+      </div>`;
+    } else if (localState.goal === 'sample_size') {
+      gf.innerHTML = `<div class="grid-2">
+        <div>${labelWithHelp(`목표 B${localState.bxPercent} 수명`, '보증 목표', 'acc-life')}<div class="input-with-unit"><input type="number" id="acc-life" value="${localState.targetLife}" step="100"><span class="input-unit">${escHtml(unit)}</span></div></div>
+        <div>${labelWithHelp('가속 시험시간', '진행할 시간', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(unit)}</span></div></div>
+      </div>`;
+    } else {
+      gf.innerHTML = `<div class="grid-2">
+        <div>${labelWithHelp('시료 수 (n)', '투입 수량', 'acc-n')}<input type="number" id="acc-n" value="${localState.nSample}" min="1" step="1"></div>
+        <div>${labelWithHelp('가속 시험시간', '진행한 시간', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(unit)}</span></div></div>
+      </div>`;
+    }
+    bindCommonInteractions(gf);
+  };
+
+  const run = (preserveSlider = false) => {
+    const errEl = body.querySelector('#acc-err');
+    clearInlineError(errEl);
+    try {
+      const model = localState.model;
+      const afParams = readModelParams(body, model);
+      localState.beta = parseFloat(body.querySelector('#acc-beta').value);
+      localState.confidence = parseFloat(body.querySelector('#acc-conf').value);
+      localState.bxPercent = parseFloat(body.querySelector('#acc-bx').value);
+      localState.allowedFailures = parseInt(body.querySelector('#acc-c').value, 10) || 0;
+      if (body.querySelector('#acc-life')) localState.targetLife = parseFloat(body.querySelector('#acc-life').value);
+      if (!preserveSlider && body.querySelector('#acc-n')) {
+        localState.nSample = parseInt(body.querySelector('#acc-n').value, 10);
+      }
+      if (body.querySelector('#acc-time')) localState.testTime = parseFloat(body.querySelector('#acc-time').value);
+
+      const af = computeAF(model, afParams);
+      const refCheck = verifyReference(model, afParams, af);
+      const dRes = designTest({
+        af,
+        beta: localState.beta,
+        targetLife: localState.targetLife,
+        bxPercent: localState.bxPercent,
+        confidence: localState.confidence / 100,
+        n: localState.nSample,
+        testTime: localState.testTime,
+        allowedFailures: localState.allowedFailures,
+        goal: localState.goal,
+      });
+      const insight = explainAccelerationDesign(
+        model,
+        { ...afParams, beta: localState.beta, targetLife: localState.targetLife, bxPercent: localState.bxPercent, confidence: localState.confidence / 100 },
+        af,
+        dRes,
+        refCheck,
+        unit
+      );
+      const afCurve = generateAFvsStress(model, afParams);
+      const tradeoff = generateTradeoff({
+        af,
+        beta: localState.beta,
+        targetLife: localState.targetLife,
+        bxPercent: localState.bxPercent,
+        confidence: localState.confidence / 100,
+        allowedFailures: localState.allowedFailures,
+        maxN: 50,
+      }).map(d => ({ x: d.n, y: d.time }));
+
+      const kpiLabel = dRes.goal === 'test_time' ? '필요 시험 시간'
+        : dRes.goal === 'sample_size' ? '필요 시료 수'
+        : `보증 가능 B${localState.bxPercent} 수명`;
+      const kpiValue = dRes.goal === 'test_time' ? `${fmtNum(dRes.requiredTestTime, 1)} ${unit}`
+        : dRes.goal === 'sample_size' ? `${fmtInt(dRes.requiredSampleSize)} 개`
+        : `${fmtInt(dRes.certifiedBxLife)} ${unit}`;
+
+      const advSum = body.querySelector('#acc-adv-sum');
+      if (advSum) advSum.textContent = `β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}`;
+
+      const kpiArea = body.querySelector('#acc-kpi-area');
+      const detailArea = body.querySelector('#acc-detail-area');
+      kpiArea.innerHTML = renderMetricStrip([
+        { label: '가속 계수 (AF)', value: `${fmtNum(af, 2)}×`, tone: 'accent' },
+        { label: kpiLabel, value: kpiValue },
+        { label: '사용조건 η', value: `${fmtInt(dRes.etaUse)}`, tone: 'success' },
+      ]);
+
+      if (!preserveSlider) {
+        syncSliderArea();
+      } else {
+        const lbl = body.querySelector('#acc-slider-label');
+        if (lbl) lbl.textContent = String(localState.nSample);
+      }
+
+      const activePane = localState.designPane === 'formula' ? 'formula' : 'charts';
+      detailArea.innerHTML = `
+        ${renderInsightCard(insight, 'acc-design')}
+        <div class="seg-tabs">
+          <button type="button" class="seg-btn${activePane === 'charts' ? ' active' : ''}" data-pane="charts">트레이드오프 · AF 차트</button>
+          <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">단계별 수식</button>
+        </div>
+        <div class="seg-pane${activePane === 'charts' ? ' active' : ''}" data-pane="charts">
+          <div class="grid-2">
+            <div>
+              <h4 class="chart-title">스트레스별 가속계수 (AF)</h4>
+              <div class="chart-container" style="height:240px"><canvas id="acc-af-chart"></canvas></div>
+            </div>
+            <div>
+              <h4 class="chart-title">시료수(n) vs 필요 시험시간</h4>
+              <div class="chart-container" style="height:240px"><canvas id="acc-trade-chart"></canvas></div>
+            </div>
+          </div>
+        </div>
+        <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
+          <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, unit)}</div>
+        </div>
+      `;
+
+      bindCommonInteractions(detailArea);
+      initSegmentTabs(detailArea, (paneId) => {
+        localState.designPane = paneId;
+        if (paneId === 'charts') Charts.resizeAll();
+        if (paneId === 'formula') renderKaTeX(detailArea);
+      });
+      if (activePane === 'formula') renderKaTeX(detailArea);
+      const afXLabel = model === 'peck' ? '상대습도 (%RH)'
+        : (model === 'coffin_manson' || model === 'norris_landzberg') ? '온도폭 ΔT (°C)'
+        : model === 'inverse_power' ? '전압/하중 스트레스'
+        : '시험 온도 (°C)';
+      Charts.drawAFvsStress('acc-af-chart', afCurve, afXLabel);
+      Charts.drawTradeoff('acc-trade-chart', tradeoff, {
+        xLabel: '시료 수 (n)',
+        yLabel: `필요 시험 시간 (${unit})`,
+        highlightPoint: dRes.goal === 'test_time' ? { x: dRes.n, y: dRes.requiredTestTime } : null,
+      });
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+    }
+  };
+
+  body.querySelector('#acc-model').addEventListener('change', (e) => {
+    localState.model = e.target.value;
+    renderDesign(body, ctx);
+  });
+  body.querySelector('#acc-goal').addEventListener('change', (e) => {
+    localState.goal = e.target.value;
+    renderGoalFields();
+    syncSliderArea();
+  });
+  body.querySelector('#acc-open-guide').addEventListener('click', () => {
+    openPresetModal(localState.model, (vals) => {
+      Object.assign(localState, vals);
+      renderDesign(body, ctx);
+      showToast('표준 파라미터를 적용했습니다.');
+    });
+  });
+  const refBtn = body.querySelector('#acc-load-ref');
+  if (refBtn) {
+    refBtn.addEventListener('click', () => {
+      const ref = REFERENCE_DATA[localState.model];
+      if (!ref) return;
+      Object.assign(localState, ref.inputs);
+      if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
+      if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
+      if (ref.inputs.ea !== undefined && localState.model === 'norris_landzberg') localState.nlEa = ref.inputs.ea;
+      renderDesign(body, ctx);
+      showToast(`${ref.source} 검증 조건을 불러왔습니다.`);
+    });
+  }
+  body.querySelector('#acc-run').addEventListener('click', () => run(false));
+  renderGoalFields();
+  syncSliderArea();
+  bindCommonInteractions(body);
+  run(false);
+}
+
+function renderALTAnalysis(body, ctx) {
+  const unit = ctx.state.unit;
+  const preset = ALT_PRESETS[localState.altPreset] || ALT_PRESETS.arrhenius;
+  const stressSpecRows = localState.altStresses.map((s, idx) => `
+    <div class="grid-3" style="gap:0.4rem;margin-top:0.4rem;align-items:center">
+      <input type="text" class="js-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
+      <select class="js-sp-type" data-idx="${idx}">
+        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>온도 (1000/K)</option>
+        <option value="log"${s.type === 'log' ? ' selected' : ''}>거듭제곱 (ln S)</option>
+        <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
+        <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
+      </select>
+      <input type="number" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
+    </div>`).join('');
+
+  body.innerHTML = `<div class="grid-cols-1-2">
+    <div class="glass-card">
+      <h3 class="section-title">ALT 동시 MLE 설정</h3>
+      ${labelWithHelp('프리셋 모델', '온도 단독, 전압 단독(IPL), 복합 GLL을 선택합니다.', 'alt-preset')}
+      <select id="alt-preset">
+        ${Object.entries(ALT_PRESETS).map(([k, v]) => `<option value="${k}"${localState.altPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
+      </select>
+
+      <details class="adv-panel">
+        <summary>분석 옵션 (<span id="alt-adv-sum">${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${localState.altConf}%</span>)</summary>
+        <div class="adv-panel-body">
+          <div class="grid-2">
+            <div>
+              ${labelWithHelp('수명 분포', 'Weibull 2P 또는 Lognormal 2P', 'alt-dist')}
+              <select id="alt-dist">
+                <option value="weibull"${localState.altDist === 'weibull' ? ' selected' : ''}>Weibull 2P</option>
+                <option value="lognormal"${localState.altDist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
+              </select>
+            </div>
+            <div>
+              ${labelWithHelp('신뢰수준 (CI)', '파라미터 및 B10 수명 신뢰구간 수준', 'alt-conf')}
+              <div class="input-with-unit"><input type="number" id="alt-conf" value="${localState.altConf}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <div style="margin-top:0.75rem">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div class="muted-text" style="font-size:0.76rem">스트레스 요인 (이름 / 변환 / 사용값)</div>
+          <div class="btn-group-inline">
+            <button type="button" id="alt-add-stress" class="btn btn-secondary btn-xs">+ 추가</button>
+            <button type="button" id="alt-del-stress" class="btn btn-secondary btn-xs">− 삭제</button>
+          </div>
+        </div>
+        ${stressSpecRows}
+      </div>
+
+      <div class="toolbar-compact">
+        <details class="compact-menu compact-menu-left">
+          <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
+          <div class="menu-popover">
+            <button type="button" id="alt-paste" class="menu-item">클립보드 붙여넣기</button>
+            <label class="menu-item">Excel / CSV 파일<input type="file" id="alt-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+          </div>
+        </details>
+        <button type="button" id="alt-load-sample" class="btn btn-secondary btn-xs">샘플 복원</button>
+        <div class="btn-group-inline" style="margin-left:auto">
+          <button type="button" id="alt-add-row" class="btn btn-secondary btn-xs">행 +</button>
+          <button type="button" id="alt-del-row" class="btn btn-secondary btn-xs">행 −</button>
+        </div>
+      </div>
+      <div id="alt-hot" style="margin-top:0.65rem;max-width:100%;overflow:hidden"></div>
+      <div id="alt-err" style="display:none;margin-top:0.75rem"></div>
+      <button type="button" id="alt-run" class="btn btn-primary" style="width:100%;margin-top:1rem">ALT 동시 MLE 분석 실행</button>
+    </div>
+
+    <div id="alt-result" class="glass-card">
+      <div class="empty-state">스트레스별 고장 데이터를 입력하고 "ALT 동시 MLE 분석 실행"을 클릭하세요.</div>
+    </div>
+  </div>`;
+
+  const initGrid = (rowsData) => {
+    if (_altHot) { _altHot.destroy(); _altHot = null; }
+    const colHeaders = [...localState.altStresses.map(s => s.name), `시간(${unit})`, '이벤트(F/C)', '개수'];
+    const el = body.querySelector('#alt-hot');
+    if (typeof window.Handsontable === 'undefined') {
+      el.innerHTML = `<div class="muted-text">그리드 라이브러리를 불러오지 못했습니다.</div>`;
+      return;
+    }
+    _altHot = new window.Handsontable(el, {
+      data: rowsData.map(r => r.slice()),
+      colHeaders,
+      rowHeaders: true,
+      height: 260,
+      width: '100%',
+      stretchH: 'all',
+      minSpareRows: 2,
+      licenseKey: 'non-commercial-and-evaluation',
+      columns: [
+        ...localState.altStresses.map(() => ({ type: 'numeric' })),
+        { type: 'numeric' },
+        { type: 'dropdown', source: ['F', 'C'] },
+        { type: 'numeric' },
+      ],
+    });
+  };
+
+  initGrid(localState.altRows || preset.rows);
+
+  const syncSpecs = () => {
+    body.querySelectorAll('.js-sp-name').forEach(el => {
+      localState.altStresses[Number(el.dataset.idx)].name = el.value;
+    });
+    body.querySelectorAll('.js-sp-type').forEach(el => {
+      localState.altStresses[Number(el.dataset.idx)].type = el.value;
+    });
+    body.querySelectorAll('.js-sp-use').forEach(el => {
+      localState.altStresses[Number(el.dataset.idx)].useVal = parseFloat(el.value);
+    });
+  };
+
+  const run = () => {
+    const errEl = body.querySelector('#alt-err');
+    clearInlineError(errEl);
+    try {
+      syncSpecs();
+      localState.altDist = body.querySelector('#alt-dist').value;
+      localState.altConf = parseFloat(body.querySelector('#alt-conf').value) || 95;
+      if (!_altHot) throw new Error('데이터 그리드가 준비되지 않았습니다.');
+
+      const raw = _altHot.getData();
+      const p = localState.altStresses.length;
+      const groupsMap = new Map();
+
+      for (const row of raw) {
+        if (row[0] === null || row[0] === '') continue;
+        const sVals = [];
+        let ok = true;
+        for (let j = 0; j < p; j++) {
+          const v = parseFloat(row[j]);
+          if (!Number.isFinite(v)) { ok = false; break; }
+          sVals.push(v);
+        }
+        const t = parseFloat(row[p]);
+        const ev = String(row[p + 1] || 'F').toUpperCase();
+        const cnt = Math.max(1, parseInt(row[p + 2], 10) || 1);
+        if (!ok || !Number.isFinite(t) || t <= 0) continue;
+
+        const key = sVals.join('|');
+        if (!groupsMap.has(key)) groupsMap.set(key, { stressValues: sVals, failures: [], censored: [] });
+        const grp = groupsMap.get(key);
+        for (let k = 0; k < cnt; k++) {
+          if (ev === 'C') grp.censored.push(t);
+          else grp.failures.push(t);
+        }
+      }
+
+      const result = fitALT(Array.from(groupsMap.values()), localState.altStresses, {
+        distribution: localState.altDist,
+        confidence: localState.altConf / 100,
+      });
+      localState.altResult = result;
+      const insight = explainALT(result, unit);
+      const b10 = result.useCondition?.bxLife?.B10;
+
+      const altSum = body.querySelector('#alt-adv-sum');
+      if (altSum) altSum.textContent = `${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${localState.altConf}%`;
+
+      const stripItems = [
+        {
+          label: result.distribution === 'weibull' ? '공통 β' : '공통 σ',
+          value: fmtNum(result.shape, 4),
+          sub: `CI ${fmtCI(result.shapeCI[0], result.shapeCI[1], 3)}`,
+        },
+        ...result.stressParameters.map(sp => ({
+          label: sp.label,
+          value: `${fmtNum(sp.value, 4)} ${sp.unit}`.trim(),
+          tone: 'accent',
+          sub: `CI ${fmtCI(sp.lower, sp.upper, 3)}`,
+        })),
+        {
+          label: '사용조건 B10',
+          value: b10 ? `${fmtInt(b10.estimate)} ${unit}` : '—',
+          tone: 'success',
+          sub: b10 ? `CI ${fmtCI(b10.lower, b10.upper, 0)}` : '',
+        },
+      ];
+
+      const formulaHtml = formulaStep(
+        result.distribution === 'weibull' ? 'Weibull-GLL 수명-스트레스 모형' : 'Lognormal-GLL 수명-스트레스 모형',
+        `${result.distribution === 'weibull' ? '\\ln\\eta' : '\\mu'} = ${result.a0.toFixed(4)} ${result.aCoefs.map((a, i) => `${a >= 0 ? '+' : ''}${a.toFixed(4)}\\,X_${i + 1}`).join(' ')}`
+      ) + result.stressParameters.map(sp => formulaStep(sp.label, `${sp.symbol} = ${sp.value.toFixed(4)}\\,\\text{${escHtml(sp.unit)}}`)).join('');
+
+      const resEl = body.querySelector('#alt-result');
+      resEl.innerHTML = `
+        ${renderMetricStrip(stripItems)}
+        ${renderInsightCard(insight, 'alt-mle')}
+        <div class="seg-tabs">
+          <button type="button" class="seg-btn active" data-pane="plot">ALT 관계 플롯</button>
+          <button type="button" class="seg-btn" data-pane="formula">수식 · 설계 적용</button>
+        </div>
+        <div class="seg-pane active" data-pane="plot">
+          <div class="chart-container" style="height:280px"><canvas id="alt-plot-chart"></canvas></div>
+        </div>
+        <div class="seg-pane" data-pane="formula">
+          <div class="formula-section">${formulaHtml}</div>
+          <button type="button" id="alt-apply-design" class="btn btn-secondary btn-sm" style="margin-top:0.85rem">
+            추정 파라미터를 가속 시험 설계 계산기에 적용 →
+          </button>
+        </div>
+      `;
+
+      bindCommonInteractions(resEl);
+      initSegmentTabs(resEl, (paneId) => {
+        if (paneId === 'plot') Charts.resizeAll();
+        if (paneId === 'formula') renderKaTeX(resEl);
+      });
+      Charts.drawALTPlot('alt-plot-chart', result, unit);
+
+      resEl.querySelector('#alt-apply-design').addEventListener('click', () => {
+        const thermal = result.stressParameters.find(s => s.type === 'reciprocal_k');
+        const power = result.stressParameters.find(s => s.type === 'log');
+        if (thermal && Number.isFinite(thermal.value) && thermal.value > 0) localState.ea = parseFloat(thermal.value.toFixed(4));
+        if (power && Number.isFinite(power.value) && power.value > 0) {
+          localState.nPower = parseFloat(power.value.toFixed(4));
+          localState.nPeck = parseFloat(power.value.toFixed(4));
+        }
+        if (result.beta) localState.beta = parseFloat(result.beta.toFixed(2));
+        if (thermal && power) {
+          const isRH = /습도|rh|humid/i.test(power.name);
+          localState.model = isRH ? 'peck' : 'arrhenius_power';
+        } else if (power) {
+          localState.model = 'inverse_power';
+        } else {
+          localState.model = 'arrhenius';
+        }
+        showToast('추정 파라미터를 가속 시험 설계에 적용했습니다.');
+        localState.subTab = 'design';
+        if (ctx.syncSubTab) ctx.syncSubTab('acceleration', localState.subTab);
+        renderShell(body.parentElement, ctx);
+      });
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+    }
+  };
+
+  body.querySelector('#alt-preset').addEventListener('change', (e) => {
+    localState.altPreset = e.target.value;
+    localState.altStresses = ALT_PRESETS[localState.altPreset].stresses.map(s => ({ ...s }));
+    localState.altRows = cloneAltPresetRows(localState.altPreset);
+    renderALTAnalysis(body, ctx);
+  });
+  body.querySelector('#alt-add-stress').addEventListener('click', () => {
+    syncSpecs();
+    const oldP = localState.altStresses.length;
+    const curRows = _altHot ? _altHot.getData() : (localState.altRows || []);
+    localState.altRows = curRows.map(r => {
+      const next = r.slice();
+      next.splice(oldP, 0, next[0] !== null && next[0] !== '' ? 1 : '');
+      return next;
+    });
+    localState.altStresses.push({ name: `스트레스${oldP + 1}`, type: 'log', useVal: 1 });
+    renderALTAnalysis(body, ctx);
+  });
+  body.querySelector('#alt-del-stress').addEventListener('click', () => {
+    if (localState.altStresses.length <= 1) return;
+    syncSpecs();
+    const oldP = localState.altStresses.length;
+    const curRows = _altHot ? _altHot.getData() : (localState.altRows || []);
+    localState.altRows = curRows.map(r => {
+      const next = r.slice();
+      next.splice(oldP - 1, 1);
+      return next;
+    });
+    localState.altStresses.pop();
+    renderALTAnalysis(body, ctx);
+  });
+  body.querySelector('#alt-add-row').addEventListener('click', () => {
+    if (!_altHot) return;
+    const cols = _altHot.countCols();
+    localState.altRows = [..._altHot.getData(), Array(cols).fill('')];
+    _altHot.loadData(localState.altRows);
+  });
+  body.querySelector('#alt-del-row').addEventListener('click', () => {
+    if (!_altHot || _altHot.countRows() <= 2) return;
+    localState.altRows = _altHot.getData().slice(0, -1);
+    _altHot.loadData(localState.altRows);
+  });
+  body.querySelector('#alt-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || typeof window.XLSX === 'undefined' || !_altHot) {
+      e.target.value = '';
+      return;
+    }
+    const wb = window.XLSX.read(await file.arrayBuffer());
+    const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+    const dataOnly = rows.filter(r => r.length >= 2 && !Number.isNaN(Number(r[0])));
+    if (dataOnly.length > 0) {
+      localState.altRows = dataOnly;
+      _altHot.loadData(dataOnly);
+      showToast(`${file.name}에서 ${dataOnly.length}행을 불러왔습니다.`);
+    }
+    e.target.value = '';
+  });
+  body.querySelector('#alt-load-sample').addEventListener('click', () => {
+    localState.altRows = cloneAltPresetRows(localState.altPreset);
+    initGrid(localState.altRows);
+  });
+  body.querySelector('#alt-paste').addEventListener('click', () => {
+    openPasteModal({
+      title: 'ALT 가속 수명 데이터 붙여넣기',
+      placeholder: '85\t820\tF\t1\n105\t290\tF\t1\n125\t95\tC\t2',
+      onApply: (text) => {
+        const parsed = parseTabularText(text);
+        if (parsed.rows.length > 0 && _altHot) {
+          localState.altRows = parsed.rows;
+          _altHot.loadData(parsed.rows);
+        }
+      },
+    });
+  });
+  body.querySelector('#alt-run').addEventListener('click', run);
+  bindCommonInteractions(body);
+  run();
+}

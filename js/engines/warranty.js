@@ -1,0 +1,910 @@
+/**
+ * warranty.js — 필드 보증(Warranty / Nevada) 분석 및 예측 시뮬레이션 엔진
+ * REA v2.0 (Pure ES Module, Zero DOM/CDN dependency)
+ *
+ * Ref: Meeker & Escobar (1998), Ch. 18 (Warranty Data Analysis)
+ * Ref: ReliaSoft Weibull++ Warranty Reference
+ *
+ * 핵심 개선 사항:
+ *   1) 다운샘플링(1,000건 제한) 완전 제거 — 빈도(count) 기반 구간 관측중단 무손실 MLE
+ *   2) 반납월 중점(age-0.5) 근사 제거 — 정확한 구간 우도 [age-1, age] 사용
+ *   3) Exponential 포함 전 분포 실제 Fisher 공분산 기반 Monte Carlo 신뢰구간(CI) & 예측구간(PI)
+ *   4) 연령 효과(마모 β>1)를 제거한 순수 달력 계절성 지수(O_j / E_j) 산출
+ */
+
+import { cholesky } from '../core/optimizer.js';
+import { Weibull, Lognormal, Normal, Exponential } from '../core/distributions.js';
+import { analyze as analyzeLife } from './life-analysis.js';
+
+/**
+ * 결정론적 PRNG (테스트 재현성 지원용 Mulberry32)
+ */
+function createRNG(seed = null) {
+  if (seed === null || seed === undefined) return Math.random;
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function sampleNormal(rng) {
+  let u = 0;
+  let v = 0;
+  while (u === 0) u = rng();
+  while (v === 0) v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+/**
+ * 포아송 난수 샘플링 (기대고장수 -> 실제 발생 고장수 예측구간 PI용)
+ */
+function samplePoisson(lambda, rng) {
+  if (lambda <= 0) return 0;
+  if (lambda < 30) {
+    // Knuth 알고리즘
+    const L = Math.exp(-lambda);
+    let k = 0;
+    let p = 1;
+    do {
+      k++;
+      p *= rng();
+    } while (p > L);
+    return k - 1;
+  }
+  // 정규 근사 (λ >= 30)
+  return Math.max(0, Math.round(lambda + Math.sqrt(lambda) * sampleNormal(rng)));
+}
+
+/**
+ * 정확한 이항 난수 샘플러 (JMP Multinomial 시뮬레이션용)
+ * - n*p < 25: 기하 분포 스킵(geometric waiting-time) 알고리즘 (정밀 O(k))
+ * - n*p >= 25: 연속성 보정 정규 근사 (오차 < 0.1%, O(1))
+ */
+function sampleBinomial(n, p, rng) {
+  const nInt = Math.floor(n);
+  if (nInt <= 0 || p <= 0) return 0;
+  if (p >= 1) return nInt;
+  if (p > 0.5) return nInt - sampleBinomial(nInt, 1 - p, rng);
+
+  const np = nInt * p;
+  if (np >= 25 && np * (1 - p) >= 20) {
+    const val = Math.round(np + Math.sqrt(np * (1 - p)) * sampleNormal(rng));
+    return Math.max(0, Math.min(nInt, val));
+  }
+
+  // Exact geometric waiting-time algorithm
+  const logQ = Math.log1p(-p);
+  let x = -1;
+  let k = 0;
+  while (true) {
+    const u = Math.max(rng(), 1e-16);
+    const skip = Math.floor(Math.log(u) / logQ);
+    x += 1 + skip;
+    if (x >= nInt) return k;
+    k++;
+  }
+}
+
+/**
+ * 단일 코호트의 미래 월별 고장 수를 정확한 다항분포(순차 이항분포)로 샘플링
+ * 총 고장 수가 nUnits를 절대 초과하지 않으며 각 월 주변 분포가 정확히 이항분포를 따름
+ */
+function sampleCohortMultinomial(nUnits, probs, rng) {
+  const out = new Array(probs.length).fill(0);
+  let remainingUnits = Math.floor(nUnits);
+  let remainingProb = 1.0;
+
+  for (let m = 0; m < probs.length; m++) {
+    if (remainingUnits <= 0) break;
+    const pm = Math.max(0, probs[m]);
+    if (pm <= 0) continue;
+    const condP = remainingProb > 0 ? Math.min(1, pm / remainingProb) : 1;
+    const drawn = sampleBinomial(remainingUnits, condP, rng);
+    out[m] = drawn;
+    remainingUnits -= drawn;
+    remainingProb = Math.max(0, remainingProb - pm);
+  }
+  return out;
+}
+
+function findMaxReturnCol(salesByPeriod, returnsMatrix) {
+  let maxJ = -1;
+  for (let i = 0; i < salesByPeriod.length; i++) {
+    const row = returnsMatrix[i] || [];
+    for (let j = 0; j < row.length; j++) {
+      if (row[j] !== null && row[j] !== undefined && row[j] !== '' && Number.isFinite(Number(row[j]))) {
+        if (j > maxJ) maxJ = j;
+      }
+    }
+  }
+  return maxJ === -1 ? salesByPeriod.length : maxJ;
+}
+
+/**
+ * 1. Nevada 차트 전처리 — 무손실 빈도(count) 기반 구간/우측 관측중단 생성
+ *
+ * ageMode:
+ *   - 'same_month_age1' (기존 호환 기본값): col j > i -> serviceAge = j - i
+ *   - 'jmp_next_month'  (JMP 표준 Nevada): col 1 = 출하 1기 당월(0~0.5), col 2 = 익월(age=1, [0,1]), ...
+ *                                          serviceAge = col - (i + 1)
+ */
+export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = null, options = {}) {
+  const ageMode = options.ageMode === 'jmp_next_month' ? 'jmp_next_month' : 'same_month_age1';
+  const obsMap = new Map();
+  const cohorts = [];
+  let totalUnits = 0;
+  let totalFailures = 0;
+  let totalCensored = 0;
+  let globalMaxService = 0;
+
+  const addObs = (type, start, end, count) => {
+    if (count <= 0) return;
+    const key = `${type}|${start}|${end}`;
+    const prev = obsMap.get(key);
+    if (prev) prev.count += count;
+    else obsMap.set(key, { type, start, end, count });
+  };
+
+  const nCohorts = salesByPeriod.length;
+  const maxJ = findMaxReturnCol(salesByPeriod, returnsMatrix);
+
+  for (let i = 0; i < nCohorts; i++) {
+    const sales = Number(salesByPeriod[i]) || 0;
+    if (sales <= 0) continue;
+    const returns = returnsMatrix[i] || [];
+    totalUnits += sales;
+
+    let maxObs = ageMode === 'jmp_next_month'
+      ? Math.max(0, maxJ - 1 - i)
+      : Math.max(0, maxJ - i);
+    if (warrantyMonths && warrantyMonths > 0) {
+      maxObs = Math.min(maxObs, warrantyMonths);
+    }
+    if (maxObs > globalMaxService) globalMaxService = maxObs;
+
+    let cohortFailures = 0;
+    const startCol = ageMode === 'jmp_next_month' ? i + 1 : i + 1;
+    for (let j = startCol; j <= maxJ; j++) {
+      const count = Number(returns[j]) || 0;
+      if (count <= 0) continue;
+
+      if (ageMode === 'jmp_next_month') {
+        const serviceAge = j - (i + 1);
+        if (serviceAge === 0) {
+          // 출하 당월 반품: (0, 0.5] 좌측 관측중단 처리 (데이터 손실 방지)
+          if (!warrantyMonths || 0.5 <= warrantyMonths) {
+            addObs('left', 0, 0.5, count);
+            cohortFailures += count;
+          }
+          continue;
+        }
+        if (warrantyMonths && serviceAge > warrantyMonths) continue;
+        if (serviceAge === 1) addObs('left', 0, 1, count);
+        else addObs('interval', serviceAge - 1, serviceAge, count);
+        cohortFailures += count;
+      } else {
+        const serviceAge = j - i;
+        if (warrantyMonths && serviceAge > warrantyMonths) continue;
+        if (serviceAge === 1) addObs('left', 0, 1, count);
+        else addObs('interval', serviceAge - 1, serviceAge, count);
+        cohortFailures += count;
+      }
+    }
+
+    const survived = Math.max(0, sales - cohortFailures);
+    if (maxObs > 0 && survived > 0) {
+      addObs('right', maxObs, Infinity, survived);
+    }
+
+    cohorts.push({
+      cohortIndex: i,
+      sales,
+      failures: cohortFailures,
+      survived,
+      age: maxObs,
+    });
+
+    totalFailures += cohortFailures;
+    totalCensored += survived;
+  }
+
+  return {
+    observations: Array.from(obsMap.values()),
+    cohorts,
+    maxJ,
+    ageMode,
+    summary: {
+      totalUnits,
+      totalFailures,
+      totalCensored,
+      failureRatePct: totalUnits > 0 ? (totalFailures / totalUnits) * 100 : 0,
+      nCohorts: cohorts.length,
+      maxServicePeriod: globalMaxService,
+    },
+  };
+}
+
+/**
+ * 분포 CDF 평가기 (Warranty 파라미터 규격 호환)
+ */
+export function evalCDF(dist, params, t) {
+  if (t <= 0) return 0;
+  switch (dist) {
+    case 'weibull':     return Weibull.cdf(t, params.alpha ?? params.eta, params.beta);
+    case 'lognormal':   return Lognormal.cdf(t, params.mu, params.sigma);
+    case 'normal':      return Normal.cdf(t, params.mu ?? params.mean, params.sigma ?? params.std);
+    case 'exponential': return Exponential.cdf(t, params.lambda);
+    default: return 0;
+  }
+}
+
+function mapParams(dist, rawParams) {
+  if (dist === 'weibull') return { eta: rawParams.alpha, beta: rawParams.beta, alpha: rawParams.alpha };
+  if (dist === 'lognormal') return { mu: rawParams.mu, sigma: rawParams.sigma };
+  if (dist === 'normal') return { mean: rawParams.mu, std: rawParams.sigma, mu: rawParams.mu, sigma: rawParams.sigma };
+  if (dist === 'exponential') return { lambda: rawParams.lambda };
+  return { ...rawParams };
+}
+
+/**
+ * 2. 분포 적합 — 무손실 구간 관측중단 데이터로 4개 분포 1회씩 정밀 적합
+ */
+export function fitDistributions(preprocessed, confidence = 0.9) {
+  const obs = preprocessed.observations;
+  const totalF = preprocessed.summary.totalFailures;
+  if (totalF < 3 || !obs || obs.length === 0) {
+    throw new Error(`분포 적합을 위해 최소 3건 이상의 고장 데이터가 필요합니다 (현재: ${totalF}건).`);
+  }
+
+  // 한 번의 analyze 호출로 4개 분포 전체 MLE/AICc/BIC/AD 확보 (중복 최적화 제거!)
+  const base = analyzeLife(obs, {
+    distribution: 'auto',
+    confidence,
+    includeMixture: false,
+    computeProfileLR: false,
+    generatePlots: false,
+  });
+
+  const displayNames = {
+    weibull: 'Weibull 2P',
+    lognormal: 'Lognormal 2P',
+    normal: 'Normal 2P',
+    exponential: 'Exponential 1P',
+  };
+
+  const fits = [];
+  for (const comp of base.comparison) {
+    const res = analyzeLife(obs, {
+      distribution: comp.dist,
+      confidence,
+      includeMixture: false,
+      computeProfileLR: false,
+      generatePlots: true,
+    });
+    fits.push({
+      name: comp.dist,
+      displayName: displayNames[comp.dist] || comp.dist,
+      params: mapParams(comp.dist, res.params),
+      aicc: comp.aic_c,
+      bic: comp.bic,
+      ad: comp.ad,
+      ll: comp.ll,
+      mttf: res.mttf,
+      b10: res.bxLife?.B10?.estimate ?? null,
+      b10CI: res.bxLife?.B10 ? [res.bxLife.B10.lower, res.bxLife.B10.upper] : [null, null],
+      best: comp.best,
+      analysisResult: res,
+    });
+  }
+
+  fits.sort((a, b) => a.aicc - b.aicc);
+  fits.forEach((f, idx) => { f.best = idx === 0; });
+  return fits;
+}
+
+/**
+ * 3. 월별 고장 수 및 비용 예측 (조건부 생존 확률 기반)
+ */
+export function forecast(
+  dist,
+  params,
+  existingProduction,
+  futureProductionMonthly,
+  forecastMonths,
+  unitCost,
+  warrantyMonths = null,
+  averageAge = null,
+  cohortsData = null,
+  seasonalIndices = null,
+  lastCalendarCol = null
+) {
+  const monthly = [];
+  let cumF = 0;
+  let cumC = 0;
+
+  const maxAgeExisting = cohortsData && cohortsData.length > 0
+    ? Math.max(...cohortsData.map(c => c.age))
+    : 0;
+  const calBase = Number.isFinite(lastCalendarCol) ? lastCalendarCol : maxAgeExisting;
+
+  for (let month = 1; month <= forecastMonths; month++) {
+    let monthlyF = 0;
+
+    // 기존 출하 생존분의 추가 고장
+    if (existingProduction > 0) {
+      if (cohortsData && cohortsData.length > 0) {
+        const totalSurv = cohortsData.reduce((s, c) => s + c.survived, 0);
+        const scale = totalSurv > 0 ? existingProduction / totalSurv : 1;
+        for (const c of cohortsData) {
+          if (c.survived <= 0) continue;
+          const Ti = c.age;
+          const rTi = Math.max(1e-12, 1 - evalCDF(dist, params, Ti));
+          const ageNow = Ti + month;
+          const agePrev = Ti + month - 1;
+          let inc = 0;
+          if (!warrantyMonths || ageNow <= warrantyMonths) {
+            inc = (evalCDF(dist, params, ageNow) - evalCDF(dist, params, agePrev)) / rTi;
+          } else if (agePrev < warrantyMonths) {
+            inc = (evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, agePrev)) / rTi;
+          }
+          monthlyF += c.survived * scale * Math.max(0, inc);
+        }
+      } else {
+        const T = averageAge !== null && averageAge > 0 ? averageAge : 6;
+        const rT = Math.max(1e-12, 1 - evalCDF(dist, params, T));
+        const ageNow = T + month;
+        const agePrev = T + month - 1;
+        let inc = 0;
+        if (!warrantyMonths || ageNow <= warrantyMonths) {
+          inc = (evalCDF(dist, params, ageNow) - evalCDF(dist, params, agePrev)) / rT;
+        } else if (agePrev < warrantyMonths) {
+          inc = (evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, agePrev)) / rT;
+        }
+        monthlyF += existingProduction * Math.max(0, inc);
+      }
+    }
+
+    // 향후 생산분의 고장
+    for (let k = 0; k < futureProductionMonthly.length; k++) {
+      const prod = Number(futureProductionMonthly[k]) || 0;
+      if (prod <= 0) continue;
+      const serviceAge = month - k;
+      if (serviceAge <= 0) continue;
+      let inc = 0;
+      if (!warrantyMonths || serviceAge <= warrantyMonths) {
+        inc = evalCDF(dist, params, serviceAge) - evalCDF(dist, params, serviceAge - 1);
+      } else if (serviceAge - 1 < warrantyMonths) {
+        inc = evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, serviceAge - 1);
+      }
+      monthlyF += prod * Math.max(0, inc);
+    }
+
+    // 계절성 지수 보정
+    if (seasonalIndices && seasonalIndices.length === 12) {
+      const monthIdx = (calBase + month - 1) % 12;
+      monthlyF *= seasonalIndices[monthIdx] ?? 1.0;
+    }
+
+    const cost = monthlyF * unitCost;
+    cumF += monthlyF;
+    cumC += cost;
+
+    monthly.push({
+      month,
+      failures: monthlyF,
+      cost,
+      cumulativeFailures: cumF,
+      cumulativeCost: cumC,
+    });
+  }
+
+  let peakMonth = 1;
+  let peakVal = -1;
+  for (const m of monthly) {
+    if (m.failures > peakVal) {
+      peakVal = m.failures;
+      peakMonth = m.month;
+    }
+  }
+
+  return {
+    monthly,
+    totalFailures: cumF,
+    totalCost: cumC,
+    peakMonth,
+    peakFailures: peakVal,
+    avgFailures: forecastMonths > 0 ? cumF / forecastMonths : 0,
+  };
+}
+
+function quantileSorted(sorted, p) {
+  if (sorted.length === 0) return 0;
+  const pos = p * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (pos - lo) * (sorted[hi] - sorted[lo]);
+}
+
+/**
+ * 코호트별 미래 월간 조건부 고장 확률 벡터 계산 (Multinomial 시뮬레이션용)
+ */
+function buildCohortProbVectors(
+  dist, params, existingProduction, futureProductionMonthly, forecastMonths,
+  warrantyMonths, averageAge, cohortsData, seasonalIndices = null, lastCalendarCol = null
+) {
+  const vectors = [];
+  const maxAgeExisting = cohortsData && cohortsData.length > 0
+    ? Math.max(...cohortsData.map(c => c.age))
+    : 0;
+  const calBase = Number.isFinite(lastCalendarCol) ? lastCalendarCol : maxAgeExisting;
+  const applySeason = (inc, m) => {
+    if (!seasonalIndices || seasonalIndices.length !== 12) return inc;
+    return inc * (seasonalIndices[(calBase + m - 1) % 12] ?? 1.0);
+  };
+  const clampProbs = (rawProbs) => {
+    const out = new Array(rawProbs.length).fill(0);
+    let rem = 1.0;
+    for (let i = 0; i < rawProbs.length; i++) {
+      const p = Math.max(0, Math.min(rem, rawProbs[i]));
+      out[i] = p;
+      rem = Math.max(0, rem - p);
+    }
+    return out;
+  };
+
+  if (existingProduction > 0) {
+    if (cohortsData && cohortsData.length > 0) {
+      const totalSurv = cohortsData.reduce((s, c) => s + c.survived, 0);
+      const scale = totalSurv > 0 ? existingProduction / totalSurv : 1;
+      for (const c of cohortsData) {
+        if (c.survived <= 0) continue;
+        const nUnits = Math.round(c.survived * scale);
+        if (nUnits <= 0) continue;
+        const Ti = c.age;
+        const rTi = Math.max(1e-12, 1 - evalCDF(dist, params, Ti));
+        const probs = new Array(forecastMonths).fill(0);
+        for (let m = 1; m <= forecastMonths; m++) {
+          const ageNow = Ti + m;
+          const agePrev = Ti + m - 1;
+          let inc = 0;
+          if (!warrantyMonths || ageNow <= warrantyMonths) {
+            inc = (evalCDF(dist, params, ageNow) - evalCDF(dist, params, agePrev)) / rTi;
+          } else if (agePrev < warrantyMonths) {
+            inc = (evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, agePrev)) / rTi;
+          }
+          probs[m - 1] = applySeason(Math.max(0, inc), m);
+        }
+        vectors.push({ nUnits, probs: clampProbs(probs) });
+      }
+    } else {
+      const T = averageAge !== null && averageAge > 0 ? averageAge : 6;
+      const rT = Math.max(1e-12, 1 - evalCDF(dist, params, T));
+      const probs = new Array(forecastMonths).fill(0);
+      for (let m = 1; m <= forecastMonths; m++) {
+        const ageNow = T + m;
+        const agePrev = T + m - 1;
+        let inc = 0;
+        if (!warrantyMonths || ageNow <= warrantyMonths) {
+          inc = (evalCDF(dist, params, ageNow) - evalCDF(dist, params, agePrev)) / rT;
+        } else if (agePrev < warrantyMonths) {
+          inc = (evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, agePrev)) / rT;
+        }
+        probs[m - 1] = applySeason(Math.max(0, inc), m);
+      }
+      vectors.push({ nUnits: Math.round(existingProduction), probs: clampProbs(probs) });
+    }
+  }
+
+  for (let k = 0; k < futureProductionMonthly.length; k++) {
+    const prod = Math.round(Number(futureProductionMonthly[k]) || 0);
+    if (prod <= 0) continue;
+    const probs = new Array(forecastMonths).fill(0);
+    for (let m = 1; m <= forecastMonths; m++) {
+      const serviceAge = m - k;
+      if (serviceAge <= 0) continue;
+      let inc = 0;
+      if (!warrantyMonths || serviceAge <= warrantyMonths) {
+        inc = evalCDF(dist, params, serviceAge) - evalCDF(dist, params, serviceAge - 1);
+      } else if (serviceAge - 1 < warrantyMonths) {
+        inc = evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, serviceAge - 1);
+      }
+      probs[m - 1] = applySeason(Math.max(0, inc), m);
+    }
+    vectors.push({ nUnits: prod, probs: clampProbs(probs) });
+  }
+
+  return vectors;
+}
+
+/**
+ * 4. Monte Carlo 신뢰구간(CI) + Plug-in 구간 + Prediction Interval(PI) — JMP Reliability Forecast 정합
+ *
+ * - CI (expected_ci): 모수 불확실성만 반영한 기대 고장수 범위
+ * - Plug-in (plugin): 모수를 고정한 상태에서 미래 고장수의 Multinomial(또는 Poisson) 변동만 반영
+ * - PI (prediction, JMP 기본): 모수 불확실성 + 미래 고장수의 Multinomial(또는 Poisson) 변동 모두 반영
+ */
+export function forecastWithCI(
+  fitObj,
+  existingProduction,
+  futureProductionMonthly,
+  forecastMonths,
+  unitCost,
+  {
+    confidence = 0.95,
+    intervalType = 'prediction',
+    usePoissonApprox = false,
+    warrantyMonths = null,
+    averageAge = null,
+    cohortsData = null,
+    seasonalIndices = null,
+    lastCalendarCol = null,
+    nSims = 1000,
+    seed = null,
+  } = {}
+) {
+  const dist = fitObj.name;
+  const base = forecast(
+    dist, fitObj.params, existingProduction, futureProductionMonthly,
+    forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+  );
+
+  const cov = fitObj.analysisResult?.fisherCI?.covMatrix ?? null;
+  const L = cov ? cholesky(cov) : null;
+  const rng = createRNG(seed);
+
+  const ciF = Array.from({ length: forecastMonths }, () => []);
+  const ciCumF = Array.from({ length: forecastMonths }, () => []);
+  const piF = Array.from({ length: forecastMonths }, () => []);
+  const piCumF = Array.from({ length: forecastMonths }, () => []);
+  const plugF = Array.from({ length: forecastMonths }, () => []);
+  const plugCumF = Array.from({ length: forecastMonths }, () => []);
+
+  // Plug-in용 고정 분포 확률 벡터 (사전 1회 계산, 계절성은 확률 단계에 내장)
+  const fixedVectors = buildCohortProbVectors(
+    dist, fitObj.params, existingProduction, futureProductionMonthly,
+    forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+  );
+
+  for (let s = 0; s < nSims; s++) {
+    // 1) Plug-in 시뮬레이션 (고정 모수 + Multinomial / Poisson)
+    const pMonthly = new Array(forecastMonths).fill(0);
+    if (usePoissonApprox) {
+      for (let m = 0; m < forecastMonths; m++) {
+        pMonthly[m] = samplePoisson(base.monthly[m].failures, rng);
+      }
+    } else {
+      for (const vec of fixedVectors) {
+        const draws = sampleCohortMultinomial(vec.nUnits, vec.probs, rng);
+        for (let m = 0; m < forecastMonths; m++) pMonthly[m] += draws[m];
+      }
+    }
+    let pCum = 0;
+    for (let m = 0; m < forecastMonths; m++) {
+      pCum += pMonthly[m];
+      plugF[m].push(pMonthly[m]);
+      plugCumF[m].push(pCum);
+    }
+
+    // 2) Prediction & Expected CI 시뮬레이션 (모수 샘플링 + Multinomial / Poisson)
+    let simParams;
+    if (dist === 'weibull' && L) {
+      const z1 = sampleNormal(rng);
+      const z2 = sampleNormal(rng);
+      const eta = Math.exp(Math.log(fitObj.params.eta) + L[0][0] * z1);
+      const beta = Math.max(0.05, Math.exp(Math.log(fitObj.params.beta) + L[1][0] * z1 + L[1][1] * z2));
+      simParams = { eta, alpha: eta, beta };
+    } else if (dist === 'lognormal' && L) {
+      const z1 = sampleNormal(rng);
+      const z2 = sampleNormal(rng);
+      simParams = {
+        mu: fitObj.params.mu + L[0][0] * z1,
+        sigma: Math.max(0.01, Math.exp(Math.log(fitObj.params.sigma) + L[1][0] * z1 + L[1][1] * z2)),
+      };
+    } else if (dist === 'normal' && L) {
+      const z1 = sampleNormal(rng);
+      const z2 = sampleNormal(rng);
+      const std = Math.max(0.01, Math.exp(Math.log(fitObj.params.std) + L[1][0] * z1 + L[1][1] * z2));
+      const mean = fitObj.params.mean + L[0][0] * z1;
+      simParams = { mean, mu: mean, std, sigma: std };
+    } else if (dist === 'exponential' && L) {
+      const z1 = sampleNormal(rng);
+      simParams = { lambda: Math.exp(Math.log(fitObj.params.lambda) + L[0][0] * z1) };
+    } else {
+      simParams = { ...fitObj.params };
+    }
+
+    const simRes = forecast(
+      dist, simParams, existingProduction, futureProductionMonthly,
+      forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+    );
+
+    const rMonthly = new Array(forecastMonths).fill(0);
+    if (usePoissonApprox) {
+      for (let m = 0; m < forecastMonths; m++) {
+        rMonthly[m] = samplePoisson(simRes.monthly[m].failures, rng);
+      }
+    } else {
+      const simVectors = buildCohortProbVectors(
+        dist, simParams, existingProduction, futureProductionMonthly,
+        forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+      );
+      for (const vec of simVectors) {
+        const draws = sampleCohortMultinomial(vec.nUnits, vec.probs, rng);
+        for (let m = 0; m < forecastMonths; m++) rMonthly[m] += draws[m];
+      }
+    }
+
+    let realCum = 0;
+    for (let m = 0; m < forecastMonths; m++) {
+      const expF = simRes.monthly[m].failures;
+      realCum += rMonthly[m];
+      ciF[m].push(expF);
+      ciCumF[m].push(simRes.monthly[m].cumulativeFailures);
+      piF[m].push(rMonthly[m]);
+      piCumF[m].push(realCum);
+    }
+  }
+
+  const alphaLo = (1 - confidence) / 2;
+  const alphaHi = 1 - alphaLo;
+
+  const monthly = base.monthly.map((bm, m) => {
+    const sf = ciF[m].slice().sort((a, b) => a - b);
+    const sc = ciCumF[m].slice().sort((a, b) => a - b);
+    const pf = piF[m].slice().sort((a, b) => a - b);
+    const pc = piCumF[m].slice().sort((a, b) => a - b);
+    const gf = plugF[m].slice().sort((a, b) => a - b);
+    const gc = plugCumF[m].slice().sort((a, b) => a - b);
+    return {
+      ...bm,
+      failures_CI: [quantileSorted(sf, alphaLo), quantileSorted(sf, alphaHi)],
+      failures_PI: [quantileSorted(pf, alphaLo), quantileSorted(pf, alphaHi)],
+      failures_Plugin: [quantileSorted(gf, alphaLo), quantileSorted(gf, alphaHi)],
+      cost_CI: [quantileSorted(sf, alphaLo) * unitCost, quantileSorted(sf, alphaHi) * unitCost],
+      cost_PI: [quantileSorted(pf, alphaLo) * unitCost, quantileSorted(pf, alphaHi) * unitCost],
+      cost_Plugin: [quantileSorted(gf, alphaLo) * unitCost, quantileSorted(gf, alphaHi) * unitCost],
+      cumulativeFailures_CI: [quantileSorted(sc, alphaLo), quantileSorted(sc, alphaHi)],
+      cumulativeFailures_PI: [quantileSorted(pc, alphaLo), quantileSorted(pc, alphaHi)],
+      cumulativeFailures_Plugin: [quantileSorted(gc, alphaLo), quantileSorted(gc, alphaHi)],
+      cumulativeCost_CI: [quantileSorted(sc, alphaLo) * unitCost, quantileSorted(sc, alphaHi) * unitCost],
+      cumulativeCost_PI: [quantileSorted(pc, alphaLo) * unitCost, quantileSorted(pc, alphaHi) * unitCost],
+      cumulativeCost_Plugin: [quantileSorted(gc, alphaLo) * unitCost, quantileSorted(gc, alphaHi) * unitCost],
+    };
+  });
+
+  const last = monthly[monthly.length - 1];
+  return {
+    ...base,
+    monthly,
+    usedFisherCov: Boolean(L),
+    confidence,
+    intervalType,
+    usePoissonApprox,
+    simulationMethod: usePoissonApprox ? 'poisson_approx' : 'multinomial_exact',
+    totalFailures_CI: last?.cumulativeFailures_CI ?? [base.totalFailures, base.totalFailures],
+    totalFailures_PI: last?.cumulativeFailures_PI ?? [base.totalFailures, base.totalFailures],
+    totalFailures_Plugin: last?.cumulativeFailures_Plugin ?? [base.totalFailures, base.totalFailures],
+    totalCost_CI: last?.cumulativeCost_CI ?? [base.totalCost, base.totalCost],
+    totalCost_PI: last?.cumulativeCost_PI ?? [base.totalCost, base.totalCost],
+    totalCost_Plugin: last?.cumulativeCost_Plugin ?? [base.totalCost, base.totalCost],
+  };
+}
+
+/**
+ * 5. 연령 보정 계절성 분석 (Age-Adjusted O/E Ratio)
+ * 마모(β>1)에 의한 후반 월 고장률 상승을 계절성으로 오판하지 않도록
+ * 적합된 수명 분포의 기대 고장수 E_j 대비 관측 고장수 O_j 비율로 계절 지수를 계산합니다.
+ */
+export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = null, options = {}) {
+  const ageMode = options.ageMode === 'jmp_next_month' ? 'jmp_next_month' : 'same_month_age1';
+  const nCohorts = salesByPeriod.length;
+  if (nCohorts < 3) {
+    return {
+      method: 'insufficient',
+      canApplySeasonality: false,
+      seasonalIndices: Array(12).fill(1.0),
+      observedByMonth: Array(12).fill(0),
+      expectedByMonth: Array(12).fill(0),
+      description: '데이터 기간이 3기 미만으로 계절성 분석이 어렵습니다.',
+    };
+  }
+
+  const maxJ = findMaxReturnCol(salesByPeriod, returnsMatrix);
+  if (maxJ < 12) {
+    return {
+      method: 'insufficient_cycle',
+      canApplySeasonality: false,
+      seasonalIndices: Array(12).fill(1.0),
+      observedByMonth: Array(12).fill(0),
+      expectedByMonth: Array(12).fill(0),
+      description: `관측 기간이 ${maxJ}개월(12개월 미만)이므로 1년 주기 계절성 지수를 산출하지 않습니다(기준값 1.0 유지).`,
+    };
+  }
+
+  let hasSameMonthReturns = false;
+  if (ageMode === 'jmp_next_month') {
+    for (let i = 0; i < nCohorts; i++) {
+      const val = Number((returnsMatrix[i] || [])[i + 1]) || 0;
+      if (val > 0) { hasSameMonthReturns = true; break; }
+    }
+  }
+
+  const obsMonth = Array(12).fill(0);
+  const expMonth = Array(12).fill(0);
+  const riskMonth = Array(12).fill(0);
+
+  for (let j = 1; j <= maxJ; j++) {
+    const mIdx = (j - 1) % 12;
+    let O = 0;
+    let E = 0;
+    let risk = 0;
+
+    for (let i = 0; i < Math.min(j, nCohorts); i++) {
+      const sales = Number(salesByPeriod[i]) || 0;
+      if (sales <= 0) continue;
+      const row = returnsMatrix[i] || [];
+      const age = ageMode === 'jmp_next_month' ? (j - (i + 1)) : (j - i);
+      if (ageMode === 'jmp_next_month' && age <= 0 && !hasSameMonthReturns) {
+        continue;
+      }
+
+      let pastF = 0;
+      for (let k = i + 1; k < j; k++) pastF += Number(row[k]) || 0;
+      const exposed = Math.max(0, sales - pastF);
+      const curF = Number(row[j]) || 0;
+
+      O += curF;
+      risk += exposed;
+
+      if (fittedDist) {
+        if (age <= 0) {
+          const inc0 = evalCDF(fittedDist.name, fittedDist.params, 0.5);
+          E += exposed * Math.max(0, inc0);
+        } else {
+          const rPrev = Math.max(1e-12, 1 - evalCDF(fittedDist.name, fittedDist.params, age - 1));
+          const inc = (evalCDF(fittedDist.name, fittedDist.params, age) - evalCDF(fittedDist.name, fittedDist.params, age - 1)) / rPrev;
+          E += exposed * Math.max(0, inc);
+        }
+      }
+    }
+
+    obsMonth[mIdx] += O;
+    expMonth[mIdx] += E;
+    riskMonth[mIdx] += risk;
+  }
+
+  const method = fittedDist ? 'age_adjusted_oe' : 'unadjusted_mrr';
+  const rawIdx = Array(12).fill(null);
+
+  if (fittedDist) {
+    for (let m = 0; m < 12; m++) {
+      if (expMonth[m] > 0) rawIdx[m] = obsMonth[m] / expMonth[m];
+    }
+  } else {
+    let sumRates = 0;
+    let cnt = 0;
+    const rates = Array(12).fill(null);
+    for (let m = 0; m < 12; m++) {
+      if (riskMonth[m] > 0) {
+        rates[m] = obsMonth[m] / riskMonth[m];
+        sumRates += rates[m];
+        cnt++;
+      }
+    }
+    const avgRate = cnt > 0 ? sumRates / cnt : 0;
+    if (avgRate > 0) {
+      for (let m = 0; m < 12; m++) {
+        if (rates[m] !== null) rawIdx[m] = rates[m] / avgRate;
+      }
+    }
+  }
+
+  // 관측 월 평균 = 1.0이 되도록 정규화
+  const validVals = rawIdx.filter(v => v !== null && Number.isFinite(v));
+  const meanValid = validVals.length > 0 ? validVals.reduce((s, v) => s + v, 0) / validVals.length : 1;
+  const seasonalIndices = rawIdx.map(v => {
+    if (v === null || !Number.isFinite(v) || meanValid <= 0) return 1.0;
+    return Math.max(0.2, Math.min(3.0, v / meanValid));
+  });
+
+  let maxVal = -1;
+  let maxMonth = 1;
+  for (let m = 0; m < 12; m++) {
+    if (seasonalIndices[m] > maxVal) {
+      maxVal = seasonalIndices[m];
+      maxMonth = m + 1;
+    }
+  }
+
+  const description = maxVal > 1.2
+    ? `연령 보정 후 ${maxMonth}월의 고장 발생이 기대치 대비 약 ${Math.round((maxVal - 1) * 100)}% 높게 나타납니다. 계절 환경·가동률 요인을 점검하세요.`
+    : '연령 효과를 제외하면 뚜렷한 계절성 변동 없이 안정적인 고장 패턴을 보입니다.';
+
+  return {
+    method,
+    canApplySeasonality: true,
+    seasonalIndices,
+    observedByMonth: obsMonth,
+    expectedByMonth: expMonth,
+    description,
+  };
+}
+
+/**
+ * 6. 배치(Cohort)별 누적 고장률 히트맵 + 이상 배치 감지 (평균 + 2σ)
+ */
+export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {}) {
+  const ageMode = options.ageMode === 'jmp_next_month' ? 'jmp_next_month' : 'same_month_age1';
+  const nCohorts = salesByPeriod.length;
+  const maxJ = findMaxReturnCol(salesByPeriod, returnsMatrix);
+  const maxServiceAge = ageMode === 'jmp_next_month' ? Math.max(1, maxJ - 1) : maxJ;
+  const heatmapData = [];
+
+  for (let i = 0; i < nCohorts; i++) {
+    const sales = Number(salesByPeriod[i]) || 0;
+    const row = returnsMatrix[i] || [];
+    const maxAgeCohort = ageMode === 'jmp_next_month' ? Math.max(0, maxJ - 1 - i) : Math.max(0, maxJ - i);
+    let cumF = ageMode === 'jmp_next_month' ? (Number(row[i + 1]) || 0) : 0;
+    const rates = [];
+
+    for (let age = 1; age <= maxServiceAge; age++) {
+      if (age <= maxAgeCohort) {
+        const colIdx = ageMode === 'jmp_next_month' ? (i + 1 + age) : (i + age);
+        cumF += Number(row[colIdx]) || 0;
+        rates.push({
+          age,
+          rate: sales > 0 ? (cumF / sales) * 100 : 0,
+          failures: cumF,
+          isActive: true,
+          anomaly: false,
+        });
+      } else {
+        rates.push({ age, rate: null, failures: null, isActive: false, anomaly: false });
+      }
+    }
+    heatmapData.push({ cohortIndex: i, cohortName: `${i + 1}기 출하`, sales, rates });
+  }
+
+  for (let ageIdx = 0; ageIdx < maxServiceAge; ageIdx++) {
+    const active = heatmapData
+      .map(c => c.rates[ageIdx])
+      .filter(r => r.isActive && r.rate !== null)
+      .map(r => r.rate);
+    if (active.length >= 3) {
+      const mean = active.reduce((s, v) => s + v, 0) / active.length;
+      const std = Math.sqrt(active.reduce((s, v) => s + (v - mean) ** 2, 0) / active.length);
+      const threshold = mean + 2 * std;
+      if (std > 0) {
+        for (const c of heatmapData) {
+          const r = c.rates[ageIdx];
+          if (r.isActive && r.rate !== null && r.rate > threshold && r.rate > 0.05) {
+            r.anomaly = true;
+          }
+        }
+      }
+    }
+  }
+
+  return { heatmapData, maxServiceAge };
+}
+
+/**
+ * 7. 보증 기간 민감도 분석
+ */
+export function analyzeWarrantySensitivity(
+  dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
+  averageAge = null, cohortsData = null, periods = [6, 12, 18, 24, 36, 48],
+  seasonalIndices = null, lastCalendarCol = null
+) {
+  return periods.map(p => {
+    const res = forecast(
+      dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
+      p, averageAge, cohortsData, seasonalIndices, lastCalendarCol
+    );
+    return { period: p, totalFailures: res.totalFailures, totalCost: res.totalCost };
+  });
+}

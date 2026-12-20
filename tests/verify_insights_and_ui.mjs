@@ -1,0 +1,192 @@
+/**
+ * verify_insights_and_ui.mjs — Insights tests + static ES Module integrity check
+ * Run: node tests/verify_insights_and_ui.mjs
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+import { SCENARIOS, GLOSSARY } from '../js/insights/advisor.js';
+import {
+  explainSamplePlan,
+  explainAccelerationDesign,
+  explainALT,
+  explainLifeAnalysis,
+  explainWarranty,
+  explainDegradation,
+  explainADT,
+  explainGroupComparison,
+} from '../js/insights/explainer.js';
+import { formatReportSummary } from '../js/insights/report-text.js';
+
+let passed = 0;
+let failed = 0;
+
+function check(name, cond, detail = '') {
+  if (cond) {
+    passed++;
+    console.log(`  [PASS] ${name}`);
+  } else {
+    failed++;
+    console.log(`  [FAIL] ${name} -- ${detail}`);
+  }
+}
+
+console.log('\n[1] Insights & Advisor Unit Tests');
+check('SCENARIOS has 6 beginner cards', SCENARIOS.length === 6);
+check('GLOSSARY has 12 terms', GLOSSARY.length === 12);
+
+const srIns = explainSamplePlan('success_run', { confidence: 90, reliability: 99, allowedFailures: 0, nextCN: 388 }, { n: 230 });
+check('Sample plan warns on large n > 100', srIns.risks.some(r => r.level === 'warning'));
+
+const aqlIns = explainSamplePlan('aql', { lotSize: 10, level: 'II', aql: 0.1, type: 'Normal' }, {
+  n: 125, effectiveN: 10, ac: 0, re: 1, code: 'B', usedCode: 'K', arrowDir: 'D', arrowPath: 'B → K',
+  fullInspectionRequired: true, hasGap: false, gapNote: null,
+});
+check('AQL warns on fullInspectionRequired', aqlIns.risks.some(r => r.title.includes('전수검사')));
+
+const accIns = explainAccelerationDesign('arrhenius', { beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9 }, 250, {
+  goal: 'test_time', n: 10, requiredTestTime: 50, etaUse: 60000, allowedFailures: 0,
+}, { matchedInputs: true, verified: true, source: 'JEDEC', targetVal: 250, relError: 0 });
+check('Acceleration warns on over-acceleration (AF > 100)', accIns.risks.some(r => r.level === 'danger' && r.title.includes('과가속')));
+check('Acceleration reportText includes warning', accIns.reportText.includes('과가속'));
+
+const lifeIns = explainLifeAnalysis({
+  distribution: 'weibull',
+  params: { alpha: 500, beta: 2.2 },
+  mttf: 443,
+  mttfF: 0.53,
+  confidence: 0.9,
+  bxLife: { B10: { estimate: 180, lower: 50, upper: 260 } },
+  betaInterpretation: { type: 'wearout', message: '마모 고장' },
+  deltaAICcSecond: 1.2,
+  comparison: [{ dist: 'weibull' }, { dist: 'lognormal' }],
+  dataSummary: { nFailures: 3, nCensored: 27, nTotal: 30 },
+});
+check('Life insight detects small failures, high censoring, wide CI, close AICc',
+  lifeIns.risks.some(r => r.title.includes('소표본')) &&
+  lifeIns.risks.some(r => r.title.includes('중도절단')) &&
+  lifeIns.risks.some(r => r.title.includes('넓은 B10')) &&
+  lifeIns.implications.some(l => l.includes('우열이 미미'))
+);
+
+const warIns = explainWarranty(
+  { summary: { totalUnits: 10000, totalFailures: 50, failureRatePct: 0.5 } },
+  { name: 'weibull', displayName: 'Weibull 2P', params: { beta: 2.1, eta: 40 } },
+  { totalFailures: 18, totalFailures_PI: [10, 28], totalCost: 900000, totalCost_CI: [700000, 1100000], totalCost_PI: [500000, 1400000], peakMonth: 9, peakFailures: 3.1, monthly: Array(12).fill({}) },
+  { seasonalIndices: [1, 1, 1.35, 1, 1, 1, 1, 1, 1, 1, 1, 1], description: '3월 급증' },
+  { heatmapData: [{ cohortName: '2기 출하', rates: [{ age: 3, anomaly: true }] }] }
+);
+check('Warranty insight flags anomaly batch & seasonality',
+  warIns.risks.some(r => r.level === 'danger' && r.title.includes('이상 출하 배치')) &&
+  warIns.risks.some(r => r.title.includes('계절성'))
+);
+
+const altIns = explainALT({
+  distribution: 'weibull',
+  beta: 2.0,
+  confidence: 0.95,
+  stressParameters: [{ symbol: 'Ea', name: '온도', label: 'Ea', unit: 'eV', value: 0.7, lower: 0.5, upper: 0.9 }],
+  dataSummary: { nFailures: 20, nCensored: 0 },
+  useCondition: { bxLife: { B10: { estimate: 50000, lower: 30000, upper: 80000 } }, groupAFs: [{ af: 40 }] },
+});
+check('ALT insight returns structured 3-tier object', Boolean(altIns.headline && altIns.implications.length && altIns.reportText));
+
+const degIns = explainDegradation({
+  summary: { nUnits: 4, nLifetimesEstimated: 4, nCensoredUnits: 0, medianLifetime: 1200 },
+  globalModels: [{ label: 'Linear', r2: 0.72 }],
+  lifetimeDist: null,
+});
+check('Degradation insight warns on low R²', degIns.risks.some(r => r.level === 'warning' && r.title.includes('R²')));
+
+const adtIns = explainADT({
+  Ea: 0.65, EaCI: [0.55, 0.75], altR2: 0.78, useTemp: 25, b_use: 1e-4, confidence: 0.9,
+  distributionFit: { bxLife: { B10: { estimate: 25000 } } },
+});
+check('ADT insight warns on low Arrhenius R²', adtIns.risks.some(r => r.title.includes('Arrhenius 적합도')));
+
+const rep = formatReportSummary({ title: 'T', headline: 'H', metrics: [{ label: 'A', value: '1' }], implications: ['I'], risks: [] });
+check('formatReportSummary outputs structured Korean text', rep.includes('■ 핵심 결론: H'));
+
+const abIns = explainGroupComparison({
+  distribution: 'weibull',
+  confidence: 0.95,
+  groups: [
+    { name: '기존(A)', result: { bxLife: { B10: { estimate: 120 } }, mttf: 300, dataSummary: { nFailures: 7, nCensored: 2 } } },
+    { name: '개선(B)', result: { bxLife: { B10: { estimate: 420 } }, mttf: 750, dataSummary: { nFailures: 7, nCensored: 2 } } },
+  ],
+  pairwise: [{ groupA: '기존(A)', groupB: '개선(B)', contourOverlap: false, b10A: 120, b10B: 420, b10Ratio: 3.5 }],
+});
+check('explainGroupComparison flags significant difference when contours do not overlap',
+  abIns.headline.includes('유의미한 수명 차이'));
+
+// ── [2] Static Integrity Audit across ALL js/ files & index.html ──
+console.log('\n[2] Static ES Module Integrity Audit');
+
+function walk(dir) {
+  const out = [];
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) out.push(...walk(full));
+    else if (ent.name.endsWith('.js')) out.push(full);
+  }
+  return out;
+}
+
+const jsFiles = walk('js');
+check(`JS file count is clean & modular (${jsFiles.length} files)`, jsFiles.length >= 18 && jsFiles.length <= 30, `count=${jsFiles.length}`);
+
+const brokenImports = [];
+const syntaxErrors = [];
+const alertHits = [];
+const jstatHits = [];
+const inlineHandlerHits = [];
+
+for (const file of jsFiles) {
+  // Syntax check
+  try {
+    execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+  } catch (e) {
+    syntaxErrors.push({ file, err: String(e.stderr || e.message) });
+  }
+
+  const src = fs.readFileSync(file, 'utf8');
+  // Import resolution check
+  const importRe = /from\s+['"](\.[^'"]+)['"]/g;
+  let m;
+  while ((m = importRe.exec(src)) !== null) {
+    const target = path.resolve(path.dirname(file), m[1]);
+    if (!fs.existsSync(target)) {
+      brokenImports.push({ file, importPath: m[1] });
+    }
+  }
+  // No alert() in js/ui/
+  if (file.includes(path.join('js', 'ui')) && /\balert\s*\(/.test(src)) {
+    alertHits.push(file);
+  }
+  // No inline onclick= inside js/ui/
+  if (file.includes(path.join('js', 'ui')) && /\bonclick\s*=/i.test(src)) {
+    inlineHandlerHits.push(file);
+  }
+  // No jStat reference anywhere in js/
+  if (/\bjStat\b/.test(src)) {
+    jstatHits.push(file);
+  }
+}
+
+const indexHtml = fs.readFileSync('index.html', 'utf8');
+check('Zero syntax errors (node --check on all js/ files)', syntaxErrors.length === 0, JSON.stringify(syntaxErrors));
+check('All relative ES module imports resolve cleanly', brokenImports.length === 0, JSON.stringify(brokenImports));
+check('Zero alert() calls in js/ui/', alertHits.length === 0, JSON.stringify(alertHits));
+check('Zero inline onclick= handlers in js/ui/', inlineHandlerHits.length === 0, JSON.stringify(inlineHandlerHits));
+check('Zero jStat references in js/', jstatHits.length === 0, JSON.stringify(jstatHits));
+check('index.html uses type="module" and removed jStat CDN',
+  indexHtml.includes('type="module"') && !/jstat/i.test(indexHtml));
+check('Obsolete js/app.js and js/modules/ removed',
+  !fs.existsSync('js/app.js') && !fs.existsSync('js/modules'));
+
+console.log('\n==========================================');
+console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
+console.log('==========================================');
+process.exit(failed === 0 ? 0 : 1);
