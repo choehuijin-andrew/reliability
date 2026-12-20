@@ -35,6 +35,7 @@ function baseOptions(xTitle, yTitle, extra = {}) {
   return {
     responsive: true,
     maintainAspectRatio: false,
+    animation: false,
     interaction: { mode: 'nearest', intersect: false },
     plugins: {
       legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } } },
@@ -90,6 +91,60 @@ function attachChartToolbar(canvas, canvasId) {
 export const Charts = {
   getAccentColor() {
     return themePalette().accent;
+  },
+
+  applyTheme() {
+    const p = themePalette();
+    const whiteSeries = ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
+    const blackSeries = ['#38bdf8', '#4ade80', '#f87171', '#fbbf24', '#c084fc', '#2dd4bf', '#f472b6', '#fb923c'];
+    const prevPalette = p.isBlack ? whiteSeries : blackSeries;
+    const nextPalette = p.isBlack ? blackSeries : whiteSeries;
+    const prevAccent = p.isBlack ? '#1e3a8a' : '#66fcf1';
+    const prevAccentBg = p.isBlack ? 'rgba(30,58,138,0.12)' : 'rgba(102,252,241,0.14)';
+    const swapColor = (val) => {
+      if (typeof val !== 'string') return val;
+      const lower = val.toLowerCase();
+      if (lower === prevAccent) return p.accent;
+      if (lower === prevAccentBg.toLowerCase()) return p.accentBg;
+      const idx = prevPalette.indexOf(lower);
+      if (idx !== -1) return nextPalette[idx];
+      return val;
+    };
+
+    for (const chart of _charts.values()) {
+      try {
+        if (chart.options?.plugins?.legend?.labels) {
+          chart.options.plugins.legend.labels.color = p.text;
+        }
+        if (chart.options?.plugins?.tooltip) {
+          const tt = chart.options.plugins.tooltip;
+          tt.backgroundColor = p.isBlack ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.95)';
+          tt.titleColor = p.isBlack ? '#f8fafc' : '#0f172a';
+          tt.bodyColor = p.isBlack ? '#e2e8f0' : '#334155';
+          tt.borderColor = p.grid;
+        }
+        if (chart.options?.scales) {
+          for (const scale of Object.values(chart.options.scales)) {
+            if (!scale || typeof scale !== 'object') continue;
+            if (scale.title) scale.title.color = p.muted;
+            if (scale.ticks) scale.ticks.color = p.muted;
+            if (scale.grid) scale.grid.color = p.grid;
+          }
+        }
+        if (Array.isArray(chart.data?.datasets)) {
+          for (const ds of chart.data.datasets) {
+            if (!ds || typeof ds !== 'object') continue;
+            if (typeof ds.borderColor === 'string') ds.borderColor = swapColor(ds.borderColor);
+            if (typeof ds.backgroundColor === 'string') ds.backgroundColor = swapColor(ds.backgroundColor);
+            if (typeof ds.pointBackgroundColor === 'string') ds.pointBackgroundColor = swapColor(ds.pointBackgroundColor);
+            if (typeof ds.pointBorderColor === 'string') ds.pointBorderColor = swapColor(ds.pointBorderColor);
+          }
+        }
+        chart.update('none');
+      } catch {
+        // 개별 차트 갱신 오류 무시
+      }
+    }
   },
 
   createOrUpdate(canvasId, config) {

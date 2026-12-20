@@ -20,6 +20,11 @@ function fmtVal(v, digits = 1) {
   return v.toFixed(digits);
 }
 
+function fmtKRW(v) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  return `${Math.round(v).toLocaleString('ko-KR')}원`;
+}
+
 function fmtPct(v, digits = 1) {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
   return `${(v * 100).toFixed(digits)}%`;
@@ -471,11 +476,11 @@ export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonal
   if (forecastRes) {
     const months = forecastRes.monthly.length;
     const simLabel = forecastRes.simulationMethod === 'poisson_approx' ? 'Poisson 근사' : 'Multinomial 정밀(JMP 기본)';
-    headline += ` 향후 ${months}개월 예상 보증 고장은 평균 ${fmtVal(forecastRes.totalFailures, 1)}건(비용 약 ${fmtVal(forecastRes.totalCost, 0)}원)입니다.`;
+    headline += ` 향후 ${months}개월 예상 보증 고장은 평균 ${fmtVal(forecastRes.totalFailures, 1)}건(비용 약 ${fmtKRW(forecastRes.totalCost)})입니다.`;
     implications.push(
       forecastRes.totalCost_CI && forecastRes.totalCost_PI
-        ? `JMP 기준 구간 해석(${simLabel}): 기대치 CI(${fmtVal(forecastRes.totalCost_CI[0], 0)} ~ ${fmtVal(forecastRes.totalCost_CI[1], 0)}원) < Plug-in(${forecastRes.totalCost_Plugin ? fmtVal(forecastRes.totalCost_Plugin[0], 0) + ' ~ ' + fmtVal(forecastRes.totalCost_Plugin[1], 0) + '원' : '—'}) ≤ Prediction Interval 상한(약 ${fmtVal(forecastRes.totalCost_PI[1], 0)}원). 예산 상한은 PI 상한을 권장합니다.`
-        : `예상 비용은 약 ${fmtVal(forecastRes.totalCost, 0)}원입니다.`
+        ? `JMP 기준 구간 해석(${simLabel}): 기대치 CI(${fmtKRW(forecastRes.totalCost_CI[0])} ~ ${fmtKRW(forecastRes.totalCost_CI[1])}) < Plug-in(${forecastRes.totalCost_Plugin ? fmtKRW(forecastRes.totalCost_Plugin[0]) + ' ~ ' + fmtKRW(forecastRes.totalCost_Plugin[1]) : '—'}) ≤ Prediction Interval 상한(약 ${fmtKRW(forecastRes.totalCost_PI[1])}). 예산 상한은 PI 상한을 권장합니다.`
+        : `예상 비용은 약 ${fmtKRW(forecastRes.totalCost)}입니다.`
     );
     implications.push(
       `월간 고장이 가장 집중되는 시점은 향후 ${forecastRes.peakMonth}개월차(예상 ${fmtVal(forecastRes.peakFailures, 1)}건)입니다. 해당 시점에 맞춘 예비품 확보가 필요합니다.`
@@ -540,8 +545,8 @@ export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonal
       {
         label: '예상 총 비용 (PI 상한)',
         value: forecastRes.totalCost_PI
-          ? `${fmtVal(forecastRes.totalCost, 0)}원 (상한 ${fmtVal(forecastRes.totalCost_PI[1], 0)}원)`
-          : `${fmtVal(forecastRes.totalCost, 0)}원`,
+          ? `${fmtKRW(forecastRes.totalCost)} (상한 ${fmtKRW(forecastRes.totalCost_PI[1])})`
+          : fmtKRW(forecastRes.totalCost),
       },
     ] : []),
   ];

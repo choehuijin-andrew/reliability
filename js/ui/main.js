@@ -181,8 +181,7 @@ function init() {
     themeBtn.addEventListener('click', () => {
       closeHeaderMenu();
       applyTheme(state.theme === 'black' ? 'white' : 'black');
-      const { subTab } = parseHash();
-      navigateTo(state.activeTab, subTab || currentSubTab, null, false);
+      Charts.applyTheme();
     });
   }
 

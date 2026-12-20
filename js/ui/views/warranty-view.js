@@ -232,6 +232,7 @@ function renderInputStep(body, shellContainer, ctx) {
         data: norm,
         colHeaders,
         rowHeaders: (idx) => `출하 ${idx + 1}기`,
+        rowHeaderWidth: 76,
         height: 300,
         width: '100%',
         stretchH: 'all',
@@ -351,10 +352,10 @@ function renderFittedStep(body, shellContainer, ctx) {
   const insight = explainWarranty(prep, fit, null, localState.seasonality, localState.heatmap);
   const compRows = localState.fits.map(f => `
     <tr class="js-war-dist${f.name === fit.name ? ' row-selected' : ''}" data-dist="${escHtml(f.name)}" style="cursor:pointer">
-      <td><strong>${escHtml(f.displayName)}</strong>${f.best ? ' <span class="badge-star">최적</span>' : ''}</td>
-      <td>${fmtNum(f.aicc, 2)}</td>
-      <td>${fmtNum(f.mttf, 1)}개월</td>
-      <td>${f.b10 ? fmtNum(f.b10, 1) + '개월' : '—'}</td>
+      <td class="nowrap-cell"><strong>${escHtml(f.displayName)}</strong>${f.best ? ' <span class="badge-star">최적</span>' : ''}</td>
+      <td class="nowrap-cell">${fmtNum(f.aicc, 2)}</td>
+      <td class="nowrap-cell">${fmtNum(f.mttf, 1)}개월</td>
+      <td class="nowrap-cell">${f.b10 ? fmtNum(f.b10, 1) + '개월' : '—'}</td>
     </tr>`).join('');
 
   body.innerHTML = `
@@ -372,7 +373,7 @@ function renderFittedStep(body, shellContainer, ctx) {
         <h3 class="section-title">분포 적합도 비교 (${prep.ageMode === 'jmp_next_month' ? 'JMP 표준 Nevada' : '단순 기준'})</h3>
         <div class="table-wrapper">
           <table>
-            <thead><tr><th>분포</th><th>AICc ↓</th><th>MTTF</th><th>B10</th></tr></thead>
+            <thead><tr><th class="nowrap-cell">분포</th><th class="nowrap-cell">AICc ↓</th><th class="nowrap-cell">MTTF</th><th class="nowrap-cell">B10</th></tr></thead>
             <tbody>${compRows}</tbody>
           </table>
         </div>

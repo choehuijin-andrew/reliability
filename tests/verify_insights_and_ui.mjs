@@ -83,6 +83,32 @@ check('Warranty insight flags anomaly batch & seasonality',
   warIns.risks.some(r => r.title.includes('계절성'))
 );
 
+const warBigIns = explainWarranty(
+  { summary: { totalUnits: 81000, totalFailures: 520, failureRatePct: 0.64 } },
+  { name: 'weibull', displayName: 'Weibull 2P', params: { beta: 1.8, eta: 36 } },
+  {
+    totalFailures: 7555.8,
+    totalFailures_PI: [7100, 8000],
+    totalCost: 377791042,
+    totalCost_CI: [350000000, 405000000],
+    totalCost_Plugin: [345000000, 410000000],
+    totalCost_PI: [330000000, 430000000],
+    peakMonth: 12,
+    peakFailures: 820.5,
+    monthly: Array(12).fill({}),
+  },
+  null,
+  null
+);
+check('Warranty large KRW costs use comma formatting (no exponential e+)',
+  warBigIns.headline.includes('377,791,042원') &&
+  !warBigIns.headline.includes('e+') &&
+  !warBigIns.implications.join(' ').includes('e+') &&
+  warBigIns.reportText.includes('377,791,042원') &&
+  !warBigIns.reportText.includes('e+'),
+  `headline=${warBigIns.headline}`
+);
+
 const altIns = explainALT({
   distribution: 'weibull',
   beta: 2.0,
@@ -183,6 +209,14 @@ check('Zero inline onclick= handlers in js/ui/', inlineHandlerHits.length === 0,
 check('Zero jStat references in js/', jstatHits.length === 0, JSON.stringify(jstatHits));
 check('index.html uses type="module" and removed jStat CDN',
   indexHtml.includes('type="module"') && !/jstat/i.test(indexHtml));
+const degSrc = fs.readFileSync('js/ui/views/degradation-view.js', 'utf8');
+check('Degradation view isolates general/ADT grid state via _hotTab',
+  degSrc.includes('let _hotTab = null;') &&
+  degSrc.includes('if (!_hot || !_hotTab) return;') &&
+  degSrc.includes("_hotTab = 'general';") &&
+  degSrc.includes("_hotTab = 'adt';")
+);
+
 check('Obsolete js/app.js and js/modules/ removed',
   !fs.existsSync('js/app.js') && !fs.existsSync('js/modules'));
 

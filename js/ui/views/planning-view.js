@@ -498,13 +498,14 @@ function renderLTFR(body, ctx) {
 function renderAQL(body, ctx) {
   const s = localState.aql;
   body.innerHTML = `
-    <div class="glass-card" style="margin-bottom:1rem">
-      <div class="grid-4" style="align-items:end">
+    <div class="grid-cols-1-2">
+      <div class="glass-card">
+        <h3 class="section-title">AQL 샘플링 (ISO 2859-1)</h3>
         <div>
           ${labelWithHelp('로트 크기 (N)', '검사 대상 생산/입고 로트의 전체 수량입니다.', 'aql-lot')}
           <input type="number" id="aql-lot" value="${s.lot}" min="2" step="1">
         </div>
-        <div>
+        <div style="margin-top:0.75rem">
           ${labelWithHelp('검사 수준', '일반검사 II(GII)가 업계 표준입니다.', 'aql-level')}
           <select id="aql-level">
             <option value="S-1"${s.level === 'S-1' ? ' selected' : ''}>S-1 (특수)</option>
@@ -516,13 +517,13 @@ function renderAQL(body, ctx) {
             <option value="III"${s.level === 'III' ? ' selected' : ''}>GIII (일반 III)</option>
           </select>
         </div>
-        <div>
+        <div style="margin-top:0.75rem">
           ${labelWithHelp('AQL (%)', '합격품질수준(평균 불량률 상한)입니다.', 'aql-val')}
           <select id="aql-val">
             ${AQLStandards.AQL_VALUES.map(v => `<option value="${v}"${Math.abs(v - s.val) < 1e-9 ? ' selected' : ''}>${v}%</option>`).join('')}
           </select>
         </div>
-        <div>
+        <div style="margin-top:0.75rem">
           ${labelWithHelp('검사 엄격도', '보통(Normal) · 까다로운(Tightened) · 수월한(Reduced)', 'aql-type')}
           <select id="aql-type">
             <option value="Normal"${s.type === 'Normal' ? ' selected' : ''}>보통 (Normal)</option>
@@ -530,10 +531,11 @@ function renderAQL(body, ctx) {
             <option value="Reduced"${s.type === 'Reduced' ? ' selected' : ''}>수월한 (Reduced)</option>
           </select>
         </div>
+        <div id="aql-err" style="display:none;margin-top:0.75rem"></div>
       </div>
-      <div id="aql-err" style="display:none;margin-top:0.75rem"></div>
+      <div id="aql-output" class="glass-card"></div>
     </div>
-    <div id="aql-output"></div>
+    <div id="aql-master-wrap" style="margin-top:1rem"></div>
   `;
 
   const run = () => {
@@ -554,28 +556,30 @@ function renderAQL(body, ctx) {
 
       const outEl = body.querySelector('#aql-output');
       outEl.innerHTML = `
-        <div class="glass-card">
-          ${renderMetricStrip([
-            { label: '코드 문자', value: `${plan.code}${plan.arrowDir ? ` → ${plan.usedCode}` : ''}`, tone: 'accent', sub: `로트 ${range}` },
-            { label: '샘플 수 (n)', value: `${fmtInt(plan.effectiveN)}개` },
-            { label: '합격 판정 (Ac)', value: `${plan.ac}`, tone: 'success' },
-            { label: '불합격 판정 (Re)', value: `${plan.re}`, tone: 'danger' },
-          ])}
-          ${renderInsightCard(insight, 'aql')}
+        ${renderMetricStrip([
+          { label: '코드 문자', value: `${plan.code}${plan.arrowDir ? ` → ${plan.usedCode}` : ''}`, tone: 'accent', sub: `로트 ${range}` },
+          { label: '샘플 수 (n)', value: `${fmtInt(plan.effectiveN)}개` },
+          { label: '합격 판정 (Ac)', value: `${plan.ac}`, tone: 'success' },
+          { label: '불합격 판정 (Re)', value: `${plan.re}`, tone: 'danger' },
+        ])}
+        ${renderInsightCard(insight, 'aql')}
+        <div style="margin-top:0.9rem">
+          <h4 class="chart-title">OC 곡선 (n=${fmtInt(plan.effectiveN)}, Ac=${plan.ac})</h4>
+          <div class="chart-container" style="height:240px"><canvas id="aql-oc-chart"></canvas></div>
+          <button type="button" id="aql-to-ltpd" class="btn btn-secondary btn-sm" style="margin-top:0.85rem">
+            이 계획의 소비자 위험(LTPD, β=10%) 역산 검증 →
+          </button>
+        </div>
+      `;
 
-          <div class="seg-tabs">
-            <button type="button" class="seg-btn active" data-pane="oc">OC 곡선 · 검증</button>
-            <button type="button" class="seg-btn" data-pane="master">ISO 2859-1 마스터 표</button>
-          </div>
-
-          <div class="seg-pane active" data-pane="oc">
-            <div class="chart-container" style="height:250px"><canvas id="aql-oc-chart"></canvas></div>
-            <button type="button" id="aql-to-ltpd" class="btn btn-secondary btn-sm" style="margin-top:0.85rem">
-              이 계획의 소비자 위험(LTPD, β=10%) 역산 검증 →
-            </button>
-          </div>
-
-          <div class="seg-pane" data-pane="master">
+      const masterEl = body.querySelector('#aql-master-wrap');
+      masterEl.innerHTML = `
+        <details class="glossary-drawer glass-card" style="margin-top:0" open>
+          <summary>
+            <span>ISO 2859-1 마스터 표 (${escHtml(type)})</span>
+            <span class="drawer-meta">클릭해 접기/펼치기</span>
+          </summary>
+          <div class="glossary-drawer-body" style="padding-top:0.85rem">
             <div class="table-wrapper">
               <table class="aql-full-table">
                 <thead>
@@ -605,13 +609,10 @@ function renderAQL(body, ctx) {
               </table>
             </div>
           </div>
-        </div>
+        </details>
       `;
 
       bindCommonInteractions(outEl);
-      initSegmentTabs(outEl, (paneId) => {
-        if (paneId === 'oc') Charts.resizeAll();
-      });
       const aqlOcData = generateOCCurve(plan.effectiveN, plan.ac, Math.min(0.5, Math.max(0.1, (aql / 100) * 6)));
       const paAtAql = binomialCDF(plan.ac, plan.effectiveN, aql / 100);
       Charts.drawOCCurve('aql-oc-chart', aqlOcData, plan.effectiveN, plan.ac, aql, paAtAql);

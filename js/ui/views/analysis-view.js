@@ -676,7 +676,7 @@ function renderChartsTab(body, ctx) {
   Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit);
 }
 
-function renderAdvancedTab(body) {
+function renderAdvancedTab(body, ctx) {
   const r = getActiveResult();
   if (!r) {
     body.innerHTML = `<div class="glass-card empty-state">먼저 분석을 실행해 주세요.</div>`;
@@ -696,7 +696,7 @@ function renderAdvancedTab(body) {
     evRows = `
       <div style="margin-top:1rem">
         <h4 class="chart-title">JMP Extreme Value 이중 모수화 (Location-Scale)</h4>
-        <div class="table-wrapper"><table>
+        <div class="table-wrapper"><table class="compact-ci-table">
           <thead><tr><th>모수</th><th>추정치</th><th>Wald CI (${cPct}%)</th><th>Profile LR CI (${cPct}%)</th></tr></thead>
           <tbody>
             <tr><td>Location (λ = ln α)</td><td>${fi ? fmtNum(fi.evLocation, 4) : '—'}</td><td>${fi ? fmtCI(fi.evLocationLower, fi.evLocationUpper, 4) : '—'}</td><td>${lr ? fmtCI(lr.evLocationLower, lr.evLocationUpper, 4) : '—'}</td></tr>
@@ -711,18 +711,19 @@ function renderAdvancedTab(body) {
   } else if (r.distribution === 'exponential') {
     rows = `<tr><td>λ (고장률)</td><td>${fmtNum(p.lambda, 6)}</td><td>${fi ? fmtCI(fi.lambdaLower, fi.lambdaUpper, 6) : '—'}</td><td>${lr ? fmtCI(lr.lambdaLower, lr.lambdaUpper, 6) : '—'}</td></tr>`;
   } else {
-    rows = `<tr><td colspan="4" class="muted-text">혼합 분포(5모수)는 단일 모수 신뢰구간 및 Contour 플롯 대상이 아닙니다.</td></tr>`;
+    rows = `<tr><td colspan="4" class="muted-text" style="white-space:normal">혼합 분포(5모수)는 단일 모수 신뢰구간 및 Contour 플롯 대상이 아닙니다.</td></tr>`;
   }
 
+  const canSwitchWeibull = !r.contourData && r.distribution !== 'weibull';
   const groupBar = renderGroupSwitcherHtml();
   body.innerHTML = `
     ${groupBar ? `<div class="glass-card" style="margin-bottom:1rem;padding:0.75rem 1.25rem">${groupBar}</div>` : ''}
-    <div class="grid-cols-1-2">
+    <div class="grid-2">
     <div class="glass-card">
       <h3 class="section-title">JMP Wald vs Profile LR 신뢰구간 (${cPct}%)</h3>
       <p class="muted-text" style="margin-bottom:0.75rem">표본이 적을수록(15건 이하) 대칭 근사(Wald)보다 우도비 기반 <strong>Profile LR CI</strong>가 정확합니다.</p>
       <div class="table-wrapper">
-        <table>
+        <table class="compact-ci-table">
           <thead><tr><th>모수</th><th>MLE 추정치</th><th>Wald CI</th><th>Profile LR CI</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
@@ -733,11 +734,42 @@ function renderAdvancedTab(body) {
       <h3 class="section-title">공동 신뢰영역 Contour Plot (${escHtml(DIST_LABELS[r.distribution] || r.distribution)})</h3>
       ${r.contourData
         ? `<div class="chart-container" style="height:320px"><canvas id="ana-contour"></canvas></div>`
-        : `<div class="empty-state">현재 분포는 2모수 Contour Plot을 지원하지 않거나 데이터가 부족합니다.</div>`}
+        : `<div class="empty-state">
+            <div>현재 분포는 2모수 Contour Plot을 지원하지 않거나 데이터가 부족합니다.</div>
+            ${canSwitchWeibull ? `<button type="button" id="ana-switch-weibull" class="btn btn-secondary btn-sm" style="margin-top:0.75rem">Weibull 2P로 전환하여 Contour 보기</button>` : ''}
+          </div>`}
     </div>
   </div>`;
 
-  bindGroupSwitcher(body, () => renderAdvancedTab(body));
+  bindGroupSwitcher(body, () => renderAdvancedTab(body, ctx));
+  const swBtn = body.querySelector('#ana-switch-weibull');
+  if (swBtn) {
+    swBtn.addEventListener('click', () => {
+      try {
+        localState.selectedDist = 'weibull';
+        const { single, groups } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
+        if (localState.useGroups && Object.keys(groups).length >= 2) {
+          localState.groupResult = compareGroups(groups, {
+            distribution: 'weibull',
+            confidence: localState.confidence / 100,
+            ciMethod: localState.ciMethod,
+          });
+          localState.result = localState.groupResult.groups[0].result;
+        } else {
+          localState.groupResult = null;
+          localState.result = analyze(single, {
+            distribution: 'weibull',
+            confidence: localState.confidence / 100,
+            ciMethod: localState.ciMethod,
+          });
+        }
+        renderAdvancedTab(body, ctx);
+        showToast('Weibull 2P로 전환하여 Contour Plot을 표시했습니다.');
+      } catch (e) {
+        showToast(`Weibull 2P 전환 실패: ${e.message}`);
+      }
+    });
+  }
   if (r.contourData) Charts.drawContourPlot('ana-contour', r.contourData);
 }
 

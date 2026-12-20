@@ -298,6 +298,14 @@ export function bindCommonInteractions(root) {
       if (!isOpen) popup.classList.add('show');
     });
   });
+  root.querySelectorAll('select').forEach(sel => {
+    const syncTitle = () => {
+      const opt = sel.options[sel.selectedIndex];
+      sel.title = opt ? opt.text.trim() : '';
+    };
+    syncTitle();
+    sel.addEventListener('change', syncTitle);
+  });
 }
 
 if (typeof document !== 'undefined') {

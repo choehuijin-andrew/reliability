@@ -135,6 +135,8 @@ body {
   padding-bottom: 0;
   max-width: 100%;
   overflow-x: hidden;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 @media (max-width: 768px) {
@@ -1742,8 +1744,9 @@ body[data-theme="black"] .logo-icon-sm {
   list-style: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  justify-content: flex-start;
+  gap: 0;
+  flex-wrap: nowrap;
   user-select: none;
 }
 
@@ -1755,6 +1758,9 @@ body[data-theme="black"] .logo-icon-sm {
   content: '▸';
   font-size: 0.72rem;
   color: var(--text-muted);
+  margin-left: auto;
+  padding-left: 0.5rem;
+  flex-shrink: 0;
   transition: transform 0.15s ease;
 }
 
@@ -2044,4 +2050,34 @@ body[data-theme="black"] .logo-icon-sm {
   margin: 0.85rem 0;
   height: 36px;
   font-size: 0.84rem !important;
+}
+
+/* ── 타이포그래피 & 표 유틸리티 ── */
+.insight-card,
+.insight-headline,
+.insight-list,
+.guide-card,
+.muted-text,
+.glossary-body,
+p,
+li {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.formula-section,
+.katex,
+code {
+  word-break: normal;
+}
+
+.nowrap-cell {
+  white-space: nowrap;
+}
+
+.compact-ci-table th,
+.compact-ci-table td {
+  white-space: nowrap;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.82rem;
 }

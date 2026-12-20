@@ -675,13 +675,13 @@ function renderALTAnalysis(body, ctx) {
   const unit = ctx.state.unit;
   const preset = ALT_PRESETS[localState.altPreset] || ALT_PRESETS.arrhenius;
   const stressSpecRows = localState.altStresses.map((s, idx) => `
-    <div class="grid-3" style="gap:0.4rem;margin-top:0.4rem;align-items:center">
+    <div style="display:grid;grid-template-columns:0.9fr 1.35fr 0.75fr;gap:0.4rem;margin-top:0.4rem;align-items:center">
       <input type="text" class="js-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
       <select class="js-sp-type" data-idx="${idx}">
-        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>온도 (1000/K)</option>
-        <option value="log"${s.type === 'log' ? ' selected' : ''}>거듭제곱 (ln S)</option>
-        <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
-        <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
+        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>1000/T(K) · Arrhenius</option>
+        <option value="log"${s.type === 'log' ? ' selected' : ''}>ln(S) · 거듭제곱</option>
+        <option value="linear"${s.type === 'linear' ? ' selected' : ''}>S · 지수</option>
+        <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>1/S · 역수</option>
       </select>
       <input type="number" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
     </div>`).join('');

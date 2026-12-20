@@ -29,6 +29,7 @@ import {
 import { Charts } from '../charts.js';
 
 let _hot = null;
+let _hotTab = null;
 
 const GENERAL_SAMPLES = {
   linear: {
@@ -90,11 +91,11 @@ const localState = {
 };
 
 function flushGrid() {
-  if (!_hot) return;
+  if (!_hot || !_hotTab) return;
   try {
     const data = _hot.getData().map(r => r.slice());
-    if (localState.subTab === 'general') localState.generalRows = data;
-    else localState.adtRows = data;
+    if (_hotTab === 'general') localState.generalRows = data;
+    else if (_hotTab === 'adt') localState.adtRows = data;
   } catch {
     // 그리드 정리 중 오류 무시
   }
@@ -128,13 +129,13 @@ export function mountDegradationView(container, ctx, subTab = null) {
 
 export function unmountDegradationView() {
   flushGrid();
-  if (_hot) { _hot.destroy(); _hot = null; }
+  if (_hot) { _hot.destroy(); _hot = null; _hotTab = null; }
   Charts.destroyAll();
 }
 
 function renderShell(container, ctx) {
   flushGrid();
-  if (_hot) { _hot.destroy(); _hot = null; }
+  if (_hot) { _hot.destroy(); _hot = null; _hotTab = null; }
   Charts.destroyAll();
 
   container.innerHTML = `
@@ -205,7 +206,7 @@ function renderGeneral(body, ctx) {
       </details>
 
       <div class="toolbar-compact">
-        <select id="deg-sample-sel" class="toolbar-select">
+        <select id="deg-sample-sel" class="toolbar-select" style="min-width:150px">
           ${Object.entries(GENERAL_SAMPLES).map(([k, s]) => `<option value="${k}"${k === localState.sampleKey ? ' selected' : ''}>${escHtml(s.label)}</option>`).join('')}
         </select>
         <button type="button" id="deg-load-sample" class="btn btn-secondary btn-xs">적용</button>
@@ -230,7 +231,7 @@ function renderGeneral(body, ctx) {
   </div>`;
 
   const initGrid = (rows) => {
-    if (_hot) { _hot.destroy(); _hot = null; }
+    if (_hot) { _hot.destroy(); _hot = null; _hotTab = null; }
     const el = body.querySelector('#deg-hot');
     if (typeof window.Handsontable === 'undefined') return;
     _hot = new window.Handsontable(el, {
@@ -243,6 +244,7 @@ function renderGeneral(body, ctx) {
       minSpareRows: 2,
       licenseKey: 'non-commercial-and-evaluation',
     });
+    _hotTab = 'general';
   };
   initGrid(localState.generalRows || sample.rows);
 
@@ -485,6 +487,7 @@ function renderADT(body, ctx) {
       minSpareRows: 2,
       licenseKey: 'non-commercial-and-evaluation',
     });
+    _hotTab = 'adt';
   }
 
   const run = () => {
