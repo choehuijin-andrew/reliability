@@ -160,7 +160,16 @@ const ADT_PRESETS = {
     makeRows: makeADTPeckSample,
   },
   arrhenius_power: {
-    label: '복합 (온도 + 전압 · GLL)',
+    label: '복합 (온도 + 전압)',
+    threshold: 50,
+    stresses: [
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
+      { name: '전압(V)', type: 'log', useVal: 5 },
+    ],
+    makeRows: makeADTArrPowerSample,
+  },
+  gll: {
+    label: 'GLL (일반 로그-선형 · 커스텀)',
     threshold: 50,
     stresses: [
       { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
@@ -604,31 +613,18 @@ function renderADT(body, ctx) {
   if (!Array.isArray(localState.adtStresses) || localState.adtStresses.length === 0) {
     localState.adtStresses = [{ name: '온도(°C)', type: 'reciprocal_k', useVal: localState.useTemp ?? 25 }];
   }
-  const stressSpecRows = localState.adtStresses.map((s, idx) => `
-    <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
-      <input type="text" class="js-adt-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
-      <select class="js-adt-sp-type" data-idx="${idx}">
-        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1/T)</option>
-        <option value="log"${s.type === 'log' ? ' selected' : ''}>IPL (ln S)</option>
-        <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
-        <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
-      </select>
-      <input type="number" class="js-adt-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
-    </div>`).join('');
+  const isCustomGLL = localState.adtPreset === 'gll';
+  const modelTitleMap = {
+    arrhenius: 'Arrhenius',
+    ipl: 'IPL',
+    peck: 'Peck',
+    arrhenius_power: '복합 (온도+전압)',
+    gll: 'GLL',
+  };
+  const modelTitle = modelTitleMap[localState.adtPreset] || 'GLL';
 
-  body.innerHTML = `<div class="grid-cols-1-2">
-    <div class="glass-card">
-      <h3 class="section-title">가속 열화(ADT · GLL) 입력</h3>
-      <div class="grid-2">
-        <div>
-          ${labelWithHelp('가속 모델 프리셋', 'Arrhenius, IPL, Peck, Arrhenius×IPL 또는 커스텀 다요인 GLL을 지원합니다.', 'adt-preset')}
-          <select id="adt-preset">
-            ${Object.entries(ADT_PRESETS).map(([k, v]) => `<option value="${k}"${localState.adtPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
-          </select>
-        </div>
-        <div>${labelWithHelp('고장 임계값', '성능이 이 값에 도달하면 고장으로 봅니다.', 'adt-thr')}<input type="number" id="adt-thr" value="${localState.adtThreshold}" step="1"></div>
-      </div>
-
+  const stressEditorHtml = isCustomGLL
+    ? `
       <div style="margin-top:0.65rem">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div class="muted-text" style="font-size:0.76rem">스트레스 요인 (이름 / 변환 / 사용값)</div>
@@ -637,8 +633,40 @@ function renderADT(body, ctx) {
             <button type="button" id="adt-del-stress" class="btn btn-secondary btn-xs">− 삭제</button>
           </div>
         </div>
-        ${stressSpecRows}
+        ${localState.adtStresses.map((s, idx) => `
+          <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
+            <input type="text" class="js-adt-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
+            <select class="js-adt-sp-type" data-idx="${idx}">
+              <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1/T)</option>
+              <option value="log"${s.type === 'log' ? ' selected' : ''}>IPL (ln S)</option>
+              <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
+              <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
+            </select>
+            <input type="number" class="js-adt-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
+          </div>`).join('')}
+      </div>`
+    : `
+      <div class="${localState.adtStresses.length >= 2 ? 'grid-2' : ''}" style="margin-top:0.65rem">
+        ${localState.adtStresses.map((s, idx) => `
+          <div>
+            ${labelWithHelp(`사용 조건: ${s.name}`, '외삽할 현장 사용 조건 값입니다.', `adt-use-${idx}`)}
+            <input type="number" id="adt-use-${idx}" class="js-adt-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1">
+          </div>`).join('')}
+      </div>`;
+
+  body.innerHTML = `<div class="grid-cols-1-2">
+    <div class="glass-card">
+      <h3 class="section-title">가속 열화(ADT) 데이터 입력</h3>
+      <div class="grid-2">
+        <div>
+          ${labelWithHelp('가속 모델', 'Arrhenius, IPL, Peck, 복합 모델 또는 자유 조합 GLL(커스텀)을 선택합니다.', 'adt-preset')}
+          <select id="adt-preset">
+            ${Object.entries(ADT_PRESETS).map(([k, v]) => `<option value="${k}"${localState.adtPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div>${labelWithHelp('고장 임계값', '성능이 이 값에 도달하면 고장으로 봅니다.', 'adt-thr')}<input type="number" id="adt-thr" value="${localState.adtThreshold}" step="1"></div>
       </div>
+      ${stressEditorHtml}
 
       <details class="adv-panel">
         <summary>모델 옵션 (<span id="adt-adv-sum">${escHtml(localState.adtPath)} · ${escHtml(localState.adtDist)} · ${localState.confidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}</span>)</summary>
@@ -816,7 +844,7 @@ function renderADT(body, ctx) {
 
       const gllTerms = res.coefVector.slice(1).map((a, j) => `${a >= 0 ? '+' : ''}${a.toFixed(4)}\\,X_{${j + 1},i}`).join(' ');
       const adtFormula = formulaStep(
-        isMulti ? 'GLL 다중 선형회귀 OLS (개별 시료)' : '개별 시료 가속 선형회귀 OLS',
+        isMulti ? `${modelTitle} 다중 선형회귀 OLS (개별 시료)` : `${modelTitle} 선형회귀 OLS (개별 시료)`,
         `\\ln|b_i| = ${res.intercept.toFixed(4)} ${gllTerms}${localState.adtPath === 'sqrt' ? '\\quad (\\text{확산 }\\sqrt{t}:\\, m=2)' : ''}`
       ) + res.stressParams.map(sp => formulaStep(
         sp.label,
@@ -830,7 +858,7 @@ function renderADT(body, ctx) {
           tone: 'accent',
           sub: `CI ${fmtCI(sp.ci?.[0], sp.ci?.[1], 3)}`,
         })),
-        { label: isMulti ? 'GLL R²' : '적합 R²', value: res.altR2.toFixed(4) },
+        { label: `${modelTitle} R²`, value: res.altR2.toFixed(4) },
         {
           label: 'B10 / B50 (사용 조건)',
           value: b10 ? `${fmtInt(b10.estimate)} ${unitShort}` : '—',
@@ -877,7 +905,7 @@ function renderADT(body, ctx) {
           </div>
           <div class="grid-2">
             <div>
-              <h4 class="chart-title">② ${isMulti ? 'GLL 다중회귀 적합 진단 (예측 vs 관측 ln|b|)' : '가속 적합선'}</h4>
+              <h4 class="chart-title">② ${isMulti ? `${modelTitle} 적합 진단 (예측 vs 관측 ln|b|)` : `${modelTitle} 적합선`}</h4>
               <div class="chart-container" style="height:240px"><canvas id="adt-arr-chart"></canvas></div>
             </div>
             <div>
@@ -969,7 +997,7 @@ function renderADT(body, ctx) {
     localState.adtRows = pr.makeRows();
     renderADT(body, ctx);
   });
-  body.querySelector('#adt-add-stress').addEventListener('click', () => {
+  body.querySelector('#adt-add-stress')?.addEventListener('click', () => {
     syncSpecs();
     const oldP = localState.adtStresses.length;
     const curRows = _hot ? _hot.getData() : (localState.adtRows || []);
@@ -981,7 +1009,7 @@ function renderADT(body, ctx) {
     localState.adtStresses.push({ name: `스트레스${oldP + 1}`, type: 'log', useVal: 1 });
     renderADT(body, ctx);
   });
-  body.querySelector('#adt-del-stress').addEventListener('click', () => {
+  body.querySelector('#adt-del-stress')?.addEventListener('click', () => {
     if (localState.adtStresses.length <= 1) return;
     syncSpecs();
     const oldP = localState.adtStresses.length;

@@ -134,6 +134,19 @@ const ALT_PRESETS = {
       [125, 15, 92, 'F', 1], [125, 15, 125, 'F', 1], [125, 15, 155, 'F', 1],
     ],
   },
+  gll: {
+    label: 'GLL (일반 로그-선형 · 커스텀)',
+    stresses: [
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
+      { name: '전압(V)', type: 'log', useVal: 5 },
+    ],
+    rows: [
+      [85, 10, 1900, 'F', 1], [85, 10, 2500, 'F', 1], [85, 10, 3100, 'F', 1],
+      [85, 15, 720, 'F', 1], [85, 15, 960, 'F', 1], [85, 15, 1180, 'F', 1],
+      [125, 10, 240, 'F', 1], [125, 10, 310, 'F', 1], [125, 10, 390, 'F', 1],
+      [125, 15, 92, 'F', 1], [125, 15, 125, 'F', 1], [125, 15, 155, 'F', 1],
+    ],
+  },
 };
 
 const ALT_INTERVAL_SAMPLES = {
@@ -841,32 +854,62 @@ function renderDesign(body, ctx) {
 function renderALTAnalysis(body, ctx) {
   const unit = ctx.state.unit;
   const preset = ALT_PRESETS[localState.altPreset] || ALT_PRESETS.arrhenius;
-  const stressSpecRows = localState.altStresses.map((s, idx) => `
-    <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
-      <input type="text" class="js-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
-      <select class="js-sp-type" data-idx="${idx}">
-        <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1/T)</option>
-        <option value="log"${s.type === 'log' ? ' selected' : ''}>IPL (ln S)</option>
-        <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
-        <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
-      </select>
-      <input type="number" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
-    </div>`).join('');
+  const isCustomGLL = localState.altPreset === 'gll';
+  const modelTitleMap = {
+    arrhenius: 'Arrhenius',
+    ipl: 'IPL',
+    peck: 'Peck',
+    temp_volt: '복합 (온도+전압)',
+    gll: 'GLL',
+  };
+  const modelTitle = modelTitleMap[localState.altPreset] || 'GLL';
+
+  const stressEditorHtml = isCustomGLL
+    ? `
+      <div style="margin-top:0.75rem">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div class="muted-text" style="font-size:0.76rem">스트레스 요인 (이름 / 변환 / 사용값)</div>
+          <div class="btn-group-inline">
+            <button type="button" id="alt-add-stress" class="btn btn-secondary btn-xs">+ 추가</button>
+            <button type="button" id="alt-del-stress" class="btn btn-secondary btn-xs">− 삭제</button>
+          </div>
+        </div>
+        ${localState.altStresses.map((s, idx) => `
+          <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
+            <input type="text" class="js-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
+            <select class="js-sp-type" data-idx="${idx}">
+              <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1/T)</option>
+              <option value="log"${s.type === 'log' ? ' selected' : ''}>IPL (ln S)</option>
+              <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
+              <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
+            </select>
+            <input type="number" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
+          </div>`).join('')}
+      </div>`
+    : `
+      <div class="${localState.altStresses.length >= 2 ? 'grid-2' : ''}" style="margin-top:0.7rem">
+        ${localState.altStresses.map((s, idx) => `
+          <div>
+            ${labelWithHelp(`사용 조건: ${s.name}`, '외삽할 현장 사용 조건 값입니다.', `alt-use-${idx}`)}
+            <input type="number" id="alt-use-${idx}" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1">
+          </div>`).join('')}
+      </div>`;
 
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
       <h3 class="section-title">ALT 동시 MLE 설정</h3>
-      ${labelWithHelp('프리셋 모델', '온도 단독, 전압 단독(IPL), 복합 GLL을 선택합니다.', 'alt-preset')}
+      ${labelWithHelp('가속 모델', 'Arrhenius, IPL, Peck, 복합 모델 또는 자유 조합 GLL(커스텀)을 선택합니다.', 'alt-preset')}
       <select id="alt-preset">
         ${Object.entries(ALT_PRESETS).map(([k, v]) => `<option value="${k}"${localState.altPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
       </select>
+      ${stressEditorHtml}
 
       <details class="adv-panel">
         <summary>분석 옵션 (<span id="alt-adv-sum">${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${localState.altDataMode === 'interval' ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%</span>)</summary>
         <div class="adv-panel-body">
           <div class="grid-3">
             <div>
-              ${labelWithHelp('데이터 형식', '정확/우측중단(일반) 또는 GLL 전체 지원 구간 관측중단(Start~End)', 'alt-datamode')}
+              ${labelWithHelp('데이터 형식', '정확/우측중단(일반) 또는 구간 관측중단(Start~End)', 'alt-datamode')}
               <select id="alt-datamode">
                 <option value="standard"${localState.altDataMode !== 'interval' ? ' selected' : ''}>일반 (시간 + F/C)</option>
                 <option value="interval"${localState.altDataMode === 'interval' ? ' selected' : ''}>구간 관측중단 (Start~End)</option>
@@ -886,17 +929,6 @@ function renderALTAnalysis(body, ctx) {
           </div>
         </div>
       </details>
-
-      <div style="margin-top:0.75rem">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <div class="muted-text" style="font-size:0.76rem">스트레스 요인 (이름 / 변환 / 사용값)</div>
-          <div class="btn-group-inline">
-            <button type="button" id="alt-add-stress" class="btn btn-secondary btn-xs">+ 추가</button>
-            <button type="button" id="alt-del-stress" class="btn btn-secondary btn-xs">− 삭제</button>
-          </div>
-        </div>
-        ${stressSpecRows}
-      </div>
 
       <div class="toolbar-compact">
         <details class="compact-menu compact-menu-left">
@@ -1088,7 +1120,7 @@ function renderALTAnalysis(body, ctx) {
       ];
 
       const formulaHtml = formulaStep(
-        result.distribution === 'weibull' ? 'Weibull-GLL 수명-스트레스 모형' : 'Lognormal-GLL 수명-스트레스 모형',
+        `${result.distribution === 'weibull' ? 'Weibull' : 'Lognormal'}–${modelTitle} 수명-스트레스 모형`,
         `${result.distribution === 'weibull' ? '\\ln\\eta' : '\\mu'} = ${result.a0.toFixed(4)} ${result.aCoefs.map((a, i) => `${a >= 0 ? '+' : ''}${a.toFixed(4)}\\,X_${i + 1}`).join(' ')}`
       ) + result.stressParameters.map(sp => formulaStep(sp.label, `${sp.symbol} = ${sp.value.toFixed(4)}\\,\\text{${escHtml(sp.unit)}}`)).join('');
 
@@ -1198,7 +1230,7 @@ function renderALTAnalysis(body, ctx) {
     localState.altRows = cloneAltPresetRows(localState.altPreset);
     renderALTAnalysis(body, ctx);
   });
-  body.querySelector('#alt-add-stress').addEventListener('click', () => {
+  body.querySelector('#alt-add-stress')?.addEventListener('click', () => {
     syncSpecs();
     const oldP = localState.altStresses.length;
     const curRows = _altHot ? _altHot.getData() : (localState.altRows || []);
@@ -1212,7 +1244,7 @@ function renderALTAnalysis(body, ctx) {
     localState.altStresses.push({ name: `스트레스${oldP + 1}`, type: 'log', useVal: 1 });
     renderALTAnalysis(body, ctx);
   });
-  body.querySelector('#alt-del-stress').addEventListener('click', () => {
+  body.querySelector('#alt-del-stress')?.addEventListener('click', () => {
     if (localState.altStresses.length <= 1) return;
     syncSpecs();
     const oldP = localState.altStresses.length;
