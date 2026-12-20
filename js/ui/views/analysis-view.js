@@ -771,9 +771,11 @@ function renderInputTab(body, shellContainer, ctx) {
       onApply: (text) => {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _hot) {
-          localState.rawRows = parsed.rows;
-          _hot.loadData(parsed.rows);
-          showToast(`${parsed.rows.length}개 행을 불러와 분석했습니다.`);
+          const loadedCount = parsed.rows.length;
+          const copy = parsed.rows.map(r => r.slice());
+          localState.rawRows = copy.map(r => r.slice());
+          _hot.loadData(copy);
+          showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
           run(false);
         }
       },
@@ -789,9 +791,12 @@ function renderInputTab(body, shellContainer, ctx) {
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
     const dataOnly = rows.filter(r => r.length >= 2 && !Number.isNaN(Number(r[0])));
     if (dataOnly.length > 0 && _hot) {
-      localState.rawRows = dataOnly;
-      _hot.loadData(dataOnly);
-      showToast(`${file.name}에서 ${dataOnly.length}행을 불러왔습니다.`);
+      const loadedCount = dataOnly.length;
+      const copy = dataOnly.map(r => r.slice());
+      localState.rawRows = copy.map(r => r.slice());
+      _hot.loadData(copy);
+      showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
+      run(false);
     }
     e.target.value = '';
   });
@@ -1010,24 +1015,47 @@ function renderCalculatorTab(body, ctx) {
 
   const runBx = () => {
     const v = parseFloat(body.querySelector('#calc-bx').value);
+    const out = body.querySelector('#out-calc-bx');
+    if (!Number.isFinite(v) || v <= 0 || v >= 100) {
+      out.innerHTML = `<div class="field-error" style="font-size:0.78rem">0보다 크고 100보다 작은 고장률(%)을 입력하세요.</div>`;
+      return;
+    }
     const [res] = customCalculate(r, [{ type: 'B-life', value: v }], getOpt());
-    body.querySelector('#out-calc-bx').innerHTML = `<div class="stat-card"><div class="label">B${v} 수명 (${tag()})</div><div class="value accent">${fmtNum(res.result, 1)} ${escHtml(unit)}</div><div class="muted-text" style="font-size:0.75rem">CI ${fmtCI(res.lower, res.upper, 1, ' ' + unit)}</div></div>`;
+    out.innerHTML = `<div class="stat-card"><div class="label">B${v} 수명 (${tag()})</div><div class="value accent">${fmtNum(res.result, 1)} ${escHtml(unit)}</div><div class="muted-text" style="font-size:0.75rem">CI ${fmtCI(res.lower, res.upper, 1, ' ' + unit)}</div></div>`;
   };
   const runFt = () => {
     const v = parseFloat(body.querySelector('#calc-ft').value);
+    const out = body.querySelector('#out-calc-ft');
+    if (!Number.isFinite(v) || v <= 0) {
+      out.innerHTML = `<div class="field-error" style="font-size:0.78rem">0보다 큰 시점 값을 입력하세요.</div>`;
+      return;
+    }
     const [res] = customCalculate(r, [{ type: 'Probability', value: v }], getOpt());
-    body.querySelector('#out-calc-ft').innerHTML = `<div class="stat-card"><div class="label">F(${v}) 불신뢰도 (${tag()})</div><div class="value danger">${fmtPct(res.result, 2)}</div><div class="muted-text" style="font-size:0.75rem">CI [${fmtPct(res.lower, 2)} ~ ${fmtPct(res.upper, 2)}]</div></div>`;
+    out.innerHTML = `<div class="stat-card"><div class="label">F(${v}) 불신뢰도 (${tag()})</div><div class="value danger">${fmtPct(res.result, 2)}</div><div class="muted-text" style="font-size:0.75rem">CI [${fmtPct(res.lower, 2)} ~ ${fmtPct(res.upper, 2)}]</div></div>`;
   };
   const runRt = () => {
     const v = parseFloat(body.querySelector('#calc-rt').value);
+    const out = body.querySelector('#out-calc-rt');
+    if (!Number.isFinite(v) || v <= 0) {
+      out.innerHTML = `<div class="field-error" style="font-size:0.78rem">0보다 큰 시점 값을 입력하세요.</div>`;
+      return;
+    }
     const [res] = customCalculate(r, [{ type: 'Reliability', value: v }], getOpt());
-    body.querySelector('#out-calc-rt').innerHTML = `<div class="stat-card"><div class="label">R(${v}) 신뢰도 (${tag()})</div><div class="value success">${fmtPct(res.result, 2)}</div><div class="muted-text" style="font-size:0.75rem">CI [${fmtPct(res.lower, 2)} ~ ${fmtPct(res.upper, 2)}]</div></div>`;
+    out.innerHTML = `<div class="stat-card"><div class="label">R(${v}) 신뢰도 (${tag()})</div><div class="value success">${fmtPct(res.result, 2)}</div><div class="muted-text" style="font-size:0.75rem">CI [${fmtPct(res.lower, 2)} ~ ${fmtPct(res.upper, 2)}]</div></div>`;
   };
 
   methodSel.addEventListener('change', () => { localState.ciMethod = methodSel.value; runBx(); runFt(); runRt(); });
   body.querySelector('#btn-calc-bx').addEventListener('click', runBx);
   body.querySelector('#btn-calc-ft').addEventListener('click', runFt);
   body.querySelector('#btn-calc-rt').addEventListener('click', runRt);
+  [['#calc-bx', runBx], ['#calc-ft', runFt], ['#calc-rt', runRt]].forEach(([sel, fn]) => {
+    const el = body.querySelector(sel);
+    if (!el) return;
+    el.addEventListener('change', fn);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); fn(); }
+    });
+  });
   bindCommonInteractions(body);
   runBx(); runFt(); runRt();
 }

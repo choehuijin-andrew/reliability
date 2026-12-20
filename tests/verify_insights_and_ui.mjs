@@ -264,6 +264,12 @@ check('renderBetaBadge and termHelp return valid HTML badges/tooltips',
   termHelp('AICc', '설명').includes('term-tip-trigger')
 );
 
+const noDirectLoadData = ['js/ui/views/analysis-view.js', 'js/ui/views/acceleration-view.js', 'js/ui/views/degradation-view.js']
+  .every(f => !/loadData\(\s*(parsed\.rows|dataOnly)\s*\)/.test(fs.readFileSync(f, 'utf8')));
+check('Handsontable loadData never receives raw parsed.rows/dataOnly directly (prevents +2 spare-row count)',
+  noDirectLoadData
+);
+
 check('Obsolete js/app.js and js/modules/ removed',
   !fs.existsSync('js/app.js') && !fs.existsSync('js/modules'));
 

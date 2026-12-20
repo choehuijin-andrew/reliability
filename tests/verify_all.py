@@ -362,6 +362,11 @@ def main():
           evn["failure"] == "F" and evn["zeroNum"] == "C" and evn["zeroStr"] == "C" and
           evn["oneNum"] == "F" and evn["oneStr"] == "F" and evn["censored"] == "C",
           f"evn={evn}")
+    cpc = ac["commaParseCheck"]
+    check("parseTabularText handles thousands commas and quoted CSV values",
+          len(cpc["tsv"]["rows"]) == 2 and cpc["tsv"]["rows"][0][0] == 10000 and cpc["tsv"]["rows"][1][0] == 12000 and
+          len(cpc["quotedCsv"]["rows"]) == 2 and cpc["quotedCsv"]["rows"][0][0] == 1000 and cpc["quotedCsv"]["rows"][1][0] == 2500,
+          f"cpc={cpc}")
 
     # ── Group 4: Life Analysis vs reliability 0.9.0 ──
     print("\n[4] Life Analysis & Inference vs reliability 0.9.0")

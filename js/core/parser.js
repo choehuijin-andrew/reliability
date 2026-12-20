@@ -36,29 +36,57 @@ export function parseTabularText(text) {
     .filter(l => l.length > 0);
   if (lines.length === 0) return { headers: null, rows: [] };
 
+function splitDelimitedLine(line, delim) {
+  if (delim === ' ') return line.split(/\s+/);
+  const cells = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delim && !inQuotes) {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseNumericCell(cell) {
+  if (cell === '' || cell === null || cell === undefined) return NaN;
+  const s = String(cell).trim();
+  if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) {
+    return Number(s.replace(/,/g, ''));
+  }
+  return Number(s);
+}
+
   const delimiters = ['\t', ',', ';', ' '];
   let bestDelim = '\t';
   let maxCols = 0;
   for (const delim of delimiters) {
-    const cols = delim === ' '
-      ? lines[0].split(/\s+/).length
-      : lines[0].split(delim).length;
+    const cols = splitDelimitedLine(lines[0], delim).length;
     if (cols > maxCols) {
       maxCols = cols;
       bestDelim = delim;
     }
   }
 
-  const tokenized = lines.map(line =>
-    bestDelim === ' '
-      ? line.split(/\s+/)
-      : line.split(bestDelim).map(c => c.trim())
-  );
+  const tokenized = lines.map(line => splitDelimitedLine(line, bestDelim));
 
   const first = tokenized[0];
   let nonNumeric = 0;
   for (const cell of first) {
-    if (cell === '' || Number.isNaN(Number(cell))) nonNumeric++;
+    if (cell === '' || Number.isNaN(parseNumericCell(cell))) nonNumeric++;
   }
   const hasHeader = first.length > 0 && nonNumeric / first.length > 0.5;
   const headers = hasHeader ? first : null;
@@ -68,7 +96,7 @@ export function parseTabularText(text) {
   for (let i = startIdx; i < tokenized.length; i++) {
     const row = tokenized[i].map(cell => {
       if (cell === '') return null;
-      const num = Number(cell);
+      const num = parseNumericCell(cell);
       if (!Number.isNaN(num)) return num;
       const lower = cell.toLowerCase();
       if (FAIL_TERMS.has(lower)) return 'F';

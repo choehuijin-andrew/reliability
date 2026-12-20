@@ -695,6 +695,15 @@ function renderDesign(body, ctx) {
     });
   }
   body.querySelector('#acc-run').addEventListener('click', () => run(false));
+  body.querySelectorAll('#acc-beta, #acc-conf, #acc-bx, #acc-c').forEach(el => {
+    el.addEventListener('change', () => run(false));
+  });
+  body.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type === 'number') {
+      e.preventDefault();
+      run(false);
+    }
+  });
   renderGoalFields();
   syncSliderArea();
   bindCommonInteractions(body);
@@ -1013,9 +1022,12 @@ function renderALTAnalysis(body, ctx) {
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
     const dataOnly = rows.filter(r => r.length >= 2 && !Number.isNaN(Number(r[0])));
     if (dataOnly.length > 0) {
-      localState.altRows = dataOnly;
-      _altHot.loadData(dataOnly);
-      showToast(`${file.name}에서 ${dataOnly.length}행을 불러왔습니다.`);
+      const loadedCount = dataOnly.length;
+      const copy = dataOnly.map(r => r.slice());
+      localState.altRows = copy.map(r => r.slice());
+      _altHot.loadData(copy);
+      showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
+      run();
     }
     e.target.value = '';
   });
@@ -1030,9 +1042,11 @@ function renderALTAnalysis(body, ctx) {
       onApply: (text) => {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _altHot) {
-          localState.altRows = parsed.rows;
-          _altHot.loadData(parsed.rows);
-          showToast(`${parsed.rows.length}행을 불러와 분석했습니다.`);
+          const loadedCount = parsed.rows.length;
+          const copy = parsed.rows.map(r => r.slice());
+          localState.altRows = copy.map(r => r.slice());
+          _altHot.loadData(copy);
+          showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
           run();
         }
       },

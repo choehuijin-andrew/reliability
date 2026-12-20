@@ -205,7 +205,7 @@ function renderInputStep(body, shellContainer, ctx) {
       </div>
 
       <div class="grid-2" style="align-items:end;margin-bottom:0.5rem">
-        <div>${labelWithHelp('보증 기간 (개월)', '비워두면 전체 기간 기준 분석', 'war-wm')}<input type="number" id="war-wm" value="${localState.warrantyMonths}" min="1" step="1"></div>
+        <div>${labelWithHelp('보증 기간 (개월)', '비워두면 전체 기간 기준 분석', 'war-wm')}<input type="number" id="war-wm" value="${localState.warrantyMonths ?? ''}" min="1" step="1" placeholder="제한 없음"></div>
         <div><button type="button" id="war-run" class="btn btn-primary" style="width:100%">무손실 분포 적합 →</button></div>
       </div>
 
@@ -702,6 +702,43 @@ function renderForecastStep(body) {
       Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType);
     });
   };
+
+  // 3단계 입력 변경 즉시 localState 동기화 + Enter 실행
+  const syncForecastInputs = () => {
+    const m = parseInt(body.querySelector('#fc-months')?.value, 10);
+    if (Number.isFinite(m) && m >= 1) localState.forecastMonths = m;
+    const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
+    localState.warrantyMonths = wmRaw === '' ? null : (parseInt(wmRaw, 10) || null);
+    const prod = parseFloat(body.querySelector('#fc-prod')?.value);
+    if (Number.isFinite(prod) && prod >= 0) localState.futureMonthly = prod;
+    const cost = parseFloat(body.querySelector('#fc-cost')?.value);
+    if (Number.isFinite(cost) && cost >= 0) localState.unitCost = cost;
+    const conf = parseFloat(body.querySelector('#fc-conf')?.value);
+    if (Number.isFinite(conf) && conf >= 50 && conf <= 99.9) localState.confidence = conf;
+    const it = body.querySelector('#fc-inttype')?.value;
+    if (it) localState.intervalType = it;
+    const sd = body.querySelector('#fc-simdist')?.value;
+    if (sd) localState.usePoissonApprox = sd === 'poisson';
+    const ns = parseInt(body.querySelector('#fc-nsims')?.value, 10);
+    if (Number.isFinite(ns) && ns > 0) localState.nSims = ns;
+    const us = body.querySelector('#fc-use-season');
+    if (us) localState.applySeasonality = Boolean(us.checked);
+    const fs = body.querySelector('#fc-future-same');
+    if (fs) localState.futureSameMonth = Boolean(fs.checked);
+    const seedEl = body.querySelector('#fc-seed');
+    if (seedEl) localState.seed = seedEl.value.trim();
+  };
+  ['#fc-months', '#fc-wm', '#fc-prod', '#fc-cost', '#fc-conf', '#fc-seed', '#fc-inttype', '#fc-simdist', '#fc-nsims', '#fc-use-season', '#fc-future-same'].forEach(sel => {
+    const el = body.querySelector(sel);
+    if (!el) return;
+    el.addEventListener('change', syncForecastInputs);
+    if (sel === '#fc-wm') el.addEventListener('input', syncForecastInputs);
+    if (el.tagName === 'INPUT' && el.type !== 'checkbox') {
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); runForecast(); }
+      });
+    }
+  });
 
   body.querySelector('#fc-run').addEventListener('click', runForecast);
   bindCommonInteractions(body);

@@ -109,6 +109,10 @@ out.acceleration = {
     oneStr: normalizeEventCode('1'),
     censored: normalizeEventCode('Censored'),
   },
+  commaParseCheck: {
+    tsv: parseTabularText('10,000\t\t8\t12\n12,000\t\t\t10'),
+    quotedCsv: parseTabularText('time,event,qty\n"1,000",F,1\n"2,500",0,2'),
+  },
   refChecks,
   invalidCaught,
 };
