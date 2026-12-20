@@ -203,9 +203,11 @@ function formatParamSummary(r) {
 }
 
 function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx' } = {}) {
-  const distKeys = (localState.useGroups || localState.dataMode === 'competing')
-    ? ['weibull', 'lognormal', 'normal', 'exponential']
-    : ['weibull', 'lognormal', 'normal', 'exponential', 'weibull_mixture'];
+  const hasMixture = !(localState.useGroups || localState.dataMode === 'competing')
+    && r.comparison?.some(c => c.dist === 'weibull_mixture');
+  const distKeys = hasMixture
+    ? ['weibull', 'lognormal', 'normal', 'exponential', 'weibull_mixture']
+    : ['weibull', 'lognormal', 'normal', 'exponential'];
   return `<div class="glass-card context-bar">
     <div class="context-bar-left">
       <label for="${idPrefix}-dist-sel" class="muted-text" style="margin:0;font-size:0.78rem;white-space:nowrap">분포:</label>
@@ -1247,22 +1249,7 @@ function renderAdvancedTab(body, ctx) {
     swBtn.addEventListener('click', () => {
       try {
         localState.selectedDist = 'weibull';
-        const { single, groups } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
-        if (localState.useGroups && Object.keys(groups).length >= 2) {
-          localState.groupResult = compareGroups(groups, {
-            distribution: 'weibull',
-            confidence: localState.confidence / 100,
-            ciMethod: localState.ciMethod,
-          });
-          localState.result = localState.groupResult.groups[0].result;
-        } else {
-          localState.groupResult = null;
-          localState.result = analyze(single, {
-            distribution: 'weibull',
-            confidence: localState.confidence / 100,
-            ciMethod: localState.ciMethod,
-          });
-        }
+        recomputeFromState();
         renderAdvancedTab(body, ctx);
         showToast('Weibull 2P로 전환하여 Contour Plot을 표시했습니다.');
       } catch (e) {
@@ -1282,6 +1269,10 @@ function renderCalculatorTab(body, ctx) {
   const unit = ctx.state.unit;
   const unitShort = unit === '시간' ? 'h' : unit;
   const cPct = Math.round((r.confidence ?? localState.confidence / 100) * 100);
+  const fmtPosDefault = (v) => (Number.isFinite(v) && v > 0) ? (v >= 10 ? Math.round(v) : Number(v.toPrecision(3))) : 1;
+  const defFt = fmtPosDefault(r.mttf);
+  const rawB10 = r.bxLife?.B10?.estimate;
+  const defRt = fmtPosDefault((Number.isFinite(rawB10) && rawB10 > 0) ? rawB10 : (r.mttf * 0.5));
   body.innerHTML = `
     ${renderContextBarHtml(r, {
       idPrefix: 'calc',
@@ -1301,14 +1292,14 @@ function renderCalculatorTab(body, ctx) {
       <div class="glass-card">
         <h3 class="section-title">시점별 불신뢰도 F(t)</h3>
         ${labelWithHelp(`시간 t (${unitShort})`, '해당 시점까지 누적 고장 확률을 계산합니다.', 'calc-ft')}
-        <div class="input-with-unit"><input type="number" id="calc-ft" value="${Math.round(r.mttf)}" min="0.01" step="10"><span class="input-unit">${escHtml(unitShort)}</span></div>
+        <div class="input-with-unit"><input type="number" id="calc-ft" value="${defFt}" min="0.01" step="10"><span class="input-unit">${escHtml(unitShort)}</span></div>
         <button type="button" id="btn-calc-ft" class="btn btn-primary" style="width:100%;margin-top:0.85rem">계산</button>
         <div id="out-calc-ft" style="margin-top:0.85rem"></div>
       </div>
       <div class="glass-card">
         <h3 class="section-title">시점별 신뢰도 R(t)</h3>
         ${labelWithHelp(`시간 t (${unitShort})`, '해당 시점까지 생존할 확률을 계산합니다.', 'calc-rt')}
-        <div class="input-with-unit"><input type="number" id="calc-rt" value="${Math.round(r.bxLife?.B10?.estimate || r.mttf * 0.5)}" min="0.01" step="10"><span class="input-unit">${escHtml(unitShort)}</span></div>
+        <div class="input-with-unit"><input type="number" id="calc-rt" value="${defRt}" min="0.01" step="10"><span class="input-unit">${escHtml(unitShort)}</span></div>
         <button type="button" id="btn-calc-rt" class="btn btn-primary" style="width:100%;margin-top:0.85rem">계산</button>
         <div id="out-calc-rt" style="margin-top:0.85rem"></div>
       </div>

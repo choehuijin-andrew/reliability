@@ -94,7 +94,9 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   if (payload?.fromLife) {
     const f = payload.fromLife;
     if (Number.isFinite(f.beta) && f.beta > 0) localState.wbx.beta = parseFloat(f.beta.toFixed(2));
-    if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.wbx.life = Math.round(f.targetLife);
+    if (Number.isFinite(f.targetLife) && f.targetLife > 0) {
+      localState.wbx.life = f.targetLife >= 10 ? Math.round(f.targetLife) : Number(f.targetLife.toPrecision(3));
+    }
     localState.subTab = 'weibull_bx';
   }
   renderShell(container, ctx);

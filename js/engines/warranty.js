@@ -230,6 +230,9 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
       }
     }
 
+    if (cohortFailures > sales) {
+      throw new Error(`출하 ${i + 1}기의 누적 반품 수량(${cohortFailures.toLocaleString('ko-KR')}건)이 출하량(${sales.toLocaleString('ko-KR')}대)을 초과했습니다. 출하량 단위를 확인하세요.`);
+    }
     const survived = Math.max(0, sales - cohortFailures);
     if (maxObs > 0 && survived > 0) {
       addObs('right', maxObs, Infinity, survived);
@@ -256,13 +259,14 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
       const c = cohorts[i];
       if (c.age < age || c.sales <= 0) continue;
       exposedSales += c.sales;
-      const row = returnsMatrix[i] || [];
+      const rowIdx = c.cohortIndex;
+      const row = returnsMatrix[rowIdx] || [];
       if (ageMode === 'jmp_next_month') {
-        for (let col = i + 1; col <= Math.min(maxJ, i + 1 + age); col++) {
+        for (let col = rowIdx + 1; col <= Math.min(maxJ, rowIdx + 1 + age); col++) {
           cumFail += Number(row[col]) || 0;
         }
       } else {
-        for (let col = i + 1; col <= Math.min(maxJ, i + age); col++) {
+        for (let col = rowIdx + 1; col <= Math.min(maxJ, rowIdx + age); col++) {
           cumFail += Number(row[col]) || 0;
         }
       }

@@ -39,6 +39,8 @@ import {
   preprocessNevada,
   fitDistributions,
   forecastWithCI,
+  analyzeSeasonality,
+  generateBatchHeatmap,
 } from '../js/engines/warranty.js';
 import {
   analyzeGeneral,
@@ -54,6 +56,12 @@ import {
 import {
   explainSamplePlan,
   explainAccelerationDesign,
+  explainLifeAnalysis,
+  explainGroupComparison,
+  explainWarranty,
+  explainALT,
+  explainDegradation,
+  explainADT,
 } from '../js/insights/explainer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -86,6 +94,11 @@ function checkThrows(name, fn) {
 
 function readRel(rel) {
   return fs.readFileSync(path.join(ROOT, rel), 'utf8');
+}
+
+function isCleanText(obj) {
+  const s = JSON.stringify(obj || '');
+  return !/\bNaN\b|\bInfinity\b|\bundefined\b|null개|null시간|null%/.test(s);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -446,6 +459,150 @@ check('UI06: warranty-view 당월 반품 안내 포함', warView.includes('sameM
 check('UI07: acceleration-view 한도 초과 KPI 및 FIT 탭 방어', accView.includes('dRes.requiredSampleSize > 0') && accView.includes('dRes.requiredSampleSize <= 0'));
 check('UI08: analysis-view 3그룹 전체 쌍별 비교표 렌더링', anaView.includes('ab-pairwise.csv'));
 check('UI09: parseNumericCell 콤마 숫자 정합성', parseNumericCell('1,234,567.89') === 1234567.89 && Number.isNaN(parseNumericCell('')));
+
+// ══════════════════════════════════════════════════════════════
+// 8. 2차 심층 수치 안정성 · 경계 · 연계 시나리오
+// ══════════════════════════════════════════════════════════════
+console.log('8. 2차 심층 수치·경계·연계 회귀 테스트...');
+
+{
+  const rMicro = analyze([1e-5, 2e-5, 2.5e-5, 4e-5, 6e-5].map(t => ({ time: t, event: 'F' })), { distribution: 'auto', confidence: 0.95, computeProfileLR: true });
+  check('LA08: 1e-5h 극소 수명 정상 수렴 및 해설 Clean', Number.isFinite(rMicro.bxLife.B10?.estimate) && rMicro.bxLife.B10.estimate > 0 && isCleanText(explainLifeAnalysis(rMicro, '시간')));
+
+  const rGiga = analyze([1e8, 1.5e8, 2.1e8, 2.8e8, 3.5e8, 5e8].map(t => ({ time: t, event: 'F' })), { distribution: 'weibull', confidence: 0.95, computeProfileLR: true });
+  check('LA09: 1e8 기가사이클 정상 수렴·CI 및 해설 Clean', Number.isFinite(rGiga.bxLife.B10?.lower) && isCleanText(explainLifeAnalysis(rGiga, '사이클')));
+
+  const rHighB = analyze([980, 995, 1005, 1012, 1020, 1030, 1040, 1050].map(t => ({ time: t, event: 'F' })), { distribution: 'weibull', confidence: 0.95, computeProfileLR: true });
+  check('LA10: β≈20 고형상 정상 수렴 및 해설 Clean', rHighB.params.beta > 15 && isCleanText(explainLifeAnalysis(rHighB, '시간')));
+
+  const rLowB = analyze([0.5, 5, 40, 200, 1200, 8000, 50000].map(t => ({ time: t, event: 'F' })), { distribution: 'weibull', confidence: 0.95, computeProfileLR: true });
+  check('LA11: β≈0.3 저형상 정상 수렴 및 해설 Clean', rLowB.params.beta < 0.6 && isCleanText(explainLifeAnalysis(rLowB, '시간')));
+
+  const rCS = analyze([
+    { type: 'left', start: 0, end: 100, count: 3 },
+    { type: 'left', start: 0, end: 200, count: 5 },
+    { type: 'right', start: 100, end: Infinity, count: 7 },
+    { type: 'right', start: 200, end: Infinity, count: 5 },
+  ], { distribution: 'weibull', confidence: 0.95, computeProfileLR: true });
+  const ccCS = customCalculate(rCS, [{ type: 'B-life', value: 10 }, { type: 'Probability', value: 150 }]);
+  check('LA12: 순수 좌·우측 중단(Current Status Data) 수렴 및 customCalculate', Number.isFinite(rCS.bxLife.B10?.estimate) && Number.isFinite(ccCS[1].result) && isCleanText(explainLifeAnalysis(rCS, '시간')));
+
+  const rMix = analyze([
+    ...[10, 15, 22, 30, 45, 60].map(t => ({ time: t, event: 'F' })),
+    ...[800, 950, 1100, 1200, 1350, 1500].map(t => ({ time: t, event: 'F' })),
+  ], { distribution: 'weibull_mixture', confidence: 0.95, includeMixture: true });
+  const ccMix = customCalculate(rMix, [{ type: 'B-life', value: 10 }, { type: 'Probability', value: 100 }, { type: 'Reliability', value: 100 }]);
+  check('LA13: 5모수 Weibull Mixture 이봉분포 및 customCalculate', rMix.distribution === 'weibull_mixture' && Number.isFinite(ccMix[0].result) && Math.abs(ccMix[1].result + ccMix[2].result - 1) < 1e-6 && isCleanText(explainLifeAnalysis(rMix, '시간')));
+
+  const gExp = compareGroups({
+    A: [{ time: 100, event: 'F' }, { time: 200, event: 'F' }, { time: 300, event: 'C' }],
+    B: [{ time: 400, event: 'F' }, { time: 600, event: 'F' }, { time: 800, event: 'C' }],
+  }, { distribution: 'exponential', confidence: 0.95 });
+  const gInt = compareGroups({
+    A: [{ type: 'interval', start: 50, end: 150, count: 4 }, { type: 'right', start: 200, end: Infinity, count: 3 }],
+    B: [{ type: 'interval', start: 300, end: 500, count: 4 }, { type: 'right', start: 600, end: Infinity, count: 3 }],
+  }, { distribution: 'weibull', confidence: 0.95 });
+  check('LA14: 지수·구간중단 A/B 비교 및 해설 Clean', gExp.lrt && gInt.lrt && isCleanText(explainGroupComparison(gExp, '시간')) && isCleanText(explainGroupComparison(gInt, '시간')));
+}
+
+{
+  // 중간 0출하월 (공장 휴업월) empiricalCDF 정합성 + 전체 파이프라인 Clean
+  const sales = [10000, 0, 12000, 11000];
+  const mat = [
+    [0, 10, 15, 20, 25],
+    [0, 0, 0, 0, 0],
+    [0, 0, 0, 12, 18],
+    [0, 0, 0, 0, 14],
+  ];
+  const prep = preprocessNevada(sales, mat, 24, { ageMode: 'jmp_next_month' });
+  const fits = fitDistributions(prep, 0.95);
+  const fc = forecastWithCI(fits[0], prep.summary.totalCensored, [10000, 10000, 10000, 10000, 10000, 10000], 6, 50000, {
+    warrantyMonths: 24, cohortsData: prep.cohorts, nSims: 200, seed: 1,
+  });
+  const sea = analyzeSeasonality(sales, mat, fits[0], { ageMode: 'jmp_next_month' });
+  const hm = generateBatchHeatmap(sales, mat, { ageMode: 'jmp_next_month' });
+  const emp1 = prep.empiricalCDF.find(e => e.age === 1);
+  // cohort 0(10000, age=3 -> 10+15=25), cohort 2(12000, age=1 -> 12+18=30) => 55/22000 = 0.0025
+  const empOk = emp1 && Math.abs(emp1.f - (55 / 22000)) < 1e-9;
+  check('WAR09: 중간 0출하월 empiricalCDF cohortIndex 정합성 및 해설 Clean', empOk && Number.isFinite(fc.totalFailures) && isCleanText(explainWarranty(prep, fits[0], fc, sea, hm)), JSON.stringify(prep.empiricalCDF));
+
+  checkThrows('WAR10: 반품 수량 > 출하량 오입력 차단', () => preprocessNevada([100, 200], [[0, 60, 70, 50], [0, 0, 10, 20]], 12, { ageMode: 'jmp_next_month' }));
+
+  const s3 = [5000, 6000, 5500];
+  const m3 = [[5, 12, 18, 22], [0, 6, 14, 20], [0, 0, 7, 15]];
+  const p3 = preprocessNevada(s3, m3, null, { ageMode: 'same_month_age1' });
+  const f3 = fitDistributions(p3, 0.95);
+  const fc3 = forecastWithCI(f3[0], p3.summary.totalCensored, [5000, 5000, 5000, 5000, 5000, 5000], 6, 20000, { warrantyMonths: null, cohortsData: p3.cohorts, nSims: 200, seed: 7 });
+  const sea3 = analyzeSeasonality(s3, m3, f3[0], { ageMode: 'same_month_age1' });
+  const hm3 = generateBatchHeatmap(s3, m3, { ageMode: 'same_month_age1' });
+  check('WAR11: 보증 제한 없음 + 단순 기준 파이프라인 Clean', Number.isFinite(fc3.totalFailures) && fc3.totalFailures > 0 && isCleanText(explainWarranty(p3, f3[0], fc3, sea3, hm3)));
+}
+
+{
+  const negData = [
+    { id: 'U1', time: 0, value: -1 }, { id: 'U1', time: 100, value: -4 }, { id: 'U1', time: 200, value: -7 },
+    { id: 'U2', time: 0, value: -1.5 }, { id: 'U2', time: 100, value: -5 }, { id: 'U2', time: 200, value: -8.5 },
+    { id: 'U3', time: 0, value: -1 }, { id: 'U3', time: 100, value: -3.5 }, { id: 'U3', time: 200, value: -6 },
+    { id: 'U4', time: 0, value: -2 }, { id: 'U4', time: 100, value: -2 }, { id: 'U4', time: 200, value: -2 },
+  ];
+  const rNeg = analyzeGeneral(negData, { threshold: -10, direction: 'decreasing', selectedModel: 'auto' });
+  check('DEG05: 음수 열화 + 평탄 시료 R² 유한 및 해설 Clean', rNeg.units.every(u => u.bestModel && Number.isFinite(u.bestModel.r2)) && isCleanText(explainDegradation(rNeg, '시간')));
+
+  const twoPt = [
+    { id: 'A', time: 0, value: 0 }, { id: 'A', time: 100, value: 10 },
+    { id: 'B', time: 0, value: 0 }, { id: 'B', time: 100, value: 12 },
+    { id: 'C', time: 0, value: 0 }, { id: 'C', time: 100, value: 9 },
+  ];
+  const r2pt = analyzeGeneral(twoPt, { threshold: 50, direction: 'increasing', selectedModel: 'auto' });
+  check('DEG06: 시료당 2점 열화 데이터 정상 추정 및 해설 Clean', r2pt.lifetimes.length === 3 && isCleanText(explainDegradation(r2pt, '시간')));
+
+  const ledData = [
+    { id: 'L1', stresses: [85], time: 0, value: 100 }, { id: 'L1', stresses: [85], time: 1000, value: 95 }, { id: 'L1', stresses: [85], time: 2000, value: 90 },
+    { id: 'L2', stresses: [85], time: 0, value: 100 }, { id: 'L2', stresses: [85], time: 1000, value: 94 }, { id: 'L2', stresses: [85], time: 2000, value: 88 },
+    { id: 'L3', stresses: [105], time: 0, value: 100 }, { id: 'L3', stresses: [105], time: 500, value: 91 }, { id: 'L3', stresses: [105], time: 1000, value: 82 },
+    { id: 'L4', stresses: [105], time: 0, value: 100 }, { id: 'L4', stresses: [105], time: 500, value: 90 }, { id: 'L4', stresses: [105], time: 1000, value: 80 },
+    { id: 'L5', stresses: [125], time: 0, value: 100 }, { id: 'L5', stresses: [125], time: 200, value: 88 }, { id: 'L5', stresses: [125], time: 400, value: 76 },
+  ];
+  const rLedLin = analyzeADT(ledData, { threshold: 70, direction: 'decreasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }], pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.95, bootstrapSims: 100 });
+  const rLedExp = analyzeADT(ledData, { threshold: 70, direction: 'decreasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }], pathModel: 'exponential', lifetimeDist: 'lognormal', confidence: 0.95, bootstrapSims: 50 });
+  check('DEG07: LED 감소형 ADT(linear/exponential) + Bootstrap Clean', rLedLin.stressParams[0].value > 0 && rLedExp.stressParams[0].value > 0 && isCleanText(explainADT(rLedLin, '시간')) && isCleanText(explainADT(rLedExp, '시간')));
+
+  const coldData = [
+    { id: 'U1', stresses: [60], time: 0, value: 0 }, { id: 'U1', stresses: [60], time: 100, value: 2 }, { id: 'U1', stresses: [60], time: 200, value: 4 },
+    { id: 'U2', stresses: [85], time: 0, value: 0 }, { id: 'U2', stresses: [85], time: 100, value: 6 }, { id: 'U2', stresses: [85], time: 200, value: 12 },
+    { id: 'U3', stresses: [105], time: 0, value: 0 }, { id: 'U3', stresses: [105], time: 100, value: 15 }, { id: 'U3', stresses: [105], time: 200, value: 30 },
+    { id: 'U4', stresses: [105], time: 0, value: 0 }, { id: 'U4', stresses: [105], time: 100, value: 16 }, { id: 'U4', stresses: [105], time: 200, value: 32 },
+  ];
+  const rCold = analyzeADT(coldData, { threshold: 100, direction: 'increasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: -20 }], pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.95 });
+  check('DEG08: 영하 사용온도(-20°C) 전장 ADT 정상 및 해설 Clean', rCold.stressParams[0].value > 0 && rCold.distributionFit?.bxLife?.B10?.estimate > 0 && isCleanText(explainADT(rCold, '시간')));
+}
+
+{
+  const afPeck = computeAF('peck', { ea: 0.9, nPeck: 3.0, tUse: 30, rhUse: 85, tStress: 85, rhStress: 85 });
+  const afArr = computeAF('arrhenius', { ea: 0.9, tUse: 30, tStress: 85 });
+  check('ACC12: Peck 동일 습도 === Arrhenius AF', Math.abs(afPeck - afArr) < 1e-9);
+
+  const fitHeavy = fitALT(
+    [
+      { stressValues: [85], failures: [1.2e6], censored: [2e6, 2e6, 2e6, 2e6, 2e6, 2e6, 2e6, 2e6] },
+      { stressValues: [105], failures: [3.8e5, 4.5e5], censored: [6e5, 6e5, 6e5, 6e5, 6e5] },
+      { stressValues: [125], failures: [1.1e5, 1.4e5, 1.8e5], censored: [2e5, 2e5] },
+    ],
+    [{ name: '온도', type: 'reciprocal_k', useVal: 55 }],
+    { distribution: 'weibull', confidence: 0.95 }
+  );
+  check('ALT06: 80%+ 고중단 대수명 ALT MLE 수렴 및 해설 Clean', fitHeavy.beta > 0 && fitHeavy.useCondition.bxLife.B10.estimate > 0 && isCleanText(explainALT(fitHeavy, '시간')));
+}
+
+// 2차 정적 UI 가드레일
+const planView = readRel('js/ui/views/planning-view.js');
+check('UI10: warranty-view 중간 0출하월 보존(lastActiveIdx)', warView.includes('lastActiveIdx'));
+check('UI11: warranty-view 당월 반품 (0, 0.5] 좌측 중단 안내 정정', warView.includes('(0, 0.5]개월 좌측 관측중단'));
+check('UI12: warranty-view 예측 기간/생산량/비용 음수 클램핑', warView.includes('Math.max(0, parseFloat(body.querySelector(\'#fc-prod\')'));
+check('UI13: analysis-view 컨텍스트 바 weibull_mixture 조건부 노출', anaView.includes('hasMixture'));
+check('UI14: analysis-view #ana-switch-weibull recomputeFromState() 호출', /swBtn\.addEventListener\('click'[\s\S]{0,220}recomputeFromState\(\)/.test(anaView));
+check('UI15: analysis-view 계산기 양수 기본값(fmtPosDefault)', anaView.includes('fmtPosDefault'));
+check('UI16: acceleration-view & planning-view 소수 수명 연계(toPrecision) 및 rhUse>=99 방어', accView.includes('formatHandoffLife') && accView.includes('rhUse >= 99') && planView.includes('toPrecision(3)'));
 
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력

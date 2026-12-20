@@ -350,7 +350,7 @@ function renderInputStep(body, shellContainer, ctx) {
         if (ymInput) ymInput.value = res.startYearMonth;
         initGrid(localState.matrix);
         const doaNote = (localState.ageMode === 'jmp_next_month' && res.summary.sameMonthReturns > 0)
-          ? ` (참고: 출하 당월 반품 ${fmtInt(res.summary.sameMonthReturns)}건은 JMP 표준에서 제외됨 — 포함하려면 '단순 기준 (j-i)' 선택)`
+          ? ` (참고: 출하 당월 반품 ${fmtInt(res.summary.sameMonthReturns)}건은 JMP 표준에서 (0, 0.5]개월 좌측 관측중단으로 반영됩니다.)`
           : '';
         showToast(`${res.summary.nCohorts}개 출하월 × ${res.summary.nMonths}개월 Nevada 표를 생성했습니다 (총 반품 ${fmtInt(res.summary.totalReturns)}건).${doaNote}`);
         close();
@@ -418,15 +418,24 @@ function renderInputStep(body, shellContainer, ctx) {
 
       const sales = [];
       const returnsMatrix = [];
+      let lastActiveIdx = -1;
       for (let i = 0; i < raw.length; i++) {
         const sVal = parseNumericCell(raw[i][0]);
-        if (!Number.isFinite(sVal) || sVal <= 0) continue;
+        const hasReturn = raw[i].slice(1).some(v => {
+          const n = parseNumericCell(v);
+          return Number.isFinite(n) && n > 0;
+        });
+        if ((Number.isFinite(sVal) && sVal > 0) || hasReturn) lastActiveIdx = i;
+      }
+      for (let i = 0; i <= lastActiveIdx; i++) {
+        const rawSale = parseNumericCell(raw[i][0]);
+        const sVal = Number.isFinite(rawSale) && rawSale > 0 ? rawSale : 0;
         sales.push(sVal);
         returnsMatrix.push(raw[i].map((v, colIdx) => {
           if (colIdx === 0) return sVal;
           if (colIdx - 1 < i) return null;
           const n = parseNumericCell(v);
-          return Number.isFinite(n) ? n : 0;
+          return Number.isFinite(n) && n > 0 ? n : 0;
         }));
       }
 
@@ -623,11 +632,11 @@ function renderForecastStep(body) {
   `;
 
   const runForecast = () => {
-    localState.forecastMonths = parseInt(body.querySelector('#fc-months').value, 10) || 12;
+    localState.forecastMonths = Math.max(1, Math.min(120, parseInt(body.querySelector('#fc-months').value, 10) || 12));
     const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
     localState.warrantyMonths = wmRaw === '' ? null : (parseInt(wmRaw, 10) || null);
-    localState.futureMonthly = parseFloat(body.querySelector('#fc-prod').value) || 0;
-    localState.unitCost = parseFloat(body.querySelector('#fc-cost').value) || 0;
+    localState.futureMonthly = Math.max(0, parseFloat(body.querySelector('#fc-prod').value) || 0);
+    localState.unitCost = Math.max(0, parseFloat(body.querySelector('#fc-cost').value) || 0);
     localState.intervalType = body.querySelector('#fc-inttype').value;
     localState.usePoissonApprox = body.querySelector('#fc-simdist').value === 'poisson';
     localState.nSims = parseInt(body.querySelector('#fc-nsims')?.value, 10) || 2000;

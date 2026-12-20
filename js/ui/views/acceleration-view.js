@@ -193,6 +193,8 @@ function cloneAltPresetRows(key) {
   return getAltSampleRows(key, localState.altDataMode);
 }
 
+const formatHandoffLife = (v) => (v >= 10 ? Math.round(v) : Number(v.toPrecision(3)));
+
 function ensureValidStressBounds() {
   const adjusted = [];
   if (Number.isFinite(localState.tUse) && (!Number.isFinite(localState.tStress) || localState.tStress <= localState.tUse)) {
@@ -203,9 +205,15 @@ function ensureValidStressBounds() {
     localState.vStress = parseFloat((localState.vUse * 1.5).toFixed(2));
     adjusted.push(`시험 전압 ${localState.vStress}`);
   }
-  if (Number.isFinite(localState.rhUse) && (!Number.isFinite(localState.rhStress) || localState.rhStress <= localState.rhUse)) {
-    localState.rhStress = Math.min(95, Math.max(localState.rhUse + 15, 85));
-    adjusted.push(`시험 습도 ${localState.rhStress}%RH`);
+  if (Number.isFinite(localState.rhUse)) {
+    if (localState.rhUse >= 99) {
+      localState.rhUse = 85;
+      localState.rhStress = 95;
+      adjusted.push('사용/시험 습도 85→95%RH');
+    } else if (!Number.isFinite(localState.rhStress) || localState.rhStress <= localState.rhUse) {
+      localState.rhStress = Math.min(99, Math.max(localState.rhUse + 10, 85));
+      adjusted.push(`시험 습도 ${localState.rhStress}%RH`);
+    }
   }
   return adjusted;
 }
@@ -260,7 +268,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
     if (Number.isFinite(f.useTemp)) localState.tUse = f.useTemp;
     if (Number.isFinite(f.useRH)) localState.rhUse = f.useRH;
     if (Number.isFinite(f.useVolt)) localState.vUse = f.useVolt;
-    if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.targetLife = Math.round(f.targetLife);
+    if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.targetLife = formatHandoffLife(f.targetLife);
     const adjusted = ensureValidStressBounds();
     localState.subTab = 'design';
     showToast(adjusted.length > 0
@@ -1249,7 +1257,7 @@ function renderALTAnalysis(body, ctx) {
         }
         if (result.beta) localState.beta = parseFloat(result.beta.toFixed(2));
         if (b10 && Number.isFinite(b10.estimate) && b10.estimate > 0) {
-          localState.targetLife = Math.round(b10.estimate);
+          localState.targetLife = formatHandoffLife(b10.estimate);
         }
         if (thermal && power) {
           const isRH = /습도|rh|humid/i.test(power.name);
