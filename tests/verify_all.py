@@ -1010,6 +1010,34 @@ def main():
     check("GLL ADT rejects collinear stress design matrix",
           p12["adtCollinearRejected"] is True)
 
+    # 9.8 Cross-industry real-world edge scenarios
+    isc = p12["industryScenarios"]
+    check("parseNumericCell parses comma-formatted numbers accurately",
+          abs(isc["commaCell"] - 12345.5) < 1e-9)
+    check("buildNevadaFromDates preserves YYYY.MM (2024.02/2024.10) & quoted commas without drop",
+          isc["dotNevSales"] == 53000 and isc["dotNevReturns"] == 25 and isc["dotNevSkipped"] == 1,
+          f"dotNev={isc}")
+    check("normalizeNevadaPasteRows strips date label column & detects startYearMonth",
+          isc["nevLabelNorm"]["strippedLabelCol"] is True and
+          isc["nevLabelNorm"]["detectedStartYearMonth"] == "2024-01" and
+          isc["nevLabelNorm"]["rows"][0][0] == 10000 and isc["nevLabelNorm"]["rows"][1][0] == 12000,
+          f"norm={isc['nevLabelNorm']}")
+    check("Small-sample 1F+20C Exp & 2F+50C Weibull produce valid Fisher/LR CI & A/B ratio CI",
+          isc["exp1FCiValid"] is True and isc["weib2FCiValid"] is True and
+          isc["abExpRatioCI"] is not None and 0 < isc["abExpRatioCI"][0] < isc["abExpRatioCI"][1],
+          f"smallCI={isc}")
+    check("100% tied failures ([100, F, 10]) avoids Normal spike & sets hasZeroVarianceFailures",
+          isc["tieAutoDist"] == "exponential" and isc["tieAutoFlag"] is True,
+          f"tie={isc['tieAutoDist']}/{isc['tieAutoFlag']}")
+    check("3-factor GLL ALT (Temp+RH+Volt) recovers Ea ≈ 0.60, nRH ≈ 2.0, nV ≈ 1.5",
+          abs(isc["gll3"]["ea"] - 0.60) < 0.02 and
+          abs(isc["gll3"]["nRH"] - 2.0) < 0.05 and
+          abs(isc["gll3"]["nV"] - 1.5) < 0.05,
+          f"gll3={isc['gll3']}")
+    check("Automotive Mission Profile (-40°C..105°C -> 125°C) returns finite valid AF & Teq",
+          isc["autoMP"]["af"] > 10.0 and 25.0 < isc["autoMP"]["equivC"] < 105.0,
+          f"autoMP={isc['autoMP']}")
+
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
     print(f"==========================================")

@@ -344,6 +344,28 @@ check('analysis-view handles A/B group toggle safely with exclude column and com
   !anaViewSrc.includes('rawRows[0]?.length < 4')
 );
 
+const tieIns = explainLifeAnalysis({
+  distribution: 'exponential',
+  params: { lambda: 0.01 },
+  mttf: 100,
+  mttfF: 0.632,
+  confidence: 0.95,
+  ciMethod: 'wald',
+  dataSummary: { nFailures: 10, nCensored: 0, nTotal: 10, hasZeroVarianceFailures: true },
+  comparison: [{ dist: 'exponential', aic_c: 100 }],
+});
+check('Life insight warns on 100% tied failures (hasZeroVarianceFailures)',
+  tieIns.risks.some(r => r.level === 'warning' && r.title.includes('동일'))
+);
+
+const allViewsUseParseNumericCell = [
+  'js/ui/views/warranty-view.js',
+  'js/ui/views/analysis-view.js',
+  'js/ui/views/acceleration-view.js',
+  'js/ui/views/degradation-view.js',
+].every(f => fs.readFileSync(f, 'utf8').includes('parseNumericCell'));
+check('All 4 grid views use comma-safe parseNumericCell', allViewsUseParseNumericCell);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

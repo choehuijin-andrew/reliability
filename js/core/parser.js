@@ -24,18 +24,6 @@ export function normalizeEventCode(val) {
 /**
  * 구분자 자동 감지 후 텍스트를 헤더 + 행 배열로 변환
  */
-export function parseTabularText(text) {
-  if (!text || typeof text !== 'string') {
-    return { headers: null, rows: [] };
-  }
-
-  const lines = text
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(l => l.length > 0);
-  if (lines.length === 0) return { headers: null, rows: [] };
-
 function splitDelimitedLine(line, delim) {
   if (delim === ' ') return line.split(/\s+/);
   const cells = [];
@@ -61,14 +49,33 @@ function splitDelimitedLine(line, delim) {
   return cells;
 }
 
-function parseNumericCell(cell) {
+/**
+ * 천 단위 콤마가 포함된 문자열/숫자를 안전하게 number로 파싱 (그리드/CSV 공용)
+ */
+export function parseNumericCell(cell) {
+  if (typeof cell === 'number') return Number.isFinite(cell) ? cell : NaN;
   if (cell === '' || cell === null || cell === undefined) return NaN;
   const s = String(cell).trim();
+  if (s === '') return NaN;
   if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) {
     return Number(s.replace(/,/g, ''));
   }
   return Number(s);
 }
+
+/**
+ * 숫자 변환 없이 원문 문자열 셀 배열 반환 (날짜 YYYY.MM 등 소수 오인 방지용)
+ */
+function parseRawTabularLines(text) {
+  if (!text || typeof text !== 'string') {
+    return { headers: null, rawRows: [] };
+  }
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l.length > 0);
+  if (lines.length === 0) return { headers: null, rawRows: [] };
 
   const delimiters = ['\t', ',', ';', ' '];
   let bestDelim = '\t';
@@ -82,30 +89,32 @@ function parseNumericCell(cell) {
   }
 
   const tokenized = lines.map(line => splitDelimitedLine(line, bestDelim));
-
   const first = tokenized[0];
   let nonNumeric = 0;
   for (const cell of first) {
     if (cell === '' || Number.isNaN(parseNumericCell(cell))) nonNumeric++;
   }
   const hasHeader = first.length > 0 && nonNumeric / first.length > 0.5;
-  const headers = hasHeader ? first : null;
-  const startIdx = hasHeader ? 1 : 0;
+  return {
+    headers: hasHeader ? first : null,
+    rawRows: hasHeader ? tokenized.slice(1) : tokenized,
+  };
+}
 
-  const rows = [];
-  for (let i = startIdx; i < tokenized.length; i++) {
-    const row = tokenized[i].map(cell => {
-      if (cell === '') return null;
-      const num = parseNumericCell(cell);
-      if (!Number.isNaN(num)) return num;
-      const lower = cell.toLowerCase();
-      if (FAIL_TERMS.has(lower)) return 'F';
-      if (CENSOR_TERMS.has(lower)) return 'C';
-      return cell;
-    });
-    rows.push(row);
-  }
-
+/**
+ * 구분자 자동 감지 후 텍스트를 헤더 + 행 배열로 변환
+ */
+export function parseTabularText(text) {
+  const { headers, rawRows } = parseRawTabularLines(text);
+  const rows = rawRows.map(tokens => tokens.map(cell => {
+    if (cell === '') return null;
+    const num = parseNumericCell(cell);
+    if (!Number.isNaN(num)) return num;
+    const lower = cell.toLowerCase();
+    if (FAIL_TERMS.has(lower)) return 'F';
+    if (CENSOR_TERMS.has(lower)) return 'C';
+    return cell;
+  }));
   return { headers, rows };
 }
 
@@ -202,15 +211,15 @@ function indexToYM(idx) {
  * 수명 분석용 경과 시간 행 배열로 변환
  */
 export function convertDateRowsToLife(text, targetUnit = '일') {
-  const parsed = parseTabularText(text);
+  const parsed = parseRawTabularLines(text);
   const unitFactor = targetUnit === '시간' ? 24 : targetUnit === '월' ? (1 / 30.4375) : 1;
   const rows = [];
   let skippedCount = 0;
 
   // 첫 행이 날짜 값이면 헤더가 아닌 데이터 행으로 복구
   const candidateRows = (parsed.headers && parseDateValue(parsed.headers[0]) && parseDateValue(parsed.headers[1]))
-    ? [parsed.headers, ...parsed.rows]
-    : parsed.rows;
+    ? [parsed.headers, ...parsed.rawRows]
+    : parsed.rawRows;
 
   for (const raw of candidateRows) {
     if (!raw || raw.length < 2) {
@@ -233,7 +242,7 @@ export function convertDateRowsToLife(text, targetUnit = '일') {
     const event = raw[2] !== undefined && raw[2] !== null && raw[2] !== ''
       ? normalizeEventCode(raw[2])
       : 'F';
-    const qtyRaw = raw[3] !== undefined && raw[3] !== null && raw[3] !== '' ? Number(raw[3]) : 1;
+    const qtyRaw = raw[3] !== undefined && raw[3] !== null && raw[3] !== '' ? parseNumericCell(raw[3]) : 1;
     const qty = Number.isFinite(qtyRaw) && qtyRaw >= 1 ? Math.round(qtyRaw) : 1;
     const extra = raw[4] !== undefined && raw[4] !== null ? String(raw[4]).trim() : '';
     rows.push({
@@ -251,15 +260,15 @@ export function convertDateRowsToLife(text, targetUnit = '일') {
 
 /**
  * 출하 내역 + 반품 로그 날짜 원본을 Warranty Nevada 상삼각 표로 자동 집계
- * shipmentsText: (출하연월 YYYY-MM 또는 출하일, 출하수량)
+ * shipmentsText: (출하연월 YYYY-MM / YYYY.MM 또는 출하일, 출하수량)
  * returnsText:   (출하일/출하연월, 고장/반품일, [수량=1])
  */
 export function buildNevadaFromDates(shipmentsText, returnsText, ageMode = 'jmp_next_month') {
-  const shipParsed = parseTabularText(shipmentsText);
-  const retParsed = parseTabularText(returnsText);
+  const shipParsed = parseRawTabularLines(shipmentsText);
+  const retParsed = parseRawTabularLines(returnsText);
 
   const includeHeaderIfDate = (parsed) => (
-    parsed.headers && parseDateValue(parsed.headers[0]) ? [parsed.headers, ...parsed.rows] : parsed.rows
+    parsed.headers && parseDateValue(parsed.headers[0]) ? [parsed.headers, ...parsed.rawRows] : parsed.rawRows
   );
 
   const shipMap = new Map();
@@ -270,7 +279,7 @@ export function buildNevadaFromDates(shipmentsText, returnsText, ageMode = 'jmp_
   for (const r of includeHeaderIfDate(shipParsed)) {
     if (!r || r.length < 2) continue;
     const d = parseDateValue(r[0]);
-    const qty = Number(r[1]);
+    const qty = parseNumericCell(r[1]);
     if (!d || !Number.isFinite(qty) || qty < 0) continue;
     const idx = ymToIndex(d.year, d.month);
     shipMap.set(idx, (shipMap.get(idx) || 0) + Math.round(qty));
@@ -291,7 +300,7 @@ export function buildNevadaFromDates(shipmentsText, returnsText, ageMode = 'jmp_
     if (!r || r.length < 2) continue;
     const dShip = parseDateValue(r[0]);
     const dRet = parseDateValue(r[1]);
-    const qtyRaw = r[2] !== undefined && r[2] !== null && r[2] !== '' ? Number(r[2]) : 1;
+    const qtyRaw = r[2] !== undefined && r[2] !== null && r[2] !== '' ? parseNumericCell(r[2]) : 1;
     const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.round(qtyRaw) : 1;
     if (!dShip || !dRet) { skippedReturns++; continue; }
 
@@ -355,5 +364,48 @@ export function buildNevadaFromDates(shipmentsText, returnsText, ageMode = 'jmp_
       totalReturns,
       skippedReturns,
     },
+  };
+}
+
+/**
+ * Nevada 표 붙여넣기/업로드 시 1열이 날짜('2024-01') 또는 텍스트 라벨('1월', '출하 1기')이면
+ * 자동으로 라벨 열을 제거하고 시작 연월을 감지하며, 천 단위 콤마 숫자를 정규화
+ */
+export function normalizeNevadaPasteRows(rawRows) {
+  const nonEmpty = (rawRows || []).filter(r => Array.isArray(r) && r.some(c => c !== null && c !== undefined && String(c).trim() !== ''));
+  if (nonEmpty.length === 0) {
+    return { rows: [], strippedLabelCol: false, detectedStartYearMonth: null };
+  }
+
+  let labelHits = 0;
+  let firstDateYM = null;
+  for (const r of nonEmpty) {
+    const c0 = r[0];
+    const s0 = String(c0 ?? '').trim();
+    const n1 = parseNumericCell(r[1]);
+    if (!s0 || !Number.isFinite(n1) || n1 <= 0) continue;
+    const d0 = parseDateValue(s0);
+    const isNonPureNumber = Number.isNaN(parseNumericCell(s0));
+    const isDotMonth = /^\d{4}\.(0?[1-9]|1[0-2])$/.test(s0);
+    if (d0 || isDotMonth || isNonPureNumber) {
+      labelHits++;
+      if (!firstDateYM && d0) firstDateYM = d0.ym;
+    }
+  }
+
+  const strippedLabelCol = labelHits > 0 && labelHits >= nonEmpty.length * 0.5;
+  const rows = nonEmpty.map(r => {
+    const sliced = strippedLabelCol ? r.slice(1) : r.slice();
+    return sliced.map(cell => {
+      if (cell === null || cell === undefined || String(cell).trim() === '') return '';
+      const num = parseNumericCell(cell);
+      return Number.isFinite(num) ? num : '';
+    });
+  }).filter(r => r.length >= 2 && Number.isFinite(r[0]) && r[0] > 0);
+
+  return {
+    rows,
+    strippedLabelCol,
+    detectedStartYearMonth: strippedLabelCol ? firstDateYM : null,
   };
 }

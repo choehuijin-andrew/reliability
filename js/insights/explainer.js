@@ -422,9 +422,16 @@ export function explainLifeAnalysis(result, unit = '시간') {
   }
 
   // 위험 신호등 진단
-  const { nFailures, nCensored, nTotal } = result.dataSummary;
+  const { nFailures, nCensored, nTotal, hasZeroVarianceFailures } = result.dataSummary;
   const censRatio = nTotal > 0 ? nCensored / nTotal : 0;
 
+  if (hasZeroVarianceFailures) {
+    risks.push({
+      level: 'warning',
+      title: '모든 고장 시점 동일 (분산 0)',
+      detail: '모든 고장이 동일 시점에 기록되어 산포(β·σ) 추정이 불안정합니다. 정기 점검 데이터라면 "구간 관측중단" 모드를 사용하세요.',
+    });
+  }
   if (result.distribution === 'normal' && b10 && (b10.estimate <= 0 || (Number.isFinite(b10.lower) && b10.lower <= 0))) {
     risks.push({
       level: 'warning',

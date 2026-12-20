@@ -12,7 +12,7 @@ import * as W from '../js/engines/warranty.js';
 import * as DEG from '../js/engines/degradation.js';
 import { computeModifiedAD, computeKaplanMeier, computeMedianRanks } from '../js/core/inference.js';
 import { normalizeObservations, Weibull, computeAICc } from '../js/core/distributions.js';
-import { parseTabularText, normalizeEventCode, convertDateRowsToLife, buildNevadaFromDates } from '../js/core/parser.js';
+import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife, buildNevadaFromDates, normalizeNevadaPasteRows } from '../js/core/parser.js';
 
 // Read JSON input payload from stdin
 const chunks = [];
@@ -622,6 +622,41 @@ const adtRecipRes = DEG.analyzeADT(adtRecipData, {
   pathModel: 'linear', confidence: 0.95,
 });
 
+// 9.8 Cross-industry real-world edge scenarios (Korean dot dates, Nevada labels, commas, 1F/2F CI, 100% ties, 3-factor GLL, -40C mission profile)
+const dotNev = buildNevadaFromDates(
+  '출하월,출하량\n2024/1,"15,000"\n2024.02,"18,000"\n2024.10,"20,000"',
+  '출하일\t반품일\t수량\n2024/1/5\t2024/2/10\t12\n45323\t45385\t8\n2024.10\t2024.11\t5\n2024-03-10\t2024-02-01\t5',
+  'jmp_next_month'
+);
+const nevLabelNorm = normalizeNevadaPasteRows([
+  ['2024-01', '10,000', '', 8, 12],
+  ['2024-02', '12,000', '', '', 10],
+]);
+const exp1F = LA.analyze([{ time: 150, event: 'F', count: 1 }, { time: 1000, event: 'C', count: 20 }], { distribution: 'exponential', confidence: 0.95 });
+const weib2F = LA.analyze([{ time: 200, event: 'F', count: 1 }, { time: 450, event: 'F', count: 1 }, { time: 1000, event: 'C', count: 50 }], { distribution: 'weibull', confidence: 0.95, ciMethod: 'likelihood' });
+const abExpSmall = LA.compareGroups({
+  A: [{ time: 100, event: 'F' }, { time: 200, event: 'F' }, { time: 300, event: 'F' }, { time: 400, event: 'C', count: 2 }],
+  B: [{ time: 500, event: 'F' }, { time: 800, event: 'F' }, { time: 900, event: 'C', count: 3 }],
+}, { distribution: 'exponential', confidence: 0.95 });
+const tieAuto = LA.analyze([{ time: 100, event: 'F', count: 10 }], { distribution: 'auto', confidence: 0.95 });
+const gll3Specs = [
+  { name: '온도', type: 'reciprocal_k', useVal: 30 },
+  { name: '습도', type: 'log', useVal: 50 },
+  { name: '전압', type: 'log', useVal: 5 },
+];
+const gll3Grps = [[65, 70, 10], [65, 85, 10], [85, 70, 10], [85, 85, 10], [65, 70, 15], [65, 85, 15], [85, 70, 15], [85, 85, 15]].map(([T, RH, V]) => {
+  const eta = 1e-3 * Math.exp(0.6 / (KB_T * (T + 273.15))) * Math.pow(RH, -2.0) * Math.pow(V, -1.5);
+  return { stressValues: [T, RH, V], failures: [0.55 * eta, 0.85 * eta, 1.05 * eta, 1.35 * eta], censored: [] };
+});
+const gll3Alt = ALT.fitALT(gll3Grps, gll3Specs, { distribution: 'weibull', confidence: 0.9 });
+const autoMP = ACC.calcMissionProfileAF(0.7, [
+  { label: '극저온', tempC: -40, sharePct: 5 },
+  { label: '상온', tempC: 25, sharePct: 45 },
+  { label: '주행', tempC: 65, sharePct: 30 },
+  { label: '엔진룸', tempC: 85, sharePct: 15 },
+  { label: '피크', tempC: 105, sharePct: 5 },
+], 125);
+
 out.phase12 = {
   competingRisks: {
     solderAlpha: crSolderMode.result.params.alpha,
@@ -658,6 +693,20 @@ out.phase12 = {
   adtArrPow: { ea: adtArrPowRes.Ea, n: adtArrPowRes.stressParams[1].value },
   adtRecipC: adtRecipRes.stressParams[0].value,
   adtCollinearRejected,
+  industryScenarios: {
+    commaCell: parseNumericCell('12,345.5'),
+    dotNevSales: dotNev.summary.totalSales,
+    dotNevReturns: dotNev.summary.totalReturns,
+    dotNevSkipped: dotNev.summary.skippedReturns,
+    nevLabelNorm,
+    exp1FCiValid: exp1F.fisherCI !== null && exp1F.bxLife?.B10?.lower > 0 && exp1F.bxLife?.B10?.upper > exp1F.bxLife?.B10?.estimate,
+    weib2FCiValid: weib2F.fisherCI !== null && weib2F.bxLife?.B10?.lower > 0,
+    abExpRatioCI: abExpSmall.b10RatioCI,
+    tieAutoDist: tieAuto.distribution,
+    tieAutoFlag: tieAuto.dataSummary.hasZeroVarianceFailures,
+    gll3: { ea: gll3Alt.Ea, nRH: gll3Alt.stressParameters[1].value, nV: gll3Alt.stressParameters[2].value },
+    autoMP: { af: autoMP.afEffective, equivC: autoMP.equivUseTempC },
+  },
 };
 
 console.log(JSON.stringify(out));

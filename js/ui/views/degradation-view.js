@@ -7,7 +7,7 @@ import {
   analyzeADT,
   predictDegradationPath,
 } from '../../engines/degradation.js';
-import { parseTabularText } from '../../core/parser.js';
+import { parseTabularText, parseNumericCell } from '../../core/parser.js';
 import { explainDegradation, explainADT } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -404,7 +404,7 @@ function renderGeneral(body, ctx) {
           if (r[3] === true || r[3] === 'true') { excludedCount++; return false; }
           return true;
         })
-        .map(r => ({ id: String(r[0]), time: parseFloat(r[1]), value: parseFloat(r[2]) }))
+        .map(r => ({ id: String(r[0]), time: parseNumericCell(r[1]), value: parseNumericCell(r[2]) }))
         .filter(r => Number.isFinite(r.time) && Number.isFinite(r.value));
       if (excludedCount > 0) showToast(`제외 체크된 ${excludedCount}개 행을 건너뛰고 분석했습니다.`);
 
@@ -815,12 +815,12 @@ function renderADT(body, ctx) {
         const stresses = [];
         let ok = true;
         for (let j = 0; j < p; j++) {
-          const v = parseFloat(r[j + 1]);
+          const v = parseNumericCell(r[j + 1]);
           if (!Number.isFinite(v)) { ok = false; break; }
           stresses.push(v);
         }
-        const time = parseFloat(r[p + 1]);
-        const value = parseFloat(r[p + 2]);
+        const time = parseNumericCell(r[p + 1]);
+        const value = parseNumericCell(r[p + 2]);
         if (!ok || !Number.isFinite(time) || !Number.isFinite(value)) continue;
         data.push({ id: String(r[0]), stress: stresses[0], stresses, time, value });
       }

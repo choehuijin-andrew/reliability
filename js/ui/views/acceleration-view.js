@@ -13,7 +13,7 @@ import {
   verifyReference,
 } from '../../engines/acceleration.js';
 import { fitALT } from '../../engines/alt-analysis.js';
-import { parseTabularText, normalizeEventCode } from '../../core/parser.js';
+import { parseTabularText, parseNumericCell, normalizeEventCode } from '../../core/parser.js';
 import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -1124,7 +1124,7 @@ function renderALTAnalysis(body, ctx) {
         const sVals = [];
         let ok = true;
         for (let j = 0; j < p; j++) {
-          const v = parseFloat(row[j]);
+          const v = parseNumericCell(row[j]);
           if (!Number.isFinite(v)) { ok = false; break; }
           sVals.push(v);
         }
@@ -1135,22 +1135,22 @@ function renderALTAnalysis(body, ctx) {
         const grp = groupsMap.get(key);
 
         if (isInt) {
-          const start = parseFloat(row[p]);
+          const start = parseNumericCell(row[p]);
           const endRaw = row[p + 1];
-          const cnt = Math.max(1, parseInt(row[p + 2], 10) || 1);
+          const cnt = Math.max(1, Math.round(parseNumericCell(row[p + 2])) || 1);
           if (!Number.isFinite(start) || start < 0) continue;
           if (endRaw === '*' || endRaw === '' || endRaw === null || endRaw === undefined) {
             for (let k = 0; k < cnt; k++) if (start > 0) grp.censored.push(start);
           } else {
-            const end = parseFloat(endRaw);
+            const end = parseNumericCell(endRaw);
             if (Number.isFinite(end) && end > start) {
               grp.intervals.push({ start, end, count: cnt });
             }
           }
         } else {
-          const t = parseFloat(row[p]);
+          const t = parseNumericCell(row[p]);
           const ev = normalizeEventCode(row[p + 1]);
-          const cnt = Math.max(1, parseInt(row[p + 2], 10) || 1);
+          const cnt = Math.max(1, Math.round(parseNumericCell(row[p + 2])) || 1);
           if (!Number.isFinite(t) || t <= 0) continue;
           for (let k = 0; k < cnt; k++) {
             if (ev === 'C') grp.censored.push(t);

@@ -621,7 +621,11 @@ function renderAQL(body, ctx) {
     const errEl = body.querySelector('#aql-err');
     clearInlineError(errEl);
     try {
-      const lotSize = parseInt(body.querySelector('#aql-lot').value, 10) || 2;
+      const lotRaw = parseInt(body.querySelector('#aql-lot').value, 10);
+      if (!Number.isFinite(lotRaw) || lotRaw < 2) {
+        throw new Error('로트 크기(N)는 2 이상의 정수를 입력하세요.');
+      }
+      const lotSize = lotRaw;
       const level = body.querySelector('#aql-level').value;
       const type = body.querySelector('#aql-type').value;
       localState.aql.lot = lotSize;

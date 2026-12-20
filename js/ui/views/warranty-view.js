@@ -15,7 +15,7 @@ import {
   formatCohortLabel,
   formatCalendarColLabel,
 } from '../../engines/warranty.js';
-import { parseTabularText, buildNevadaFromDates } from '../../core/parser.js';
+import { parseTabularText, parseNumericCell, buildNevadaFromDates, normalizeNevadaPasteRows } from '../../core/parser.js';
 import { explainWarranty } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -362,10 +362,18 @@ function renderInputStep(body, shellContainer, ctx) {
       placeholder: '10000\t\t8\t12\t18\n12000\t\t\t10\t15',
       onApply: (text) => {
         const parsed = parseTabularText(text);
-        if (parsed.rows.length > 0) {
-          localState.matrix = parsed.rows;
+        const norm = normalizeNevadaPasteRows(parsed.rows);
+        if (norm.rows.length > 0) {
+          localState.matrix = norm.rows;
+          if (norm.detectedStartYearMonth) {
+            localState.startYearMonth = norm.detectedStartYearMonth;
+            const ymEl = body.querySelector('#war-ym');
+            if (ymEl) ymEl.value = norm.detectedStartYearMonth;
+          }
           initGrid(localState.matrix);
-          showToast(`${parsed.rows.length}개 출하 코호트를 불러왔습니다.`);
+          showToast(norm.strippedLabelCol
+            ? `${norm.rows.length}개 출하 코호트를 불러왔습니다 (1열 라벨 자동 분리${norm.detectedStartYearMonth ? `, 시작월 ${norm.detectedStartYearMonth}` : ''}).`
+            : `${norm.rows.length}개 출하 코호트를 불러왔습니다.`);
         }
       },
     });
@@ -378,11 +386,18 @@ function renderInputStep(body, shellContainer, ctx) {
     }
     const wb = window.XLSX.read(await file.arrayBuffer());
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
-    const dataOnly = rows.filter(r => r.length >= 2 && Number.isFinite(Number(r[0])) && Number(r[0]) > 0);
-    if (dataOnly.length > 0) {
-      localState.matrix = dataOnly;
+    const norm = normalizeNevadaPasteRows(rows);
+    if (norm.rows.length > 0) {
+      localState.matrix = norm.rows;
+      if (norm.detectedStartYearMonth) {
+        localState.startYearMonth = norm.detectedStartYearMonth;
+        const ymEl = body.querySelector('#war-ym');
+        if (ymEl) ymEl.value = norm.detectedStartYearMonth;
+      }
       initGrid(localState.matrix);
-      showToast(`${file.name}에서 ${dataOnly.length}개 행을 불러왔습니다.`);
+      showToast(norm.strippedLabelCol
+        ? `${file.name}에서 ${norm.rows.length}개 행을 불러왔습니다 (1열 라벨 자동 분리).`
+        : `${file.name}에서 ${norm.rows.length}개 행을 불러왔습니다.`);
     }
     e.target.value = '';
   });
@@ -401,13 +416,13 @@ function renderInputStep(body, shellContainer, ctx) {
       const sales = [];
       const returnsMatrix = [];
       for (let i = 0; i < raw.length; i++) {
-        const sVal = parseFloat(raw[i][0]);
+        const sVal = parseNumericCell(raw[i][0]);
         if (!Number.isFinite(sVal) || sVal <= 0) continue;
         sales.push(sVal);
         returnsMatrix.push(raw[i].map((v, colIdx) => {
           if (colIdx === 0) return sVal;
           if (colIdx - 1 < i) return null;
-          const n = parseFloat(v);
+          const n = parseNumericCell(v);
           return Number.isFinite(n) ? n : 0;
         }));
       }

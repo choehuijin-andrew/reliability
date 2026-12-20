@@ -227,7 +227,21 @@ export function analyze(dataRows, options = {}) {
     throw new Error('모든 분포 적합이 실패했습니다. 데이터 형식을 확인하세요.');
   }
 
+  const repCheck = extractRepresentativeTimes(obs);
+  const uniqueFailureCount = new Set(repCheck.failures.map(f => f.t)).size;
+  const isDegenerateTies = nFailuresEffective >= 2 && uniqueFailureCount <= 1 && nInterval === 0 && nLeft === 0;
+  const isSingularFit = (f) => {
+    if (!isDegenerateTies) return false;
+    if (f.dist === 'normal' || f.dist === 'lognormal') return f.params.sigma < 1e-4;
+    if (f.dist === 'weibull') return f.params.beta > 50;
+    if (f.dist === 'weibull_mixture') return true;
+    return false;
+  };
+
   fits.sort((a, b) => {
+    const sa = isSingularFit(a) ? 1 : 0;
+    const sb = isSingularFit(b) ? 1 : 0;
+    if (sa !== sb) return sa - sb;
     if (a.aic_c === b.aic_c) return a.minus2ll - b.minus2ll;
     return a.aic_c - b.aic_c;
   });
@@ -241,7 +255,8 @@ export function analyze(dataRows, options = {}) {
     : (fits.find(f => f.dist === distChoice) || fits[0]);
 
   const isSingleOrTwoParam = selectedFit.dist !== 'weibull_mixture';
-  const fisherCI = (nFailuresEffective >= CONSTANTS.MIN_SAMPLE_FOR_MLE && isSingleOrTwoParam)
+  const minFailForCI = selectedFit.dist === 'exponential' ? 1 : 2;
+  const fisherCI = (nFailuresEffective >= minFailForCI && isSingleOrTwoParam)
     ? computeFisherCI(obs, selectedFit.dist, selectedFit.params, confidence)
     : null;
 
@@ -403,6 +418,7 @@ export function analyze(dataRows, options = {}) {
       nInterval,
       nFailures: nFailuresEffective,
       nCensored: nRight,
+      hasZeroVarianceFailures: isDegenerateTies,
       normalizedObs: obs,
     },
     confidence,

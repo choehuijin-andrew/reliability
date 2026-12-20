@@ -5,7 +5,7 @@
  */
 
 import { analyze, customCalculate, compareGroups, analyzeCompetingRisks, evaluateCompetingSystem } from '../../engines/life-analysis.js';
-import { parseTabularText, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js';
+import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js';
 import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -411,29 +411,29 @@ function toObservationRows(gridRows, mode, useGroups) {
     let grpIdx = 3;
 
     if (mode === 'interval') {
-      const start = parseFloat(r[0]);
+      const start = parseNumericCell(r[0]);
       const endRaw = r[1];
-      const count = parseFloat(r[2]) || 1;
+      const count = parseNumericCell(r[2]) || 1;
       if (!Number.isFinite(start) || start < 0 || count <= 0) continue;
       if (endRaw === '*' || endRaw === '' || endRaw === null || endRaw === undefined) {
         obs = { type: 'right', start, end: Infinity, count };
       } else {
-        const end = parseFloat(endRaw);
+        const end = parseNumericCell(endRaw);
         if (Number.isFinite(end) && end > start) {
           obs = { type: start === 0 ? 'left' : 'interval', start, end, count };
         }
       }
     } else if (mode === 'competing') {
-      const time = parseFloat(r[0]);
+      const time = parseNumericCell(r[0]);
       const event = normalizeEventCode(r[1]);
-      const count = parseFloat(r[2]) || 1;
+      const count = parseNumericCell(r[2]) || 1;
       const modeName = String(r[3] ?? '').trim();
       if (!Number.isFinite(time) || time <= 0 || count <= 0) continue;
       obs = { time, event, count, mode: event === 'F' ? (modeName || '미지정') : '' };
     } else {
-      const time = parseFloat(r[0]);
+      const time = parseNumericCell(r[0]);
       const event = normalizeEventCode(r[1]);
-      const count = parseFloat(r[2]) || 1;
+      const count = parseNumericCell(r[2]) || 1;
       if (!Number.isFinite(time) || time <= 0 || count <= 0) continue;
       obs = { time, event, count };
     }
@@ -969,14 +969,16 @@ function renderInputTab(body, shellContainer, ctx) {
   body.querySelector('#ana-target-b10').addEventListener('change', () => run(false));
   body.querySelector('#ana-csv-tpl').addEventListener('click', () => {
     const isInt = localState.dataMode === 'interval';
+    const isCR = localState.dataMode === 'competing';
     const headers = isInt
       ? [`시작(${unitShort})`, `종료(${unitShort})`, '개수']
       : [`시간(${unitShort})`, '이벤트(F/C)', '개수'];
-    if (localState.useGroups) headers.push('그룹');
-    const sampleRows = isInt
+    if (isCR) headers.push('고장모드');
+    else if (localState.useGroups) headers.push('그룹');
+    const rawSample = isInt
       ? SAMPLES.interval.rows
-      : (localState.useGroups ? SAMPLES.ab_compare.rows : SAMPLES.electronic.rows);
-    downloadCSV('rea-life-data-template.csv', headers, sampleRows);
+      : (isCR ? SAMPLES.competing.rows : (localState.useGroups ? SAMPLES.ab_compare.rows : SAMPLES.electronic.rows));
+    downloadCSV('rea-life-data-template.csv', headers, rawSample.map(r => r.slice(0, headers.length)));
     showToast('수명 분석 CSV 샘플 양식을 다운로드했습니다.');
   });
   body.querySelector('#ana-load-sample').addEventListener('click', () => {
@@ -986,8 +988,11 @@ function renderInputTab(body, shellContainer, ctx) {
     localState.dataMode = sample.mode;
     localState.useGroups = sample.useGroups;
     localState.activeGroupIdx = 0;
+    localState.activeModeIdx = 0;
     body.querySelector('#ana-mode').value = sample.mode;
-    body.querySelector('#ana-use-groups').checked = sample.useGroups;
+    const grpChk = body.querySelector('#ana-use-groups');
+    grpChk.checked = sample.useGroups;
+    grpChk.disabled = sample.mode === 'competing';
     localState.rawRows = sample.rows.map(r => r.slice());
     localState.selectedDist = 'auto';
     initGrid(localState.rawRows);
@@ -996,13 +1001,15 @@ function renderInputTab(body, shellContainer, ctx) {
   body.querySelector('#ana-add-row').addEventListener('click', () => {
     if (!_hot) return;
     const cols = _hot.countCols();
-    localState.rawRows = [..._hot.getData(), Array(cols).fill('')];
-    _hot.loadData(localState.rawRows);
+    const empty = Array(cols).fill('');
+    empty[cols - 1] = false;
+    localState.rawRows = [..._hot.getData(), empty];
+    initGrid(localState.rawRows);
   });
   body.querySelector('#ana-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 2) return;
     localState.rawRows = _hot.getData().slice(0, -1);
-    _hot.loadData(localState.rawRows);
+    initGrid(localState.rawRows);
   });
   body.querySelector('#ana-date-paste').addEventListener('click', () => {
     openPasteModal({
@@ -1022,12 +1029,11 @@ function renderInputTab(body, shellContainer, ctx) {
         if (localState.dataMode === 'interval') {
           localState.dataMode = 'standard';
           body.querySelector('#ana-mode').value = 'standard';
-          initGrid(rows);
         }
         const loadedCount = rows.length;
         const copy = rows.map(r => r.slice());
         localState.rawRows = copy.map(r => r.slice());
-        if (_hot) _hot.loadData(copy);
+        initGrid(copy);
         showToast(`${loadedCount}개 날짜 행을 ${unit} 단위로 변환해 분석했습니다.${res.skippedCount > 0 ? ` (${res.skippedCount}행 스킵)` : ''}`);
         run(false);
       },
@@ -1041,9 +1047,14 @@ function renderInputTab(body, shellContainer, ctx) {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _hot) {
           const loadedCount = parsed.rows.length;
-          const copy = parsed.rows.map(r => r.slice());
+          const exIdx = getExcludeColIdx(localState.dataMode, localState.useGroups);
+          const copy = parsed.rows.map(r => {
+            const next = r.slice();
+            while (next.length <= exIdx) next.push(next.length === exIdx ? false : '');
+            return next;
+          });
           localState.rawRows = copy.map(r => r.slice());
-          _hot.loadData(copy);
+          initGrid(copy);
           showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
           run(false);
         }
@@ -1058,12 +1069,17 @@ function renderInputTab(body, shellContainer, ctx) {
     }
     const wb = window.XLSX.read(await file.arrayBuffer());
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
-    const dataOnly = rows.filter(r => r.length >= 2 && !Number.isNaN(Number(r[0])));
+    const dataOnly = rows.filter(r => r.length >= 2 && Number.isFinite(parseNumericCell(r[0])));
     if (dataOnly.length > 0 && _hot) {
       const loadedCount = dataOnly.length;
-      const copy = dataOnly.map(r => r.slice());
+      const exIdx = getExcludeColIdx(localState.dataMode, localState.useGroups);
+      const copy = dataOnly.map(r => {
+        const next = r.slice();
+        while (next.length <= exIdx) next.push(next.length === exIdx ? false : '');
+        return next;
+      });
       localState.rawRows = copy.map(r => r.slice());
-      _hot.loadData(copy);
+      initGrid(copy);
       showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
       run(false);
     }
