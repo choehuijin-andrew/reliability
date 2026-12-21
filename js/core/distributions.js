@@ -678,3 +678,73 @@ export const DISTRIBUTIONS = {
   exponential: Exponential,
   weibull_mixture: WeibullMixture,
 };
+
+// ═══════════════════════════════════════════════════════════════
+// 6. Weibull 3-Parameter (Location γ ≥ 0, 최소보증수명)
+//    F(t) = 1 - exp(-((t - γ)/α)^β),  t > γ
+// Ref: Meeker & Escobar (1998), Section 4.10 & ReliaSoft Weibull++ v21
+// ═══════════════════════════════════════════════════════════════
+export const Weibull3P = {
+  shiftObs(obs, gamma) {
+    if (!Number.isFinite(gamma) || gamma < 0) return null;
+    const out = [];
+    for (let i = 0; i < obs.length; i++) {
+      const { type, start, end, count } = obs[i];
+      if (type === 'exact') {
+        if (start <= gamma) return null;
+        out.push({ type: 'exact', start: start - gamma, end: start - gamma, count });
+      } else if (type === 'right') {
+        // t <= γ 구간은 생존확률 R(t)=1 (ln R = 0)이므로 우도에 기여하지 않음
+        if (start > gamma) {
+          out.push({ type: 'right', start: start - gamma, end: Infinity, count });
+        }
+      } else if (type === 'left') {
+        if (end <= gamma) return null;
+        out.push({ type: 'left', start: 0, end: end - gamma, count });
+      } else {
+        if (end <= gamma) return null;
+        if (start <= gamma) {
+          out.push({ type: 'left', start: 0, end: end - gamma, count });
+        } else {
+          out.push({ type: 'interval', start: start - gamma, end: end - gamma, count });
+        }
+      }
+    }
+    return out;
+  },
+  cdf(t, alpha, beta, gamma = 0) {
+    if (t <= gamma) return 0;
+    return Weibull.cdf(t - gamma, alpha, beta);
+  },
+  sf(t, alpha, beta, gamma = 0) {
+    if (t <= gamma) return 1;
+    return Weibull.sf(t - gamma, alpha, beta);
+  },
+  pdf(t, alpha, beta, gamma = 0) {
+    if (t <= gamma) return 0;
+    return Weibull.pdf(t - gamma, alpha, beta);
+  },
+  hf(t, alpha, beta, gamma = 0) {
+    if (t <= gamma) return 0;
+    return Weibull.hf(t - gamma, alpha, beta);
+  },
+  quantile(p, alpha, beta, gamma = 0) {
+    if (p <= 0) return gamma;
+    if (p >= 1) return Infinity;
+    return gamma + Weibull.quantile(p, alpha, beta);
+  },
+  mttf(alpha, beta, gamma = 0) {
+    return gamma + Weibull.mttf(alpha, beta);
+  },
+  median(alpha, beta, gamma = 0) {
+    return gamma + Weibull.median(alpha, beta);
+  },
+  logLikelihood(obs, alpha, beta, gamma = 0) {
+    if (!Number.isFinite(gamma) || gamma < 0 || alpha <= 0 || beta <= 0) return -Infinity;
+    const shifted = Weibull3P.shiftObs(obs, gamma);
+    if (!shifted) return -Infinity;
+    return Weibull.logLikelihood(shifted, alpha, beta);
+  },
+};
+
+DISTRIBUTIONS.weibull3p = Weibull3P;

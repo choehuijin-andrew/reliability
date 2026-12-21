@@ -34,6 +34,8 @@ import {
   analyzeCompetingRisks,
   evaluateCompetingSystem,
   customCalculate,
+  analyzeWeibayes,
+  computeConditionalReliability,
 } from '../js/engines/life-analysis.js';
 import {
   preprocessNevada,
@@ -871,6 +873,148 @@ check('UI25: 확률지 1-2-5 눈금 / h(t) 꼬리 제한 / B10 기준선 / 그�
   anaView.includes('ab-go-calc') &&
   !anaView.includes('data-gmode')
 );
+
+// 7차 검증: 극소표본·고중단 99% Profile LR 적응형 탐색 + 경쟁 위험 ciMethod/Profile LR + 빈 시트/유형 분리 UI
+{
+  const heavy3F = [
+    { time: 150, event: 'F' }, { time: 320, event: 'F' }, { time: 580, event: 'F' },
+    { time: 600, event: 'C', count: 12 },
+  ];
+  const heavy2F = [
+    { time: 100, event: 'F' }, { time: 400, event: 'F' }, { time: 500, event: 'C', count: 8 },
+  ];
+  const r3W = analyze(heavy3F, { distribution: 'weibull', confidence: 0.99, ciMethod: 'likelihood', computeProfileLR: true });
+  const r3LN = analyze(heavy3F, { distribution: 'lognormal', confidence: 0.99, ciMethod: 'likelihood', computeProfileLR: true });
+  const r2N = analyze(heavy2F, { distribution: 'normal', confidence: 0.99, ciMethod: 'likelihood', computeProfileLR: true });
+  check('LA18: 극소표본(2~3F) 고중단 99% Profile LR 적응형 브래킷 수렴',
+    r3W.profileLRCI?.betaLower > 0 && r3W.profileLRCI.betaLower < r3W.params.beta &&
+    r3LN.profileLRCI?.sigmaUpper > r3LN.params.sigma && Number.isFinite(r3LN.profileLRCI.sigmaUpper) &&
+    r2N.profileLRCI?.sigmaUpper > r2N.params.sigma && Number.isFinite(r2N.profileLRCI.sigmaUpper),
+    JSON.stringify({ wBetaLo: r3W.profileLRCI?.betaLower, lnSigHi: r3LN.profileLRCI?.sigmaUpper, nSigHi: r2N.profileLRCI?.sigmaUpper })
+  );
+
+  const crRows = [
+    { time: 180, event: 'F', mode: 'M1' }, { time: 260, event: 'F', mode: 'M1' },
+    { time: 390, event: 'F', mode: 'M1' }, { time: 520, event: 'F', mode: 'M1' },
+    { time: 210, event: 'F', mode: 'M2' }, { time: 350, event: 'F', mode: 'M2' },
+    { time: 480, event: 'F', mode: 'M2' }, { time: 600, event: 'F', mode: 'M2' },
+    { time: 700, event: 'C', count: 4 },
+  ];
+  const crLR = analyzeCompetingRisks(crRows, { distribution: 'weibull', confidence: 0.95, ciMethod: 'likelihood' });
+  const estCR = crLR.modes.filter(m => m.estimable);
+  check('CR02: 경쟁 위험 ciMethod="likelihood" 전달 및 모드별 Profile LR CI 계산',
+    crLR.ciMethod === 'likelihood' &&
+    estCR.length === 2 &&
+    estCR.every(m => m.result?.ciMethod === 'likelihood' && m.result?.profileLRCI !== null && m.result?.bxLife?.B10?.method === 'likelihood'),
+    JSON.stringify({ ciMethod: crLR.ciMethod, modes: estCR.map(m => ({ mode: m.mode, cm: m.result?.ciMethod, hasLR: Boolean(m.result?.profileLRCI), b10m: m.result?.bxLife?.B10?.method })) })
+  );
+}
+
+check('UI26: 수명 분석 빈 시트 기본 / 4종 유형 분리 / 시트 비우기 버튼',
+  anaView.includes('const INPUT_TYPES') &&
+  anaView.includes('rowsByType') &&
+  anaView.includes('createEmptyRows') &&
+  anaView.includes('ana-type-bar') &&
+  anaView.includes('ana-clear-sheet') &&
+  anaView.includes('ana-empty-load-sample')
+);
+
+// 8차 검증: 단측 LCB, 무고장 Weibayes, 조건부 신뢰도·MRL, Weibull 3P, 구간중단 다중 그룹, UI 오류 7건 수정
+{
+  const samp = [
+    { time: 120, event: 'F' }, { time: 215, event: 'F' }, { time: 280, event: 'C' },
+    { time: 340, event: 'F' }, { time: 410, event: 'F' }, { time: 500, event: 'C' },
+    { time: 560, event: 'F' }, { time: 650, event: 'F' }, { time: 720, event: 'C' },
+    { time: 800, event: 'C', count: 2 },
+  ];
+  const r2s = analyze(samp, { distribution: 'weibull', confidence: 0.90, ciSided: 'two', ciMethod: 'likelihood', computeProfileLR: true });
+  const r1s = analyze(samp, { distribution: 'weibull', confidence: 0.95, ciSided: 'one_lower', ciMethod: 'likelihood', computeProfileLR: true });
+  const wMatch = Math.abs(r1s.bxLife.B10.waldLower - r2s.bxLife.B10.waldLower) / r2s.bxLife.B10.waldLower < 1e-8;
+  const lMatch = Math.abs(r1s.bxLife.B10.lrLower - r2s.bxLife.B10.lrLower) / r2s.bxLife.B10.lrLower < 1e-8;
+  const cc1 = customCalculate(r1s, [{ type: 'Probability', value: 300 }, { type: 'Reliability', value: 300 }], { ciSided: 'one_lower', ciMethod: 'wald' });
+  check('LA19: 단측 95% LCB === 양측 90% 하한 (Wald & Profile LR) 및 F_UCB + R_LCB = 1',
+    wMatch && lMatch && r1s.bxLife.B10.upper === null && cc1[0].lower === 0 && cc1[1].upper === 1 && Math.abs(cc1[0].upper + cc1[1].lower - 1) < 1e-12,
+    JSON.stringify({ wMatch, lMatch, b10_1s: r1s.bxLife.B10, cc1 })
+  );
+
+  const wb = analyzeWeibayes([{ time: 1000, event: 'C', count: 20 }], { beta: 2, confidence: 0.90 });
+  const etaExp = Math.sqrt((20 * 1000 ** 2) / (-Math.log(0.1)));
+  check('LA20: 무고장 Weibayes(0F) η_LCB 해석 공식 정합성',
+    Math.abs(wb.etaLCB - etaExp) < 1e-9 && Math.abs(wb.evalAt(wb.bxLCB.B10).fUCB - 0.1) < 1e-12,
+    JSON.stringify({ etaJS: wb.etaLCB, etaExp })
+  );
+
+  const rExp = analyze(samp, { distribution: 'exponential', confidence: 0.95, computeProfileLR: false });
+  const cExp = computeConditionalReliability(rExp, 250, 150);
+  const directExp = Math.exp(-rExp.params.lambda * 150);
+  check('LA21: 지수분포 조건부 신뢰도 무기억성 & MRL ≡ MTTF',
+    Math.abs(cExp.rCond - directExp) < 1e-12 && Math.abs(cExp.mrl - rExp.mttf) / rExp.mttf < 1e-12,
+    JSON.stringify({ cExp, mttf: rExp.mttf })
+  );
+
+  const rows3P = [255, 295, 340, 385, 430, 475, 520, 565, 620, 690, 780, 890].map(t => ({ time: t, event: 'F' }));
+  const r3p = analyze(rows3P, { distribution: 'weibull3p', confidence: 0.95, computeProfileLR: true });
+  const r2p = analyze(rows3P, { distribution: 'weibull', confidence: 0.95, computeProfileLR: false });
+  const cc3p = customCalculate(r3p, [{ type: 'Probability', value: r3p.params.gamma * 0.5 }, { type: 'B-life', value: 10 }]);
+  check('LA22: Weibull 3P (γ>0) LL 향상, F(t≤γ)=0 및 KM 상세행(rows) 정합성',
+    r3p.params.gamma > 50 && r3p.ll > r2p.ll && cc3p[0].result === 0 && r3p.kaplanMeier.rows.length === 12 && r3p.kaplanMeier.rows[0].atRisk === 12,
+    JSON.stringify({ gamma: r3p.params.gamma, ll3: r3p.ll, ll2: r2p.ll, kmRows: r3p.kaplanMeier.rows.length })
+  );
+
+  const gInt2 = compareGroups({
+    A: [{ type: 'left', start: 0, end: 100, count: 3 }, { type: 'interval', start: 100, end: 250, count: 5 }, { type: 'right', start: 250, end: Infinity, count: 6 }],
+    B: [{ type: 'left', start: 0, end: 200, count: 2 }, { type: 'interval', start: 200, end: 500, count: 4 }, { type: 'right', start: 500, end: Infinity, count: 8 }],
+  }, { distribution: 'weibull', confidence: 0.95, ciSided: 'one_lower' });
+  check('LA23: 구간 관측중단 다중 그룹 비교 + 단측 LCB 연동',
+    gInt2.groups.length === 2 && gInt2.ciSided === 'one_lower' && gInt2.lrt !== null && gInt2.groups[0].result.bxLife.B10.upper === null
+  );
+
+  const rConf100 = analyze(samp, { distribution: 'weibull', confidence: 1.0 });
+  check('LA24: 신뢰수준 1.0 클램핑 안전 처리 (CI null 방지)',
+    rConf100.confidence === 0.999 && Number.isFinite(rConf100.bxLife.B10.upper)
+  );
+}
+
+check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3P / 구간 그룹 UI 반영',
+  anaView.includes('clampConfidence') &&
+  anaView.includes('ana-cisided') &&
+  anaView.includes('charts-show-km') &&
+  anaView.includes('ana-dirty-badge') &&
+  anaView.includes('adv-ci-method') &&
+  anaView.includes('cond-t0-in') &&
+  anaView.includes('weibayes-beta-row') &&
+  anaView.includes('js-gfmt-btn') &&
+  anaView.includes('bearing3p') &&
+  anaView.includes('cr-go-charts') &&
+  anaView.includes('renderWeibayesNotice') &&
+  chartsSrc.includes('kmStep')
+);
+
+// 9차 검증: Weibull 3P 확률지 Y축 왜곡 방지 / 저형상 β≈0.3 MRL 정밀도 / 단측 LCB 그룹 B10 배수 CI
+{
+  const rows3P = [255, 295, 340, 385, 430, 475, 520, 565, 620, 690, 780, 890].map(t => ({ time: t, event: 'F' }));
+  const r3p = analyze(rows3P, { distribution: 'weibull3p', confidence: 0.95, computeProfileLR: false });
+  const probClean = r3p.probPlot.yLine.every(v => Number.isFinite(v) && v >= -10 && v <= 5);
+
+  const lowBetaRows = [0.5, 5, 40, 200, 1200, 8000, 50000].map(t => ({ time: t, event: 'F' }));
+  const rLo = analyze(lowBetaRows, { distribution: 'weibull', confidence: 0.95, computeProfileLR: false });
+  const cLo0 = computeConditionalReliability(rLo, 0, 500);
+  const cLo10 = computeConditionalReliability(rLo, 10, 500);
+
+  const elec = [[100, 'F', 1], [150, 'F', 1], [220, 'F', 1], [310, 'F', 1], [400, 'F', 1], [520, 'F', 1], [680, 'F', 1], [850, 'F', 1], [900, 'C', 4]].map(([time, event, count]) => ({ time, event, count }));
+  const gr1 = compareGroups({
+    A: elec,
+    B: elec.map(r => ({ ...r, time: r.time * 1.8 })),
+  }, { distribution: 'weibull', confidence: 0.95, ciSided: 'one_lower' });
+
+  check('LA25: Weibull 3P 확률지 범위 / 저형상 MRL / 단측 그룹 B10 배수 CI',
+    probClean &&
+    Math.abs(cLo0.mrl - rLo.mttf) / rLo.mttf < 1e-6 &&
+    Number.isFinite(cLo10.mrl) && cLo10.mrl > rLo.mttf &&
+    Array.isArray(gr1.b10RatioCI) && gr1.b10RatioCI[0] > 0 && gr1.b10RatioCI[1] > gr1.b10RatioCI[0],
+    JSON.stringify({ probClean, minY: Math.min(...r3p.probPlot.yLine), cLo0mrl: cLo0.mrl, mttf: rLo.mttf, b10RatioCI: gr1.b10RatioCI })
+  );
+}
 
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력

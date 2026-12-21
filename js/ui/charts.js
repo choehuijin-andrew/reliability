@@ -335,7 +335,7 @@ export const Charts = {
     });
   },
 
-  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, verticalMarker = null, yMaxAuto = false, clipTailByCdf = false, cdf = null, showB10Line = false, targetB10 = null }) {
+  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, kmStep = null, verticalMarker = null, yMaxAuto = false, clipTailByCdf = false, cdf = null, showB10Line = false, targetB10 = null }) {
     const p = themePalette();
     const scaleY = yAsPercent ? 100 : 1;
     const xMaxCap = clipTailByCdf && Array.isArray(cdf) ? computeTailMaxX([{ x, cdf }]) : null;
@@ -344,8 +344,9 @@ export const Charts = {
       .filter(pt => pt.y !== null && Number.isFinite(pt.y) && (xMaxCap === null || pt.x <= xMaxCap));
 
     const datasets = [];
-    const hasCI = lower && upper && lower.some(v => v !== null);
-    if (hasCI) {
+    const hasLo = Array.isArray(lower) && lower.some(v => v !== null && v !== undefined && Number.isFinite(v));
+    const hasHi = Array.isArray(upper) && upper.some(v => v !== null && v !== undefined && Number.isFinite(v));
+    if (hasLo && hasHi) {
       datasets.push({
         label: '상한 CI',
         data: pts(upper),
@@ -365,6 +366,28 @@ export const Charts = {
         pointRadius: 0,
         fill: false,
       });
+    } else if (hasHi) {
+      datasets.push({
+        label: '단측 상한 (UCB)',
+        data: pts(upper),
+        borderColor: `${color}88`,
+        borderDash: [5, 4],
+        borderWidth: 1.4,
+        pointRadius: 0,
+        fill: '+1',
+        backgroundColor: `${color}18`,
+      });
+    } else if (hasLo) {
+      datasets.push({
+        label: '단측 하한 (LCB)',
+        data: pts(lower),
+        borderColor: `${color}88`,
+        borderDash: [5, 4],
+        borderWidth: 1.4,
+        pointRadius: 0,
+        fill: '+1',
+        backgroundColor: `${color}18`,
+      });
     }
     datasets.push({
       label,
@@ -375,6 +398,24 @@ export const Charts = {
       pointRadius: 0,
       fill: false,
     });
+    if (Array.isArray(kmStep) && kmStep.length > 0) {
+      const kmPts = kmStep
+        .filter(pt => pt && pt.x > 0 && Number.isFinite(pt.y))
+        .map(pt => ({ x: pt.x, y: pt.y * scaleY }));
+      if (kmPts.length > 0) {
+        datasets.push({
+          label: 'Kaplan-Meier 실측',
+          data: kmPts,
+          borderColor: p.accent,
+          backgroundColor: p.accent,
+          borderWidth: 1.8,
+          pointRadius: 2.5,
+          stepped: 'after',
+          showLine: true,
+          fill: false,
+        });
+      }
+    }
     if (yAsPercent && showB10Line) {
       const b10Y = yTitle.includes('R(t)') ? 90 : 10;
       const xVals = pts(y).map(pt => pt.x);
@@ -435,7 +476,7 @@ export const Charts = {
     if (yAsPercent && yMaxAuto) {
       const vals = [
         ...pts(y).map(pt => pt.y),
-        ...(hasCI ? pts(upper).map(pt => pt.y) : []),
+        ...(hasHi ? pts(upper).map(pt => pt.y) : []),
         ...(Array.isArray(empiricalPoints) ? empiricalPoints.map(pt => pt.y * scaleY) : []),
       ].filter(v => Number.isFinite(v) && v >= 0);
       const maxVal = vals.length > 0 ? Math.max(...vals) : 100;
@@ -594,6 +635,7 @@ export const Charts = {
         .filter(Boolean);
       const loPts = mapBand(plotData.cdfLower);
       const hiPts = mapBand(plotData.cdfUpper);
+      const oneSidedUpper = loPts.length === 0 && hiPts.length >= 2;
       if (loPts.length >= 2) {
         datasets.push({
           label: `${cPct}% CI 하한`,
@@ -608,7 +650,7 @@ export const Charts = {
       }
       if (hiPts.length >= 2) {
         datasets.push({
-          label: `${cPct}% CI 상한`,
+          label: oneSidedUpper ? `${cPct}% 단측 상한(UCB)` : `${cPct}% CI 상한`,
           data: hiPts,
           borderColor: `${lineColor}77`,
           borderWidth: 1.2,
@@ -691,22 +733,26 @@ export const Charts = {
       if (showCI) {
         const lo = metric === 'cdf' ? pd.cdfLower : metric === 'sf' ? pd.relLower : metric === 'hf' ? pd.hfLower : null;
         const hi = metric === 'cdf' ? pd.cdfUpper : metric === 'sf' ? pd.relUpper : metric === 'hf' ? pd.hfUpper : null;
-        if (lo && hi && lo.some(v => v !== null)) {
+        const hasLo = Array.isArray(lo) && lo.some(v => v !== null && Number.isFinite(v));
+        const hasHi = Array.isArray(hi) && hi.some(v => v !== null && Number.isFinite(v));
+        if (hasHi) {
           datasets.push({
-            label: `${g.name} 상한 CI`,
+            label: hasLo ? `${g.name} 상한 CI` : `${g.name} 단측 상한(UCB)`,
             data: pts(hi),
-            borderColor: `${color}66`,
+            borderColor: `${color}77`,
             borderDash: [4, 4],
-            borderWidth: 1.1,
+            borderWidth: 1.15,
             pointRadius: 0,
             fill: false,
           });
+        }
+        if (hasLo) {
           datasets.push({
-            label: `${g.name} 하한 CI`,
+            label: hasHi ? `${g.name} 하한 CI` : `${g.name} 단측 하한(LCB)`,
             data: pts(lo),
-            borderColor: `${color}66`,
+            borderColor: `${color}77`,
             borderDash: [4, 4],
-            borderWidth: 1.1,
+            borderWidth: 1.15,
             pointRadius: 0,
             fill: false,
           });

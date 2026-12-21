@@ -379,7 +379,7 @@ export function explainALT(result, unit = '시간') {
       detail: `전체 고장 수가 ${result.dataSummary.nFailures}건으로 적어 가속 파라미터 신뢰구간이 넓습니다.`,
     });
   }
-  if (b10 && b10.lower > 0 && b10.upper / b10.lower > 3) {
+  if (b10 && b10.lower > 0 && b10.upper !== null && b10.upper / b10.lower > 3) {
     risks.push({
       level: 'warning',
       title: '넓은 수명 예측 구간',
@@ -413,6 +413,7 @@ export function explainALT(result, unit = '시간') {
 // ──────────────────────────────────────────────────────────────
 const DIST_NAMES = {
   weibull: 'Weibull 2P',
+  weibull3p: 'Weibull 3P (최소수명 γ)',
   lognormal: 'Lognormal 2P',
   normal: 'Normal 2P',
   exponential: 'Exponential 1P',
@@ -426,16 +427,27 @@ export function explainLifeAnalysis(result, unit = '시간') {
   const b10 = result.bxLife?.B10;
   const C = Math.round((result.confidence ?? 0.95) * 100);
   const ciMethodLabel = result.ciMethod === 'likelihood' ? 'Profile LR' : 'Wald';
+  const isOneLower = result.ciSided === 'one_lower';
   const mttfFailPct = (result.mttfF ?? 0) * 100;
 
+  const ciPhrase = b10 && b10.lower !== null
+    ? (isOneLower
+      ? ` (${C}% 단측 ${ciMethodLabel} LCB ≥ ${fmtVal(b10.lower, 1)}${unit})`
+      : ` (${C}% ${ciMethodLabel} CI: ${fmtVal(b10.lower, 1)} ~ ${fmtVal(b10.upper, 1)}${unit})`)
+    : '';
   const headline = b10
-    ? `[${dName}] 제품 100대 중 10대가 고장나는 시점(B10)은 약 ${fmtVal(b10.estimate, 1)}${unit}${b10.lower !== null ? ` (${C}% ${ciMethodLabel} CI: ${fmtVal(b10.lower, 1)} ~ ${fmtVal(b10.upper, 1)}${unit})` : ''}입니다.`
+    ? `[${dName}] 제품 100대 중 10대가 고장나는 시점(B10)은 약 ${fmtVal(b10.estimate, 1)}${unit}${ciPhrase}입니다.`
     : `[${dName}] 평균 수명(MTTF)은 약 ${fmtVal(result.mttf, 1)}${unit}입니다.`;
 
   implications.push(
     `평균 수명(MTTF = ${fmtVal(result.mttf, 1)}${unit}) 시점에는 이미 약 ${mttfFailPct.toFixed(1)}%가 고장난 상태입니다. 보증기간·교체 주기는 MTTF가 아닌 B10(${b10 ? fmtVal(b10.estimate, 1) : '—'}${unit}) 이하로 잡아야 안전합니다.`
   );
 
+  if (result.distribution === 'weibull3p' && Number.isFinite(result.params?.gamma)) {
+    implications.push(
+      `최소 보증수명(위치모수) γ = ${fmtVal(result.params.gamma, 1)}${unit} 이전 구간에서는 고장이 발생하지 않는 이동형 Weibull 분포입니다. (모수 CI는 γ 고정 조건부)`
+    );
+  }
   if (result.betaInterpretation) {
     implications.push(result.betaInterpretation.message);
   } else if (result.distribution === 'weibull_mixture') {
@@ -491,7 +503,7 @@ export function explainLifeAnalysis(result, unit = '시간') {
       detail: '대부분의 시료가 아직 고장나지 않아 장기 수명(B50, MTTF) 외삽 불확실성이 매우 큽니다.',
     });
   }
-  if (b10 && b10.lower > 0 && b10.upper / b10.lower > 3) {
+  if (b10 && b10.lower > 0 && b10.upper !== null && b10.upper / b10.lower > 3) {
     risks.push({
       level: 'warning',
       title: '넓은 B10 신뢰구간',

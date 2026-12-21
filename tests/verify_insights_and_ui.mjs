@@ -349,8 +349,10 @@ check('acceleration-view guards cycle models in FIT tab and prevents stress inve
 );
 
 const anaViewSrc = fs.readFileSync('js/ui/views/analysis-view.js', 'utf8');
-check('analysis-view handles A/B group toggle safely with exclude column and competing mode switcher',
-  anaViewSrc.includes('hasValidGroupCol') &&
+check('analysis-view provides 4 isolated input types, empty-sheet default, and competing mode switcher',
+  anaViewSrc.includes('const INPUT_TYPES') &&
+  anaViewSrc.includes('rowsByType') &&
+  anaViewSrc.includes('ana-clear-sheet') &&
   anaViewSrc.includes('js-ana-mode-sel') &&
   !anaViewSrc.includes('rawRows[0]?.length < 4')
 );

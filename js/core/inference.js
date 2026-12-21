@@ -66,6 +66,8 @@ export function computeKaplanMeier(obs) {
   const survivalArr = [];
   const cdfArr = [];
   const greenwoodVar = [];
+  const rows = [];
+  let cumCensBefore = 0;
 
   for (const b of buckets) {
     const d = b.failures;
@@ -77,18 +79,32 @@ export function computeKaplanMeier(obs) {
       } else {
         greenwoodSum = Infinity;
       }
+      const sVal = Math.max(0, survival);
+      const fVal = Math.min(1, 1 - survival);
+      const gv = Number.isFinite(greenwoodSum) ? survival * survival * greenwoodSum : 0;
       times.push(b.t);
-      survivalArr.push(Math.max(0, survival));
-      cdfArr.push(Math.min(1, 1 - survival));
-      greenwoodVar.push(
-        Number.isFinite(greenwoodSum) ? survival * survival * greenwoodSum : 0
-      );
+      survivalArr.push(sVal);
+      cdfArr.push(fVal);
+      greenwoodVar.push(gv);
+      rows.push({
+        t: b.t,
+        atRisk,
+        failures: d,
+        censoredAtT: c,
+        censoredBefore: cumCensBefore,
+        survival: sVal,
+        cdf: fVal,
+        se: Math.sqrt(Math.max(0, gv)),
+      });
+      cumCensBefore = 0;
+    } else if (c > 0) {
+      cumCensBefore += c;
     }
     // 고장과 중도절단 모두 위험 집합에서 제거 (동점 시 중단이 고장 직후 발생 규약)
     atRisk -= d + c;
   }
 
-  return { times, survival: survivalArr, cdf: cdfArr, greenwoodVar };
+  return { times, survival: survivalArr, cdf: cdfArr, greenwoodVar, rows };
 }
 
 /**
@@ -216,7 +232,7 @@ export function getProbPlotCoords(distName, times, fValues) {
     const t = times[i];
     const f = fValues[i];
     if (f <= 0 || f >= 1) continue;
-    if (distName === 'weibull') {
+    if (distName === 'weibull' || distName === 'weibull3p') {
       if (t > 0) {
         x.push(Math.log(t));
         y.push(Math.log(-Math.log(1 - f)));
@@ -489,7 +505,7 @@ export function computeDeltaBxCI(distName, params, cov, fraction, confidence = 0
 /**
  * 1D 황금분할 최소화 (Profile LR 내부 방해모수 최적화용)
  */
-function goldenMin1D(f, a, b, tol = 1e-8, maxIter = 80) {
+function goldenMin1D(f, a, b, tol = 1e-8, maxIter = 100) {
   const phi = 0.5 * (Math.sqrt(5) - 1);
   let x1 = b - phi * (b - a);
   let x2 = a + phi * (b - a);
@@ -497,7 +513,7 @@ function goldenMin1D(f, a, b, tol = 1e-8, maxIter = 80) {
   let f2 = f(x2);
 
   for (let i = 0; i < maxIter; i++) {
-    if (Math.abs(b - a) < tol * Math.max(1, Math.abs(x1))) break;
+    if (Math.abs(b - a) < tol * Math.max(1, Math.abs(a) + Math.abs(b))) break;
     if (f1 > f2) {
       a = x1;
       x1 = x2;
@@ -513,6 +529,72 @@ function goldenMin1D(f, a, b, tol = 1e-8, maxIter = 80) {
     }
   }
   return f1 <= f2 ? { x: x1, fval: f1 } : { x: x2, fval: f2 };
+}
+
+/**
+ * 적응형 브래킷 확장 후 1D 황금분할 최소화
+ * 소표본·고중단 극단 신뢰수준에서 방해모수 최적점이 초기 범위 밖에 있어도 잘리지 않도록 탐색 구간을 확장한다.
+ */
+function adaptiveMin1D(fn, center, initStep = 0.5, tol = 1e-8, maxIter = 100) {
+  const maxAbs = 1e8;
+  const safeEval = (x) => {
+    if (!Number.isFinite(x) || Math.abs(x) > maxAbs) return 1e30;
+    const v = fn(x);
+    return Number.isFinite(v) ? v : 1e30;
+  };
+
+  let step = Math.max(Number.isFinite(initStep) ? Math.abs(initStep) : 0.5, 0.25);
+  let a = center - step;
+  let b = center;
+  let c = center + step;
+  let fa = safeEval(a);
+  let fb = safeEval(b);
+  let fc = safeEval(c);
+
+  const valid = (v) => Number.isFinite(v) && v < 1e25;
+
+  // center가 유효 구간 밖(1e30)일 때도 양쪽에서 유효점을 찾도록 초기 스캔
+  if (!valid(fb)) {
+    for (let k = 0; k < 20 && !valid(fb); k++) {
+      if (valid(fa) && fa <= fc) {
+        b = a; fb = fa;
+        a = b - step; fa = safeEval(a);
+        break;
+      }
+      if (valid(fc)) {
+        b = c; fb = fc;
+        c = b + step; fc = safeEval(c);
+        break;
+      }
+      step *= 1.8;
+      a = center - step; c = center + step;
+      fa = safeEval(a); fc = safeEval(c);
+    }
+  }
+
+  for (let i = 0; i < 30; i++) {
+    if (valid(fb) && fb <= fa && fb <= fc) break;
+    if (fa < fb && fa <= fc) {
+      const next = a - step * 1.8;
+      const fNext = safeEval(next);
+      c = b; fc = fb;
+      b = a; fb = fa;
+      a = next; fa = fNext;
+      if (!valid(fa) || Math.abs(a) >= maxAbs) break;
+    } else if (fc < fb) {
+      const next = c + step * 1.8;
+      const fNext = safeEval(next);
+      a = b; fa = fb;
+      b = c; fb = fc;
+      c = next; fc = fNext;
+      if (!valid(fc) || Math.abs(c) >= maxAbs) break;
+    } else {
+      break;
+    }
+    step *= 1.8;
+  }
+
+  return goldenMin1D(safeEval, Math.min(a, c), Math.max(a, c), tol, maxIter);
 }
 
 /**
@@ -544,14 +626,13 @@ export function computeProfileLRCI(obs, distName, params, llMax, confidence = 0.
     }
     const other = 1 - idx;
     const center = optHat[other];
-    const span = Math.max(se[other] * 6, 1.5);
     const f1d = (ov) => {
       const p = [0, 0];
       p[idx] = val;
       p[other] = ov;
       return negLL(p);
     };
-    const res = goldenMin1D(f1d, center - span, center + span, 1e-8, 80);
+    const res = adaptiveMin1D(f1d, center, Math.max(se[other], 0.35), 1e-8, 100);
     return -res.fval;
   };
 
@@ -631,13 +712,12 @@ export function computeProfileLRBxCI(obs, distName, params, llMax, fraction, con
       ? Math.max((Math.log(wald.upper) - Math.log(wald.lower)) / (2 * zCrit), 0.05)
       : 0.2;
     const seB = covMatrix && covMatrix[1]?.[1] > 0 ? Math.sqrt(covMatrix[1][1]) : 0.35;
-    const spanB = Math.max(seB * 6, 1.5);
     profileLL = (u) => {
-      const res = goldenMin1D(v => {
+      const res = adaptiveMin1D(v => {
         const beta = Math.exp(v);
         const lnAlpha = u - logQ / beta;
         return negLL([lnAlpha, v]);
-      }, lnBetaHat - spanB, lnBetaHat + spanB, 1e-8, 80);
+      }, lnBetaHat, Math.max(seB, 0.35), 1e-8, 100);
       return -res.fval;
     };
   } else if (distName === 'lognormal') {
@@ -650,13 +730,12 @@ export function computeProfileLRBxCI(obs, distName, params, llMax, fraction, con
       ? Math.max((Math.log(wald.upper) - Math.log(wald.lower)) / (2 * zCrit), 0.05)
       : 0.2;
     const seS = covMatrix && covMatrix[1]?.[1] > 0 ? Math.sqrt(covMatrix[1][1]) : 0.35;
-    const spanS = Math.max(seS * 6, 1.5);
     profileLL = (u) => {
-      const res = goldenMin1D(v => {
+      const res = adaptiveMin1D(v => {
         const sigma = Math.exp(v);
         const mu = u - sigma * zp;
         return negLL([mu, v]);
-      }, lnSigHat - spanS, lnSigHat + spanS, 1e-8, 80);
+      }, lnSigHat, Math.max(seS, 0.35), 1e-8, 100);
       return -res.fval;
     };
   } else if (distName === 'normal') {
@@ -669,13 +748,12 @@ export function computeProfileLRBxCI(obs, distName, params, llMax, fraction, con
       ? Math.max((wald.upper - wald.lower) / (2 * zCrit), params.sigma * 0.05)
       : Math.max(params.sigma * 0.2, 1e-3);
     const seS = covMatrix && covMatrix[1]?.[1] > 0 ? Math.sqrt(covMatrix[1][1]) : 0.35;
-    const spanS = Math.max(seS * 6, 1.5);
     profileLL = (u) => {
-      const res = goldenMin1D(v => {
+      const res = adaptiveMin1D(v => {
         const sigma = Math.exp(v);
         const mu = u - sigma * zp;
         return negLL([mu, v]);
-      }, lnSigHat - spanS, lnSigHat + spanS, 1e-8, 80);
+      }, lnSigHat, Math.max(seS, 0.35), 1e-8, 100);
       return -res.fval;
     };
   } else {
@@ -754,13 +832,12 @@ export function computeProfileLRCDFCI(obs, distName, params, llMax, t0, confiden
       seStep = Math.max((wU - wL) / (2 * zCrit), 0.1);
     } else seStep = 0.35;
     const seB = covMatrix && covMatrix[1]?.[1] > 0 ? Math.sqrt(covMatrix[1][1]) : 0.35;
-    const spanB = Math.max(seB * 6, 1.5);
     profileLL = (w) => {
-      const res = goldenMin1D(v => {
+      const res = adaptiveMin1D(v => {
         const beta = Math.exp(v);
         const lnAlpha = lnT0 - w / beta;
         return negLL([lnAlpha, v]);
-      }, lnBetaHat - spanB, lnBetaHat + spanB, 1e-8, 80);
+      }, lnBetaHat, Math.max(seB, 0.35), 1e-8, 100);
       return -res.fval;
     };
   } else if (distName === 'lognormal') {
@@ -773,13 +850,12 @@ export function computeProfileLRCDFCI(obs, distName, params, llMax, t0, confiden
       seStep = Math.max((normalPPF(wald.upper[0]) - normalPPF(wald.lower[0])) / (2 * zCrit), 0.1);
     } else seStep = 0.35;
     const seS = covMatrix && covMatrix[1]?.[1] > 0 ? Math.sqrt(covMatrix[1][1]) : 0.35;
-    const spanS = Math.max(seS * 6, 1.5);
     profileLL = (z) => {
-      const res = goldenMin1D(v => {
+      const res = adaptiveMin1D(v => {
         const sigma = Math.exp(v);
         const mu = lnT0 - sigma * z;
         return negLL([mu, v]);
-      }, lnSigHat - spanS, lnSigHat + spanS, 1e-8, 80);
+      }, lnSigHat, Math.max(seS, 0.35), 1e-8, 100);
       return -res.fval;
     };
   } else if (distName === 'normal') {
@@ -791,13 +867,12 @@ export function computeProfileLRCDFCI(obs, distName, params, llMax, t0, confiden
       seStep = Math.max((normalPPF(wald.upper[0]) - normalPPF(wald.lower[0])) / (2 * zCrit), 0.1);
     } else seStep = 0.35;
     const seS = covMatrix && covMatrix[1]?.[1] > 0 ? Math.sqrt(covMatrix[1][1]) : 0.35;
-    const spanS = Math.max(seS * 6, 1.5);
     profileLL = (z) => {
-      const res = goldenMin1D(v => {
+      const res = adaptiveMin1D(v => {
         const sigma = Math.exp(v);
         const mu = t0 - sigma * z;
         return negLL([mu, v]);
-      }, lnSigHat - spanS, lnSigHat + spanS, 1e-8, 80);
+      }, lnSigHat, Math.max(seS, 0.35), 1e-8, 100);
       return -res.fval;
     };
   } else {

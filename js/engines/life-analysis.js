@@ -7,13 +7,14 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { normalPPF, chi2CDF } from '../core/special-math.js';
+import { normalPPF, normalCDF, chi2CDF, logGamma } from '../core/special-math.js';
 import { multiStartMinimize, brentq } from '../core/optimizer.js';
 import {
   normalizeObservations,
   extractRepresentativeTimes,
   DISTRIBUTIONS,
   Weibull,
+  Weibull3P,
   Lognormal,
   Normal,
   Exponential,
@@ -40,11 +41,23 @@ import {
 
 const K_MAP = {
   weibull: 2,
+  weibull3p: 3,
   lognormal: 2,
   normal: 2,
   exponential: 1,
   weibull_mixture: 5,
 };
+
+function clampConf(c) {
+  const num = Number(c);
+  if (!Number.isFinite(num)) return 0.95;
+  return Math.min(0.999, Math.max(0.5, num));
+}
+
+function getEffectiveConf(confidence, ciSided) {
+  const c = clampConf(confidence);
+  return ciSided === 'one_lower' ? Math.max(0.001, 2 * c - 1) : c;
+}
 
 function makeWrapper(distName, params, ll) {
   switch (distName) {
@@ -58,6 +71,17 @@ function makeWrapper(distName, params, ll) {
         pdfFn: t => Weibull.pdf(t, params.alpha, params.beta),
         hfFn: t => Weibull.hf(t, params.alpha, params.beta),
         qFn: p => Weibull.quantile(p, params.alpha, params.beta),
+      };
+    case 'weibull3p':
+      return {
+        dist: distName, params, ll,
+        mttf: Weibull3P.mttf(params.alpha, params.beta, params.gamma),
+        median: Weibull3P.median(params.alpha, params.beta, params.gamma),
+        cdfFn: t => Weibull3P.cdf(t, params.alpha, params.beta, params.gamma),
+        sfFn: t => Weibull3P.sf(t, params.alpha, params.beta, params.gamma),
+        pdfFn: t => Weibull3P.pdf(t, params.alpha, params.beta, params.gamma),
+        hfFn: t => Weibull3P.hf(t, params.alpha, params.beta, params.gamma),
+        qFn: p => Weibull3P.quantile(p, params.alpha, params.beta, params.gamma),
       };
     case 'lognormal':
       return {
@@ -156,6 +180,96 @@ export function fitDistribution(distName, obs) {
     return makeWrapper(distName, { p, alpha1, beta1, alpha2, beta2 }, ll);
   }
 
+  if (distName === 'weibull3p') {
+    // Profile Likelihood over γ ∈ [0, t_min_fail * (1 - 1e-4)] with β ≥ 1.001 (prevents β<1 singularity at γ -> t_min)
+    const minFailCandidates = [];
+    for (const o of obs) {
+      if (o.type === 'exact' && o.start > 0) minFailCandidates.push(o.start);
+      else if ((o.type === 'left' || o.type === 'interval') && o.end > 0) minFailCandidates.push(o.end);
+    }
+    if (minFailCandidates.length === 0) return null;
+    const tMinFail = Math.min(...minFailCandidates);
+    const gammaMax = tMinFail * (1 - 1e-4);
+
+    const fit2pBase = fitDistribution('weibull', obs);
+    let best = fit2pBase
+      ? { gamma: 0, alpha: fit2pBase.params.alpha, beta: fit2pBase.params.beta, ll: fit2pBase.ll }
+      : null;
+
+    if (gammaMax > 1e-9) {
+      const fitShifted = (g) => {
+        const sh = Weibull3P.shiftObs(obs, g);
+        if (!sh || sh.length === 0) return null;
+        const guesses = getInitialParams('weibull', sh).map(([la, lb]) => [
+          la,
+          Math.log(Math.max(Math.exp(lb) - 1.001, 0.25)),
+        ]);
+        const negLL = (x) => {
+          const bShift = x[1];
+          if (Math.abs(x[0]) > 40 || bShift > 5 || bShift < -12) return 1e30;
+          const alpha = Math.exp(x[0]);
+          const beta = 1.001 + Math.exp(bShift);
+          const ll = Weibull.logLikelihood(sh, alpha, beta);
+          return Number.isFinite(ll) ? -ll : 1e30;
+        };
+        const r = multiStartMinimize(negLL, guesses, { maxIter: 220, nmMaxIter: 1800 });
+        if (!r) return null;
+        const alpha = Math.exp(r.x[0]);
+        const beta = 1.001 + Math.exp(r.x[1]);
+        const ll = Weibull.logLikelihood(sh, alpha, beta);
+        if (!Number.isFinite(ll)) return null;
+        return { gamma: g, alpha, beta, ll };
+      };
+
+      const nGrid = 24;
+      const gridRes = [];
+      for (let i = 1; i <= nGrid; i++) {
+        const g = (gammaMax * i) / (nGrid + 1);
+        const fg = fitShifted(g);
+        if (fg) gridRes.push(fg);
+      }
+      if (gridRes.length > 0) {
+        let bestIdx = 0;
+        for (let i = 1; i < gridRes.length; i++) {
+          if (gridRes[i].ll > gridRes[bestIdx].ll) bestIdx = i;
+        }
+        const gBest = gridRes[bestIdx].gamma;
+        const halfStep = gammaMax / (nGrid + 1);
+        let a = Math.max(0, gBest - halfStep);
+        let b = Math.min(gammaMax, gBest + halfStep);
+        const phi = 0.5 * (Math.sqrt(5) - 1);
+        let x1 = b - phi * (b - a);
+        let x2 = a + phi * (b - a);
+        let f1 = fitShifted(x1);
+        let f2 = fitShifted(x2);
+        let refBest = gridRes[bestIdx];
+        for (const cand of [f1, f2]) {
+          if (cand && cand.ll > refBest.ll) refBest = cand;
+        }
+        for (let it = 0; it < 20; it++) {
+          if (Math.abs(b - a) < Math.max(1e-6, gammaMax * 1e-5)) break;
+          const v1 = f1 ? f1.ll : -Infinity;
+          const v2 = f2 ? f2.ll : -Infinity;
+          if (v1 < v2) {
+            a = x1; x1 = x2; f1 = f2;
+            x2 = a + phi * (b - a);
+            f2 = fitShifted(x2);
+            if (f2 && f2.ll > refBest.ll) refBest = f2;
+          } else {
+            b = x2; x2 = x1; f2 = f1;
+            x1 = b - phi * (b - a);
+            f1 = fitShifted(x1);
+            if (f1 && f1.ll > refBest.ll) refBest = f1;
+          }
+        }
+        if (!best || refBest.ll > best.ll) best = refBest;
+      }
+    }
+
+    if (!best || !Number.isFinite(best.ll)) return null;
+    return makeWrapper(distName, { alpha: best.alpha, beta: best.beta, gamma: best.gamma }, best.ll);
+  }
+
   const dist = DISTRIBUTIONS[distName];
   if (!dist) return null;
   const guesses = getInitialParams(distName, obs);
@@ -189,10 +303,13 @@ export function fitDistribution(distName, obs) {
  * 전체 수명 분석 파이프라인
  */
 export function analyze(dataRows, options = {}) {
-  const confidence = options.confidence ?? 0.95;
+  const confidence = clampConf(options.confidence ?? 0.95);
+  const ciSided = options.ciSided === 'one_lower' ? 'one_lower' : 'two';
+  const ciConf = getEffectiveConf(confidence, ciSided);
   const ciMethod = options.ciMethod === 'likelihood' ? 'likelihood' : 'wald';
   const distChoice = options.distribution ?? 'auto';
   const includeMixture = options.includeMixture ?? true;
+  const includeWeibull3P = options.includeWeibull3P ?? true;
   const computeProfileLR = options.computeProfileLR ?? true;
   const generatePlots = options.generatePlots ?? true;
   const xGridBounds = options.xGridBounds ?? null;
@@ -207,7 +324,12 @@ export function analyze(dataRows, options = {}) {
     throw new Error('고장 데이터가 없습니다. 최소 1개 이상의 고장 데이터가 필요합니다.');
   }
 
+  const repCheckPre = extractRepresentativeTimes(obs);
+  const uniqueFailPre = new Set(repCheckPre.failures.map(f => f.t)).size;
   const candidates = ['weibull', 'lognormal', 'normal', 'exponential'];
+  if ((distChoice === 'weibull3p') || (includeWeibull3P && nFailuresEffective >= 4 && uniqueFailPre >= 3 && nTotal >= 6)) {
+    candidates.push('weibull3p');
+  }
   if (includeMixture && nFailuresEffective >= CONSTANTS.MIN_FAILURES_FOR_MIXTURE) {
     candidates.push('weibull_mixture');
   }
@@ -255,45 +377,80 @@ export function analyze(dataRows, options = {}) {
     ? fits[0]
     : (fits.find(f => f.dist === distChoice) || fits[0]);
 
-  const isSingleOrTwoParam = selectedFit.dist !== 'weibull_mixture';
+  const is3P = selectedFit.dist === 'weibull3p';
+  const isSingleOrTwoParam = !['weibull_mixture', 'weibull3p'].includes(selectedFit.dist);
   const minFailForCI = selectedFit.dist === 'exponential' ? 1 : 2;
-  const fisherCI = (nFailuresEffective >= minFailForCI && isSingleOrTwoParam)
-    ? computeFisherCI(obs, selectedFit.dist, selectedFit.params, confidence)
-    : null;
+  const shifted3PObs = is3P ? Weibull3P.shiftObs(obs, selectedFit.params.gamma) : null;
+  const fisherCI = is3P
+    ? ((nFailuresEffective >= 2 && shifted3PObs)
+      ? (() => {
+        const ci = computeFisherCI(shifted3PObs, 'weibull', { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta }, ciConf);
+        if (ci) ci.conditionalOnGamma = true;
+        return ci;
+      })()
+      : null)
+    : ((nFailuresEffective >= minFailForCI && isSingleOrTwoParam)
+      ? computeFisherCI(obs, selectedFit.dist, selectedFit.params, ciConf)
+      : null);
 
-  const profileLRCI = (computeProfileLR && fisherCI && isSingleOrTwoParam)
-    ? computeProfileLRCI(obs, selectedFit.dist, selectedFit.params, selectedFit.ll, confidence, fisherCI.covMatrix)
-    : null;
+  const profileLRCI = is3P
+    ? ((computeProfileLR && fisherCI && shifted3PObs)
+      ? (() => {
+        const lr = computeProfileLRCI(shifted3PObs, 'weibull', { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta }, selectedFit.ll, ciConf, fisherCI.covMatrix);
+        if (lr) lr.conditionalOnGamma = true;
+        return lr;
+      })()
+      : null)
+    : ((computeProfileLR && fisherCI && isSingleOrTwoParam)
+      ? computeProfileLRCI(obs, selectedFit.dist, selectedFit.params, selectedFit.ll, ciConf, fisherCI.covMatrix)
+      : null);
 
   const contourData = (generatePlots && nFailuresEffective >= 3 && ['weibull', 'lognormal', 'normal'].includes(selectedFit.dist))
     ? computeContourPlot(obs, selectedFit.dist, selectedFit.params, fisherCI?.covMatrix ?? null, confidence)
-    : null;
+    : (generatePlots && nFailuresEffective >= 3 && is3P && shifted3PObs
+      ? computeContourPlot(shifted3PObs, 'weibull', { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta }, fisherCI?.covMatrix ?? null, confidence)
+      : null);
 
-  // Bx Life (B1, B5, B10, B50) — Wald 및 Likelihood(Profile LR) 모두 지원
+  // Bx Life (B1, B5, B10, B50) — Wald 및 Likelihood(Profile LR), 양측/단측 하한(LCB) 모두 지원
   const bxLevels = [0.01, 0.05, 0.1, 0.5];
   const bxLife = {};
   for (const frac of bxLevels) {
     const key = `B${Math.round(frac * 100)}`;
     const est = selectedFit.qFn(frac);
     if (Number.isFinite(est)) {
-      const waldCI = fisherCI?.covMatrix
-        ? computeDeltaBxCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, frac, confidence)
-        : null;
+      let waldCI = null;
       let lrCI = null;
-      if (isSingleOrTwoParam && (ciMethod === 'likelihood' || (computeProfileLR && key === 'B10'))) {
-        lrCI = computeProfileLRBxCI(obs, selectedFit.dist, selectedFit.params, selectedFit.ll, frac, confidence, fisherCI?.covMatrix ?? null);
+      if (is3P && shifted3PObs) {
+        const g = selectedFit.params.gamma;
+        const p2 = { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta };
+        const w2 = fisherCI?.covMatrix ? computeDeltaBxCI('weibull', p2, fisherCI.covMatrix, frac, ciConf) : null;
+        if (w2) waldCI = { lower: g + w2.lower, upper: g + w2.upper };
+        if (ciMethod === 'likelihood' || (computeProfileLR && key === 'B10')) {
+          const l2 = computeProfileLRBxCI(shifted3PObs, 'weibull', p2, selectedFit.ll, frac, ciConf, fisherCI?.covMatrix ?? null);
+          if (l2) lrCI = { lower: l2.lower !== null ? g + l2.lower : null, upper: l2.upper !== null ? g + l2.upper : null };
+        }
+      } else {
+        waldCI = fisherCI?.covMatrix
+          ? computeDeltaBxCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, frac, ciConf)
+          : null;
+        if (isSingleOrTwoParam && (ciMethod === 'likelihood' || (computeProfileLR && key === 'B10'))) {
+          lrCI = computeProfileLRBxCI(obs, selectedFit.dist, selectedFit.params, selectedFit.ll, frac, ciConf, fisherCI?.covMatrix ?? null);
+        }
       }
       const primaryLo = ciMethod === 'likelihood' ? (lrCI?.lower ?? waldCI?.lower ?? null) : (waldCI?.lower ?? null);
-      const primaryHi = ciMethod === 'likelihood' ? (lrCI?.upper ?? waldCI?.upper ?? null) : (waldCI?.upper ?? null);
+      const primaryHi = ciSided === 'one_lower'
+        ? null
+        : (ciMethod === 'likelihood' ? (lrCI?.upper ?? waldCI?.upper ?? null) : (waldCI?.upper ?? null));
       bxLife[key] = {
         estimate: est,
         lower: primaryLo,
         upper: primaryHi,
         waldLower: waldCI?.lower ?? null,
-        waldUpper: waldCI?.upper ?? null,
+        waldUpper: ciSided === 'one_lower' ? null : (waldCI?.upper ?? null),
         lrLower: lrCI?.lower ?? null,
-        lrUpper: lrCI?.upper ?? null,
+        lrUpper: ciSided === 'one_lower' ? null : (lrCI?.upper ?? null),
         method: ciMethod === 'likelihood' && lrCI?.lower !== null ? 'likelihood' : 'wald',
+        ciSided,
       };
     } else {
       bxLife[key] = null;
@@ -305,18 +462,38 @@ export function analyze(dataRows, options = {}) {
   let probPlot = null;
 
   if (generatePlots) {
-    plotData = buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds);
+    plotData = buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds, ciSided);
 
     const mr = computeMedianRanks(obs);
     const pp = getProbPlotCoords(selectedFit.dist, mr.times, mr.fValues);
     if (pp.x.length >= 2) {
       const xMin = Math.min(...pp.x) - 0.3;
       const xMax = Math.max(...pp.x) + 0.3;
-      const xLine = Array.from({ length: 50 }, (_, i) => xMin + ((xMax - xMin) * i) / 49);
-      let yLine, xLabel, yLabel;
+      let xLine, yLine, xLabel, yLabel;
+      xLine = Array.from({ length: 50 }, (_, i) => xMin + ((xMax - xMin) * i) / 49);
       if (selectedFit.dist === 'weibull') {
         const { alpha, beta } = selectedFit.params;
         yLine = xLine.map(x => beta * (x - Math.log(alpha)));
+        xLabel = 'ln(t)'; yLabel = 'ln(-ln(1-F))';
+      } else if (selectedFit.dist === 'weibull3p') {
+        const { gamma, alpha } = selectedFit.params;
+        const tMaxPlot = Math.exp(xMax);
+        const xMin3P = Math.max(xMin, Math.log(gamma + Math.max(alpha * 1e-4, (tMaxPlot - gamma) * 1e-3)));
+        const validX = [];
+        const validY = [];
+        for (let i = 0; i < 60; i++) {
+          const xv = xMin3P + ((xMax - xMin3P) * i) / 59;
+          const f = selectedFit.cdfFn(Math.exp(xv));
+          if (f >= 1e-4 && f <= 1 - 1e-6) {
+            validX.push(xv);
+            validY.push(Math.log(-Math.log1p(-f)));
+          }
+        }
+        xLine = validX.length >= 2 ? validX : xLine;
+        yLine = validY.length >= 2 ? validY : xLine.map(x => {
+          const f = Math.max(1e-4, Math.min(1 - 1e-6, selectedFit.cdfFn(Math.exp(x))));
+          return Math.log(-Math.log1p(-f));
+        });
         xLabel = 'ln(t)'; yLabel = 'ln(-ln(1-F))';
       } else if (selectedFit.dist === 'lognormal') {
         const { mu, sigma } = selectedFit.params;
@@ -359,7 +536,7 @@ export function analyze(dataRows, options = {}) {
     median: selectedFit.median,
     mttfF: selectedFit.cdfFn(selectedFit.mttf),
     bxLife,
-    betaInterpretation: selectedFit.dist === 'weibull' ? interpretBeta(selectedFit.params.beta) : null,
+    betaInterpretation: (selectedFit.dist === 'weibull' || selectedFit.dist === 'weibull3p') ? interpretBeta(selectedFit.params.beta) : null,
     comparison: fits.map(f => ({
       dist: f.dist,
       aic_c: f.aic_c,
@@ -389,10 +566,12 @@ export function analyze(dataRows, options = {}) {
     },
     confidence,
     ciMethod,
+    ciSided,
   };
 }
 
-function buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds = null) {
+function buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds = null, ciSided = 'two') {
+  const ciConf = getEffectiveConf(confidence, ciSided);
   let minX;
   let maxX;
   if (Array.isArray(xGridBounds) && xGridBounds.length === 2 && Number.isFinite(xGridBounds[0]) && Number.isFinite(xGridBounds[1]) && xGridBounds[0] > 0 && xGridBounds[1] > xGridBounds[0]) {
@@ -418,77 +597,133 @@ function buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds
   const pdfVals = xVals.map(t => selectedFit.pdfFn(t));
   const hfVals = xVals.map(t => selectedFit.hfFn(t));
 
-  const cdfCI = fisherCI?.covMatrix
-    ? computeDeltaCDFCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, confidence)
-    : { lower: xVals.map(() => null), upper: xVals.map(() => null) };
-  const hfCI = fisherCI?.covMatrix
-    ? computeDeltaHazardCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, confidence)
-    : { lower: xVals.map(() => null), upper: xVals.map(() => null) };
+  let cdfCI = { lower: xVals.map(() => null), upper: xVals.map(() => null) };
+  let hfCI = { lower: xVals.map(() => null), upper: xVals.map(() => null) };
+  if (fisherCI?.covMatrix) {
+    if (selectedFit.dist === 'weibull3p') {
+      const g = selectedFit.params.gamma;
+      const p2 = { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta };
+      const shiftedX = xVals.map(t => t - g);
+      cdfCI = computeDeltaCDFCI('weibull', p2, fisherCI.covMatrix, shiftedX, ciConf);
+      hfCI = computeDeltaHazardCI('weibull', p2, fisherCI.covMatrix, shiftedX, ciConf);
+    } else {
+      cdfCI = computeDeltaCDFCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, ciConf);
+      hfCI = computeDeltaHazardCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, ciConf);
+    }
+  }
 
   return {
     x: xVals,
     cdf: cdfVals,
-    cdfLower: cdfCI.lower,
+    cdfLower: ciSided === 'one_lower' ? xVals.map(() => null) : cdfCI.lower,
     cdfUpper: cdfCI.upper,
     sf: sfVals,
     relLower: cdfCI.upper.map(v => (v === null ? null : 1 - v)),
-    relUpper: cdfCI.lower.map(v => (v === null ? null : 1 - v)),
+    relUpper: ciSided === 'one_lower' ? xVals.map(() => null) : cdfCI.lower.map(v => (v === null ? null : 1 - v)),
     pdf: pdfVals,
     hf: hfVals,
-    hfLower: hfCI.lower,
+    hfLower: ciSided === 'one_lower' ? xVals.map(() => null) : hfCI.lower,
     hfUpper: hfCI.upper,
   };
 }
 
 /**
- * 커스텀 계산 (Bx 수명 / F(t) / R(t)) — Wald & Profile LR 모두 일관 지원
+ * 커스텀 계산 (Bx 수명 / F(t) / R(t)) — Wald & Profile LR, 양측/단측 LCB 일관 지원
  */
 export function customCalculate(analysisResult, queries, options = {}) {
-  const { distribution, params, dataSummary, confidence, fisherCI } = analysisResult;
+  const { distribution, params, dataSummary, fisherCI } = analysisResult;
+  const confidence = clampConf(options.confidence ?? analysisResult.confidence ?? 0.95);
+  const ciSided = options.ciSided ?? analysisResult.ciSided ?? 'two';
+  const ciConf = getEffectiveConf(confidence, ciSided);
   const ciMethod = options.ciMethod ?? analysisResult.ciMethod ?? 'wald';
   const obs = dataSummary?.normalizedObs ?? null;
+  const is3P = distribution === 'weibull3p';
+  const calcObs = (is3P && obs) ? Weibull3P.shiftObs(obs, params.gamma) : obs;
   const cov = fisherCI?.covMatrix ?? (
-    distribution !== 'weibull_mixture' && obs
-      ? computeFisherCI(obs, distribution, params, confidence)?.covMatrix ?? null
+    distribution !== 'weibull_mixture' && calcObs
+      ? computeFisherCI(calcObs, is3P ? 'weibull' : distribution, is3P ? { alpha: params.alpha, beta: params.beta } : params, ciConf)?.covMatrix ?? null
       : null
   );
   const wrapped = makeWrapper(distribution, params, analysisResult.ll);
   if (!wrapped) throw new Error(`알 수 없는 분포: ${distribution}`);
+  const gamma = is3P ? params.gamma : 0;
+  const p2 = is3P ? { alpha: params.alpha, beta: params.beta } : params;
+  const dEff = is3P ? 'weibull' : distribution;
 
   return queries.map(q => {
     if (q.type === 'B-life') {
       const frac = q.value / 100;
       const est = wrapped.qFn(frac);
-      if (ciMethod === 'likelihood' && obs && distribution !== 'weibull_mixture') {
-        const lr = computeProfileLRBxCI(obs, distribution, params, analysisResult.ll, frac, confidence, cov);
-        if (lr) return { type: q.type, input: q.value, result: est, lower: lr.lower, upper: lr.upper, method: 'likelihood' };
+      if (ciMethod === 'likelihood' && calcObs && distribution !== 'weibull_mixture') {
+        const lr = computeProfileLRBxCI(calcObs, dEff, p2, analysisResult.ll, frac, ciConf, cov);
+        if (lr) {
+          return {
+            type: q.type, input: q.value, result: est,
+            lower: lr.lower !== null ? gamma + lr.lower : null,
+            upper: ciSided === 'one_lower' ? null : (lr.upper !== null ? gamma + lr.upper : null),
+            method: 'likelihood', ciSided,
+          };
+        }
       }
-      const ci = cov ? computeDeltaBxCI(distribution, params, cov, frac, confidence) : null;
-      return { type: q.type, input: q.value, result: est, lower: ci?.lower ?? null, upper: ci?.upper ?? null, method: 'wald' };
+      const ci = cov ? computeDeltaBxCI(dEff, p2, cov, frac, ciConf) : null;
+      return {
+        type: q.type, input: q.value, result: est,
+        lower: ci ? gamma + ci.lower : null,
+        upper: ciSided === 'one_lower' ? null : (ci ? gamma + ci.upper : null),
+        method: 'wald', ciSided,
+      };
     }
     if (q.type === 'Probability') {
       const p = wrapped.cdfFn(q.value);
-      if (ciMethod === 'likelihood' && obs && distribution !== 'weibull_mixture') {
-        const lr = computeProfileLRCDFCI(obs, distribution, params, analysisResult.ll, q.value, confidence, cov);
-        if (lr) return { type: q.type, input: q.value, result: p, lower: lr.lower, upper: lr.upper, method: 'likelihood' };
+      const tEff = q.value - gamma;
+      if (is3P && tEff <= 0) {
+        return { type: q.type, input: q.value, result: 0, lower: 0, upper: 0, method: ciMethod, ciSided };
       }
-      const ci = cov ? computeDeltaCDFCI(distribution, params, cov, [q.value], confidence) : null;
-      return { type: q.type, input: q.value, result: p, lower: ci?.lower[0] ?? null, upper: ci?.upper[0] ?? null, method: 'wald' };
+      if (ciMethod === 'likelihood' && calcObs && distribution !== 'weibull_mixture') {
+        const lr = computeProfileLRCDFCI(calcObs, dEff, p2, analysisResult.ll, tEff, ciConf, cov);
+        if (lr) {
+          return {
+            type: q.type, input: q.value, result: p,
+            lower: ciSided === 'one_lower' ? 0 : lr.lower,
+            upper: lr.upper,
+            method: 'likelihood', ciSided,
+          };
+        }
+      }
+      const ci = cov ? computeDeltaCDFCI(dEff, p2, cov, [tEff], ciConf) : null;
+      return {
+        type: q.type, input: q.value, result: p,
+        lower: ciSided === 'one_lower' ? 0 : (ci?.lower[0] ?? null),
+        upper: ci?.upper[0] ?? null,
+        method: 'wald', ciSided,
+      };
     }
     if (q.type === 'Reliability') {
       const r = wrapped.sfFn(q.value);
-      if (ciMethod === 'likelihood' && obs && distribution !== 'weibull_mixture') {
-        const lr = computeProfileLRCDFCI(obs, distribution, params, analysisResult.ll, q.value, confidence, cov);
-        if (lr) return { type: q.type, input: q.value, result: r, lower: lr.relLower, upper: lr.relUpper, method: 'likelihood' };
+      const tEff = q.value - gamma;
+      if (is3P && tEff <= 0) {
+        return { type: q.type, input: q.value, result: 1, lower: 1, upper: 1, method: ciMethod, ciSided };
       }
-      const ci = cov ? computeDeltaCDFCI(distribution, params, cov, [q.value], confidence) : null;
+      if (ciMethod === 'likelihood' && calcObs && distribution !== 'weibull_mixture') {
+        const lr = computeProfileLRCDFCI(calcObs, dEff, p2, analysisResult.ll, tEff, ciConf, cov);
+        if (lr) {
+          return {
+            type: q.type, input: q.value, result: r,
+            lower: lr.relLower,
+            upper: ciSided === 'one_lower' ? 1 : lr.relUpper,
+            method: 'likelihood', ciSided,
+          };
+        }
+      }
+      const ci = cov ? computeDeltaCDFCI(dEff, p2, cov, [tEff], ciConf) : null;
       return {
         type: q.type,
         input: q.value,
         result: r,
         lower: ci ? 1 - ci.upper[0] : null,
-        upper: ci ? 1 - ci.lower[0] : null,
+        upper: ciSided === 'one_lower' ? 1 : (ci ? 1 - ci.lower[0] : null),
         method: 'wald',
+        ciSided,
       };
     }
     throw new Error(`알 수 없는 질의 유형: ${q.type}`);
@@ -543,8 +778,9 @@ export function compareGroups(groupRowsMap, options = {}) {
     ? options.distribution
     : 'weibull';
   const perGroupDistributions = options.perGroupDistributions || null;
-  const confidence = options.confidence ?? 0.95;
+  const confidence = clampConf(options.confidence ?? 0.95);
   const ciMethod = options.ciMethod ?? 'wald';
+  const ciSided = options.ciSided === 'one_lower' ? 'one_lower' : 'two';
 
   const groups = entries.map(([name, rows]) => {
     const gDist = perGroupDistributions?.[name] || distChoice;
@@ -552,7 +788,9 @@ export function compareGroups(groupRowsMap, options = {}) {
       distribution: gDist,
       confidence,
       ciMethod,
+      ciSided,
       includeMixture: false,
+      includeWeibull3P: false,
       computeProfileLR: true,
       generatePlots: true,
     });
@@ -581,7 +819,7 @@ export function compareGroups(groupRowsMap, options = {}) {
       const wrapped = makeWrapper(g.result.distribution, g.result.params, g.result.ll);
       const obsList = g.result.dataSummary?.normalizedObs || [];
       if (wrapped && obsList.length > 0) {
-        g.result.plotData = buildPlotDataForFit(wrapped, obsList, g.result.fisherCI, confidence, [commonMin, commonMax]);
+        g.result.plotData = buildPlotDataForFit(wrapped, obsList, g.result.fisherCI, confidence, [commonMin, commonMax], ciSided);
       }
     }
   }
@@ -611,21 +849,29 @@ export function compareGroups(groupRowsMap, options = {}) {
       const b10B = b10ObjB?.estimate ?? null;
       const ratio = (b10A && b10B && b10A > 0) ? b10B / b10A : null;
 
-      // B10 개선 배수 신뢰구간 (로그 정규 근사, 양수 CI 기준)
+      // B10 개선 배수 신뢰구간 (로그 정규 근사, 양측/단측 모두 지원)
       let pairRatioCI = null;
       let pairRatioSig = null;
-      if (
-        ratio !== null && ratio > 0 &&
-        b10ObjA?.lower > 0 && b10ObjA?.upper > 0 &&
-        b10ObjB?.lower > 0 && b10ObjB?.upper > 0 &&
-        zCrit > 0
-      ) {
-        const seLogA = (Math.log(b10ObjA.upper) - Math.log(b10ObjA.lower)) / (2 * zCrit);
-        const seLogB = (Math.log(b10ObjB.upper) - Math.log(b10ObjB.lower)) / (2 * zCrit);
-        const seDiff = Math.hypot(seLogA, seLogB);
-        const logR = Math.log(ratio);
-        pairRatioCI = [Math.exp(logR - zCrit * seDiff), Math.exp(logR + zCrit * seDiff)];
-        pairRatioSig = pairRatioCI[0] > 1 || pairRatioCI[1] < 1;
+      const zEff = normalPPF((1 + getEffectiveConf(confidence, ciSided)) / 2);
+      const calcSeLog = (obj, est) => {
+        if (!obj || !Number.isFinite(est) || est <= 0 || zEff <= 0) return null;
+        if (obj.lower > 0 && obj.upper > 0) {
+          return (Math.log(obj.upper) - Math.log(obj.lower)) / (2 * zEff);
+        }
+        if (ciSided === 'one_lower' && obj.lower > 0 && est > obj.lower) {
+          return (Math.log(est) - Math.log(obj.lower)) / zEff;
+        }
+        return null;
+      };
+      if (ratio !== null && ratio > 0 && zCrit > 0) {
+        const seLogA = calcSeLog(b10ObjA, b10A);
+        const seLogB = calcSeLog(b10ObjB, b10B);
+        if (seLogA !== null && seLogB !== null) {
+          const seDiff = Math.hypot(seLogA, seLogB);
+          const logR = Math.log(ratio);
+          pairRatioCI = [Math.exp(logR - zCrit * seDiff), Math.exp(logR + zCrit * seDiff)];
+          pairRatioSig = pairRatioCI[0] > 1 || pairRatioCI[1] < 1;
+        }
       }
 
       // 우도비 검정 (LRT): H0 = 동일 모수(Pooled) vs H1 = 개별 모수(Separate) — 동일 분포일 때만 유효
@@ -689,6 +935,7 @@ export function compareGroups(groupRowsMap, options = {}) {
     groupDistributions,
     confidence,
     ciMethod,
+    ciSided,
     groups: groups.map(({ name, result }) => ({ name, result })),
     pairwise,
     contourOverlap,
@@ -708,6 +955,7 @@ function evalDistSF(fit, t) {
   const p = fit.params;
   switch (fit.distribution) {
     case 'weibull':     return Weibull.sf(t, p.alpha, p.beta);
+    case 'weibull3p':   return Weibull3P.sf(t, p.alpha, p.beta, p.gamma);
     case 'lognormal':   return Lognormal.sf(t, p.mu, p.sigma);
     case 'normal':      return Normal.sf(t, p.mu, p.sigma);
     case 'exponential': return Exponential.sf(t, p.lambda);
@@ -804,7 +1052,9 @@ export function analyzeCompetingRisks(rows, options = {}) {
   const distribution = options.distribution && options.distribution !== 'auto'
     ? options.distribution
     : 'weibull';
-  const confidence = options.confidence ?? 0.90;
+  const confidence = clampConf(options.confidence ?? 0.90);
+  const ciMethod = options.ciMethod ?? 'wald';
+  const ciSided = options.ciSided === 'one_lower' ? 'one_lower' : 'two';
 
   if (!Array.isArray(rows) || rows.length < 3) {
     throw new Error('경쟁 위험 분석을 위해 최소 3행 이상의 수명 데이터가 필요합니다.');
@@ -869,8 +1119,11 @@ export function analyzeCompetingRisks(rows, options = {}) {
       const res = analyze(modeRows, {
         distribution,
         confidence,
+        ciMethod,
+        ciSided,
         includeMixture: false,
-        computeProfileLR: false,
+        includeWeibull3P: false,
+        computeProfileLR: true,
         generatePlots: true,
       });
       return {
@@ -932,6 +1185,8 @@ export function analyzeCompetingRisks(rows, options = {}) {
   return {
     distribution,
     confidence,
+    ciMethod,
+    ciSided,
     modes: modeItems,
     activeDefault,
     systemAll,
@@ -946,4 +1201,198 @@ export function analyzeCompetingRisks(rows, options = {}) {
   };
 }
 
-export { normalPPF };
+/**
+ * 무고장(0-Failure) Weibayes 신뢰하한 분석
+ * Ref: Abernethy (2006), The New Weibull Handbook & ReliaSoft Weibull++ Weibayes
+ * η_LCB = (Σ n_i * t_i^β / (-ln(1 - C)))^(1/β)
+ */
+export function analyzeWeibayes(dataRows, options = {}) {
+  const beta = Number(options.beta ?? 2.0);
+  const confidence = clampConf(options.confidence ?? 0.95);
+  if (!Number.isFinite(beta) || beta <= 0) {
+    throw new Error('Weibayes 가정 형상모수 β는 0보다 커야 합니다.');
+  }
+  const norm = normalizeObservations(dataRows);
+  const { obs, nRight, nFailuresEffective } = norm;
+  if (nFailuresEffective > 0) {
+    throw new Error('Weibayes(무고장) 모드는 고장이 0건인 우측 관측중단 데이터 전용입니다.');
+  }
+  if (nRight < 1) {
+    throw new Error('우측 관측중단 시료 데이터가 최소 1건 이상 필요합니다.');
+  }
+  let sBeta = 0;
+  let totalTime = 0;
+  let maxT = 0;
+  for (const o of obs) {
+    if (o.type === 'right' && o.start > 0) {
+      sBeta += o.count * Math.pow(o.start, beta);
+      totalTime += o.count * o.start;
+      if (o.start > maxT) maxT = o.start;
+    }
+  }
+  if (!Number.isFinite(sBeta) || sBeta <= 0) {
+    throw new Error('유효한 관측중단 시간이 없습니다.');
+  }
+  const denom = -Math.log1p(-confidence);
+  const etaLCB = Math.pow(sBeta / denom, 1 / beta);
+  const bxAt = (pct) => etaLCB * Math.pow(-Math.log1p(-pct / 100), 1 / beta);
+  const mttfLCB = etaLCB * Math.exp(logGamma(1 + 1 / beta));
+
+  const minX = Math.max(maxT * 0.05, 1e-6);
+  const maxX = Math.max(etaLCB * 2.5, maxT * 3, minX * 10);
+  const logMin = Math.log(minX);
+  const logMax = Math.log(maxX);
+  const nPts = CONSTANTS.PLOT_POINTS;
+  const xVals = Array.from({ length: nPts }, (_, i) =>
+    Math.exp(logMin + ((logMax - logMin) * i) / (nPts - 1))
+  );
+  const rVals = xVals.map(t => Weibull.sf(t, etaLCB, beta));
+  const fVals = xVals.map(t => Weibull.cdf(t, etaLCB, beta));
+
+  return {
+    mode: 'weibayes',
+    beta,
+    confidence,
+    nCensored: nRight,
+    totalTime,
+    sBeta,
+    etaLCB,
+    mttfLCB,
+    bxLCB: {
+      B1: bxAt(1),
+      B5: bxAt(5),
+      B10: bxAt(10),
+      B50: bxAt(50),
+    },
+    plotData: { x: xVals, sf: rVals, cdf: fVals },
+    evalAt(t) {
+      if (!Number.isFinite(t) || t <= 0) return { rLCB: 1, fUCB: 0 };
+      const rLCB = Weibull.sf(t, etaLCB, beta);
+      return { rLCB, fUCB: 1 - rLCB };
+    },
+  };
+}
+
+/**
+ * 조건부 신뢰도 R(t0 + Δt | t0) 및 기대 잔여수명(MRL) 계산
+ * Ref: Meeker & Escobar (1998), Ch. 2 & Ch. 8
+ */
+export function computeConditionalReliability(analysisResult, t0, deltaT, options = {}) {
+  const { distribution, params, dataSummary, fisherCI } = analysisResult;
+  const confidence = clampConf(options.confidence ?? analysisResult.confidence ?? 0.95);
+  const ciSided = options.ciSided ?? analysisResult.ciSided ?? 'two';
+  const ciConf = getEffectiveConf(confidence, ciSided);
+
+  if (!Number.isFinite(t0) || t0 < 0) {
+    throw new Error('현재 사용 시간 t0는 0 이상이어야 합니다.');
+  }
+  if (!Number.isFinite(deltaT) || deltaT <= 0) {
+    throw new Error('추가 운용 시간 Δt는 0보다 커야 합니다.');
+  }
+
+  const evalSFVec = (dName, u, t) => {
+    if (dName === 'weibull') return Weibull.sf(t, Math.exp(u[0]), Math.exp(u[1]));
+    if (dName === 'lognormal') return Lognormal.sf(t, u[0], Math.exp(u[1]));
+    if (dName === 'normal') return Normal.sf(t, u[0], Math.exp(u[1]));
+    if (dName === 'exponential') return Exponential.sf(t, Math.exp(u[0]));
+    return 1;
+  };
+
+  const wrapped = makeWrapper(distribution, params, analysisResult.ll);
+  if (!wrapped) throw new Error(`알 수 없는 분포: ${distribution}`);
+
+  const r0 = wrapped.sfFn(t0);
+  const r1 = wrapped.sfFn(t0 + deltaT);
+  if (r0 <= 1e-15) {
+    throw new Error(`시점 t0 = ${t0}에서 잔존 확률 R(t0)가 0에 가까워 조건부 신뢰도를 계산할 수 없습니다.`);
+  }
+  const rCond = Math.max(0, Math.min(1, r1 / r0));
+  const fCond = 1 - rCond;
+
+  // 기대 잔여수명 MRL(t0) = (1 / R(t0)) ∫_{t0}^{∞} R(u) du
+  // 로그-스케일 치환 u = t0 + e^v (du = e^v dv)로 저형상(β≈0.3) 무거운 꼬리까지 고정밀 적분
+  let mrl = NaN;
+  if (distribution === 'exponential') {
+    mrl = 1 / params.lambda;
+  } else if (t0 === 0 && distribution !== 'normal' && Number.isFinite(analysisResult.mttf)) {
+    mrl = analysisResult.mttf;
+  } else {
+    const scaleL = Math.max(Number.isFinite(analysisResult.mttf) ? analysisResult.mttf : 100, t0, 1);
+    const delta = Math.max(scaleL * 1e-8, 1e-12);
+    const area0 = r0 * delta;
+    const vMin = Math.log(delta);
+    const vMax = Math.log(scaleL * 1e12);
+    const nSeg = 600; // 짝수
+    const h = (vMax - vMin) / nSeg;
+    let sum = 0;
+    for (let i = 0; i <= nSeg; i++) {
+      const v = vMin + i * h;
+      const ev = Math.exp(v);
+      const ru = wrapped.sfFn(t0 + ev);
+      const val = (Number.isFinite(ru) && Number.isFinite(ev)) ? ru * ev : 0;
+      const w = (i === 0 || i === nSeg) ? 1 : (i % 2 === 1 ? 4 : 2);
+      sum += w * val;
+    }
+    mrl = (area0 + (h / 3) * sum) / r0;
+  }
+
+  // Delta Method 신뢰구간 (logit(R_cond) 공간 변환)
+  let rLower = null;
+  let rUpper = null;
+  const is3P = distribution === 'weibull3p';
+  const dEff = is3P ? 'weibull' : distribution;
+  const gamma = is3P ? params.gamma : 0;
+  const obs = dataSummary?.normalizedObs ?? null;
+  const calcObs = (is3P && obs) ? Weibull3P.shiftObs(obs, gamma) : obs;
+  const cov = fisherCI?.covMatrix ?? (
+    distribution !== 'weibull_mixture' && calcObs
+      ? computeFisherCI(calcObs, dEff, is3P ? { alpha: params.alpha, beta: params.beta } : params, ciConf)?.covMatrix ?? null
+      : null
+  );
+  if (cov && distribution !== 'weibull_mixture' && rCond > 1e-12 && rCond < 1 - 1e-12) {
+    const uHat = dEff === 'weibull'
+      ? [Math.log(params.alpha), Math.log(params.beta)]
+      : (dEff === 'exponential' ? [Math.log(params.lambda)] : [params.mu, Math.log(params.sigma)]);
+    const t0e = t0 - gamma;
+    const t1e = t0 + deltaT - gamma;
+    const logitCond = (u) => {
+      const s0 = evalSFVec(dEff, u, t0e);
+      const s1 = evalSFVec(dEff, u, t1e);
+      const rc = Math.max(1e-14, Math.min(1 - 1e-14, s0 > 1e-300 ? s1 / s0 : 0));
+      return Math.log(rc / (1 - rc));
+    };
+    const l0 = logitCond(uHat);
+    const eps = 1e-5;
+    const grad = uHat.map((v, i) => {
+      const step = eps * Math.max(1, Math.abs(v));
+      const up = uHat.slice(); up[i] += step;
+      const um = uHat.slice(); um[i] -= step;
+      return (logitCond(up) - logitCond(um)) / (2 * step);
+    });
+    let varL = 0;
+    for (let i = 0; i < grad.length; i++) {
+      for (let j = 0; j < grad.length; j++) varL += grad[i] * grad[j] * cov[i][j];
+    }
+    const seL = Math.sqrt(Math.max(varL, 0));
+    const zCrit = normalPPF((1 + ciConf) / 2);
+    const invLogit = (z) => 1 / (1 + Math.exp(-Math.max(-500, Math.min(500, z))));
+    rLower = invLogit(l0 - zCrit * seL);
+    rUpper = ciSided === 'one_lower' ? 1 : invLogit(l0 + zCrit * seL);
+  }
+
+  return {
+    t0,
+    deltaT,
+    rCond,
+    fCond,
+    rLower,
+    rUpper,
+    fLower: rUpper !== null ? 1 - rUpper : null,
+    fUpper: rLower !== null ? 1 - rLower : null,
+    mrl,
+    ciSided,
+    confidence,
+  };
+}
+
+export { normalPPF, normalCDF };
