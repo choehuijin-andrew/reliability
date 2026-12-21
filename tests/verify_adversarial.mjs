@@ -833,6 +833,45 @@ check('UI24: 다중 그룹 칩 필터 / 5대 오버레이 / 기준 그룹 비교
   anaView.includes('drawMultiGroupContour')
 );
 
+// 6차 검증: 공통 X축 격자 + 그룹별 개별 분포 + 확률지 눈금/CI 클리핑 방지 + 단일 칩 색상 유지
+{
+  const gMixed = compareGroups({
+    A: [
+      { time: 110, event: 'F' }, { time: 160, event: 'F' }, { time: 210, event: 'F' },
+      { time: 260, event: 'F' }, { time: 310, event: 'F' }, { time: 480, event: 'C', count: 2 },
+    ],
+    B: [
+      { time: 420, event: 'F' }, { time: 520, event: 'F' }, { time: 610, event: 'F' },
+      { time: 700, event: 'F' }, { time: 880, event: 'F' }, { time: 1100, event: 'C', count: 2 },
+    ],
+  }, { perGroupDistributions: { A: 'weibull', B: 'lognormal' }, confidence: 0.95 });
+  const xA = gMixed.groups[0].result.plotData.x;
+  const xB = gMixed.groups[1].result.plotData.x;
+  const sharedGrid = xA.length === xB.length && Math.abs(xA[0] - xB[0]) < 1e-9 && Math.abs(xA[xA.length - 1] - xB[xB.length - 1]) < 1e-9;
+  check('LA17: compareGroups 공통 X축 격자 & 그룹별 개별 분포(Weibull vs Lognormal)',
+    sharedGrid &&
+    gMixed.sameDistribution === false &&
+    gMixed.groups[0].result.distribution === 'weibull' &&
+    gMixed.groups[1].result.distribution === 'lognormal' &&
+    gMixed.pairwise[0].b10Ratio > 0 &&
+    gMixed.pairwise[0].lrt === null,
+    JSON.stringify({ sharedGrid, same: gMixed.sameDistribution, d0: gMixed.groups[0].result.distribution, d1: gMixed.groups[1].result.distribution, pair: gMixed.pairwise[0] })
+  );
+}
+
+check('UI25: 확률지 1-2-5 눈금 / h(t) 꼬리 제한 / B10 기준선 / 그룹별 분포 / 단일 칩 통합',
+  chartsSrc.includes('buildNiceLogTicks') &&
+  chartsSrc.includes('clipTailByCdf') &&
+  chartsSrc.includes('showB10Line') &&
+  chartsSrc.includes('accentColor') &&
+  anaView.includes('ctx-per-grp-dist') &&
+  anaView.includes('ctx-grp-all') &&
+  anaView.includes('ab-go-charts') &&
+  anaView.includes('ab-go-adv') &&
+  anaView.includes('ab-go-calc') &&
+  !anaView.includes('data-gmode')
+);
+
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력
 // ══════════════════════════════════════════════════════════════

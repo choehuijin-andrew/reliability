@@ -21,6 +21,45 @@ function formatTimeAxis(unit = '시간') {
   return `시간 (${unit})`;
 }
 
+function fmtNiceLogVal(real) {
+  if (!Number.isFinite(real) || real <= 0) return '';
+  if (real >= 1000) return Math.round(real).toLocaleString('ko-KR');
+  if (real >= 1) return Number.isInteger(Math.round(real * 100) / 100) ? String(Math.round(real)) : String(Number(real.toFixed(1)));
+  return Number(real.toPrecision(2)).toString();
+}
+
+function buildNiceLogTicks(minLog, maxLog) {
+  if (!Number.isFinite(minLog) || !Number.isFinite(maxLog) || maxLog <= minLog) return [];
+  const minReal = Math.exp(minLog);
+  const maxReal = Math.exp(maxLog);
+  const startExp = Math.floor(Math.log10(Math.max(minReal, 1e-6)));
+  const endExp = Math.ceil(Math.log10(Math.max(maxReal, 1e-5)));
+  const ticks = [];
+  for (let e = startExp; e <= endExp; e++) {
+    const base = Math.pow(10, e);
+    for (const m of [1, 2, 5]) {
+      const v = base * m;
+      if (v >= minReal * 0.999 && v <= maxReal * 1.001) {
+        ticks.push({ value: Math.log(v), label: fmtNiceLogVal(v) });
+      }
+    }
+  }
+  return ticks;
+}
+
+function computeTailMaxX(plotDatas = []) {
+  let maxEff = 0;
+  for (const pd of plotDatas) {
+    if (!pd?.x || !pd?.cdf) continue;
+    let lastX = 0;
+    for (let i = 0; i < pd.x.length; i++) {
+      if (Number.isFinite(pd.cdf[i]) && pd.cdf[i] <= 0.99) lastX = pd.x[i];
+    }
+    if (lastX > maxEff) maxEff = lastX;
+  }
+  return maxEff > 0 ? maxEff * 1.15 : null;
+}
+
 function themePalette() {
   const isBlack = document.body.getAttribute('data-theme') === 'black';
   return {
@@ -296,10 +335,13 @@ export const Charts = {
     });
   },
 
-  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, verticalMarker = null, yMaxAuto = false }) {
+  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, verticalMarker = null, yMaxAuto = false, clipTailByCdf = false, cdf = null, showB10Line = false, targetB10 = null }) {
     const p = themePalette();
     const scaleY = yAsPercent ? 100 : 1;
-    const pts = (arr) => x.map((xv, i) => ({ x: xv, y: arr[i] === null ? null : arr[i] * scaleY })).filter(pt => pt.y !== null && Number.isFinite(pt.y));
+    const xMaxCap = clipTailByCdf && Array.isArray(cdf) ? computeTailMaxX([{ x, cdf }]) : null;
+    const pts = (arr) => x
+      .map((xv, i) => ({ x: xv, y: arr[i] === null ? null : arr[i] * scaleY }))
+      .filter(pt => pt.y !== null && Number.isFinite(pt.y) && (xMaxCap === null || pt.x <= xMaxCap));
 
     const datasets = [];
     const hasCI = lower && upper && lower.some(v => v !== null);
@@ -333,6 +375,35 @@ export const Charts = {
       pointRadius: 0,
       fill: false,
     });
+    if (yAsPercent && showB10Line) {
+      const b10Y = yTitle.includes('R(t)') ? 90 : 10;
+      const xVals = pts(y).map(pt => pt.x);
+      if (xVals.length >= 2) {
+        datasets.push({
+          label: yTitle.includes('R(t)') ? 'B10 기준 (R=90%)' : 'B10 기준 (F=10%)',
+          data: [{ x: xVals[0], y: b10Y }, { x: xVals[xVals.length - 1], y: b10Y }],
+          borderColor: `${p.muted}99`,
+          borderWidth: 1.2,
+          borderDash: [5, 5],
+          pointRadius: 0,
+          showLine: true,
+          fill: false,
+        });
+      }
+    }
+    if (Number.isFinite(targetB10) && targetB10 > 0) {
+      const yMaxT = yAsPercent ? 100 : Math.max(...pts(y).map(pt => pt.y), 1);
+      datasets.push({
+        label: `목표 B10 (${fmtNiceLogVal(targetB10)}${unit === '시간' ? 'h' : unit})`,
+        data: [{ x: targetB10, y: 0 }, { x: targetB10, y: yMaxT }],
+        borderColor: p.amber,
+        borderWidth: 1.6,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
     if (Array.isArray(empiricalPoints) && empiricalPoints.length > 0) {
       datasets.push({
         label: '경험적 누적고장률 (실측)',
@@ -381,9 +452,11 @@ export const Charts = {
     });
   },
 
-  drawProbabilityPlot(canvasId, probPlot, distName, unit = '시간', { plotData = null, showCI = false, confidence = 0.95 } = {}) {
+  drawProbabilityPlot(canvasId, probPlot, distName, unit = '시간', { plotData = null, showCI = false, confidence = 0.95, accentColor = null, groupName = null, targetB10 = null } = {}) {
     if (!probPlot) return;
     const p = themePalette();
+    const lineColor = accentColor || p.accent;
+    const ptColor = accentColor || p.red;
     const distKey = String(distName || '').toLowerCase();
     const isWeibull = distKey.includes('weibull') || distKey.includes('mixture');
     const isLogN = distKey.includes('lognormal');
@@ -398,19 +471,27 @@ export const Charts = {
     const tickObjs = probTicks.map(f => ({ value: toY(f), label: f === 0.632 ? '63.2%' : `${Math.round(f * 100)}%` }));
 
     const isLogX = isWeibull || isLogN;
-    const fmtTickTime = (v) => {
-      const real = isLogX ? Math.exp(v) : v;
-      if (!Number.isFinite(real)) return '';
-      if (real >= 1000) return Math.round(real).toLocaleString('ko-KR');
-      if (real >= 10) return real.toFixed(0);
-      return real.toFixed(1);
-    };
+    const fmtTickTime = (v) => fmtNiceLogVal(isLogX ? Math.exp(v) : v);
+
+    const xLineMin = Math.min(...probPlot.xLine, ...probPlot.xPts);
+    const xLineMax = Math.max(...probPlot.xLine, ...probPlot.xPts);
+    const spanX = Math.max(0.2, xLineMax - xLineMin);
+    const bandMinX = xLineMin - spanX * 0.05;
+    const bandMaxX = xLineMax + spanX * 0.05;
 
     const opts = baseOptions(
       isLogX ? `수명 (${unit}, 로그 눈금)` : `수명 (${unit})`,
       '누적 고장 확률 F(t) (%)',
       {
         xScale: {
+          min: xLineMin - spanX * 0.12,
+          max: xLineMax + spanX * 0.12,
+          ...(isLogX ? {
+            afterBuildTicks: (axis) => {
+              const nice = buildNiceLogTicks(axis.min, axis.max);
+              if (nice.length >= 2) axis.ticks = nice.map(t => ({ value: t.value }));
+            },
+          } : {}),
           ticks: {
             color: p.muted,
             callback: (val) => fmtTickTime(val),
@@ -435,7 +516,6 @@ export const Charts = {
           tooltip: {
             callbacks: {
               label: (ctx) => {
-                const tReal = isLogX ? Math.exp(ctx.parsed.x) : ctx.parsed.x;
                 const y = ctx.parsed.y;
                 const fPct = isWeibull
                   ? (1 - Math.exp(-Math.exp(y))) * 100
@@ -453,23 +533,49 @@ export const Charts = {
 
     const datasets = [
       {
-        label: '관측 데이터 (Median Ranks)',
+        label: groupName ? `${groupName} 관측점` : '관측 데이터 (Median Ranks)',
         data: probPlot.xPts.map((x, i) => ({ x, y: probPlot.yPts[i] })),
-        borderColor: p.red,
-        backgroundColor: p.red,
+        borderColor: ptColor,
+        backgroundColor: ptColor,
         pointRadius: 4.5,
         showLine: false,
       },
       {
-        label: `${distName} 적합 직선`,
+        label: groupName ? `${groupName} 적합 직선` : `${distName} 적합 직선`,
         data: probPlot.xLine.map((x, i) => ({ x, y: probPlot.yLine[i] })),
-        borderColor: p.accent,
-        borderWidth: 2,
+        borderColor: lineColor,
+        borderWidth: 2.2,
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      },
+      {
+        label: 'B10 기준 (10%)',
+        data: [{ x: xLineMin - spanX * 0.1, y: toY(0.10) }, { x: xLineMax + spanX * 0.1, y: toY(0.10) }],
+        borderColor: `${p.muted}88`,
+        borderWidth: 1.2,
+        borderDash: [5, 5],
         pointRadius: 0,
         showLine: true,
         fill: false,
       },
     ];
+
+    if (Number.isFinite(targetB10) && targetB10 > 0) {
+      const tx = isLogX ? Math.log(targetB10) : targetB10;
+      const yMinV = Math.min(...probPlot.yLine, ...probPlot.yPts);
+      const yMaxV = Math.max(...probPlot.yLine, ...probPlot.yPts);
+      datasets.push({
+        label: `목표 B10 (${fmtNiceLogVal(targetB10)}${unit === '시간' ? 'h' : unit})`,
+        data: [{ x: tx, y: yMinV }, { x: tx, y: yMaxV }],
+        borderColor: p.amber,
+        borderWidth: 1.6,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
 
     if (showCI && plotData?.x && plotData?.cdfLower && plotData?.cdfUpper) {
       const cPct = Math.round(confidence * 100);
@@ -477,30 +583,34 @@ export const Charts = {
         .map((t, i) => {
           const f = arr[i];
           if (f === null || f === undefined || !Number.isFinite(f)) return null;
+          if (f < 0.005 || f > 0.995) return null;
           if (isLogX && t <= 0) return null;
-          const fc = Math.min(0.999, Math.max(0.001, f));
-          const yv = toY(fc);
+          const xv = isLogX ? Math.log(t) : t;
+          if (xv < bandMinX || xv > bandMaxX) return null;
+          const yv = toY(f);
           if (!Number.isFinite(yv)) return null;
-          return { x: isLogX ? Math.log(t) : t, y: yv };
+          return { x: xv, y: yv };
         })
         .filter(Boolean);
       const loPts = mapBand(plotData.cdfLower);
       const hiPts = mapBand(plotData.cdfUpper);
-      if (loPts.length >= 2 && hiPts.length >= 2) {
+      if (loPts.length >= 2) {
         datasets.push({
-          label: `${cPct}% CI 상한`,
-          data: hiPts,
-          borderColor: `${p.accent}66`,
+          label: `${cPct}% CI 하한`,
+          data: loPts,
+          borderColor: `${lineColor}77`,
           borderWidth: 1.2,
           borderDash: [5, 4],
           pointRadius: 0,
           showLine: true,
           fill: false,
         });
+      }
+      if (hiPts.length >= 2) {
         datasets.push({
-          label: `${cPct}% CI 하한`,
-          data: loPts,
-          borderColor: `${p.accent}66`,
+          label: `${cPct}% CI 상한`,
+          data: hiPts,
+          borderColor: `${lineColor}77`,
           borderWidth: 1.2,
           borderDash: [5, 4],
           pointRadius: 0,
@@ -542,11 +652,16 @@ export const Charts = {
     });
   },
 
-  drawMultiGroupCurve(canvasId, groupItems, { metric = 'cdf', yTitle = '', unit = '시간', yAsPercent = false, showCI = false } = {}) {
+  drawMultiGroupCurve(canvasId, groupItems, { metric = 'cdf', yTitle = '', unit = '시간', yAsPercent = false, showCI = false, clipTailByCdf = false, showB10Line = false, targetB10 = null } = {}) {
     if (!Array.isArray(groupItems) || groupItems.length === 0) return;
+    const p = themePalette();
     const palette = seriesPalette();
     const scaleY = yAsPercent ? 100 : 1;
+    const xMaxCap = clipTailByCdf ? computeTailMaxX(groupItems.map(g => g.result?.plotData).filter(Boolean)) : null;
     const datasets = [];
+    let globalMinX = Infinity;
+    let globalMaxX = 0;
+    let globalMaxY = 0;
     groupItems.forEach((g, idx) => {
       const pd = g.result?.plotData;
       if (!pd) return;
@@ -555,11 +670,17 @@ export const Charts = {
       const color = palette[(g.colorIndex ?? idx) % palette.length];
       const pts = (src) => pd.x
         .map((xv, i) => ({ x: xv, y: src[i] === null || src[i] === undefined ? null : src[i] * scaleY }))
-        .filter(pt => pt.y !== null && Number.isFinite(pt.y));
+        .filter(pt => pt.y !== null && Number.isFinite(pt.y) && (xMaxCap === null || pt.x <= xMaxCap));
+      const mainPts = pts(arr);
+      for (const pt of mainPts) {
+        if (pt.x < globalMinX) globalMinX = pt.x;
+        if (pt.x > globalMaxX) globalMaxX = pt.x;
+        if (pt.y > globalMaxY) globalMaxY = pt.y;
+      }
 
       datasets.push({
         label: `그룹 ${g.name}`,
-        data: pts(arr),
+        data: mainPts,
         borderColor: color,
         backgroundColor: color,
         borderWidth: 2.4,
@@ -592,6 +713,32 @@ export const Charts = {
         }
       }
     });
+    if (yAsPercent && showB10Line && globalMaxX > globalMinX) {
+      const b10Y = metric === 'sf' ? 90 : 10;
+      datasets.push({
+        label: metric === 'sf' ? 'B10 기준 (R=90%)' : 'B10 기준 (F=10%)',
+        data: [{ x: globalMinX, y: b10Y }, { x: globalMaxX, y: b10Y }],
+        borderColor: `${p.muted}99`,
+        borderWidth: 1.2,
+        borderDash: [5, 5],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
+    if (Number.isFinite(targetB10) && targetB10 > 0) {
+      const yMaxT = yAsPercent ? 100 : Math.max(globalMaxY, 1);
+      datasets.push({
+        label: `목표 B10 (${fmtNiceLogVal(targetB10)}${unit === '시간' ? 'h' : unit})`,
+        data: [{ x: targetB10, y: 0 }, { x: targetB10, y: yMaxT }],
+        borderColor: p.amber,
+        borderWidth: 1.6,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
@@ -640,29 +787,32 @@ export const Charts = {
     });
   },
 
-  drawContourPlot(canvasId, contourData) {
+  drawContourPlot(canvasId, contourData, { color = null, groupName = null } = {}) {
     if (!contourData) return;
     const p = themePalette();
+    const stroke = color || p.accent;
+    const fill = color ? `${color}22` : p.accentBg;
+    const star = color || p.red;
     this.createOrUpdate(canvasId, {
       type: 'scatter',
       data: {
         datasets: [
           {
-            label: `${Math.round(contourData.confidence * 100)}% 공동 신뢰영역`,
+            label: groupName ? `그룹 ${groupName} (${Math.round(contourData.confidence * 100)}%)` : `${Math.round(contourData.confidence * 100)}% 공동 신뢰영역`,
             data: contourData.contourPoints,
-            borderColor: p.accent,
-            backgroundColor: p.accentBg,
+            borderColor: stroke,
+            backgroundColor: fill,
             showLine: true,
             fill: true,
             pointRadius: 0,
-            borderWidth: 2,
+            borderWidth: 2.2,
           },
           {
-            label: `MLE 추정치`,
+            label: groupName ? `${groupName} MLE` : `MLE 추정치`,
             data: [{ x: contourData.mleX, y: contourData.mleY }],
-            borderColor: p.red,
-            backgroundColor: p.red,
-            pointRadius: 6,
+            borderColor: star,
+            backgroundColor: star,
+            pointRadius: 6.5,
             pointStyle: 'star',
             showLine: false,
           },
@@ -1170,7 +1320,7 @@ export const Charts = {
   /**
    * 다중 그룹(A/B) 확률지 동시 오버레이 (실제 % 눈금 + 실제 시간 눈금)
    */
-  drawMultiGroupProbPlot(canvasId, groupItems, distName, unit = '시간', { showCI = false } = {}) {
+  drawMultiGroupProbPlot(canvasId, groupItems, distName, unit = '시간', { showCI = false, targetB10 = null } = {}) {
     if (!Array.isArray(groupItems) || groupItems.length === 0) return;
     const p = themePalette();
     const palette = seriesPalette();
@@ -1187,13 +1337,27 @@ export const Charts = {
       return normalPPF(f);
     };
     const tickObjs = probTicks.map(f => ({ value: toY(f), label: f === 0.632 ? '63.2%' : `${Math.round(f * 100)}%` }));
-    const fmtTickTime = (v) => {
-      const real = isLogX ? Math.exp(v) : v;
-      if (!Number.isFinite(real)) return '';
-      if (real >= 1000) return Math.round(real).toLocaleString('ko-KR');
-      if (real >= 10) return real.toFixed(0);
-      return real.toFixed(1);
-    };
+    const fmtTickTime = (v) => fmtNiceLogVal(isLogX ? Math.exp(v) : v);
+
+    let xMinAll = Infinity;
+    let xMaxAll = -Infinity;
+    let yMinAll = Infinity;
+    let yMaxAll = -Infinity;
+    groupItems.forEach(g => {
+      const pp = g.result?.probPlot;
+      if (!pp) return;
+      for (const x of [...pp.xLine, ...pp.xPts]) {
+        if (x < xMinAll) xMinAll = x;
+        if (x > xMaxAll) xMaxAll = x;
+      }
+      for (const y of [...pp.yLine, ...pp.yPts]) {
+        if (y < yMinAll) yMinAll = y;
+        if (y > yMaxAll) yMaxAll = y;
+      }
+    });
+    const spanX = Number.isFinite(xMaxAll - xMinAll) ? Math.max(0.2, xMaxAll - xMinAll) : 1;
+    const bandMinX = xMinAll - spanX * 0.05;
+    const bandMaxX = xMaxAll + spanX * 0.05;
 
     const datasets = [];
     groupItems.forEach((g, idx) => {
@@ -1223,26 +1387,18 @@ export const Charts = {
           .map((t, i) => {
             const f = arr[i];
             if (f === null || f === undefined || !Number.isFinite(f)) return null;
+            if (f < 0.005 || f > 0.995) return null;
             if (isLogX && t <= 0) return null;
-            const fc = Math.min(0.999, Math.max(0.001, f));
-            const yv = toY(fc);
+            const xv = isLogX ? Math.log(t) : t;
+            if (xv < bandMinX || xv > bandMaxX) return null;
+            const yv = toY(f);
             if (!Number.isFinite(yv)) return null;
-            return { x: isLogX ? Math.log(t) : t, y: yv };
+            return { x: xv, y: yv };
           })
           .filter(Boolean);
         const loPts = mapBand(pd.cdfLower);
         const hiPts = mapBand(pd.cdfUpper);
-        if (loPts.length >= 2 && hiPts.length >= 2) {
-          datasets.push({
-            label: `${g.name} CI 상한`,
-            data: hiPts,
-            borderColor: `${color}66`,
-            borderWidth: 1.1,
-            borderDash: [5, 4],
-            pointRadius: 0,
-            showLine: true,
-            fill: false,
-          });
+        if (loPts.length >= 2) {
           datasets.push({
             label: `${g.name} CI 하한`,
             data: loPts,
@@ -1254,8 +1410,46 @@ export const Charts = {
             fill: false,
           });
         }
+        if (hiPts.length >= 2) {
+          datasets.push({
+            label: `${g.name} CI 상한`,
+            data: hiPts,
+            borderColor: `${color}66`,
+            borderWidth: 1.1,
+            borderDash: [5, 4],
+            pointRadius: 0,
+            showLine: true,
+            fill: false,
+          });
+        }
       }
     });
+
+    if (Number.isFinite(xMinAll) && Number.isFinite(xMaxAll)) {
+      datasets.push({
+        label: 'B10 기준 (10%)',
+        data: [{ x: xMinAll - spanX * 0.1, y: toY(0.10) }, { x: xMaxAll + spanX * 0.1, y: toY(0.10) }],
+        borderColor: `${p.muted}88`,
+        borderWidth: 1.2,
+        borderDash: [5, 5],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
+    if (Number.isFinite(targetB10) && targetB10 > 0 && Number.isFinite(yMinAll) && Number.isFinite(yMaxAll)) {
+      const tx = isLogX ? Math.log(targetB10) : targetB10;
+      datasets.push({
+        label: `목표 B10 (${fmtNiceLogVal(targetB10)}${unit === '시간' ? 'h' : unit})`,
+        data: [{ x: tx, y: yMinAll }, { x: tx, y: yMaxAll }],
+        borderColor: p.amber,
+        borderWidth: 1.6,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
 
     this.createOrUpdate(canvasId, {
       type: 'scatter',
@@ -1265,6 +1459,13 @@ export const Charts = {
         '누적 고장 확률 F(t) (%)',
         {
           xScale: {
+            ...(Number.isFinite(xMinAll) && Number.isFinite(xMaxAll) ? { min: xMinAll - spanX * 0.12, max: xMaxAll + spanX * 0.12 } : {}),
+            ...(isLogX ? {
+              afterBuildTicks: (axis) => {
+                const nice = buildNiceLogTicks(axis.min, axis.max);
+                if (nice.length >= 2) axis.ticks = nice.map(t => ({ value: t.value }));
+              },
+            } : {}),
             ticks: { color: p.muted, callback: (val) => fmtTickTime(val) },
           },
           yScale: {

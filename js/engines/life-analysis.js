@@ -195,6 +195,7 @@ export function analyze(dataRows, options = {}) {
   const includeMixture = options.includeMixture ?? true;
   const computeProfileLR = options.computeProfileLR ?? true;
   const generatePlots = options.generatePlots ?? true;
+  const xGridBounds = options.xGridBounds ?? null;
 
   const norm = normalizeObservations(dataRows);
   const { obs, nTotal, nExact, nRight, nLeft, nInterval, nFailuresEffective } = norm;
@@ -304,42 +305,7 @@ export function analyze(dataRows, options = {}) {
   let probPlot = null;
 
   if (generatePlots) {
-    const rep = extractRepresentativeTimes(obs);
-    const allTimes = [...rep.failures.map(f => f.t), ...rep.censored.map(c => c.t)];
-    const rawMin = Math.max(Math.min(...allTimes), 1e-6);
-    const rawMax = Math.max(...allTimes, rawMin * 10);
-    const logMin = Math.log(rawMin * 0.1);
-    const logMax = Math.log(rawMax * 3);
-    const nPts = CONSTANTS.PLOT_POINTS;
-    const xVals = Array.from({ length: nPts }, (_, i) =>
-      Math.exp(logMin + ((logMax - logMin) * i) / (nPts - 1))
-    );
-
-    const cdfVals = xVals.map(t => selectedFit.cdfFn(t));
-    const sfVals = xVals.map(t => selectedFit.sfFn(t));
-    const pdfVals = xVals.map(t => selectedFit.pdfFn(t));
-    const hfVals = xVals.map(t => selectedFit.hfFn(t));
-
-    const cdfCI = fisherCI?.covMatrix
-      ? computeDeltaCDFCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, confidence)
-      : { lower: xVals.map(() => null), upper: xVals.map(() => null) };
-    const hfCI = fisherCI?.covMatrix
-      ? computeDeltaHazardCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, confidence)
-      : { lower: xVals.map(() => null), upper: xVals.map(() => null) };
-
-    plotData = {
-      x: xVals,
-      cdf: cdfVals,
-      cdfLower: cdfCI.lower,
-      cdfUpper: cdfCI.upper,
-      sf: sfVals,
-      relLower: cdfCI.upper.map(v => (v === null ? null : 1 - v)),
-      relUpper: cdfCI.lower.map(v => (v === null ? null : 1 - v)),
-      pdf: pdfVals,
-      hf: hfVals,
-      hfLower: hfCI.lower,
-      hfUpper: hfCI.upper,
-    };
+    plotData = buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds);
 
     const mr = computeMedianRanks(obs);
     const pp = getProbPlotCoords(selectedFit.dist, mr.times, mr.fValues);
@@ -423,6 +389,54 @@ export function analyze(dataRows, options = {}) {
     },
     confidence,
     ciMethod,
+  };
+}
+
+function buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds = null) {
+  let minX;
+  let maxX;
+  if (Array.isArray(xGridBounds) && xGridBounds.length === 2 && Number.isFinite(xGridBounds[0]) && Number.isFinite(xGridBounds[1]) && xGridBounds[0] > 0 && xGridBounds[1] > xGridBounds[0]) {
+    minX = xGridBounds[0];
+    maxX = xGridBounds[1];
+  } else {
+    const rep = extractRepresentativeTimes(obs);
+    const allTimes = [...rep.failures.map(f => f.t), ...rep.censored.map(c => c.t)].filter(t => t > 0);
+    const rawMin = Math.max(allTimes.length > 0 ? Math.min(...allTimes) : 1, 1e-6);
+    const rawMax = Math.max(allTimes.length > 0 ? Math.max(...allTimes) : rawMin * 10, rawMin * 10);
+    minX = rawMin * 0.1;
+    maxX = rawMax * 3;
+  }
+  const logMin = Math.log(minX);
+  const logMax = Math.log(maxX);
+  const nPts = CONSTANTS.PLOT_POINTS;
+  const xVals = Array.from({ length: nPts }, (_, i) =>
+    Math.exp(logMin + ((logMax - logMin) * i) / (nPts - 1))
+  );
+
+  const cdfVals = xVals.map(t => selectedFit.cdfFn(t));
+  const sfVals = xVals.map(t => selectedFit.sfFn(t));
+  const pdfVals = xVals.map(t => selectedFit.pdfFn(t));
+  const hfVals = xVals.map(t => selectedFit.hfFn(t));
+
+  const cdfCI = fisherCI?.covMatrix
+    ? computeDeltaCDFCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, confidence)
+    : { lower: xVals.map(() => null), upper: xVals.map(() => null) };
+  const hfCI = fisherCI?.covMatrix
+    ? computeDeltaHazardCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, confidence)
+    : { lower: xVals.map(() => null), upper: xVals.map(() => null) };
+
+  return {
+    x: xVals,
+    cdf: cdfVals,
+    cdfLower: cdfCI.lower,
+    cdfUpper: cdfCI.upper,
+    sf: sfVals,
+    relLower: cdfCI.upper.map(v => (v === null ? null : 1 - v)),
+    relUpper: cdfCI.lower.map(v => (v === null ? null : 1 - v)),
+    pdf: pdfVals,
+    hf: hfVals,
+    hfLower: hfCI.lower,
+    hfUpper: hfCI.upper,
   };
 }
 
@@ -528,12 +542,14 @@ export function compareGroups(groupRowsMap, options = {}) {
   const distChoice = options.distribution && options.distribution !== 'auto'
     ? options.distribution
     : 'weibull';
+  const perGroupDistributions = options.perGroupDistributions || null;
   const confidence = options.confidence ?? 0.95;
   const ciMethod = options.ciMethod ?? 'wald';
 
   const groups = entries.map(([name, rows]) => {
+    const gDist = perGroupDistributions?.[name] || distChoice;
     const res = analyze(rows, {
-      distribution: distChoice,
+      distribution: gDist,
       confidence,
       ciMethod,
       includeMixture: false,
@@ -542,6 +558,37 @@ export function compareGroups(groupRowsMap, options = {}) {
     });
     return { name, result: res, rows };
   });
+
+  // 공통 시간 격자(xGridBounds)로 전 그룹 plotData 재생성 — 짧은 그룹 곡선 중간 끊김 방지
+  const allPosTimes = [];
+  for (const g of groups) {
+    const obsList = g.result.dataSummary?.normalizedObs || [];
+    for (const o of obsList) {
+      if (Number.isFinite(o.start) && o.start > 0) allPosTimes.push(o.start);
+      if (Number.isFinite(o.end) && o.end > 0) allPosTimes.push(o.end);
+    }
+    const b1 = g.result.bxLife?.B1?.estimate;
+    const mttf = g.result.mttf;
+    if (Number.isFinite(b1) && b1 > 0) allPosTimes.push(b1);
+    if (Number.isFinite(mttf) && mttf > 0) allPosTimes.push(mttf);
+  }
+  if (allPosTimes.length >= 2) {
+    const minT = Math.min(...allPosTimes);
+    const maxT = Math.max(...allPosTimes);
+    const commonMin = Math.max(1e-6, minT * 0.15);
+    const commonMax = Math.max(maxT * 2.5, commonMin * 10);
+    for (const g of groups) {
+      const wrapped = makeWrapper(g.result.distribution, g.result.params, g.result.ll);
+      const obsList = g.result.dataSummary?.normalizedObs || [];
+      if (wrapped && obsList.length > 0) {
+        g.result.plotData = buildPlotDataForFit(wrapped, obsList, g.result.fisherCI, confidence, [commonMin, commonMax]);
+      }
+    }
+  }
+
+  const uniqueDists = Array.from(new Set(groups.map(g => g.result.distribution)));
+  const sameDistribution = uniqueDists.length === 1;
+  const groupDistributions = Object.fromEntries(groups.map(g => [g.name, g.result.distribution]));
 
   const zCrit = normalPPF((1 + confidence) / 2);
 
@@ -555,8 +602,8 @@ export function compareGroups(groupRowsMap, options = {}) {
     for (let j = i + 1; j < groups.length; j++) {
       const gA = groups[i];
       const gB = groups[j];
-      const cA = gA.result.contourData?.contourPoints;
-      const cB = gB.result.contourData?.contourPoints;
+      const cA = sameDistribution ? gA.result.contourData?.contourPoints : null;
+      const cB = sameDistribution ? gB.result.contourData?.contourPoints : null;
       const ov = (cA && cB) ? polygonsOverlap(cA, cB) : null;
       const b10ObjA = gA.result.bxLife?.B10 ?? null;
       const b10ObjB = gB.result.bxLife?.B10 ?? null;
@@ -581,36 +628,39 @@ export function compareGroups(groupRowsMap, options = {}) {
         pairRatioSig = pairRatioCI[0] > 1 || pairRatioCI[1] < 1;
       }
 
-      // 우도비 검정 (LRT): H0 = 동일 모수(Pooled) vs H1 = 개별 모수(Separate)
+      // 우도비 검정 (LRT): H0 = 동일 모수(Pooled) vs H1 = 개별 모수(Separate) — 동일 분포일 때만 유효
       // Ref: Meeker & Escobar (1998), Ch. 8 & Ch. 16
       let pairLRT = null;
-      try {
-        const pooledRows = [...gA.rows, ...gB.rows];
-        const pooledRes = analyze(pooledRows, {
-          distribution: distChoice,
-          confidence,
-          ciMethod,
-          includeMixture: false,
-          computeProfileLR: false,
-          generatePlots: false,
-        });
-        const llPooled = pooledRes.ll;
-        const llSeparate = gA.result.ll + gB.result.ll;
-        if (Number.isFinite(llPooled) && Number.isFinite(llSeparate)) {
-          const stat = Math.max(0, 2 * (llSeparate - llPooled));
-          const df = distChoice === 'exponential' ? 1 : 2;
-          const pValue = Math.max(0, Math.min(1, 1 - chi2CDF(stat, df)));
-          pairLRT = {
-            stat,
-            df,
-            pValue,
-            significant: pValue < (1 - confidence),
-            llPooled,
-            llSeparate,
-          };
+      if (sameDistribution) {
+        try {
+          const sharedDist = uniqueDists[0];
+          const pooledRows = [...gA.rows, ...gB.rows];
+          const pooledRes = analyze(pooledRows, {
+            distribution: sharedDist,
+            confidence,
+            ciMethod,
+            includeMixture: false,
+            computeProfileLR: false,
+            generatePlots: false,
+          });
+          const llPooled = pooledRes.ll;
+          const llSeparate = gA.result.ll + gB.result.ll;
+          if (Number.isFinite(llPooled) && Number.isFinite(llSeparate)) {
+            const stat = Math.max(0, 2 * (llSeparate - llPooled));
+            const df = sharedDist === 'exponential' ? 1 : 2;
+            const pValue = Math.max(0, Math.min(1, 1 - chi2CDF(stat, df)));
+            pairLRT = {
+              stat,
+              df,
+              pValue,
+              significant: pValue < (1 - confidence),
+              llPooled,
+              llSeparate,
+            };
+          }
+        } catch {
+          pairLRT = null;
         }
-      } catch {
-        pairLRT = null;
       }
 
       pairwise.push({
@@ -634,7 +684,9 @@ export function compareGroups(groupRowsMap, options = {}) {
   }
 
   return {
-    distribution: distChoice,
+    distribution: sameDistribution ? uniqueDists[0] : 'mixed',
+    sameDistribution,
+    groupDistributions,
     confidence,
     ciMethod,
     groups: groups.map(({ name, result }) => ({ name, result })),

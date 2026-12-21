@@ -130,10 +130,11 @@ const localState = {
   selectedDist: 'auto',
   targetB10: '',
   showProbCI: true,
-  groupViewMode: 'overlay',
   selectedGroupNames: null,
+  perGroupDistMode: false,
+  perGroupDists: {},
   refGroupName: null,
-  showMultiCI: false,
+  showMultiCI: null,
   calcBxRows: [1, 5, 10, 50],
   calcTimeRows: null,
   calcTimeMetric: 'F',
@@ -161,6 +162,7 @@ function recomputeFromState() {
   if (localState.useGroups && Object.keys(groups).length >= 2) {
     localState.groupResult = compareGroups(groups, {
       distribution: localState.selectedDist === 'auto' ? 'weibull' : localState.selectedDist,
+      perGroupDistributions: localState.perGroupDistMode ? localState.perGroupDists : null,
       confidence: localState.confidence / 100,
       ciMethod: localState.ciMethod,
     });
@@ -204,7 +206,7 @@ function formatParamSummary(r) {
 
 function getGroupContext() {
   if (!localState.useGroups || !localState.groupResult?.groups || localState.groupResult.groups.length < 2) {
-    return { isMulti: false, allGroups: [], activeGroups: [], isOverlay: false, activeSingle: null };
+    return { isMulti: false, allGroups: [], activeGroups: [], isOverlay: false, activeSingle: null, sameDistribution: true };
   }
   const allGroups = localState.groupResult.groups.map((g, idx) => ({ ...g, colorIndex: idx }));
   const allNames = allGroups.map(g => g.name);
@@ -213,10 +215,11 @@ function getGroupContext() {
   }
   const activeGroups = allGroups.filter(g => localState.selectedGroupNames.includes(g.name));
   const safeActive = activeGroups.length > 0 ? activeGroups : allGroups;
-  const isOverlay = localState.groupViewMode === 'overlay' && safeActive.length >= 2;
-  const idx = Math.max(0, Math.min(localState.activeGroupIdx, safeActive.length - 1));
-  const activeSingle = safeActive[idx] || safeActive[0];
-  return { isMulti: true, allGroups, activeGroups: safeActive, isOverlay, activeSingle };
+  const isOverlay = safeActive.length >= 2;
+  const activeSingle = safeActive[0];
+  const uniqueActiveDists = new Set(safeActive.map(g => g.result.distribution));
+  const sameDistribution = uniqueActiveDists.size === 1;
+  return { isMulti: true, allGroups, activeGroups: safeActive, isOverlay, activeSingle, sameDistribution };
 }
 
 function findPairMetrics(gr, refName, targetName) {
@@ -244,33 +247,42 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx' } = {}) {
     ? ['weibull', 'lognormal', 'normal', 'exponential', 'weibull_mixture']
     : ['weibull', 'lognormal', 'normal', 'exponential'];
   const summaryChipText = gctx.isOverlay
-    ? `${gctx.activeGroups.length}/${gctx.allGroups.length}개 그룹 동시 비교`
-    : formatParamSummary(r);
+    ? `${gctx.activeGroups.length}/${gctx.allGroups.length}개 그룹 동시 비교${gctx.sameDistribution ? '' : ' · 개별 분포'}`
+    : `${gctx.isMulti ? `[${gctx.activeSingle.name}] ` : ''}${formatParamSummary(r)}`;
 
+  const grpDistOptions = ['auto', 'weibull', 'lognormal', 'normal', 'exponential'];
   const groupBarHtml = gctx.isMulti ? `
     <div class="context-group-bar">
-      <div class="seg-tabs" style="margin:0">
-        <button type="button" class="seg-btn${localState.groupViewMode === 'overlay' ? ' active' : ''}" data-gmode="overlay">전체 겹쳐보기</button>
-        <button type="button" class="seg-btn${localState.groupViewMode === 'single' ? ' active' : ''}" data-gmode="single">개별 보기</button>
+      <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap">
+        <button type="button" id="ctx-grp-all" class="btn btn-secondary btn-xs">전체 선택</button>
+        <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
+          <input type="checkbox" id="ctx-per-grp-dist"${localState.perGroupDistMode ? ' checked' : ''} style="width:auto">
+          그룹별 분포 선택
+        </label>
       </div>
-      ${localState.groupViewMode === 'overlay' ? `
       <div class="group-chip-list">
         ${gctx.allGroups.map(g => {
           const checked = gctx.activeGroups.some(a => a.name === g.name);
           const color = Charts.getGroupColor(g.colorIndex);
-          return `<label class="group-chip${checked ? ' active' : ''}">
-            <input type="checkbox" class="js-grp-chk" data-gname="${escHtml(g.name)}"${checked ? ' checked' : ''}>
-            <span class="group-chip-dot" style="background:${color}"></span>
-            <span>${escHtml(g.name)} (${g.result.dataSummary.nFailures}F/${g.result.dataSummary.nCensored}C)</span>
-          </label>`;
+          const curGD = localState.perGroupDists?.[g.name] || g.result.distribution;
+          return `<div style="display:inline-flex;align-items:center;gap:0.25rem">
+            <label class="group-chip${checked ? ' active' : ''}">
+              <input type="checkbox" class="js-grp-chk" data-gname="${escHtml(g.name)}"${checked ? ' checked' : ''}>
+              <span class="group-chip-dot" style="background:${color}"></span>
+              <span>${escHtml(g.name)} (${g.result.dataSummary.nFailures}F/${g.result.dataSummary.nCensored}C)</span>
+            </label>
+            ${localState.perGroupDistMode ? `<select class="js-grp-dist-sel" data-gname="${escHtml(g.name)}" style="width:auto;height:26px;padding:0.1rem 0.35rem;font-size:0.74rem">
+              ${grpDistOptions.map(k => `<option value="${k}"${curGD === k ? ' selected' : ''}>${k === 'auto' ? '자동 최적' : escHtml(DIST_LABELS[k] || k)}</option>`).join('')}
+            </select>` : ''}
+          </div>`;
         }).join('')}
-      </div>` : renderGroupSwitcherHtml()}
+      </div>
     </div>` : '';
 
   return `<div class="glass-card context-bar">
     <div class="context-bar-left">
       <label for="${idPrefix}-dist-sel" class="muted-text" style="margin:0;font-size:0.78rem;white-space:nowrap">분포:</label>
-      <select id="${idPrefix}-dist-sel" class="js-ctx-dist" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.82rem">
+      <select id="${idPrefix}-dist-sel" class="js-ctx-dist" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.82rem"${gctx.isMulti && localState.perGroupDistMode ? ' disabled title="그룹별 분포 선택 해제 시 공통 분포 적용"' : ''}>
         ${distKeys.map(k => `<option value="${k}"${r.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k] || k)}</option>`).join('')}
       </select>
       <span class="param-summary-chip">${escHtml(summaryChipText)}</span>
@@ -297,10 +309,37 @@ function bindContextBar(body, idPrefix, onUpdate) {
       }
     });
   }
-  body.querySelectorAll('[data-gmode]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      localState.groupViewMode = btn.dataset.gmode;
+  body.querySelector('#ctx-grp-all')?.addEventListener('click', () => {
+    const gctx = getGroupContext();
+    localState.selectedGroupNames = gctx.allGroups.map(g => g.name);
+    onUpdate();
+  });
+  body.querySelector('#ctx-per-grp-dist')?.addEventListener('change', (e) => {
+    localState.perGroupDistMode = Boolean(e.target.checked);
+    if (localState.perGroupDistMode) {
+      const gctx = getGroupContext();
+      const next = {};
+      for (const g of gctx.allGroups) {
+        next[g.name] = localState.perGroupDists?.[g.name] || g.result.distribution;
+      }
+      localState.perGroupDists = next;
+    }
+    try {
+      recomputeFromState();
       onUpdate();
+    } catch (err) {
+      showToast(`분포 모드 전환 오류: ${err.message}`);
+    }
+  });
+  body.querySelectorAll('.js-grp-dist-sel').forEach(sel => {
+    sel.addEventListener('change', () => {
+      localState.perGroupDists = { ...(localState.perGroupDists || {}), [sel.dataset.gname]: sel.value };
+      try {
+        recomputeFromState();
+        onUpdate();
+      } catch (err) {
+        showToast(`그룹 분포 전환 오류: ${err.message}`);
+      }
     });
   });
   body.querySelectorAll('.js-grp-chk').forEach(chk => {
@@ -865,12 +904,35 @@ function renderInputTab(body, shellContainer, ctx) {
         <div class="seg-pane" data-pane="contour">
           <div class="chart-container" style="height:290px"><canvas id="ab-contour"></canvas></div>
         </div>
+        <div style="display:flex;gap:0.5rem;margin-top:0.9rem;flex-wrap:wrap">
+          <button type="button" id="ab-go-charts" class="btn btn-primary btn-sm" style="flex:1">곡선 및 확률지 →</button>
+          <button type="button" id="ab-go-adv" class="btn btn-secondary btn-sm" style="flex:1">JMP CI · Contour →</button>
+          <button type="button" id="ab-go-calc" class="btn btn-secondary btn-sm" style="flex:1">다중 Bx 계산기 →</button>
+        </div>
       `;
       bindConfidenceBar(sumEl, 'sum-res', (num) => {
         localState.confidence = num;
         const cIn = body.querySelector('#ana-conf');
         if (cIn) cIn.value = String(num);
         run(false);
+      });
+      sumEl.querySelector('#ab-go-charts')?.addEventListener('click', () => {
+        flushGrid();
+        localState.subTab = 'charts';
+        if (ctx.syncSubTab) ctx.syncSubTab('analysis', localState.subTab);
+        renderShell(shellContainer, ctx);
+      });
+      sumEl.querySelector('#ab-go-adv')?.addEventListener('click', () => {
+        flushGrid();
+        localState.subTab = 'advanced';
+        if (ctx.syncSubTab) ctx.syncSubTab('analysis', localState.subTab);
+        renderShell(shellContainer, ctx);
+      });
+      sumEl.querySelector('#ab-go-calc')?.addEventListener('click', () => {
+        flushGrid();
+        localState.subTab = 'calculator';
+        if (ctx.syncSubTab) ctx.syncSubTab('analysis', localState.subTab);
+        renderShell(shellContainer, ctx);
       });
       bindCommonInteractions(sumEl);
       initSegmentTabs(sumEl, () => Charts.resizeAll());
@@ -1016,6 +1078,7 @@ function renderInputTab(body, shellContainer, ctx) {
         localState.competingResult = null;
         localState.groupResult = compareGroups(groups, {
           distribution: localState.selectedDist === 'auto' ? 'weibull' : localState.selectedDist,
+          perGroupDistributions: localState.perGroupDistMode ? localState.perGroupDists : null,
           confidence: localState.confidence / 100,
           ciMethod: localState.ciMethod,
         });
@@ -1229,34 +1292,50 @@ function renderChartsTab(body, ctx) {
   const unit = ctx.state.unit;
   const distName = DIST_LABELS[r.distribution] || r.distribution;
   const cPct = Math.round(r.confidence * 100);
+  const targetB10Val = parseFloat(localState.targetB10);
+  const targetB10 = Number.isFinite(targetB10Val) && targetB10Val > 0 ? targetB10Val : null;
+  const effectiveMultiCI = localState.showMultiCI === null ? gctx.activeGroups.length <= 2 : Boolean(localState.showMultiCI);
+
   const ciToggleHtml = gctx.isOverlay
     ? `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
-        <input type="checkbox" id="charts-show-multi-ci"${localState.showMultiCI ? ' checked' : ''} style="width:auto">
-        다중 ${cPct}% CI 밴드 (2그룹 이하 권장)
+        <input type="checkbox" id="charts-show-multi-ci"${effectiveMultiCI ? ' checked' : ''} style="width:auto">
+        다중 ${cPct}% CI 밴드 (2그룹 이하 기본 ON)
       </label>`
     : `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
         <input type="checkbox" id="charts-show-ci"${localState.showProbCI ? ' checked' : ''} style="width:auto">
         확률지 ${cPct}% CI 밴드
       </label>`;
 
-  const showCI = gctx.isOverlay ? localState.showMultiCI : localState.showProbCI;
+  const showCI = gctx.isOverlay ? effectiveMultiCI : localState.showProbCI;
+  const canOverlayProb = !gctx.isOverlay || gctx.sameDistribution;
+  const headerDistTxt = gctx.isOverlay && !gctx.sameDistribution
+    ? '그룹별 개별 분포'
+    : distName;
+  const singleGroupName = gctx.isMulti && !gctx.isOverlay ? gctx.activeSingle.name : null;
+  const singleGroupColor = gctx.isMulti && !gctx.isOverlay ? Charts.getGroupColor(gctx.activeSingle.colorIndex) : null;
+
   body.innerHTML = `
     ${renderContextBarHtml(r, { idPrefix: 'charts', extraLeft: ciToggleHtml })}
     <div class="glass-card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem;margin-bottom:0.85rem">
-        <h3 class="section-title" style="margin:0">${escHtml(distName)} — ${gctx.isOverlay ? `다중 그룹(${gctx.activeGroups.length}개) 동시 오버레이` : '신뢰성 곡선 &amp; 확률지'}</h3>
+        <h3 class="section-title" style="margin:0">${escHtml(headerDistTxt)} — ${gctx.isOverlay ? `다중 그룹(${gctx.activeGroups.length}개) 동시 오버레이` : `${singleGroupName ? `[${escHtml(singleGroupName)}] ` : ''}신뢰성 곡선 &amp; 확률지`}</h3>
       </div>
       <div style="margin-bottom:1rem">
         <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${showCI ? ` · ${cPct}% CI` : ''})</h4>
-        <div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>
+        ${canOverlayProb
+          ? `<div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>`
+          : `<div class="empty-state" style="padding:1.5rem">
+              <div>서로 다른 분포가 선택되어 확률지 축 눈금이 다릅니다. 아래 f(t)/h(t)/F(t)/R(t) 곡선은 정상 비교됩니다.</div>
+              <button type="button" id="charts-unify-dist" class="btn btn-secondary btn-sm" style="margin-top:0.65rem">공통 분포(Weibull 2P)로 맞추기</button>
+            </div>`}
       </div>
       <div class="grid-2" style="margin-bottom:1rem">
-        <div><h4 class="chart-title">고장밀도 f(t)</h4><div class="chart-container" style="height:250px"><canvas id="ana-pdf"></canvas></div></div>
-        <div><h4 class="chart-title">고장률 h(t)</h4><div class="chart-container" style="height:250px"><canvas id="ana-hf"></canvas></div></div>
+        <div><h4 class="chart-title">고장밀도 f(t) <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-pdf"></canvas></div></div>
+        <div><h4 class="chart-title">고장률 h(t)${showCI ? ` (${cPct}% CI)` : ''} <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-hf"></canvas></div></div>
       </div>
       <div class="grid-2">
-        <div><h4 class="chart-title">불신뢰도 F(t) (%)</h4><div class="chart-container" style="height:250px"><canvas id="ana-cdf"></canvas></div></div>
-        <div><h4 class="chart-title">신뢰도 R(t) (%)</h4><div class="chart-container" style="height:250px"><canvas id="ana-sf"></canvas></div></div>
+        <div><h4 class="chart-title">불신뢰도 F(t) (%)${showCI ? ` (${cPct}% CI)` : ''}</h4><div class="chart-container" style="height:250px"><canvas id="ana-cdf"></canvas></div></div>
+        <div><h4 class="chart-title">신뢰도 R(t) (%)${showCI ? ` (${cPct}% CI)` : ''}</h4><div class="chart-container" style="height:250px"><canvas id="ana-sf"></canvas></div></div>
       </div>
     </div>
   `;
@@ -1270,22 +1349,33 @@ function renderChartsTab(body, ctx) {
     localState.showMultiCI = Boolean(e.target.checked);
     renderChartsTab(body, ctx);
   });
+  body.querySelector('#charts-unify-dist')?.addEventListener('click', () => {
+    localState.perGroupDistMode = false;
+    localState.selectedDist = 'weibull';
+    recomputeFromState();
+    renderChartsTab(body, ctx);
+  });
   if (gctx.isOverlay) {
-    Charts.drawMultiGroupProbPlot('ana-prob', gctx.activeGroups, distName, unit, { showCI: localState.showMultiCI });
-    Charts.drawMultiGroupCurve('ana-pdf', gctx.activeGroups, { metric: 'pdf', yTitle: 'f(t)', unit, yAsPercent: false });
-    Charts.drawMultiGroupCurve('ana-hf', gctx.activeGroups, { metric: 'hf', yTitle: 'h(t)', unit, yAsPercent: false, showCI: localState.showMultiCI });
-    Charts.drawMultiGroupCurve('ana-cdf', gctx.activeGroups, { metric: 'cdf', yTitle: 'F(t) (%)', unit, yAsPercent: true, showCI: localState.showMultiCI });
-    Charts.drawMultiGroupCurve('ana-sf', gctx.activeGroups, { metric: 'sf', yTitle: 'R(t) (%)', unit, yAsPercent: true, showCI: localState.showMultiCI });
+    if (canOverlayProb) {
+      Charts.drawMultiGroupProbPlot('ana-prob', gctx.activeGroups, distName, unit, { showCI: effectiveMultiCI, targetB10 });
+    }
+    Charts.drawMultiGroupCurve('ana-pdf', gctx.activeGroups, { metric: 'pdf', yTitle: 'f(t)', unit, yAsPercent: false, clipTailByCdf: true });
+    Charts.drawMultiGroupCurve('ana-hf', gctx.activeGroups, { metric: 'hf', yTitle: 'h(t)', unit, yAsPercent: false, showCI: effectiveMultiCI, clipTailByCdf: true });
+    Charts.drawMultiGroupCurve('ana-cdf', gctx.activeGroups, { metric: 'cdf', yTitle: 'F(t) (%)', unit, yAsPercent: true, showCI: effectiveMultiCI, showB10Line: true, targetB10 });
+    Charts.drawMultiGroupCurve('ana-sf', gctx.activeGroups, { metric: 'sf', yTitle: 'R(t) (%)', unit, yAsPercent: true, showCI: effectiveMultiCI, showB10Line: true, targetB10 });
   } else {
     const pd = r.plotData;
-    Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도 (${cPct}% CI)`, color: '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)' });
-    Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도 (${cPct}% CI)`, color: '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)' });
-    Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: '#d97706', unit, yTitle: 'f(t)' });
-    Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률 (${cPct}% CI)`, color: '#7c3aed', unit, yTitle: 'h(t)' });
+    Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도 (${cPct}% CI)`, color: singleGroupColor || '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)', showB10Line: true, targetB10 });
+    Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도 (${cPct}% CI)`, color: singleGroupColor || '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)', showB10Line: true, targetB10 });
+    Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: singleGroupColor || '#d97706', unit, yTitle: 'f(t)', clipTailByCdf: true, cdf: pd.cdf });
+    Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률 (${cPct}% CI)`, color: singleGroupColor || '#7c3aed', unit, yTitle: 'h(t)', clipTailByCdf: true, cdf: pd.cdf });
     Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit, {
       plotData: pd,
       showCI: localState.showProbCI,
       confidence: r.confidence,
+      accentColor: singleGroupColor,
+      groupName: singleGroupName,
+      targetB10,
     });
   }
 }
@@ -1306,7 +1396,9 @@ function renderAdvancedTab(body, ctx) {
     const refName = activeNames.includes(localState.refGroupName) ? localState.refGroupName : activeNames[0];
     localState.refGroupName = refName;
 
-    const headCols = r.distribution === 'weibull'
+    const headCols = !gctx.sameDistribution
+      ? `<th>그룹</th><th>선택 분포</th><th>주요 모수</th><th>B10 (${cPct}% CI)</th><th>기준 대비 B10 배수</th>`
+      : r.distribution === 'weibull'
       ? `<th>그룹</th><th>η (${cPct}% CI)</th><th>β (${cPct}% CI)</th><th>B10 (${cPct}% CI)</th><th>기준 대비 (배수 · LRT p)</th>`
       : (r.distribution === 'lognormal' || r.distribution === 'normal')
       ? `<th>그룹</th><th>μ (${cPct}% CI)</th><th>σ (${cPct}% CI)</th><th>B10 (${cPct}% CI)</th><th>기준 대비 (배수 · LRT p)</th>`
@@ -1321,9 +1413,18 @@ function renderAdvancedTab(body, ctx) {
       const refCell = g.name === refName
         ? '<span class="muted-text">기준 (Ref)</span>'
         : pm
-        ? `${pm.b10Ratio ? `<strong>${pm.b10Ratio.toFixed(2)}배</strong>` : '—'} · p=${pm.lrt ? (pm.lrt.pValue < 0.0001 ? '<0.0001' : pm.lrt.pValue.toFixed(4)) : '—'}`
+        ? `${pm.b10Ratio ? `<strong>${pm.b10Ratio.toFixed(2)}배</strong>` : '—'}${gctx.sameDistribution ? ` · p=${pm.lrt ? (pm.lrt.pValue < 0.0001 ? '<0.0001' : pm.lrt.pValue.toFixed(4)) : '—'}` : ''}`
         : '—';
       const b10Cell = gb10 ? `${fmtNum(gb10.estimate, 1)}<div class="muted-text" style="font-size:0.72rem">${fmtCI(gb10.lower, gb10.upper, 1)}</div>` : '—';
+      if (!gctx.sameDistribution) {
+        return `<tr>
+          <td class="nowrap-cell">${dot}<strong>${escHtml(g.name)}</strong></td>
+          <td class="nowrap-cell">${escHtml(DIST_LABELS[g.result.distribution] || g.result.distribution)}</td>
+          <td class="nowrap-cell" style="font-size:0.78rem">${escHtml(formatParamSummary(g.result).split(' · ')[0] || '—')}</td>
+          <td class="nowrap-cell">${b10Cell}</td>
+          <td class="nowrap-cell">${refCell}</td>
+        </tr>`;
+      }
       if (r.distribution === 'weibull') {
         return `<tr>
           <td class="nowrap-cell">${dot}<strong>${escHtml(g.name)}</strong></td>
@@ -1352,7 +1453,7 @@ function renderAdvancedTab(body, ctx) {
     }).join('');
 
     const activePairs = (gr.pairwise || []).filter(pw => activeNames.includes(pw.groupA) && activeNames.includes(pw.groupB));
-    const hasContours = gctx.activeGroups.some(g => Boolean(g.result.contourData));
+    const hasContours = gctx.sameDistribution && gctx.activeGroups.some(g => Boolean(g.result.contourData));
     const overlapHtml = hasContours && activePairs.length > 0
       ? `<div class="overlap-badge-bar">${activePairs.map(pw => {
           const isSep = pw.contourOverlap === false;
@@ -1401,13 +1502,13 @@ function renderAdvancedTab(body, ctx) {
           </details>` : ''}
         </div>
         <div class="glass-card">
-          <h3 class="section-title">다중 그룹 공동 신뢰영역 Contour Plot (${escHtml(DIST_LABELS[r.distribution] || r.distribution)} · ${cPct}%)</h3>
+          <h3 class="section-title">다중 그룹 공동 신뢰영역 Contour Plot (${gctx.sameDistribution ? escHtml(DIST_LABELS[r.distribution] || r.distribution) : '개별 분포'} · ${cPct}%)</h3>
           <p class="muted-text" style="margin-bottom:0.65rem;font-size:0.78rem">타원이 서로 분리될수록 통계적으로 유의한 수명/형상 차이가 있습니다. 상단 칩으로 원하는 그룹만 선택해 비교할 수 있습니다.</p>
           ${hasContours
             ? `<div class="chart-container" style="height:310px"><canvas id="ana-contour"></canvas></div>${overlapHtml}`
             : `<div class="empty-state">
-                <div>현재 분포는 2모수 Contour Plot을 지원하지 않거나 데이터가 부족합니다.</div>
-                ${canSwitchWeibull ? `<button type="button" id="ana-switch-weibull" class="btn btn-secondary btn-sm" style="margin-top:0.75rem">Weibull 2P로 전환하여 Contour 보기</button>` : ''}
+                <div>${gctx.sameDistribution ? '현재 분포는 2모수 Contour Plot을 지원하지 않거나 데이터가 부족합니다.' : '서로 다른 분포가 선택되어 모수 공간 Contour Plot·LRT 비교를 수행할 수 없습니다.'}</div>
+                ${!gctx.sameDistribution ? `<button type="button" id="adv-unify-dist" class="btn btn-secondary btn-sm" style="margin-top:0.75rem">공통 분포(Weibull 2P)로 맞추기</button>` : (canSwitchWeibull ? `<button type="button" id="ana-switch-weibull" class="btn btn-secondary btn-sm" style="margin-top:0.75rem">Weibull 2P로 전환하여 Contour 보기</button>` : '')}
               </div>`}
         </div>
       </div>`;
@@ -1415,6 +1516,12 @@ function renderAdvancedTab(body, ctx) {
     bindContextBar(body, 'adv', () => renderAdvancedTab(body, ctx));
     body.querySelector('#adv-ref-group')?.addEventListener('change', (e) => {
       localState.refGroupName = e.target.value;
+      renderAdvancedTab(body, ctx);
+    });
+    body.querySelector('#adv-unify-dist')?.addEventListener('click', () => {
+      localState.perGroupDistMode = false;
+      localState.selectedDist = 'weibull';
+      recomputeFromState();
       renderAdvancedTab(body, ctx);
     });
     const swBtn = body.querySelector('#ana-switch-weibull');
@@ -1506,7 +1613,11 @@ function renderAdvancedTab(body, ctx) {
       }
     });
   }
-  if (r.contourData) Charts.drawContourPlot('ana-contour', r.contourData);
+  if (r.contourData) {
+    Charts.drawContourPlot('ana-contour', r.contourData, gctx.isMulti
+      ? { color: Charts.getGroupColor(gctx.activeSingle.colorIndex), groupName: gctx.activeSingle.name }
+      : {});
+  }
 }
 
 function renderCalculatorTab(body, ctx) {
@@ -1539,10 +1650,11 @@ function renderCalculatorTab(body, ctx) {
   const tag = () => `${cPct}% ${localState.ciMethod === 'likelihood' ? 'Profile LR' : 'Wald'}`;
   const dotFor = (g) => `<span class="group-chip-dot" style="background:${Charts.getGroupColor(g.colorIndex)};margin-right:0.3rem;vertical-align:middle"></span>`;
 
+  const grpHeadSuffix = (g) => (!gctx.sameDistribution ? ` <span class="muted-text" style="font-weight:400;font-size:0.7rem">(${escHtml(DIST_LABELS[g.result.distribution] || g.result.distribution)})</span>` : '');
   const renderBxTableHtml = () => {
     const rows = localState.calcBxRows;
     const head = gctx.isOverlay
-      ? `<tr><th>고장률 x (%)</th>${gctx.activeGroups.map(g => `<th class="nowrap-cell">${dotFor(g)}${escHtml(g.name)} (${tag()})</th>`).join('')}<th></th></tr>`
+      ? `<tr><th>고장률 x (%)</th>${gctx.activeGroups.map(g => `<th class="nowrap-cell">${dotFor(g)}${escHtml(g.name)}${grpHeadSuffix(g)} (${tag()})</th>`).join('')}<th></th></tr>`
       : `<tr><th>고장률 x (%)</th><th>추정 수명 (${escHtml(unit)})</th><th>하한 (${tag()})</th><th>상한 (${tag()})</th><th></th></tr>`;
     const bodyRows = rows.map((xv, i) => {
       const valid = Number.isFinite(xv) && xv > 0 && xv < 100;
@@ -1570,7 +1682,7 @@ function renderCalculatorTab(body, ctx) {
     const isF = localState.calcTimeMetric !== 'R';
     const qType = isF ? 'Probability' : 'Reliability';
     const head = gctx.isOverlay
-      ? `<tr><th>시점 t (${escHtml(unitShort)})</th>${gctx.activeGroups.map(g => `<th class="nowrap-cell">${dotFor(g)}${escHtml(g.name)} ${isF ? 'F(t)' : 'R(t)'} (${tag()})</th>`).join('')}<th></th></tr>`
+      ? `<tr><th>시점 t (${escHtml(unitShort)})</th>${gctx.activeGroups.map(g => `<th class="nowrap-cell">${dotFor(g)}${escHtml(g.name)}${grpHeadSuffix(g)} ${isF ? 'F(t)' : 'R(t)'} (${tag()})</th>`).join('')}<th></th></tr>`
       : `<tr><th>시점 t (${escHtml(unitShort)})</th><th>불신뢰도 F(t) (${tag()})</th><th>신뢰도 R(t) (${tag()})</th><th></th></tr>`;
     const bodyRows = rows.map((tv, i) => {
       const valid = Number.isFinite(tv) && tv > 0;
