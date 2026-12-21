@@ -311,7 +311,7 @@ export const Charts = {
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
-      options: baseOptions(xLabel, yLabel, { yScale: { grace: '12%' } }),
+      options: baseOptions(xLabel, yLabel, { yScale: { min: 0, grace: '12%' } }),
     });
   },
 

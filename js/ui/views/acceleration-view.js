@@ -671,6 +671,12 @@ function renderDesign(body, ctx) {
       localState.confidence = parseFloat(body.querySelector('#acc-conf').value);
       localState.bxPercent = parseFloat(body.querySelector('#acc-bx').value);
       localState.allowedFailures = parseInt(body.querySelector('#acc-c').value, 10) || 0;
+      if (!Number.isFinite(localState.confidence) || localState.confidence <= 0 || localState.confidence >= 100) {
+        throw new Error(`신뢰수준(C) 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(localState.confidence) ? `${localState.confidence}%` : '미입력'}).`);
+      }
+      if (!Number.isFinite(localState.bxPercent) || localState.bxPercent <= 0 || localState.bxPercent >= 100) {
+        throw new Error(`Bx 기준(%) 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(localState.bxPercent) ? `${localState.bxPercent}%` : '미입력'}).`);
+      }
       if (body.querySelector('#acc-life')) localState.targetLife = parseFloat(body.querySelector('#acc-life').value);
       if (!preserveSlider && body.querySelector('#acc-n')) {
         localState.nSample = parseInt(body.querySelector('#acc-n').value, 10);
@@ -872,16 +878,33 @@ function renderDesign(body, ctx) {
         highlightPoint: dRes.goal === 'test_time' ? { x: dRes.n, y: dRes.requiredTestTime } : null,
       });
     } catch (e) {
+      Charts.destroyAll();
+      const resetToRef = () => {
+        const ref = REFERENCE_DATA[localState.model] || REFERENCE_DATA.arrhenius;
+        Object.assign(localState, ref.inputs);
+        if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
+        if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
+        if (ref.inputs.ea !== undefined && localState.model === 'norris_landzberg') localState.nlEa = ref.inputs.ea;
+        renderDesign(body, ctx);
+      };
+      const kpiArea = body.querySelector('#acc-kpi-area');
+      const sliderArea = body.querySelector('#acc-slider-area');
+      const detailArea = body.querySelector('#acc-detail-area');
+      if (kpiArea) kpiArea.innerHTML = '';
+      if (sliderArea) sliderArea.innerHTML = '';
+      if (detailArea) {
+        detailArea.innerHTML = `
+          <div class="ana-empty-guide">
+            <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+            <h3 class="section-title" style="margin:0.5rem 0 0.35rem">계산을 완료할 수 없습니다</h3>
+            <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.86rem">${escHtml(e.message)} 좌측 입력값을 수정하거나 문헌 기본값을 복원해 주세요.</p>
+            <button type="button" id="acc-err-reset-ref" class="btn btn-secondary btn-sm">문헌 기본값 복원</button>
+          </div>`;
+        detailArea.querySelector('#acc-err-reset-ref')?.addEventListener('click', resetToRef);
+      }
       renderInlineError(errEl, e.message, {
         resetLabel: '문헌 기본값 복원',
-        onReset: () => {
-          const ref = REFERENCE_DATA[localState.model] || REFERENCE_DATA.arrhenius;
-          Object.assign(localState, ref.inputs);
-          if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
-          if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
-          if (ref.inputs.ea !== undefined && localState.model === 'norris_landzberg') localState.nlEa = ref.inputs.ea;
-          renderDesign(body, ctx);
-        },
+        onReset: resetToRef,
       });
     }
   };
@@ -1011,25 +1034,25 @@ function renderALTAnalysis(body, ctx) {
       <details class="adv-panel">
         <summary>분석 옵션 (<span id="alt-adv-sum">${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${localState.altDataMode === 'interval' ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%</span>)</summary>
         <div class="adv-panel-body">
-          <div class="grid-3">
+          <div class="grid-2">
             <div>
               ${labelWithHelp('데이터 형식', '정확/우측중단(일반) 또는 구간 관측중단(Start~End)', 'alt-datamode')}
-              <select id="alt-datamode">
-                <option value="standard"${localState.altDataMode !== 'interval' ? ' selected' : ''}>일반 (시간 + F/C)</option>
-                <option value="interval"${localState.altDataMode === 'interval' ? ' selected' : ''}>구간 관측중단 (Start~End)</option>
+              <select id="alt-datamode" title="일반 (F/C) 또는 구간 관측중단 (Start~End)">
+                <option value="standard"${localState.altDataMode !== 'interval' ? ' selected' : ''}>일반 (F/C)</option>
+                <option value="interval"${localState.altDataMode === 'interval' ? ' selected' : ''}>구간 중단 (Start~End)</option>
               </select>
             </div>
             <div>
               ${labelWithHelp('수명 분포', 'Weibull 2P 또는 Lognormal 2P', 'alt-dist')}
-              <select id="alt-dist">
+              <select id="alt-dist" title="ALT 수명 분포 선택">
                 <option value="weibull"${localState.altDist === 'weibull' ? ' selected' : ''}>Weibull 2P</option>
                 <option value="lognormal"${localState.altDist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
               </select>
             </div>
-            <div>
-              ${labelWithHelp('신뢰수준 (CI)', '파라미터 및 B10 수명 신뢰구간 수준', 'alt-conf')}
-              <div class="input-with-unit"><input type="number" id="alt-conf" value="${localState.altConf}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div>
-            </div>
+          </div>
+          <div style="margin-top:0.65rem">
+            ${labelWithHelp('신뢰수준 (CI)', '파라미터 및 B10 수명 신뢰구간 수준', 'alt-conf')}
+            <div class="input-with-unit"><input type="number" id="alt-conf" value="${localState.altConf}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div>
           </div>
         </div>
       </details>
@@ -1051,7 +1074,7 @@ function renderALTAnalysis(body, ctx) {
         </div>
       </div>
       ${localState.altDataMode === 'interval' ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 모든 단일·다요인 GLL 모델 지원: <code>Start=0</code>은 좌측 중단, <code>End=*</code>는 우측 중단으로 처리됩니다.</div>` : ''}
-      <div id="alt-hot" style="margin-top:0.65rem;max-width:100%;overflow:hidden"></div>
+      <div id="alt-hot" style="margin-top:0.65rem;max-width:100%;overflow:auto"></div>
       <div id="alt-err" style="display:none;margin-top:0.75rem"></div>
       <button type="button" id="alt-run" class="btn btn-primary" style="width:100%;margin-top:1rem">ALT 동시 MLE 분석 실행</button>
     </div>
@@ -1088,20 +1111,29 @@ function renderALTAnalysis(body, ctx) {
       el.innerHTML = `<div class="muted-text">그리드 라이브러리를 불러오지 못했습니다.</div>`;
       return;
     }
-    const norm = rowsData.map(r => {
+    const safeRows = Array.isArray(rowsData) && rowsData.length > 0
+      ? rowsData
+      : [Array(cols.length).fill('').map((v, i) => (i === exCol ? false : v))];
+    const norm = safeRows.map(r => {
       const copy = r.slice();
       while (copy.length < cols.length) copy.push(copy.length === exCol ? false : '');
       if (typeof copy[exCol] !== 'boolean') copy[exCol] = copy[exCol] === true || copy[exCol] === 'true';
       return copy.slice(0, cols.length);
     });
+    const pCount = localState.altStresses.length;
+    const stressWidths = localState.altStresses.map(() => (pCount >= 2 ? 64 : 74));
+    const colWidths = isInt
+      ? [...stressWidths, 62, 74, 48, 48]
+      : [...stressWidths, 68, 52, 48, 48];
     _altHot = new window.Handsontable(el, {
       data: norm,
       colHeaders,
+      colWidths,
       rowHeaders: true,
       height: 260,
       width: '100%',
-      stretchH: 'all',
-      minSpareRows: 2,
+      stretchH: cols.length <= 5 ? 'all' : 'none',
+      minSpareRows: 0,
       licenseKey: 'non-commercial-and-evaluation',
       columns: cols,
       cells(row, col) {
@@ -1304,13 +1336,27 @@ function renderALTAnalysis(body, ctx) {
         renderShell(body.parentElement, ctx);
       });
     } catch (e) {
+      localState.altResult = null;
+      Charts.destroyAll();
+      const resetAltSample = () => {
+        localState.altStresses = ALT_PRESETS[localState.altPreset].stresses.map(s => ({ ...s }));
+        localState.altRows = cloneAltPresetRows(localState.altPreset);
+        renderALTAnalysis(body, ctx);
+      };
+      const resEl = body.querySelector('#alt-result');
+      if (resEl) {
+        resEl.innerHTML = `
+          <div class="ana-empty-guide">
+            <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+            <h3 class="section-title" style="margin:0.5rem 0 0.35rem">ALT 분석을 완료할 수 없습니다</h3>
+            <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.86rem">${escHtml(e.message)} 좌측 데이터를 수정하거나 기본 샘플로 초기화해 주세요.</p>
+            <button type="button" id="alt-err-reset" class="btn btn-secondary btn-sm">기본 샘플로 초기화</button>
+          </div>`;
+        resEl.querySelector('#alt-err-reset')?.addEventListener('click', resetAltSample);
+      }
       renderInlineError(errEl, e.message, {
         resetLabel: '기본 샘플로 초기화',
-        onReset: () => {
-          localState.altStresses = ALT_PRESETS[localState.altPreset].stresses.map(s => ({ ...s }));
-          localState.altRows = cloneAltPresetRows(localState.altPreset);
-          renderALTAnalysis(body, ctx);
-        },
+        onReset: resetAltSample,
       });
     }
   };
@@ -1328,6 +1374,16 @@ function renderALTAnalysis(body, ctx) {
     showToast('ALT CSV 샘플 양식을 다운로드했습니다.');
   });
 
+  body.querySelector('#alt-dist').addEventListener('change', (e) => {
+    localState.altDist = e.target.value;
+    run();
+  });
+  body.querySelector('#alt-conf').addEventListener('change', (e) => {
+    const val = Math.min(99.9, Math.max(50, parseFloat(e.target.value) || 95));
+    localState.altConf = val;
+    e.target.value = String(val);
+    run();
+  });
   body.querySelector('#alt-datamode').addEventListener('change', (e) => {
     localState.altDataMode = e.target.value;
     if (localState.altPreset === 'gll' && localState.altStresses.length !== ALT_PRESETS.gll.stresses.length) {
@@ -1389,7 +1445,7 @@ function renderALTAnalysis(body, ctx) {
     initGrid(localState.altRows);
   });
   body.querySelector('#alt-del-row').addEventListener('click', () => {
-    if (!_altHot || _altHot.countRows() <= 2) return;
+    if (!_altHot || _altHot.countRows() <= 1) return;
     localState.altRows = _altHot.getData().slice(0, -1);
     initGrid(localState.altRows);
   });

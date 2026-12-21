@@ -20,13 +20,13 @@ const K_OFF = CONSTANTS.KELVIN_OFFSET;
 function toKelvin(celsius, label) {
   if (!Number.isFinite(celsius)) throw new Error(`${label} 값이 유효한 숫자가 아닙니다.`);
   const k = celsius + K_OFF;
-  if (k <= 0) throw new Error(`${label}은(는) 절대영도(-273.15°C)보다 높아야 합니다.`);
+  if (k <= 0) throw new Error(`${label} 값은 절대영도(-273.15°C)보다 높아야 합니다.`);
   return k;
 }
 
 function assertPositive(v, label) {
   if (!Number.isFinite(v) || v <= 0) {
-    throw new Error(`${label}은(는) 0보다 커야 합니다 (입력값: ${v}).`);
+    throw new Error(`${label} 값은 0보다 커야 합니다 (입력값: ${v}).`);
   }
 }
 
@@ -202,7 +202,7 @@ export function designTest({
   assertPositive(beta, '형상모수(β)');
   const bxFrac = bxPercent / 100;
   if (bxFrac <= 0 || bxFrac >= 1) throw new Error('Bx(%)는 0과 100 사이여야 합니다.');
-  if (confidence <= 0 || confidence >= 1) throw new Error('신뢰수준(C)은 0과 1 사이여야 합니다.');
+  if (confidence <= 0 || confidence >= 1) throw new Error('신뢰수준(C) 값은 0% 초과 100% 미만이어야 합니다.');
   if (!Number.isInteger(allowedFailures) || allowedFailures < 0) {
     throw new Error('허용 고장수(c)는 0 이상의 정수여야 합니다.');
   }

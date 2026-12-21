@@ -382,6 +382,30 @@ check('CSS includes multi-cmp-table compact padding rule',
   cssSrc.includes('.compact-ci-table.multi-cmp-table th')
 );
 
+const planViewSrc = fs.readFileSync('js/ui/views/planning-view.js', 'utf8');
+check('planning-view validates % inputs, clears stale results on error, and shortens AQL standard label',
+  planViewSrc.includes('function assertPercentOpen(') &&
+  planViewSrc.includes('function renderErrorPlaceholder(') &&
+  planViewSrc.includes('ISO 2859-1:1999 (현행 · 공백 폐지)') &&
+  planViewSrc.includes("renderErrorPlaceholder(body.querySelector('#aql-output')")
+);
+check('charts.js drawTradeoff clamps Y-axis minimum to 0',
+  chartSrc.includes("yScale: { min: 0, grace: '12%' }")
+);
+const accEngineSrc = fs.readFileSync('js/engines/acceleration.js', 'utf8');
+check('acceleration engine uses natural Korean particle in assertPositive/toKelvin',
+  !accEngineSrc.includes('${label}은(는)') &&
+  accEngineSrc.includes('${label} 값은 0보다 커야 합니다')
+);
+check('acceleration-view fixes ALT row bloat, colWidths overflow, dropdown layout, auto-rerun, and error clearing',
+  accViewSrc.includes('minSpareRows: 0') &&
+  !accViewSrc.includes('minSpareRows: 2') &&
+  accViewSrc.includes("stretchH: cols.length <= 5 ? 'all' : 'none'") &&
+  accViewSrc.includes("body.querySelector('#alt-dist').addEventListener('change'") &&
+  accViewSrc.includes('acc-err-reset-ref') &&
+  accViewSrc.includes('alt-err-reset')
+);
+
 const tieIns = explainLifeAnalysis({
   distribution: 'exponential',
   params: { lambda: 0.01 },

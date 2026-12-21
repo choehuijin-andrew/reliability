@@ -59,6 +59,23 @@ const SUB_TABS = [
   { id: 'aql', label: 'AQL (ISO 2859-1)' },
 ];
 
+function assertPercentOpen(val, label) {
+  if (!Number.isFinite(val) || val <= 0 || val >= 100) {
+    throw new Error(`${label} 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(val) ? `${val}%` : '미입력'}).`);
+  }
+}
+
+function renderErrorPlaceholder(resEl, message) {
+  Charts.destroyAll();
+  if (!resEl) return;
+  resEl.innerHTML = `
+    <div class="ana-empty-guide">
+      <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+      <h3 class="section-title" style="margin:0.5rem 0 0.35rem">계산을 완료할 수 없습니다</h3>
+      <p class="muted-text" style="margin:0;font-size:0.86rem">${escHtml(message)} 좌측 입력값을 수정한 뒤 다시 계산해 주세요.</p>
+    </div>`;
+}
+
 export function getSessionSnapshot() {
   return {
     subTab: localState.subTab,
@@ -202,6 +219,8 @@ function renderSuccessRun(body, ctx) {
       const c = parseInt(body.querySelector('#sr-c').value, 10);
       localState.sr = { conf: C, rel: R, c };
 
+      assertPercentOpen(C, '신뢰수준(C)');
+      assertPercentOpen(R, '목표 신뢰도(R)');
       const n = calculateBinomialSampleSize(C / 100, R / 100, c);
       if (n < 0) throw new Error('탐색 한도(100,000개)를 초과했습니다. 목표 신뢰도나 신뢰수준을 조정하세요.');
       const nextCN = calculateBinomialSampleSize(C / 100, R / 100, c + 1);
@@ -248,6 +267,7 @@ function renderSuccessRun(body, ctx) {
       Charts.drawOCCurve('sr-oc-chart', ocData, n, c, 100 - R, 1 - C / 100);
     } catch (e) {
       renderInlineError(errEl, e.message);
+      renderErrorPlaceholder(body.querySelector('#sr-result'), e.message);
     }
   };
 
@@ -296,6 +316,8 @@ function renderLTPD(body, ctx) {
       const c = parseInt(body.querySelector('#ltpd-c').value, 10);
       localState.ltpd = { p, beta, c };
 
+      assertPercentOpen(p, '허용 불량률(LTPD, p)');
+      assertPercentOpen(beta, '소비자 위험(β)');
       const res = calculateLTPD(p, beta, c);
       if (res.n < 0) throw new Error('탐색 한도(100,000개)를 초과했습니다.');
       const ocData = generateOCCurve(res.n, c, Math.min(0.5, Math.max(0.15, (p / 100) * 3)));
@@ -332,6 +354,7 @@ function renderLTPD(body, ctx) {
       Charts.drawOCCurve('ltpd-oc-chart', ocData, res.n, c, p, beta / 100);
     } catch (e) {
       renderInlineError(errEl, e.message);
+      renderErrorPlaceholder(body.querySelector('#ltpd-result'), e.message);
     }
   };
 
@@ -402,6 +425,8 @@ function renderWeibullBx(body, ctx) {
       const type = body.querySelector('#wbx-type').value;
       localState.wbx = { beta, life, bx, time, conf, c, type };
 
+      assertPercentOpen(bx, 'Bx 고장률');
+      assertPercentOpen(conf, '신뢰수준(C)');
       const inputs = {
         beta,
         targetBxLife: life,
@@ -451,6 +476,7 @@ function renderWeibullBx(body, ctx) {
       });
     } catch (e) {
       renderInlineError(errEl, e.message);
+      renderErrorPlaceholder(body.querySelector('#wbx-result'), e.message);
     }
   };
 
@@ -509,6 +535,7 @@ function renderLTFR(body, ctx) {
       const c = parseInt(body.querySelector('#ltfr-c').value, 10);
       localState.ltfr = { fr, unit: frUnit, time, conf, c };
 
+      assertPercentOpen(conf, '신뢰수준(C)');
       const inputs = {
         targetFR: fr,
         frUnit,
@@ -536,6 +563,7 @@ function renderLTFR(body, ctx) {
       renderKaTeX(resEl);
     } catch (e) {
       renderInlineError(errEl, e.message);
+      renderErrorPlaceholder(body.querySelector('#ltfr-result'), e.message);
     }
   };
 
@@ -647,9 +675,9 @@ function renderAQL(body, ctx) {
         </div>
         <div style="margin-top:0.75rem">
           ${labelWithHelp('적용 규격', '보통·까다로운 검사 표는 두 규격이 동일합니다. 수월한 검사(Reduced)에서 ISO 2859-1:1999는 공백 폐지(Re=Ac+1), ANSI/ASQ Z1.4는 공백 규칙(Re>Ac+1)을 적용합니다.', 'aql-standard')}
-          <select id="aql-standard">
-            <option value="iso1999"${(s.standard || 'iso1999') === 'iso1999' ? ' selected' : ''}>ISO 2859-1:1999 / KS Q ISO 2859-1 (현행 국제표준)</option>
-            <option value="z14"${s.standard === 'z14' ? ' selected' : ''}>ANSI/ASQ Z1.4 / MIL-STD-105E (미국 · 공백 규칙)</option>
+          <select id="aql-standard" title="적용 샘플링 규격 선택 (ISO 2859-1:1999 / KS Q ISO 2859-1 또는 ANSI/ASQ Z1.4 / MIL-STD-105E)">
+            <option value="iso1999"${(s.standard || 'iso1999') === 'iso1999' ? ' selected' : ''}>ISO 2859-1:1999 (현행 · 공백 폐지)</option>
+            <option value="z14"${s.standard === 'z14' ? ' selected' : ''}>ANSI/ASQ Z1.4 (미국 · 공백 규칙)</option>
           </select>
         </div>
         <div id="aql-err" style="display:none;margin-top:0.75rem"></div>
@@ -833,6 +861,11 @@ function renderAQL(body, ctx) {
       bindCommonInteractions(outEl);
     } catch (e) {
       renderInlineError(errEl, e.message);
+      renderErrorPlaceholder(body.querySelector('#aql-output'), e.message);
+      const mWrap = body.querySelector('#aql-master-wrap');
+      if (mWrap) mWrap.innerHTML = '';
+      const lSlot = body.querySelector('#aql-ltpd-slot');
+      if (lSlot) lSlot.innerHTML = '';
     }
   };
 
