@@ -42,6 +42,7 @@ const localState = {
     level: 'II',
     val: 1.0,
     type: 'Normal',
+    standard: 'iso1999',
     mode: 'single',
     defects: [
       { enabled: true, name: '치명 결점 (Critical)', aql: 0.1 },
@@ -77,7 +78,10 @@ export function restoreSessionSnapshot(snap) {
   if (snap.ltpd) Object.assign(localState.ltpd, snap.ltpd);
   if (snap.wbx) Object.assign(localState.wbx, snap.wbx);
   if (snap.ltfr) Object.assign(localState.ltfr, snap.ltfr);
-  if (snap.aql) Object.assign(localState.aql, snap.aql);
+  if (snap.aql) {
+    Object.assign(localState.aql, snap.aql);
+    if (!localState.aql.standard) localState.aql.standard = 'iso1999';
+  }
 }
 
 export function mountPlanningView(container, ctx, subTab = null, payload = null) {
@@ -605,6 +609,13 @@ function renderAQL(body, ctx) {
             <option value="Reduced"${s.type === 'Reduced' ? ' selected' : ''}>수월한 (Reduced)</option>
           </select>
         </div>
+        <div style="margin-top:0.75rem">
+          ${labelWithHelp('적용 규격', '보통·까다로운 검사 표는 두 규격이 동일합니다. 수월한 검사(Reduced)에서 ISO 2859-1:1999는 공백 폐지(Re=Ac+1), ANSI/ASQ Z1.4는 공백 규칙(Re>Ac+1)을 적용합니다.', 'aql-standard')}
+          <select id="aql-standard">
+            <option value="iso1999"${(s.standard || 'iso1999') === 'iso1999' ? ' selected' : ''}>ISO 2859-1:1999 / KS Q ISO 2859-1 (현행 국제표준)</option>
+            <option value="z14"${s.standard === 'z14' ? ' selected' : ''}>ANSI/ASQ Z1.4 / MIL-STD-105E (미국 · 공백 규칙)</option>
+          </select>
+        </div>
         <div id="aql-err" style="display:none;margin-top:0.75rem"></div>
       </div>
       <div id="aql-output" class="glass-card"></div>
@@ -630,16 +641,19 @@ function renderAQL(body, ctx) {
       const lotSize = lotRaw;
       const level = body.querySelector('#aql-level').value;
       const type = body.querySelector('#aql-type').value;
+      const standard = body.querySelector('#aql-standard')?.value || 'iso1999';
       localState.aql.lot = lotSize;
       localState.aql.level = level;
       localState.aql.type = type;
+      localState.aql.standard = standard;
 
       const outEl = body.querySelector('#aql-output');
       const masterEl = body.querySelector('#aql-master-wrap');
 
       if (localState.aql.mode === 'multi') {
         const activeDefects = localState.aql.defects.filter(d => d.enabled);
-        const multi = AQLStandards.getMultiDefectPlan(lotSize, level, activeDefects, type);
+        const multi = AQLStandards.getMultiDefectPlan(lotSize, level, activeDefects, type, standard);
+        const stdTitle = standard === 'z14' ? 'ANSI/ASQ Z1.4 / MIL-STD-105E' : 'ISO 2859-1:1999 / KS Q ISO 2859-1';
         const multiAlert = multi.fullInspectionRequired
           ? `<div class="info-box warning" style="margin:0.75rem 0">일부 결점 등급의 권장 시료수가 로트 크기(${fmtInt(lotSize)}) 이상이므로 <strong>전수검사(100%)</strong>가 필요합니다.</div>`
           : '';
@@ -670,7 +684,7 @@ function renderAQL(body, ctx) {
             </table>
           </div>
           <p class="muted-text" style="margin-top:0.65rem;font-size:0.82rem">
-            현장 검사 시 가장 엄격한 등급의 최종 시료수 <strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 발취하여 모든 결점 항목을 동시 판정할 수 있습니다. 각 항목별로 개별 Ac/Re 기준을 적용합니다.
+            적용 규격: <strong>${stdTitle}</strong> · 현장 검사 시 가장 엄격한 등급의 최종 시료수 <strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 발취하여 모든 결점 항목을 동시 판정할 수 있습니다. 각 항목별로 개별 Ac/Re 기준을 적용합니다.
           </p>
         `;
         masterEl.innerHTML = '';
@@ -682,9 +696,9 @@ function renderAQL(body, ctx) {
       localState.aql.val = aql;
 
       const { letter, range } = AQLStandards.getCodeLetter(lotSize, level);
-      const plan = AQLStandards.getSamplingPlan(letter, aql, type, lotSize);
-      const insight = explainSamplePlan('aql', { lotSize, level, aql, type }, plan, ctx.state.unit);
-      const table = AQLStandards.getTable(type);
+      const plan = AQLStandards.getSamplingPlan(letter, aql, type, lotSize, standard);
+      const insight = explainSamplePlan('aql', { lotSize, level, aql, type, standard }, plan, ctx.state.unit);
+      const table = AQLStandards.getTable(type, standard);
       const letters = AQLStandards.getLettersForType(type);
 
       outEl.innerHTML = `
@@ -704,11 +718,15 @@ function renderAQL(body, ctx) {
         </div>
       `;
 
+      const masterTitle = standard === 'z14' ? 'ANSI/ASQ Z1.4 / MIL-STD-105E' : 'ISO 2859-1:1999 / KS Q ISO 2859-1';
+      const masterMeta = type === 'Reduced'
+        ? (standard === 'z14' ? '표 II-C · 공백 규칙 적용 · ' : '표 2-C · 공백 폐지(Re=Ac+1) · ')
+        : '';
       masterEl.innerHTML = `
         <details class="glossary-drawer glass-card" style="margin-top:0" open>
           <summary>
-            <span>${type === 'Reduced' ? 'ISO 2859-1:1989 / ANSI/ASQ Z1.4' : 'ISO 2859-1'} 마스터 표 (${escHtml(type)})</span>
-            <span class="drawer-meta">${type === 'Reduced' ? '공백 규칙 적용 · ' : ''}클릭해 접기/펼치기</span>
+            <span>${masterTitle} 마스터 표 (${escHtml(type)})</span>
+            <span class="drawer-meta">${masterMeta}클릭해 접기/펼치기</span>
           </summary>
           <div class="glossary-drawer-body" style="padding-top:0.85rem">
             <div class="table-wrapper">
@@ -736,7 +754,9 @@ function renderAQL(body, ctx) {
                           : isOriginArrow
                           ? 'aql-highlight-col aql-origin-cell'
                           : (isCol ? 'aql-highlight-col' : '');
-                        const txt = Array.isArray(cell) ? `${cell[0]}-${cell[1]}` : (cell === 'D' ? '↓' : cell === 'U' ? '↑' : '-');
+                        const txt = Array.isArray(cell)
+                          ? `${cell[0]}-${cell[1]}`
+                          : (type === 'Tightened' && ltr === 'S' ? '—' : (cell === 'D' ? '↓' : cell === 'U' ? '↑' : '-'));
                         return `<td class="${cls}"${isOriginArrow ? ` title="출발 코드 ${letter} → ${plan.usedCode} 이동"` : ''}>${txt}</td>`;
                       }).join('')}
                     </tr>`;
@@ -761,7 +781,7 @@ function renderAQL(body, ctx) {
     }
   };
 
-  ['#aql-lot', '#aql-level', '#aql-type'].forEach(sel => {
+  ['#aql-lot', '#aql-level', '#aql-type', '#aql-standard'].forEach(sel => {
     body.querySelector(sel).addEventListener('change', run);
     body.querySelector(sel).addEventListener('input', run);
   });

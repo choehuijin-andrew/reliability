@@ -154,8 +154,27 @@ console.log('1. 시료수 계획 적대적 테스트...');
   ], 'Normal');
   check('SP12: 다중 결점 AQL 최대 시료수·전수검사 판정', multi.plans.length === 3 && multi.maxSampleSize === 50 && multi.fullInspectionRequired === true, JSON.stringify(multi));
 
-  const red = AQLStandards.getSamplingPlan('G', 1.5, 'Reduced', 200);
-  check('SP13: ISO 2859-1:1989 Reduced 공백 규칙(hasGap)', red.hasGap === true && Boolean(red.gapNote), JSON.stringify(red));
+  const redIsoK = AQLStandards.getSamplingPlan('K', 2.5, 'Reduced', 1500);
+  const redIsoG = AQLStandards.getSamplingPlan('G', 1.5, 'Reduced', 200);
+  check('SP13a: ISO 2859-1:1999 Reduced 기본값(공백 폐지)',
+    redIsoK.n === 50 && redIsoK.ac === 4 && redIsoK.re === 5 && redIsoK.hasGap === false &&
+    redIsoG.usedCode === 'H' && redIsoG.n === 20 && redIsoG.ac === 1 && redIsoG.re === 2 && redIsoG.hasGap === false,
+    JSON.stringify({ redIsoK, redIsoG })
+  );
+
+  const redZ14G = AQLStandards.getSamplingPlan('G', 1.5, 'Reduced', 200, 'z14');
+  const redZ14K = AQLStandards.getSamplingPlan('K', 2.5, 'Reduced', 1500, 'z14');
+  check('SP13b: ANSI/ASQ Z1.4 Reduced 공백 규칙(hasGap)',
+    redZ14G.n === 13 && redZ14G.ac === 0 && redZ14G.re === 2 && redZ14G.hasGap === true && Boolean(redZ14G.gapNote) &&
+    redZ14K.n === 50 && redZ14K.ac === 3 && redZ14K.re === 6 && redZ14K.hasGap === true,
+    JSON.stringify({ redZ14G, redZ14K })
+  );
+
+  const tightK025 = AQLStandards.getSamplingPlan('K', 0.25, 'Tightened', 1500);
+  check('SP13c: Tightened K AQL=0.25 (↓ -> M, n=315, 1/2)',
+    tightK025.usedCode === 'M' && tightK025.n === 315 && tightK025.ac === 1 && tightK025.re === 2,
+    JSON.stringify(tightK025)
+  );
   check('SP14: SuccessRun 기본값 정합성 (90/90 c=0 → 22)', calculateSuccessRun(0.9, 0.9) === 22);
 }
 
@@ -647,6 +666,7 @@ check('UI16: acceleration-view & planning-view 소수 수명 연계(toPrecision)
 
 check('UI17: acceleration-view Norris-Landzberg onReset nlEa 복원', (accView.match(/localState\.nlEa\s*=\s*ref\.inputs\.ea/g) || []).length >= 2);
 check('UI18: analysis-view 날짜 변환 effectiveDateUnit 정합성', anaView.includes('effectiveDateUnit') && anaView.includes('convertDateRowsToLife(text, effectiveDateUnit)'));
+check('UI19: planning-view AQL 규격 토글(iso1999 / z14) 노출', planView.includes('id="aql-standard"') && planView.includes('value="iso1999"') && planView.includes('value="z14"'));
 
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력

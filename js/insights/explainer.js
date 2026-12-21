@@ -172,13 +172,17 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     ];
   } else if (mode === 'aql') {
     const { lotSize, level, aql, type } = inputs;
-    const stdLabel = type === 'Reduced'
-      ? 'ISO 2859-1:1989 / ANSI/ASQ Z1.4 (수월한검사 공백 규칙)'
-      : 'ISO 2859-1 / ANSI/ASQ Z1.4';
+    const std = inputs.standard || result.standard || 'iso1999';
+    const isZ14 = std === 'z14';
+    const stdLabel = result.standardRef || (isZ14
+      ? 'ANSI/ASQ Z1.4 / MIL-STD-105E'
+      : 'ISO 2859-1:1999 / KS Q ISO 2859-1');
     title = `${stdLabel} AQL 샘플링 (${type})`;
     headline = `로트 ${lotSize.toLocaleString('ko-KR')}개(${level}, AQL ${aql}%) 검사 시 ${result.effectiveN.toLocaleString('ko-KR')}개를 뽑아 불량이 ${result.ac}개 이하면 합격, ${result.re}개 이상이면 불합격입니다.`;
     if (result.hasGap && result.gapNote) {
       implications.push(`[공백 구간 규칙] ${result.gapNote}`);
+    } else if (type === 'Reduced' && !isZ14) {
+      implications.push('현행 국제표준(ISO 2859-1:1999 / KS Q ISO 2859-1) 표 2-C는 구판(ANSI/ASQ Z1.4)의 Ac–Re 공백 구간을 폐지하여 Re = Ac + 1로 판정합니다. 불합격이 발생하면 다음 로트부터 보통검사(Normal)로 복귀합니다.');
     }
     implications.push(
       `이 계획은 평균 불량률이 ${aql}% 이하인 양호한 로트가 부당하게 거절되지 않도록 보호하는 생산자 중심 기준입니다. 소비자 유출 위험(LTPD)을 알고 싶다면 "LTPD 연계 검증" 버튼을 눌러 확인하세요.`
@@ -206,8 +210,10 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     } else {
       risks.push({
         level: 'ok',
-        title: `${type === 'Reduced' ? 'ISO 2859-1:1989 / Z1.4' : 'ISO 2859-1'} 규격 일치`,
-        detail: '표 I 및 표 II-A/II-B(코드 S 포함)/II-C 기준이 적용되었습니다.',
+        title: isZ14 ? 'ANSI/ASQ Z1.4 / MIL-STD-105E 규격 일치' : 'ISO 2859-1:1999 규격 일치',
+        detail: isZ14
+          ? '표 I 및 표 II-A/II-B(코드 S 포함)/II-C(수월한검사 공백 규칙) 기준이 적용되었습니다.'
+          : '표 1 및 표 2-A/2-B(코드 S 포함)/2-C(공백 폐지 · Re=Ac+1) 기준이 적용되었습니다.',
       });
     }
     metrics = [

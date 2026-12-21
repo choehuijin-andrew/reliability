@@ -303,18 +303,23 @@ function buildTableNormal() {
 }
 
 function buildTableTightened() {
+  // ISO 2859-1:1999 Table 2-B / ANSI/ASQ Z1.4 Table II-B (동일)
+  // 0/1(d=15)과 1/2(d=18) 사이 두 화살표(d=16, 17)는 모두 'D'(↓); 단 R(0.015, d=16)만 'U'(↑)
   const diag = {
     15: [0, 1], 18: [1, 2], 19: [2, 3], 20: [3, 4], 21: [5, 6],
     22: [8, 9], 23: [12, 13], 24: [18, 19],
   };
+  const rIdx = LETTERS_STD.length - 1; // 15 ('R')
+  const sIdx = LETTERS_TIGHT.length - 1; // 16 ('S')
   const table = {};
   LETTERS_TIGHT.forEach((ltr, r) => {
     const row = {};
     AQL_COLS.forEach((aql, c) => {
       const d = r + c;
-      if (d < 15) row[String(aql)] = 'D';
-      else if (d === 16) row[String(aql)] = r === 0 ? 'D' : 'U';
-      else if (d === 17) row[String(aql)] = r === LETTERS_TIGHT.length - 1 ? 'U' : 'D';
+      if (r === sIdx) row[String(aql)] = d === 18 ? [1, 2] : 'U';
+      else if (d < 15) row[String(aql)] = 'D';
+      else if (d === 16) row[String(aql)] = r === rIdx ? 'U' : 'D';
+      else if (d === 17) row[String(aql)] = 'D';
       else if (d > 24) row[String(aql)] = 'U';
       else row[String(aql)] = diag[d].slice();
     });
@@ -323,8 +328,34 @@ function buildTableTightened() {
   return table;
 }
 
-function buildTableReduced() {
-  // MIL-STD-105E / ANSI Z1.4 gap rule: Ac < d < Re이면 합격하되 다음 로트부터 보통검사 복귀
+function buildTableReducedISO1999() {
+  // ISO 2859-1:1999 / KS Q ISO 2859-1 / JIS Z 9015-1:2006 Table 2-C
+  // 공백 폐지(Re = Ac + 1), 0/1(d=14)과 1/2(d=18) 사이 3개 화살표 대각선(d=15, 16, 17)
+  const diag = {
+    14: [0, 1], 18: [1, 2], 19: [2, 3], 20: [3, 4],
+    21: [4, 5], 22: [6, 7], 23: [8, 9], 24: [10, 11],
+  };
+  const lastRow = LETTERS_STD.length - 1; // 15 ('R')
+  const table = {};
+  LETTERS_STD.forEach((ltr, r) => {
+    const row = {};
+    AQL_COLS.forEach((aql, c) => {
+      const d = r + c;
+      if (d < 14) row[String(aql)] = 'D';
+      else if (d === 15) row[String(aql)] = r === 0 ? 'D' : 'U';
+      else if (d === 16) row[String(aql)] = r >= lastRow - 1 ? 'U' : 'D';
+      else if (d === 17) row[String(aql)] = r === lastRow ? 'U' : 'D';
+      else if (d > 24) row[String(aql)] = 'U';
+      else row[String(aql)] = diag[d].slice();
+    });
+    table[ltr] = row;
+  });
+  return table;
+}
+
+function buildTableReducedZ14() {
+  // MIL-STD-105E / ANSI/ASQ Z1.4 / ISO 2859-1:1989 Table II-C
+  // gap rule: Ac < d < Re이면 합격하되 다음 로트부터 보통검사(Normal) 복귀
   const diag = {
     14: [0, 1], 17: [0, 2], 18: [1, 3], 19: [1, 4], 20: [2, 5],
     21: [3, 6], 22: [5, 8], 23: [7, 10], 24: [10, 13],
@@ -347,7 +378,9 @@ function buildTableReduced() {
 
 const PLANS_NORMAL = buildTableNormal();
 const PLANS_TIGHTENED = buildTableTightened();
-const PLANS_REDUCED = buildTableReduced();
+const PLANS_REDUCED_ISO1999 = buildTableReducedISO1999();
+const PLANS_REDUCED_Z14 = buildTableReducedZ14();
+const PLANS_REDUCED = PLANS_REDUCED_ISO1999;
 
 export const AQLStandards = {
   CODE_LETTERS,
@@ -359,6 +392,8 @@ export const AQLStandards = {
   PLANS_NORMAL,
   PLANS_TIGHTENED,
   PLANS_REDUCED,
+  PLANS_REDUCED_ISO1999,
+  PLANS_REDUCED_Z14,
 
   getLettersForType(inspType = 'Normal') {
     return inspType === 'Tightened' ? LETTERS_TIGHT : LETTERS_STD;
@@ -370,9 +405,11 @@ export const AQLStandards = {
       : (SAMPLE_SIZES[ltr] || 0);
   },
 
-  getTable(inspType = 'Normal') {
+  getTable(inspType = 'Normal', standard = 'iso1999') {
     if (inspType === 'Tightened') return PLANS_TIGHTENED;
-    if (inspType === 'Reduced') return PLANS_REDUCED;
+    if (inspType === 'Reduced') {
+      return standard === 'z14' ? PLANS_REDUCED_Z14 : PLANS_REDUCED_ISO1999;
+    }
     return PLANS_NORMAL;
   },
 
@@ -393,8 +430,9 @@ export const AQLStandards = {
     return { letter: 'R', range: '500,001+' };
   },
 
-  getSamplingPlan(codeLetter, aql, inspectionType = 'Normal', lotSize = null) {
-    const planTable = this.getTable(inspectionType);
+  getSamplingPlan(codeLetter, aql, inspectionType = 'Normal', lotSize = null, standard = 'iso1999') {
+    const normStd = standard === 'z14' ? 'z14' : 'iso1999';
+    const planTable = this.getTable(inspectionType, normStd);
     const letters = this.getLettersForType(inspectionType);
     const findKey = (row, v) => Object.keys(row).find(k => Math.abs(parseFloat(k) - v) < 1e-6) || null;
 
@@ -431,6 +469,11 @@ export const AQLStandards = {
     const n = this.getSampleSize(resolved.code, inspectionType);
     const fullInspectionRequired = lotSize !== null && Number.isFinite(lotSize) && n >= lotSize;
     const hasGap = resolved.re - resolved.ac > 1;
+    const standardRef = inspectionType === 'Reduced' && normStd === 'z14'
+      ? 'ANSI/ASQ Z1.4 / MIL-STD-105E (ISO 2859-1:1989, 공백 규칙)'
+      : inspectionType === 'Reduced'
+      ? 'ISO 2859-1:1999 / KS Q ISO 2859-1 (표 2-C, 공백 폐지)'
+      : (normStd === 'z14' ? 'ANSI/ASQ Z1.4 / MIL-STD-105E' : 'ISO 2859-1:1999 / KS Q ISO 2859-1');
 
     return {
       n,
@@ -444,11 +487,10 @@ export const AQLStandards = {
       fullInspectionRequired,
       hasGap,
       gapNote: hasGap
-        ? `불량 수가 ${resolved.ac + 1}~${resolved.re - 1}개이면 로트는 합격하되, 다음 로트부터 보통검사(Normal)로 복귀합니다. (ISO 2859-1:1989 / ANSI/ASQ Z1.4 기준)`
+        ? `불량 수가 ${resolved.ac + 1}~${resolved.re - 1}개이면 로트는 합격하되, 다음 로트부터 보통검사(Normal)로 복귀합니다. (ANSI/ASQ Z1.4 / MIL-STD-105E 기준)`
         : null,
-      standardRef: inspectionType === 'Reduced'
-        ? 'ISO 2859-1:1989 / ANSI/ASQ Z1.4 (수월한검사 공백 규칙)'
-        : 'ISO 2859-1 / ANSI/ASQ Z1.4',
+      standard: normStd,
+      standardRef,
     };
   },
 
@@ -456,7 +498,8 @@ export const AQLStandards = {
    * 다중 결점(치명/중/경) AQL 동시 판정
    * Ref: ISO 2859-1 / ANSI/ASQ Z1.4 — Multiple AQLs inspected simultaneously on max(n)
    */
-  getMultiDefectPlan(lotSize, level = 'II', defects = [], inspectionType = 'Normal') {
+  getMultiDefectPlan(lotSize, level = 'II', defects = [], inspectionType = 'Normal', standard = 'iso1999') {
+    const normStd = standard === 'z14' ? 'z14' : 'iso1999';
     if (!Number.isFinite(lotSize) || lotSize < 2) {
       throw new Error('로트 크기(N)는 2 이상의 정수여야 합니다.');
     }
@@ -467,7 +510,7 @@ export const AQLStandards = {
     const { letter, range } = this.getCodeLetter(lotSize, level);
     const plans = validDefects.map(d => {
       const aqlNum = Number(d.aql);
-      const plan = this.getSamplingPlan(letter, aqlNum, inspectionType, lotSize);
+      const plan = this.getSamplingPlan(letter, aqlNum, inspectionType, lotSize, normStd);
       return {
         name: String(d.name || '결점').trim(),
         aql: aqlNum,
@@ -481,6 +524,7 @@ export const AQLStandards = {
       lotSize,
       level,
       inspectionType,
+      standard: normStd,
       code: letter,
       range,
       plans,

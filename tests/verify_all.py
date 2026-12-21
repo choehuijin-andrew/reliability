@@ -317,11 +317,32 @@ def main():
     k_map = {r["aql"]: (r["n"], r["ac"], r["re"]) for r in sp["aqlKNormal"]}
     for aql, exp in k_expected.items():
         check(f"ISO 2859-1 Normal K AQL={aql}", k_map[aql] == exp, f"js={k_map[aql]}, exp={exp}")
+    kt_expected = {
+        0.15: (125, 0, 1), 0.25: (315, 1, 2), 0.4: (200, 1, 2),
+        0.65: (125, 1, 2), 2.5: (125, 5, 6), 10: (125, 18, 19), 15: (80, 18, 19),
+    }
+    kt_map = {r["aql"]: (r["n"], r["ac"], r["re"]) for r in sp["aqlKTight"]}
+    for aql, exp in kt_expected.items():
+        check(f"ISO 2859-1 Tightened K AQL={aql}", kt_map[aql] == exp, f"js={kt_map[aql]}, exp={exp}")
     st = sp["aqlSTight"]
     check("ISO 2859-1 Tightened S AQL=0.025 (n=3150, Ac=1, Re=2)", (st["n"], st["ac"], st["re"]) == (3150, 1, 2), f"js={st}")
+    kr_iso_expected = {
+        0.1: (50, 0, 1), 0.15: (32, 0, 1), 0.25: (125, 1, 2), 0.4: (80, 1, 2),
+        0.65: (50, 1, 2), 1.0: (50, 2, 3), 1.5: (50, 3, 4), 2.5: (50, 4, 5),
+        4.0: (50, 6, 7), 6.5: (50, 8, 9), 10: (50, 10, 11), 15: (32, 10, 11),
+    }
+    kr_iso_map = {r["aql"]: (r["n"], r["ac"], r["re"]) for r in sp["aqlKReducedISO"]}
+    for aql, exp in kr_iso_expected.items():
+        check(f"ISO 2859-1:1999 Reduced K AQL={aql}", kr_iso_map[aql] == exp, f"js={kr_iso_map[aql]}, exp={exp}")
+    q_red = sp["aqlQReducedISO"]
+    r_red = sp["aqlRReducedISO"]
+    check("ISO 2859-1:1999 Reduced Q AQL=0.025 -> (200,0,1)", (q_red["n"], q_red["ac"], q_red["re"]) == (200, 0, 1), f"js={q_red}")
+    check("ISO 2859-1:1999 Reduced R AQL=0.025 -> (200,0,1)", (r_red["n"], r_red["ac"], r_red["re"]) == (200, 0, 1), f"js={r_red}")
     kr = sp["aqlKReduced"]
-    check("ISO 2859-1 Reduced K AQL=2.5 (gap rule)", kr["n"] == 50 and kr["hasGap"], f"js={kr}")
-    check(f"AQL exhaustive lookup ({sp['aqlTotal']} cells, 0 errors)", len(sp["aqlErrors"]) == 0, f"errors={sp['aqlErrors'][:5]}")
+    check("ISO 2859-1:1999 Reduced K AQL=2.5 (no gap, 4/5)", kr["n"] == 50 and kr["ac"] == 4 and kr["re"] == 5 and not kr["hasGap"], f"js={kr}")
+    kr_z14 = sp["aqlKReducedZ14"]
+    check("ANSI/ASQ Z1.4 Reduced K AQL=2.5 (gap rule, 3/6)", kr_z14["n"] == 50 and kr_z14["ac"] == 3 and kr_z14["re"] == 6 and kr_z14["hasGap"], f"js={kr_z14}")
+    check(f"AQL exhaustive lookup ({sp['aqlTotal']} cells, 0 errors)", sp["aqlTotal"] == 1105 and len(sp["aqlErrors"]) == 0, f"total={sp['aqlTotal']}, errors={sp['aqlErrors'][:5]}")
 
     # ── Group 3: Acceleration ──
     print("\n[3] Acceleration Models & Reference Benchmarks")

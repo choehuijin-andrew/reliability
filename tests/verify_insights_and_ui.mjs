@@ -48,13 +48,24 @@ const aqlIns = explainSamplePlan('aql', { lotSize: 10, level: 'II', aql: 0.1, ty
 });
 check('AQL warns on fullInspectionRequired', aqlIns.risks.some(r => r.title.includes('전수검사')));
 
-const aqlGapIns = explainSamplePlan('aql', { lotSize: 1000, level: 'II', aql: 1.0, type: 'Reduced' }, {
+const aqlGapIns = explainSamplePlan('aql', { lotSize: 1000, level: 'II', aql: 1.0, type: 'Reduced', standard: 'z14' }, {
   n: 32, effectiveN: 32, ac: 1, re: 3, code: 'J', usedCode: 'J', arrowDir: null, arrowPath: null,
   fullInspectionRequired: false, hasGap: true, gapNote: '불량 수가 2개이면 로트는 합격하되, 다음 로트부터 보통검사로 복귀합니다.',
+  standard: 'z14',
 });
 check('AQL reduced gap note is exposed directly in implications body',
   aqlGapIns.implications.some(l => l.includes('공백 구간 규칙')) &&
   aqlGapIns.risks.some(r => r.level === 'warning' && r.title.includes('공백'))
+);
+
+const aqlIsoReducedIns = explainSamplePlan('aql', { lotSize: 1500, level: 'II', aql: 2.5, type: 'Reduced', standard: 'iso1999' }, {
+  n: 50, effectiveN: 50, ac: 4, re: 5, code: 'K', usedCode: 'K', arrowDir: null, arrowPath: null,
+  fullInspectionRequired: false, hasGap: false, gapNote: null,
+  standard: 'iso1999',
+});
+check('AQL ISO 2859-1:1999 reduced explains gap elimination without gap warning',
+  aqlIsoReducedIns.implications.some(l => l.includes('공백 구간을 폐지')) &&
+  !aqlIsoReducedIns.risks.some(r => r.title.includes('공백'))
 );
 
 const accIns = explainAccelerationDesign('arrhenius', { beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9 }, 250, {

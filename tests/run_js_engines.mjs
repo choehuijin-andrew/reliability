@@ -37,18 +37,25 @@ out.specialMath = {
 // 2. Sample Planning & AQL
 const aqlErrors = [];
 let aqlTotal = 0;
-for (const type of ['Normal', 'Tightened', 'Reduced']) {
+for (const [type, std] of [
+  ['Normal', 'iso1999'],
+  ['Tightened', 'iso1999'],
+  ['Reduced', 'iso1999'],
+  ['Reduced', 'z14'],
+]) {
   const letters = SP.AQLStandards.getLettersForType(type);
   for (const ltr of letters) {
     for (const aql of SP.AQLStandards.AQL_VALUES) {
       aqlTotal++;
       try {
-        const plan = SP.AQLStandards.getSamplingPlan(ltr, aql, type);
+        const plan = SP.AQLStandards.getSamplingPlan(ltr, aql, type, null, std);
         if (!plan || plan.n <= 0 || plan.ac < 0 || plan.re <= plan.ac) {
-          aqlErrors.push({ type, ltr, aql, err: 'invalid plan' });
+          aqlErrors.push({ type, std, ltr, aql, err: 'invalid plan' });
+        } else if (type === 'Reduced' && std === 'iso1999' && (plan.re !== plan.ac + 1 || plan.hasGap)) {
+          aqlErrors.push({ type, std, ltr, aql, err: `unexpected gap ac=${plan.ac} re=${plan.re}` });
         }
       } catch (e) {
-        aqlErrors.push({ type, ltr, aql, err: e.message });
+        aqlErrors.push({ type, std, ltr, aql, err: e.message });
       }
     }
   }
@@ -65,8 +72,19 @@ out.samplePlanning = {
     const p = SP.AQLStandards.getSamplingPlan('K', aql, 'Normal');
     return { aql, n: p.n, usedCode: p.usedCode, ac: p.ac, re: p.re };
   }),
+  aqlKTight: SP.AQLStandards.AQL_VALUES.map(aql => {
+    const p = SP.AQLStandards.getSamplingPlan('K', aql, 'Tightened');
+    return { aql, n: p.n, usedCode: p.usedCode, ac: p.ac, re: p.re };
+  }),
   aqlSTight: SP.AQLStandards.getSamplingPlan('S', 0.025, 'Tightened'),
-  aqlKReduced: SP.AQLStandards.getSamplingPlan('K', 2.5, 'Reduced'),
+  aqlKReducedISO: SP.AQLStandards.AQL_VALUES.map(aql => {
+    const p = SP.AQLStandards.getSamplingPlan('K', aql, 'Reduced', null, 'iso1999');
+    return { aql, n: p.n, usedCode: p.usedCode, ac: p.ac, re: p.re, hasGap: p.hasGap };
+  }),
+  aqlQReducedISO: SP.AQLStandards.getSamplingPlan('Q', 0.025, 'Reduced', null, 'iso1999'),
+  aqlRReducedISO: SP.AQLStandards.getSamplingPlan('R', 0.025, 'Reduced', null, 'iso1999'),
+  aqlKReduced: SP.AQLStandards.getSamplingPlan('K', 2.5, 'Reduced', null, 'iso1999'),
+  aqlKReducedZ14: SP.AQLStandards.getSamplingPlan('K', 2.5, 'Reduced', null, 'z14'),
   aqlTotal,
   aqlErrors,
 };
