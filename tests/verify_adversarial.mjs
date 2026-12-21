@@ -789,6 +789,50 @@ check('UI23: 공통 renderConfidenceBar 전 모듈 적용 & 3요인 GLL 프리�
   degViewSrc.includes('GLL (3요인: 온도+습도+전압')
 );
 
+// 5차 검증: 다중 그룹(3개) 동시 오버레이 / Contour / 다중 행 계산기
+{
+  const g3 = compareGroups({
+    공급사A: [
+      { time: 140, event: 'F' }, { time: 190, event: 'F' }, { time: 240, event: 'F' }, { time: 290, event: 'F' },
+      { time: 330, event: 'F' }, { time: 380, event: 'F' }, { time: 430, event: 'F' }, { time: 470, event: 'C', count: 2 },
+    ],
+    공급사B: [
+      { time: 420, event: 'F' }, { time: 510, event: 'F' }, { time: 600, event: 'F' }, { time: 690, event: 'F' },
+      { time: 780, event: 'F' }, { time: 870, event: 'F' }, { time: 960, event: 'F' }, { time: 1080, event: 'C', count: 2 },
+    ],
+    공급사C: [
+      { time: 900, event: 'F' }, { time: 1050, event: 'F' }, { time: 1200, event: 'F' }, { time: 1360, event: 'F' },
+      { time: 1520, event: 'F' }, { time: 1690, event: 'F' }, { time: 1880, event: 'F' }, { time: 2050, event: 'C', count: 2 },
+    ],
+  }, { distribution: 'weibull', confidence: 0.95 });
+
+  const allHaveCurves = g3.groups.every(g => g.result.contourData && g.result.plotData?.pdf?.length && g.result.plotData?.hf?.length && g.result.plotData?.cdf?.length && g.result.plotData?.sf?.length);
+  const bxMulti = customCalculate(g3.groups[0].result, [1, 5, 10, 50].map(v => ({ type: 'B-life', value: v })));
+  const bxMono = bxMulti[0].result < bxMulti[1].result && bxMulti[1].result < bxMulti[2].result && bxMulti[2].result < bxMulti[3].result;
+  const tMulti = customCalculate(g3.groups[1].result, [
+    { type: 'Probability', value: 300 }, { type: 'Probability', value: 800 },
+    { type: 'Reliability', value: 300 }, { type: 'Reliability', value: 800 },
+  ]);
+  const frSumOk = Math.abs(tMulti[0].result + tMulti[2].result - 1) < 1e-9 && Math.abs(tMulti[1].result + tMulti[3].result - 1) < 1e-9 && tMulti[0].result < tMulti[1].result;
+  check('LA16: 3그룹 compareGroups(Contour/5대 곡선) & 다중 행 Bx·F/R 계산기 정합성',
+    g3.groups.length === 3 && g3.pairwise.length === 3 && allHaveCurves && bxMono && frSumOk,
+    JSON.stringify({ nGrp: g3.groups.length, nPair: g3.pairwise.length, allHaveCurves, bxMono, frSumOk })
+  );
+}
+
+const chartsSrc = readRel('js/ui/charts.js');
+check('UI24: 다중 그룹 칩 필터 / 5대 오버레이 / 기준 그룹 비교표 / 다중 행 계산기',
+  chartsSrc.includes('drawMultiGroupCurve') &&
+  chartsSrc.includes('getGroupColor') &&
+  anaView.includes('multi_group') &&
+  anaView.includes('context-group-bar') &&
+  anaView.includes('adv-ref-group') &&
+  anaView.includes('js-bx-in') &&
+  anaView.includes('js-time-in') &&
+  anaView.includes('drawMultiGroupCurve') &&
+  anaView.includes('drawMultiGroupContour')
+);
+
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력
 // ══════════════════════════════════════════════════════════════

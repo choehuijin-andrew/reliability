@@ -100,6 +100,11 @@ export const Charts = {
     return themePalette().accent;
   },
 
+  getGroupColor(idx = 0) {
+    const palette = seriesPalette();
+    return palette[idx % palette.length];
+  },
+
   applyTheme() {
     const p = themePalette();
     const whiteSeries = ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
@@ -516,7 +521,7 @@ export const Charts = {
     const palette = seriesPalette();
     const datasets = groupItems.map((g, idx) => {
       const pd = g.result.plotData;
-      const color = palette[idx % palette.length];
+      const color = palette[(g.colorIndex ?? idx) % palette.length];
       return {
         label: `그룹 ${g.name}`,
         data: pd.x.map((xv, i) => ({ x: xv, y: pd.cdf[i] * 100 })),
@@ -537,6 +542,66 @@ export const Charts = {
     });
   },
 
+  drawMultiGroupCurve(canvasId, groupItems, { metric = 'cdf', yTitle = '', unit = '시간', yAsPercent = false, showCI = false } = {}) {
+    if (!Array.isArray(groupItems) || groupItems.length === 0) return;
+    const palette = seriesPalette();
+    const scaleY = yAsPercent ? 100 : 1;
+    const datasets = [];
+    groupItems.forEach((g, idx) => {
+      const pd = g.result?.plotData;
+      if (!pd) return;
+      const arr = pd[metric];
+      if (!Array.isArray(arr)) return;
+      const color = palette[(g.colorIndex ?? idx) % palette.length];
+      const pts = (src) => pd.x
+        .map((xv, i) => ({ x: xv, y: src[i] === null || src[i] === undefined ? null : src[i] * scaleY }))
+        .filter(pt => pt.y !== null && Number.isFinite(pt.y));
+
+      datasets.push({
+        label: `그룹 ${g.name}`,
+        data: pts(arr),
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 2.4,
+        pointRadius: 0,
+        fill: false,
+      });
+
+      if (showCI) {
+        const lo = metric === 'cdf' ? pd.cdfLower : metric === 'sf' ? pd.relLower : metric === 'hf' ? pd.hfLower : null;
+        const hi = metric === 'cdf' ? pd.cdfUpper : metric === 'sf' ? pd.relUpper : metric === 'hf' ? pd.hfUpper : null;
+        if (lo && hi && lo.some(v => v !== null)) {
+          datasets.push({
+            label: `${g.name} 상한 CI`,
+            data: pts(hi),
+            borderColor: `${color}66`,
+            borderDash: [4, 4],
+            borderWidth: 1.1,
+            pointRadius: 0,
+            fill: false,
+          });
+          datasets.push({
+            label: `${g.name} 하한 CI`,
+            data: pts(lo),
+            borderColor: `${color}66`,
+            borderDash: [4, 4],
+            borderWidth: 1.1,
+            pointRadius: 0,
+            fill: false,
+          });
+        }
+      }
+    });
+    this.createOrUpdate(canvasId, {
+      type: 'line',
+      data: { datasets },
+      options: baseOptions(formatTimeAxis(unit), yTitle, {
+        xScale: { type: 'logarithmic' },
+        yScale: yAsPercent ? { min: 0, max: 100 } : { beginAtZero: true },
+      }),
+    });
+  },
+
   drawMultiGroupContour(canvasId, groupItems) {
     const palette = seriesPalette();
     const datasets = [];
@@ -547,23 +612,23 @@ export const Charts = {
       if (!cd) return;
       labelX = cd.labelX;
       labelY = cd.labelY;
-      const color = palette[idx % palette.length];
+      const color = palette[(g.colorIndex ?? idx) % palette.length];
       datasets.push({
         label: `그룹 ${g.name} (${Math.round(cd.confidence * 100)}%)`,
         data: cd.contourPoints,
         borderColor: color,
-        backgroundColor: `${color}22`,
+        backgroundColor: `${color}1f`,
         showLine: true,
         fill: true,
         pointRadius: 0,
-        borderWidth: 2.1,
+        borderWidth: 2.3,
       });
       datasets.push({
         label: `${g.name} MLE`,
         data: [{ x: cd.mleX, y: cd.mleY }],
         borderColor: color,
         backgroundColor: color,
-        pointRadius: 6,
+        pointRadius: 6.5,
         pointStyle: 'star',
         showLine: false,
       });
@@ -1105,7 +1170,7 @@ export const Charts = {
   /**
    * 다중 그룹(A/B) 확률지 동시 오버레이 (실제 % 눈금 + 실제 시간 눈금)
    */
-  drawMultiGroupProbPlot(canvasId, groupItems, distName, unit = '시간') {
+  drawMultiGroupProbPlot(canvasId, groupItems, distName, unit = '시간', { showCI = false } = {}) {
     if (!Array.isArray(groupItems) || groupItems.length === 0) return;
     const p = themePalette();
     const palette = seriesPalette();
@@ -1134,7 +1199,7 @@ export const Charts = {
     groupItems.forEach((g, idx) => {
       const pp = g.result?.probPlot;
       if (!pp) return;
-      const color = palette[idx % palette.length];
+      const color = palette[(g.colorIndex ?? idx) % palette.length];
       datasets.push({
         label: `${g.name} 관측점`,
         data: pp.xPts.map((x, i) => ({ x, y: pp.yPts[i] })),
@@ -1152,6 +1217,44 @@ export const Charts = {
         showLine: true,
         fill: false,
       });
+      if (showCI && g.result?.plotData?.x && g.result?.plotData?.cdfLower && g.result?.plotData?.cdfUpper) {
+        const pd = g.result.plotData;
+        const mapBand = (arr) => pd.x
+          .map((t, i) => {
+            const f = arr[i];
+            if (f === null || f === undefined || !Number.isFinite(f)) return null;
+            if (isLogX && t <= 0) return null;
+            const fc = Math.min(0.999, Math.max(0.001, f));
+            const yv = toY(fc);
+            if (!Number.isFinite(yv)) return null;
+            return { x: isLogX ? Math.log(t) : t, y: yv };
+          })
+          .filter(Boolean);
+        const loPts = mapBand(pd.cdfLower);
+        const hiPts = mapBand(pd.cdfUpper);
+        if (loPts.length >= 2 && hiPts.length >= 2) {
+          datasets.push({
+            label: `${g.name} CI 상한`,
+            data: hiPts,
+            borderColor: `${color}66`,
+            borderWidth: 1.1,
+            borderDash: [5, 4],
+            pointRadius: 0,
+            showLine: true,
+            fill: false,
+          });
+          datasets.push({
+            label: `${g.name} CI 하한`,
+            data: loPts,
+            borderColor: `${color}66`,
+            borderWidth: 1.1,
+            borderDash: [5, 4],
+            pointRadius: 0,
+            showLine: true,
+            fill: false,
+          });
+        }
+      }
     });
 
     this.createOrUpdate(canvasId, {

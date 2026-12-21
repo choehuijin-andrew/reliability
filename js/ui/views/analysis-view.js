@@ -90,6 +90,19 @@ const SAMPLES = {
       [790, 'F', 1, '개선(B)'], [880, 'F', 1, '개선(B)'], [980, 'F', 1, '개선(B)'], [1100, 'C', 2, '개선(B)'],
     ],
   },
+  multi_group: {
+    label: '3개 공급사 비교 (A / B / C)',
+    mode: 'standard',
+    useGroups: true,
+    rows: [
+      [140, 'F', 1, '공급사A'], [190, 'F', 1, '공급사A'], [240, 'F', 1, '공급사A'], [290, 'F', 1, '공급사A'],
+      [330, 'F', 1, '공급사A'], [380, 'F', 1, '공급사A'], [430, 'F', 1, '공급사A'], [470, 'C', 2, '공급사A'],
+      [420, 'F', 1, '공급사B'], [510, 'F', 1, '공급사B'], [600, 'F', 1, '공급사B'], [690, 'F', 1, '공급사B'],
+      [780, 'F', 1, '공급사B'], [870, 'F', 1, '공급사B'], [960, 'F', 1, '공급사B'], [1080, 'C', 2, '공급사B'],
+      [900, 'F', 1, '공급사C'], [1050, 'F', 1, '공급사C'], [1200, 'F', 1, '공급사C'], [1360, 'F', 1, '공급사C'],
+      [1520, 'F', 1, '공급사C'], [1690, 'F', 1, '공급사C'], [1880, 'F', 1, '공급사C'], [2050, 'C', 2, '공급사C'],
+    ],
+  },
   competing: {
     label: '경쟁 위험 (3종 고장모드)',
     mode: 'competing',
@@ -117,6 +130,13 @@ const localState = {
   selectedDist: 'auto',
   targetB10: '',
   showProbCI: true,
+  groupViewMode: 'overlay',
+  selectedGroupNames: null,
+  refGroupName: null,
+  showMultiCI: false,
+  calcBxRows: [1, 5, 10, 50],
+  calcTimeRows: null,
+  calcTimeMetric: 'F',
   rawRows: SAMPLES.electronic.rows.map(r => r.slice()),
   result: null,
   groupResult: null,
@@ -182,25 +202,85 @@ function formatParamSummary(r) {
   return '';
 }
 
+function getGroupContext() {
+  if (!localState.useGroups || !localState.groupResult?.groups || localState.groupResult.groups.length < 2) {
+    return { isMulti: false, allGroups: [], activeGroups: [], isOverlay: false, activeSingle: null };
+  }
+  const allGroups = localState.groupResult.groups.map((g, idx) => ({ ...g, colorIndex: idx }));
+  const allNames = allGroups.map(g => g.name);
+  if (!Array.isArray(localState.selectedGroupNames) || !localState.selectedGroupNames.some(n => allNames.includes(n))) {
+    localState.selectedGroupNames = allNames.slice();
+  }
+  const activeGroups = allGroups.filter(g => localState.selectedGroupNames.includes(g.name));
+  const safeActive = activeGroups.length > 0 ? activeGroups : allGroups;
+  const isOverlay = localState.groupViewMode === 'overlay' && safeActive.length >= 2;
+  const idx = Math.max(0, Math.min(localState.activeGroupIdx, safeActive.length - 1));
+  const activeSingle = safeActive[idx] || safeActive[0];
+  return { isMulti: true, allGroups, activeGroups: safeActive, isOverlay, activeSingle };
+}
+
+function findPairMetrics(gr, refName, targetName) {
+  const list = gr?.pairwise || [];
+  for (const pw of list) {
+    if (pw.groupA === refName && pw.groupB === targetName) {
+      return { lrt: pw.lrt, b10Ratio: pw.b10Ratio, b10RatioCI: pw.b10RatioCI, contourOverlap: pw.contourOverlap };
+    }
+    if (pw.groupB === refName && pw.groupA === targetName) {
+      const invRatio = pw.b10Ratio ? 1 / pw.b10Ratio : null;
+      const invCI = (pw.b10RatioCI && pw.b10RatioCI[0] > 0 && pw.b10RatioCI[1] > 0)
+        ? [1 / pw.b10RatioCI[1], 1 / pw.b10RatioCI[0]]
+        : null;
+      return { lrt: pw.lrt, b10Ratio: invRatio, b10RatioCI: invCI, contourOverlap: pw.contourOverlap };
+    }
+  }
+  return null;
+}
+
 function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx' } = {}) {
+  const gctx = getGroupContext();
   const hasMixture = !(localState.useGroups || localState.dataMode === 'competing')
     && r.comparison?.some(c => c.dist === 'weibull_mixture');
   const distKeys = hasMixture
     ? ['weibull', 'lognormal', 'normal', 'exponential', 'weibull_mixture']
     : ['weibull', 'lognormal', 'normal', 'exponential'];
+  const summaryChipText = gctx.isOverlay
+    ? `${gctx.activeGroups.length}/${gctx.allGroups.length}개 그룹 동시 비교`
+    : formatParamSummary(r);
+
+  const groupBarHtml = gctx.isMulti ? `
+    <div class="context-group-bar">
+      <div class="seg-tabs" style="margin:0">
+        <button type="button" class="seg-btn${localState.groupViewMode === 'overlay' ? ' active' : ''}" data-gmode="overlay">전체 겹쳐보기</button>
+        <button type="button" class="seg-btn${localState.groupViewMode === 'single' ? ' active' : ''}" data-gmode="single">개별 보기</button>
+      </div>
+      ${localState.groupViewMode === 'overlay' ? `
+      <div class="group-chip-list">
+        ${gctx.allGroups.map(g => {
+          const checked = gctx.activeGroups.some(a => a.name === g.name);
+          const color = Charts.getGroupColor(g.colorIndex);
+          return `<label class="group-chip${checked ? ' active' : ''}">
+            <input type="checkbox" class="js-grp-chk" data-gname="${escHtml(g.name)}"${checked ? ' checked' : ''}>
+            <span class="group-chip-dot" style="background:${color}"></span>
+            <span>${escHtml(g.name)} (${g.result.dataSummary.nFailures}F/${g.result.dataSummary.nCensored}C)</span>
+          </label>`;
+        }).join('')}
+      </div>` : renderGroupSwitcherHtml()}
+    </div>` : '';
+
   return `<div class="glass-card context-bar">
     <div class="context-bar-left">
       <label for="${idPrefix}-dist-sel" class="muted-text" style="margin:0;font-size:0.78rem;white-space:nowrap">분포:</label>
       <select id="${idPrefix}-dist-sel" class="js-ctx-dist" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.82rem">
         ${distKeys.map(k => `<option value="${k}"${r.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k] || k)}</option>`).join('')}
       </select>
-      <span class="param-summary-chip">${escHtml(formatParamSummary(r))}</span>
+      <span class="param-summary-chip">${escHtml(summaryChipText)}</span>
       ${extraLeft}
     </div>
     <div class="context-bar-right">
       ${renderConfControlHtml(idPrefix, localState.confidence)}
-      ${renderGroupSwitcherHtml()}
+      ${!gctx.isMulti ? renderGroupSwitcherHtml() : ''}
     </div>
+    ${groupBarHtml}
   </div>`;
 }
 
@@ -217,6 +297,26 @@ function bindContextBar(body, idPrefix, onUpdate) {
       }
     });
   }
+  body.querySelectorAll('[data-gmode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localState.groupViewMode = btn.dataset.gmode;
+      onUpdate();
+    });
+  });
+  body.querySelectorAll('.js-grp-chk').forEach(chk => {
+    chk.addEventListener('change', () => {
+      const checked = Array.from(body.querySelectorAll('.js-grp-chk'))
+        .filter(c => c.checked)
+        .map(c => c.dataset.gname);
+      if (checked.length === 0) {
+        chk.checked = true;
+        showToast('최소 1개 이상의 그룹은 선택되어야 합니다.');
+        return;
+      }
+      localState.selectedGroupNames = checked;
+      onUpdate();
+    });
+  });
   bindConfControl(body, idPrefix, onUpdate);
   bindGroupSwitcher(body, onUpdate);
 }
@@ -261,11 +361,8 @@ function getActiveResult() {
       return estModes[idx].result;
     }
   }
-  if (localState.useGroups && localState.groupResult?.groups?.length >= 2) {
-    const idx = Math.max(0, Math.min(localState.activeGroupIdx, localState.groupResult.groups.length - 1));
-    localState.activeGroupIdx = idx;
-    return localState.groupResult.groups[idx].result;
-  }
+  const gctx = getGroupContext();
+  if (gctx.isMulti) return gctx.activeSingle.result;
   return localState.result;
 }
 
@@ -1128,23 +1225,29 @@ function renderChartsTab(body, ctx) {
     body.innerHTML = `<div class="glass-card empty-state">먼저 "1. 데이터 입력 &amp; 요약"에서 분석을 실행해 주세요.</div>`;
     return;
   }
+  const gctx = getGroupContext();
   const unit = ctx.state.unit;
   const distName = DIST_LABELS[r.distribution] || r.distribution;
   const cPct = Math.round(r.confidence * 100);
-  body.innerHTML = `
-    ${renderContextBarHtml(r, {
-      idPrefix: 'charts',
-      extraLeft: `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
+  const ciToggleHtml = gctx.isOverlay
+    ? `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
+        <input type="checkbox" id="charts-show-multi-ci"${localState.showMultiCI ? ' checked' : ''} style="width:auto">
+        다중 ${cPct}% CI 밴드 (2그룹 이하 권장)
+      </label>`
+    : `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
         <input type="checkbox" id="charts-show-ci"${localState.showProbCI ? ' checked' : ''} style="width:auto">
         확률지 ${cPct}% CI 밴드
-      </label>`,
-    })}
+      </label>`;
+
+  const showCI = gctx.isOverlay ? localState.showMultiCI : localState.showProbCI;
+  body.innerHTML = `
+    ${renderContextBarHtml(r, { idPrefix: 'charts', extraLeft: ciToggleHtml })}
     <div class="glass-card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem;margin-bottom:0.85rem">
-        <h3 class="section-title" style="margin:0">${escHtml(distName)} — 신뢰성 곡선 &amp; 확률지</h3>
+        <h3 class="section-title" style="margin:0">${escHtml(distName)} — ${gctx.isOverlay ? `다중 그룹(${gctx.activeGroups.length}개) 동시 오버레이` : '신뢰성 곡선 &amp; 확률지'}</h3>
       </div>
       <div style="margin-bottom:1rem">
-        <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${localState.showProbCI ? ` · ${cPct}% CI` : ''})</h4>
+        <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${showCI ? ` · ${cPct}% CI` : ''})</h4>
         <div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>
       </div>
       <div class="grid-2" style="margin-bottom:1rem">
@@ -1163,16 +1266,28 @@ function renderChartsTab(body, ctx) {
     localState.showProbCI = Boolean(e.target.checked);
     renderChartsTab(body, ctx);
   });
-  const pd = r.plotData;
-  Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도 (${cPct}% CI)`, color: '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)' });
-  Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도 (${cPct}% CI)`, color: '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)' });
-  Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: '#d97706', unit, yTitle: 'f(t)' });
-  Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률 (${cPct}% CI)`, color: '#7c3aed', unit, yTitle: 'h(t)' });
-  Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit, {
-    plotData: pd,
-    showCI: localState.showProbCI,
-    confidence: r.confidence,
+  body.querySelector('#charts-show-multi-ci')?.addEventListener('change', (e) => {
+    localState.showMultiCI = Boolean(e.target.checked);
+    renderChartsTab(body, ctx);
   });
+  if (gctx.isOverlay) {
+    Charts.drawMultiGroupProbPlot('ana-prob', gctx.activeGroups, distName, unit, { showCI: localState.showMultiCI });
+    Charts.drawMultiGroupCurve('ana-pdf', gctx.activeGroups, { metric: 'pdf', yTitle: 'f(t)', unit, yAsPercent: false });
+    Charts.drawMultiGroupCurve('ana-hf', gctx.activeGroups, { metric: 'hf', yTitle: 'h(t)', unit, yAsPercent: false, showCI: localState.showMultiCI });
+    Charts.drawMultiGroupCurve('ana-cdf', gctx.activeGroups, { metric: 'cdf', yTitle: 'F(t) (%)', unit, yAsPercent: true, showCI: localState.showMultiCI });
+    Charts.drawMultiGroupCurve('ana-sf', gctx.activeGroups, { metric: 'sf', yTitle: 'R(t) (%)', unit, yAsPercent: true, showCI: localState.showMultiCI });
+  } else {
+    const pd = r.plotData;
+    Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도 (${cPct}% CI)`, color: '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)' });
+    Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도 (${cPct}% CI)`, color: '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)' });
+    Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: '#d97706', unit, yTitle: 'f(t)' });
+    Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률 (${cPct}% CI)`, color: '#7c3aed', unit, yTitle: 'h(t)' });
+    Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit, {
+      plotData: pd,
+      showCI: localState.showProbCI,
+      confidence: r.confidence,
+    });
+  }
 }
 
 function renderAdvancedTab(body, ctx) {
@@ -1181,10 +1296,148 @@ function renderAdvancedTab(body, ctx) {
     body.innerHTML = `<div class="glass-card empty-state">먼저 분석을 실행해 주세요.</div>`;
     return;
   }
+  const gctx = getGroupContext();
+  const cPct = Math.round(r.confidence * 100);
+  const canSwitchWeibull = !r.contourData && r.distribution !== 'weibull';
+
+  if (gctx.isOverlay) {
+    const gr = localState.groupResult;
+    const activeNames = gctx.activeGroups.map(g => g.name);
+    const refName = activeNames.includes(localState.refGroupName) ? localState.refGroupName : activeNames[0];
+    localState.refGroupName = refName;
+
+    const headCols = r.distribution === 'weibull'
+      ? `<th>그룹</th><th>η (${cPct}% CI)</th><th>β (${cPct}% CI)</th><th>B10 (${cPct}% CI)</th><th>기준 대비 (배수 · LRT p)</th>`
+      : (r.distribution === 'lognormal' || r.distribution === 'normal')
+      ? `<th>그룹</th><th>μ (${cPct}% CI)</th><th>σ (${cPct}% CI)</th><th>B10 (${cPct}% CI)</th><th>기준 대비 (배수 · LRT p)</th>`
+      : `<th>그룹</th><th>λ (${cPct}% CI)</th><th>MTTF</th><th>B10 (${cPct}% CI)</th><th>기준 대비 (배수 · LRT p)</th>`;
+
+    const multiRows = gctx.activeGroups.map(g => {
+      const gp = g.result.params;
+      const gfi = g.result.fisherCI;
+      const gb10 = g.result.bxLife?.B10;
+      const dot = `<span class="group-chip-dot" style="background:${Charts.getGroupColor(g.colorIndex)};margin-right:0.35rem;vertical-align:middle"></span>`;
+      const pm = g.name === refName ? null : findPairMetrics(gr, refName, g.name);
+      const refCell = g.name === refName
+        ? '<span class="muted-text">기준 (Ref)</span>'
+        : pm
+        ? `${pm.b10Ratio ? `<strong>${pm.b10Ratio.toFixed(2)}배</strong>` : '—'} · p=${pm.lrt ? (pm.lrt.pValue < 0.0001 ? '<0.0001' : pm.lrt.pValue.toFixed(4)) : '—'}`
+        : '—';
+      const b10Cell = gb10 ? `${fmtNum(gb10.estimate, 1)}<div class="muted-text" style="font-size:0.72rem">${fmtCI(gb10.lower, gb10.upper, 1)}</div>` : '—';
+      if (r.distribution === 'weibull') {
+        return `<tr>
+          <td class="nowrap-cell">${dot}<strong>${escHtml(g.name)}</strong></td>
+          <td class="nowrap-cell">${fmtNum(gp.alpha, 2)}<div class="muted-text" style="font-size:0.72rem">${gfi ? fmtCI(gfi.alphaLower, gfi.alphaUpper, 1) : '—'}</div></td>
+          <td class="nowrap-cell">${fmtNum(gp.beta, 3)}<div class="muted-text" style="font-size:0.72rem">${gfi ? fmtCI(gfi.betaLower, gfi.betaUpper, 2) : '—'}</div></td>
+          <td class="nowrap-cell">${b10Cell}</td>
+          <td class="nowrap-cell">${refCell}</td>
+        </tr>`;
+      }
+      if (r.distribution === 'lognormal' || r.distribution === 'normal') {
+        return `<tr>
+          <td class="nowrap-cell">${dot}<strong>${escHtml(g.name)}</strong></td>
+          <td class="nowrap-cell">${fmtNum(gp.mu, 3)}<div class="muted-text" style="font-size:0.72rem">${gfi ? fmtCI(gfi.muLower, gfi.muUpper, 2) : '—'}</div></td>
+          <td class="nowrap-cell">${fmtNum(gp.sigma, 3)}<div class="muted-text" style="font-size:0.72rem">${gfi ? fmtCI(gfi.sigmaLower, gfi.sigmaUpper, 2) : '—'}</div></td>
+          <td class="nowrap-cell">${b10Cell}</td>
+          <td class="nowrap-cell">${refCell}</td>
+        </tr>`;
+      }
+      return `<tr>
+        <td class="nowrap-cell">${dot}<strong>${escHtml(g.name)}</strong></td>
+        <td class="nowrap-cell">${fmtNum(gp.lambda, 6)}<div class="muted-text" style="font-size:0.72rem">${gfi ? fmtCI(gfi.lambdaLower, gfi.lambdaUpper, 5) : '—'}</div></td>
+        <td class="nowrap-cell">${fmtNum(g.result.mttf, 1)}</td>
+        <td class="nowrap-cell">${b10Cell}</td>
+        <td class="nowrap-cell">${refCell}</td>
+      </tr>`;
+    }).join('');
+
+    const activePairs = (gr.pairwise || []).filter(pw => activeNames.includes(pw.groupA) && activeNames.includes(pw.groupB));
+    const hasContours = gctx.activeGroups.some(g => Boolean(g.result.contourData));
+    const overlapHtml = hasContours && activePairs.length > 0
+      ? `<div class="overlap-badge-bar">${activePairs.map(pw => {
+          const isSep = pw.contourOverlap === false;
+          const isOvl = pw.contourOverlap === true;
+          if (!isSep && !isOvl) return '';
+          return `<span class="overlap-pill ${isSep ? 'sep' : 'ovl'}">${escHtml(pw.groupA)}↔${escHtml(pw.groupB)}: ${isSep ? '분리 (유의차)' : '중첩'}</span>`;
+        }).join('')}</div>`
+      : '';
+
+    body.innerHTML = `
+      ${renderContextBarHtml(r, { idPrefix: 'adv' })}
+      <div class="grid-2">
+        <div class="glass-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
+            <h3 class="section-title" style="margin:0">다중 그룹 모수 · CI 비교 (${cPct}%)</h3>
+            <div style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem">
+              <label for="adv-ref-group" style="margin:0;white-space:nowrap">기준 그룹:</label>
+              <select id="adv-ref-group" style="width:auto;height:30px;padding:0.15rem 0.5rem;font-size:0.78rem">
+                ${activeNames.map(n => `<option value="${escHtml(n)}"${n === refName ? ' selected' : ''}>${escHtml(n)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="table-wrapper">
+            <table class="compact-ci-table" data-export-table="life-multi-params.csv">
+              <thead><tr>${headCols}</tr></thead>
+              <tbody>${multiRows}</tbody>
+            </table>
+          </div>
+          ${activePairs.length > 0 ? `
+          <details class="adv-panel" style="margin-top:0.85rem">
+            <summary>전체 쌍별 비교 행렬 (${activePairs.length}쌍)</summary>
+            <div class="adv-panel-body">
+              <div class="table-wrapper">
+                <table class="compact-ci-table" data-export-table="life-multi-pairwise.csv">
+                  <thead><tr><th>비교 쌍</th><th>LRT (D)</th><th>p-value</th><th>B10 배수 CI</th><th>Contour</th></tr></thead>
+                  <tbody>${activePairs.map(pw => `<tr>
+                    <td class="nowrap-cell"><strong>${escHtml(pw.groupA)} vs ${escHtml(pw.groupB)}</strong></td>
+                    <td class="nowrap-cell">${pw.lrt ? pw.lrt.stat.toFixed(2) : '—'}</td>
+                    <td class="nowrap-cell">${pw.lrt ? (pw.lrt.pValue < 0.0001 ? '< 0.0001' : pw.lrt.pValue.toFixed(4)) : '—'}</td>
+                    <td class="nowrap-cell">${pw.b10Ratio ? `${pw.b10Ratio.toFixed(2)}배${pw.b10RatioCI ? ` ${fmtCI(pw.b10RatioCI[0], pw.b10RatioCI[1], 2)}` : ''}` : '—'}</td>
+                    <td class="nowrap-cell">${pw.contourOverlap === false ? '분리' : pw.contourOverlap === true ? '중첩' : '—'}</td>
+                  </tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>
+          </details>` : ''}
+        </div>
+        <div class="glass-card">
+          <h3 class="section-title">다중 그룹 공동 신뢰영역 Contour Plot (${escHtml(DIST_LABELS[r.distribution] || r.distribution)} · ${cPct}%)</h3>
+          <p class="muted-text" style="margin-bottom:0.65rem;font-size:0.78rem">타원이 서로 분리될수록 통계적으로 유의한 수명/형상 차이가 있습니다. 상단 칩으로 원하는 그룹만 선택해 비교할 수 있습니다.</p>
+          ${hasContours
+            ? `<div class="chart-container" style="height:310px"><canvas id="ana-contour"></canvas></div>${overlapHtml}`
+            : `<div class="empty-state">
+                <div>현재 분포는 2모수 Contour Plot을 지원하지 않거나 데이터가 부족합니다.</div>
+                ${canSwitchWeibull ? `<button type="button" id="ana-switch-weibull" class="btn btn-secondary btn-sm" style="margin-top:0.75rem">Weibull 2P로 전환하여 Contour 보기</button>` : ''}
+              </div>`}
+        </div>
+      </div>`;
+
+    bindContextBar(body, 'adv', () => renderAdvancedTab(body, ctx));
+    body.querySelector('#adv-ref-group')?.addEventListener('change', (e) => {
+      localState.refGroupName = e.target.value;
+      renderAdvancedTab(body, ctx);
+    });
+    const swBtn = body.querySelector('#ana-switch-weibull');
+    if (swBtn) {
+      swBtn.addEventListener('click', () => {
+        try {
+          localState.selectedDist = 'weibull';
+          recomputeFromState();
+          renderAdvancedTab(body, ctx);
+          showToast('Weibull 2P로 전환하여 Contour Plot을 표시했습니다.');
+        } catch (e) {
+          showToast(`Weibull 2P 전환 실패: ${e.message}`);
+        }
+      });
+    }
+    bindCommonInteractions(body);
+    if (hasContours) Charts.drawMultiGroupContour('ana-contour', gctx.activeGroups);
+    return;
+  }
+
   const fi = r.fisherCI;
   const lr = r.profileLRCI;
   const p = r.params;
-  const cPct = Math.round(r.confidence * 100);
 
   let rows = '';
   let evRows = '';
@@ -1213,7 +1466,6 @@ function renderAdvancedTab(body, ctx) {
     rows = `<tr><td colspan="4" class="muted-text" style="white-space:normal">혼합 분포(5모수)는 단일 모수 신뢰구간 및 Contour 플롯 대상이 아닙니다.</td></tr>`;
   }
 
-  const canSwitchWeibull = !r.contourData && r.distribution !== 'weibull';
   body.innerHTML = `
     ${renderContextBarHtml(r, { idPrefix: 'adv' })}
     <div class="grid-2">
@@ -1263,13 +1515,87 @@ function renderCalculatorTab(body, ctx) {
     body.innerHTML = `<div class="glass-card empty-state">먼저 분석을 실행해 주세요.</div>`;
     return;
   }
+  const gctx = getGroupContext();
   const unit = ctx.state.unit;
   const unitShort = unit === '시간' ? 'h' : unit;
   const cPct = Math.round((r.confidence ?? localState.confidence / 100) * 100);
   const fmtPosDefault = (v) => (Number.isFinite(v) && v > 0) ? (v >= 10 ? Math.round(v) : Number(v.toPrecision(3))) : 1;
-  const defFt = fmtPosDefault(r.mttf);
-  const rawB10 = r.bxLife?.B10?.estimate;
-  const defRt = fmtPosDefault((Number.isFinite(rawB10) && rawB10 > 0) ? rawB10 : (r.mttf * 0.5));
+  const makeDefaultTimes = (res) => {
+    const candidates = [res.bxLife?.B10?.estimate, res.bxLife?.B50?.estimate, res.mttf]
+      .filter(v => Number.isFinite(v) && v > 0)
+      .map(fmtPosDefault);
+    const uniq = Array.from(new Set(candidates)).sort((a, b) => a - b);
+    return uniq.length > 0 ? uniq : [100, 500, 1000];
+  };
+
+  if (!Array.isArray(localState.calcBxRows) || localState.calcBxRows.length === 0) {
+    localState.calcBxRows = [1, 5, 10, 50];
+  }
+  if (!Array.isArray(localState.calcTimeRows) || localState.calcTimeRows.length === 0) {
+    localState.calcTimeRows = makeDefaultTimes(r);
+  }
+
+  const ciOpt = () => ({ ciMethod: localState.ciMethod });
+  const tag = () => `${cPct}% ${localState.ciMethod === 'likelihood' ? 'Profile LR' : 'Wald'}`;
+  const dotFor = (g) => `<span class="group-chip-dot" style="background:${Charts.getGroupColor(g.colorIndex)};margin-right:0.3rem;vertical-align:middle"></span>`;
+
+  const renderBxTableHtml = () => {
+    const rows = localState.calcBxRows;
+    const head = gctx.isOverlay
+      ? `<tr><th>고장률 x (%)</th>${gctx.activeGroups.map(g => `<th class="nowrap-cell">${dotFor(g)}${escHtml(g.name)} (${tag()})</th>`).join('')}<th></th></tr>`
+      : `<tr><th>고장률 x (%)</th><th>추정 수명 (${escHtml(unit)})</th><th>하한 (${tag()})</th><th>상한 (${tag()})</th><th></th></tr>`;
+    const bodyRows = rows.map((xv, i) => {
+      const valid = Number.isFinite(xv) && xv > 0 && xv < 100;
+      const inputCell = `<td class="nowrap-cell"><div class="input-with-unit" style="width:96px"><input type="number" class="calc-inline-input js-bx-in" data-idx="${i}" value="${Number.isFinite(xv) ? xv : ''}" min="0.01" max="99.9" step="1"><span class="input-unit" style="right:0.4rem;font-size:0.75rem">%</span></div></td>`;
+      const delCell = `<td style="width:40px;text-align:center"><button type="button" class="btn btn-secondary btn-xs js-bx-del" data-idx="${i}"${rows.length <= 1 ? ' disabled' : ''}>×</button></td>`;
+      if (!valid) {
+        const span = gctx.isOverlay ? gctx.activeGroups.length : 3;
+        return `<tr>${inputCell}<td colspan="${span}" class="muted-text">0 &lt; x &lt; 100 값을 입력하세요.</td>${delCell}</tr>`;
+      }
+      if (gctx.isOverlay) {
+        const cells = gctx.activeGroups.map(g => {
+          const [res] = customCalculate(g.result, [{ type: 'B-life', value: xv }], ciOpt());
+          return `<td class="nowrap-cell"><strong>${fmtNum(res.result, 1)} ${escHtml(unitShort)}</strong><div class="muted-text" style="font-size:0.72rem">${fmtCI(res.lower, res.upper, 1)}</div></td>`;
+        }).join('');
+        return `<tr>${inputCell}${cells}${delCell}</tr>`;
+      }
+      const [res] = customCalculate(r, [{ type: 'B-life', value: xv }], ciOpt());
+      return `<tr>${inputCell}<td class="nowrap-cell"><strong>${fmtNum(res.result, 1)}</strong></td><td class="nowrap-cell">${Number.isFinite(res.lower) ? fmtNum(res.lower, 1) : '—'}</td><td class="nowrap-cell">${Number.isFinite(res.upper) ? fmtNum(res.upper, 1) : '—'}</td>${delCell}</tr>`;
+    }).join('');
+    return `<div class="table-wrapper"><table class="compact-ci-table" data-export-table="life-bx-calculator.csv"><thead>${head}</thead><tbody>${bodyRows}</tbody></table></div>`;
+  };
+
+  const renderTimeTableHtml = () => {
+    const rows = localState.calcTimeRows;
+    const isF = localState.calcTimeMetric !== 'R';
+    const qType = isF ? 'Probability' : 'Reliability';
+    const head = gctx.isOverlay
+      ? `<tr><th>시점 t (${escHtml(unitShort)})</th>${gctx.activeGroups.map(g => `<th class="nowrap-cell">${dotFor(g)}${escHtml(g.name)} ${isF ? 'F(t)' : 'R(t)'} (${tag()})</th>`).join('')}<th></th></tr>`
+      : `<tr><th>시점 t (${escHtml(unitShort)})</th><th>불신뢰도 F(t) (${tag()})</th><th>신뢰도 R(t) (${tag()})</th><th></th></tr>`;
+    const bodyRows = rows.map((tv, i) => {
+      const valid = Number.isFinite(tv) && tv > 0;
+      const inputCell = `<td class="nowrap-cell"><input type="number" class="calc-inline-input js-time-in" data-idx="${i}" value="${Number.isFinite(tv) ? tv : ''}" min="0.01" step="10"></td>`;
+      const delCell = `<td style="width:40px;text-align:center"><button type="button" class="btn btn-secondary btn-xs js-time-del" data-idx="${i}"${rows.length <= 1 ? ' disabled' : ''}>×</button></td>`;
+      if (!valid) {
+        const span = gctx.isOverlay ? gctx.activeGroups.length : 2;
+        return `<tr>${inputCell}<td colspan="${span}" class="muted-text">0보다 큰 시점을 입력하세요.</td>${delCell}</tr>`;
+      }
+      if (gctx.isOverlay) {
+        const cells = gctx.activeGroups.map(g => {
+          const [res] = customCalculate(g.result, [{ type: qType, value: tv }], ciOpt());
+          return `<td class="nowrap-cell"><strong style="color:var(--${isF ? 'danger' : 'success'})">${fmtPct(res.result, 2)}</strong><div class="muted-text" style="font-size:0.72rem">[${fmtPct(res.lower, 2)} ~ ${fmtPct(res.upper, 2)}]</div></td>`;
+        }).join('');
+        return `<tr>${inputCell}${cells}${delCell}</tr>`;
+      }
+      const [rf, rr] = customCalculate(r, [{ type: 'Probability', value: tv }, { type: 'Reliability', value: tv }], ciOpt());
+      return `<tr>${inputCell}
+        <td class="nowrap-cell"><strong style="color:var(--danger)">${fmtPct(rf.result, 2)}</strong><div class="muted-text" style="font-size:0.72rem">[${fmtPct(rf.lower, 2)} ~ ${fmtPct(rf.upper, 2)}]</div></td>
+        <td class="nowrap-cell"><strong style="color:var(--success)">${fmtPct(rr.result, 2)}</strong><div class="muted-text" style="font-size:0.72rem">[${fmtPct(rr.lower, 2)} ~ ${fmtPct(rr.upper, 2)}]</div></td>
+        ${delCell}</tr>`;
+    }).join('');
+    return `<div class="table-wrapper"><table class="compact-ci-table" data-export-table="life-time-calculator.csv"><thead>${head}</thead><tbody>${bodyRows}</tbody></table></div>`;
+  };
+
   body.innerHTML = `
     ${renderContextBarHtml(r, {
       idPrefix: 'calc',
@@ -1278,78 +1604,94 @@ function renderCalculatorTab(body, ctx) {
         <option value="likelihood"${localState.ciMethod === 'likelihood' ? ' selected' : ''}>Profile LR CI (정밀)</option>
       </select>`,
     })}
-    <div class="grid-3">
-      <div class="glass-card">
-        <h3 class="section-title">Bx 수명 계산</h3>
-        ${labelWithHelp('고장률 x (%)', '예: 10 입력 시 B10 수명 및 신뢰구간을 계산합니다.', 'calc-bx')}
-        <div class="input-with-unit"><input type="number" id="calc-bx" value="10" min="0.01" max="99.9" step="1"><span class="input-unit">%</span></div>
-        <button type="button" id="btn-calc-bx" class="btn btn-primary" style="width:100%;margin-top:0.85rem">계산</button>
-        <div id="out-calc-bx" style="margin-top:0.85rem"></div>
+    <div class="glass-card" style="margin-bottom:1rem">
+      <div class="calc-toolbar">
+        <h3 class="section-title" style="margin:0">Bx 수명 동시 계산기 (다중 행)</h3>
+        <div style="display:flex;gap:0.35rem;flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary btn-xs js-bx-preset" data-vals="1,5,10,50">B1 · B5 · B10 · B50</button>
+          <button type="button" class="btn btn-secondary btn-xs js-bx-preset" data-vals="5,10,63.2">B5 · B10 · B63.2</button>
+          <button type="button" id="btn-bx-add" class="btn btn-primary btn-xs">+ 행 추가</button>
+        </div>
       </div>
-      <div class="glass-card">
-        <h3 class="section-title">시점별 불신뢰도 F(t)</h3>
-        ${labelWithHelp(`시간 t (${unitShort})`, '해당 시점까지 누적 고장 확률을 계산합니다.', 'calc-ft')}
-        <div class="input-with-unit"><input type="number" id="calc-ft" value="${defFt}" min="0.01" step="10"><span class="input-unit">${escHtml(unitShort)}</span></div>
-        <button type="button" id="btn-calc-ft" class="btn btn-primary" style="width:100%;margin-top:0.85rem">계산</button>
-        <div id="out-calc-ft" style="margin-top:0.85rem"></div>
+      <div id="calc-bx-wrap">${renderBxTableHtml()}</div>
+    </div>
+    <div class="glass-card">
+      <div class="calc-toolbar">
+        <h3 class="section-title" style="margin:0">시점별 불신뢰도 F(t) · 신뢰도 R(t) 동시 계산기 (다중 행)</h3>
+        <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center">
+          ${gctx.isOverlay ? `<div class="seg-tabs" style="margin:0">
+            <button type="button" class="seg-btn js-calc-metric${localState.calcTimeMetric !== 'R' ? ' active' : ''}" data-metric="F">F(t) 보기</button>
+            <button type="button" class="seg-btn js-calc-metric${localState.calcTimeMetric === 'R' ? ' active' : ''}" data-metric="R">R(t) 보기</button>
+          </div>` : ''}
+          <button type="button" id="btn-time-reset" class="btn btn-secondary btn-xs">기본 시점 채우기</button>
+          <button type="button" id="btn-time-add" class="btn btn-primary btn-xs">+ 행 추가</button>
+        </div>
       </div>
-      <div class="glass-card">
-        <h3 class="section-title">시점별 신뢰도 R(t)</h3>
-        ${labelWithHelp(`시간 t (${unitShort})`, '해당 시점까지 생존할 확률을 계산합니다.', 'calc-rt')}
-        <div class="input-with-unit"><input type="number" id="calc-rt" value="${defRt}" min="0.01" step="10"><span class="input-unit">${escHtml(unitShort)}</span></div>
-        <button type="button" id="btn-calc-rt" class="btn btn-primary" style="width:100%;margin-top:0.85rem">계산</button>
-        <div id="out-calc-rt" style="margin-top:0.85rem"></div>
-      </div>
+      <div id="calc-time-wrap">${renderTimeTableHtml()}</div>
     </div>`;
 
   bindContextBar(body, 'calc', () => renderCalculatorTab(body, ctx));
-  const methodSel = body.querySelector('#calc-method');
-  const getOpt = () => ({ ciMethod: methodSel.value });
-  const tag = () => `${cPct}% ${methodSel.value === 'likelihood' ? 'Profile LR' : 'Wald'}`;
+  body.querySelector('#calc-method').addEventListener('change', (e) => {
+    localState.ciMethod = e.target.value;
+    renderCalculatorTab(body, ctx);
+  });
+  body.querySelectorAll('.js-bx-preset').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localState.calcBxRows = btn.dataset.vals.split(',').map(Number);
+      renderCalculatorTab(body, ctx);
+    });
+  });
+  body.querySelector('#btn-bx-add').addEventListener('click', () => {
+    if (localState.calcBxRows.length >= 12) { showToast('최대 12행까지 추가할 수 있습니다.'); return; }
+    localState.calcBxRows.push(20);
+    renderCalculatorTab(body, ctx);
+  });
+  body.querySelectorAll('.js-bx-in').forEach(el => {
+    const update = () => {
+      localState.calcBxRows[Number(el.dataset.idx)] = parseFloat(el.value);
+      renderCalculatorTab(body, ctx);
+    };
+    el.addEventListener('change', update);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); update(); } });
+  });
+  body.querySelectorAll('.js-bx-del').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (localState.calcBxRows.length <= 1) return;
+      localState.calcBxRows.splice(Number(btn.dataset.idx), 1);
+      renderCalculatorTab(body, ctx);
+    });
+  });
 
-  const runBx = () => {
-    const v = parseFloat(body.querySelector('#calc-bx').value);
-    const out = body.querySelector('#out-calc-bx');
-    if (!Number.isFinite(v) || v <= 0 || v >= 100) {
-      out.innerHTML = `<div class="field-error" style="font-size:0.78rem">0보다 크고 100보다 작은 고장률(%)을 입력하세요.</div>`;
-      return;
-    }
-    const [res] = customCalculate(r, [{ type: 'B-life', value: v }], getOpt());
-    out.innerHTML = `<div class="stat-card"><div class="label">B${v} 수명 (${tag()})</div><div class="value accent">${fmtNum(res.result, 1)} ${escHtml(unit)}</div><div class="muted-text" style="font-size:0.75rem">CI ${fmtCI(res.lower, res.upper, 1, ' ' + unit)}</div></div>`;
-  };
-  const runFt = () => {
-    const v = parseFloat(body.querySelector('#calc-ft').value);
-    const out = body.querySelector('#out-calc-ft');
-    if (!Number.isFinite(v) || v <= 0) {
-      out.innerHTML = `<div class="field-error" style="font-size:0.78rem">0보다 큰 시점 값을 입력하세요.</div>`;
-      return;
-    }
-    const [res] = customCalculate(r, [{ type: 'Probability', value: v }], getOpt());
-    out.innerHTML = `<div class="stat-card"><div class="label">F(${v}) 불신뢰도 (${tag()})</div><div class="value danger">${fmtPct(res.result, 2)}</div><div class="muted-text" style="font-size:0.75rem">CI [${fmtPct(res.lower, 2)} ~ ${fmtPct(res.upper, 2)}]</div></div>`;
-  };
-  const runRt = () => {
-    const v = parseFloat(body.querySelector('#calc-rt').value);
-    const out = body.querySelector('#out-calc-rt');
-    if (!Number.isFinite(v) || v <= 0) {
-      out.innerHTML = `<div class="field-error" style="font-size:0.78rem">0보다 큰 시점 값을 입력하세요.</div>`;
-      return;
-    }
-    const [res] = customCalculate(r, [{ type: 'Reliability', value: v }], getOpt());
-    out.innerHTML = `<div class="stat-card"><div class="label">R(${v}) 신뢰도 (${tag()})</div><div class="value success">${fmtPct(res.result, 2)}</div><div class="muted-text" style="font-size:0.75rem">CI [${fmtPct(res.lower, 2)} ~ ${fmtPct(res.upper, 2)}]</div></div>`;
-  };
-
-  methodSel.addEventListener('change', () => { localState.ciMethod = methodSel.value; runBx(); runFt(); runRt(); });
-  body.querySelector('#btn-calc-bx').addEventListener('click', runBx);
-  body.querySelector('#btn-calc-ft').addEventListener('click', runFt);
-  body.querySelector('#btn-calc-rt').addEventListener('click', runRt);
-  [['#calc-bx', runBx], ['#calc-ft', runFt], ['#calc-rt', runRt]].forEach(([sel, fn]) => {
-    const el = body.querySelector(sel);
-    if (!el) return;
-    el.addEventListener('change', fn);
-    el.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); fn(); }
+  body.querySelectorAll('.js-calc-metric').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localState.calcTimeMetric = btn.dataset.metric;
+      renderCalculatorTab(body, ctx);
+    });
+  });
+  body.querySelector('#btn-time-reset').addEventListener('click', () => {
+    localState.calcTimeRows = makeDefaultTimes(r);
+    renderCalculatorTab(body, ctx);
+  });
+  body.querySelector('#btn-time-add').addEventListener('click', () => {
+    if (localState.calcTimeRows.length >= 12) { showToast('최대 12행까지 추가할 수 있습니다.'); return; }
+    const last = localState.calcTimeRows[localState.calcTimeRows.length - 1];
+    localState.calcTimeRows.push(Number.isFinite(last) && last > 0 ? Math.round(last * 1.5) : 100);
+    renderCalculatorTab(body, ctx);
+  });
+  body.querySelectorAll('.js-time-in').forEach(el => {
+    const update = () => {
+      localState.calcTimeRows[Number(el.dataset.idx)] = parseFloat(el.value);
+      renderCalculatorTab(body, ctx);
+    };
+    el.addEventListener('change', update);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); update(); } });
+  });
+  body.querySelectorAll('.js-time-del').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (localState.calcTimeRows.length <= 1) return;
+      localState.calcTimeRows.splice(Number(btn.dataset.idx), 1);
+      renderCalculatorTab(body, ctx);
     });
   });
   bindCommonInteractions(body);
-  runBx(); runFt(); runRt();
 }
