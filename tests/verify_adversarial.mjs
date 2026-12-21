@@ -675,6 +675,120 @@ check('UI21: planning-view Weibull Bx 탭 순서/평면 입력 및 AQL 슬림 �
   !planView.includes('aql-oc-chart')
 );
 
+// 4차 검증: 3요인 GLL 예제(ALT 일반/구간 + ADT), f(t)/h(t) 통합 표시, 공통 신뢰수준 바
+{
+  const gll3Specs = [
+    { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
+    { name: '습도(%RH)', type: 'log', useVal: 50 },
+    { name: '전압(V)', type: 'log', useVal: 5 },
+  ];
+  const gll3Raw = [
+    [65, 70, 10, 1120, 'F', 1], [65, 70, 10, 1847, 'F', 1], [65, 70, 10, 2587, 'F', 1],
+    [65, 70, 15, 610, 'F', 1], [65, 70, 15, 1005, 'F', 1], [65, 70, 15, 1408, 'F', 1],
+    [65, 85, 10, 759, 'F', 1], [65, 85, 10, 1252, 'F', 1], [65, 85, 10, 1754, 'F', 1],
+    [65, 85, 15, 413, 'F', 1], [65, 85, 15, 682, 'F', 1], [65, 85, 15, 955, 'F', 1],
+    [85, 70, 10, 355, 'F', 1], [85, 70, 10, 585, 'F', 1], [85, 70, 10, 819, 'F', 1],
+    [85, 70, 15, 193, 'F', 1], [85, 70, 15, 318, 'F', 1], [85, 70, 15, 446, 'F', 1],
+    [85, 85, 10, 241, 'F', 1], [85, 85, 10, 397, 'F', 1], [85, 85, 10, 556, 'F', 1],
+    [85, 85, 15, 131, 'F', 1], [85, 85, 15, 216, 'F', 1], [85, 85, 15, 302, 'F', 1],
+  ];
+  const gm = new Map();
+  for (const [tC, rh, v, time] of gll3Raw) {
+    const k = `${tC}|${rh}|${v}`;
+    if (!gm.has(k)) gm.set(k, { stressValues: [tC, rh, v], failures: [], censored: [], intervals: [] });
+    gm.get(k).failures.push(time);
+  }
+  const rGll3 = fitALT(Array.from(gm.values()), gll3Specs, { distribution: 'weibull', confidence: 0.95 });
+  const [pEa, pRh, pV] = rGll3.stressParameters.map(x => x.value);
+  check('ALT08: 3요인 GLL 일반 샘플 모수 복원(Ea≈0.60, nRH≈2.0, nV≈1.5, SciPy 일치)',
+    pEa > 0.59 && pEa < 0.61 &&
+    pRh > 1.98 && pRh < 2.02 &&
+    pV > 1.48 && pV < 1.52 &&
+    rGll3.beta > 3.50 && rGll3.beta < 3.56 &&
+    rGll3.useCondition.bxLife.B10.estimate > 50000,
+    JSON.stringify({ pEa, pRh, pV, beta: rGll3.beta, b10: rGll3.useCondition.bxLife.B10.estimate })
+  );
+
+  const gll3Iv = [
+    [65, 70, 10, 0, 1176, 1], [65, 70, 10, 1176, 2245, 2], [65, 70, 10, 2245, 3314, 1], [65, 70, 10, 3314, '*'],
+    [65, 70, 15, 0, 640, 1], [65, 70, 15, 640, 1222, 2], [65, 70, 15, 1222, 1804, 1],
+    [65, 85, 10, 0, 798, 1], [65, 85, 10, 798, 1523, 2], [65, 85, 10, 1523, 2248, 1],
+    [65, 85, 15, 0, 434, 1], [65, 85, 15, 434, 829, 2], [65, 85, 15, 829, 1224, 1],
+    [85, 70, 10, 0, 372, 1], [85, 70, 10, 372, 711, 2], [85, 70, 10, 711, 1050, 1],
+    [85, 70, 15, 0, 203, 1], [85, 70, 15, 203, 387, 2], [85, 70, 15, 387, 571, 1],
+    [85, 85, 10, 0, 253, 1], [85, 85, 10, 253, 482, 2], [85, 85, 10, 482, 712, 1],
+    [85, 85, 15, 0, 137, 1], [85, 85, 15, 137, 262, 2], [85, 85, 15, 262, 387, 1],
+  ];
+  const gmIv = new Map();
+  for (const row of gll3Iv) {
+    const [tC, rh, v, s, e, cnt = 1] = row;
+    const k = `${tC}|${rh}|${v}`;
+    if (!gmIv.has(k)) gmIv.set(k, { stressValues: [tC, rh, v], failures: [], censored: [], intervals: [] });
+    if (e === '*') gmIv.get(k).censored.push(s);
+    else gmIv.get(k).intervals.push({ start: s, end: e, count: cnt });
+  }
+  const rGll3Iv = fitALT(Array.from(gmIv.values()), gll3Specs, { distribution: 'weibull', confidence: 0.95 });
+  const [iEa, iRh, iV] = rGll3Iv.stressParameters.map(x => x.value);
+  check('ALT09: 3요인 GLL 구간 관측중단 샘플 수렴(Ea≈0.60, nRH≈2.0, nV≈1.5)',
+    iEa > 0.45 && iEa < 0.75 &&
+    iRh > 1.4 && iRh < 2.6 &&
+    iV > 1.0 && iV < 2.0,
+    JSON.stringify({ iEa, iRh, iV, beta: rGll3Iv.beta })
+  );
+
+  const K_B = 8.617333262145e-5;
+  const C = 79.29112;
+  const adtGll3 = [];
+  let uIdx = 1;
+  for (const temp of [65, 85]) {
+    for (const rh of [70, 85]) {
+      for (const volt of [10, 15]) {
+        for (const mult of [0.94, 1.06]) {
+          const id = `M${uIdx++}`;
+          const b = C * Math.exp(-0.60 / (K_B * (temp + 273.15))) * Math.pow(rh, 2.0) * Math.pow(volt, 1.5) * mult;
+          for (const t of [0, 100, 200, 300, 400]) {
+            adtGll3.push({ id, stress: temp, stresses: [temp, rh, volt], time: t, value: parseFloat((10 + b * t).toFixed(3)) });
+          }
+        }
+      }
+    }
+  }
+  const rAdt3 = analyzeADT(adtGll3, {
+    threshold: 50,
+    direction: 'increasing',
+    stressSpecs: gll3Specs,
+    pathModel: 'linear',
+    lifetimeDist: 'weibull',
+    confidence: 0.95,
+  });
+  const [aEa, aRh, aV] = rAdt3.stressParams.map(x => x.value);
+  check('DEG10: 3요인 GLL ADT 샘플 모수 복원(Ea≈0.60, nRH≈2.0, nV≈1.5, R²>0.95)',
+    aEa > 0.55 && aEa < 0.65 &&
+    aRh > 1.8 && aRh < 2.2 &&
+    aV > 1.35 && aV < 1.65 &&
+    rAdt3.altR2 > 0.95,
+    JSON.stringify({ aEa, aRh, aV, r2: rAdt3.altR2 })
+  );
+}
+
+const degViewSrc = readRel('js/ui/views/degradation-view.js');
+const compsSrc = readRel('js/ui/components.js');
+check('UI22: analysis-view f(t)/h(t)와 F(t)/R(t) 한 화면 동시 표시',
+  !anaView.includes('data-pane="density"') &&
+  anaView.indexOf('id="ana-pdf"') > 0 &&
+  anaView.indexOf('id="ana-hf"') > 0 &&
+  anaView.indexOf('id="ana-pdf"') < anaView.indexOf('id="ana-cdf"')
+);
+check('UI23: 공통 renderConfidenceBar 전 모듈 적용 & 3요인 GLL 프리셋',
+  compsSrc.includes('export function renderConfidenceBar') &&
+  anaView.includes('renderConfidenceBar') &&
+  accView.includes('renderConfidenceBar') &&
+  degViewSrc.includes('renderConfidenceBar') &&
+  warView.includes('renderConfidenceBar') &&
+  accView.includes('GLL (3요인: 온도+습도+전압') &&
+  degViewSrc.includes('GLL (3요인: 온도+습도+전압')
+);
+
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력
 // ══════════════════════════════════════════════════════════════

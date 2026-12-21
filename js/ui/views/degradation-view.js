@@ -18,6 +18,8 @@ import {
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
+  renderConfidenceBar,
+  bindConfidenceBar,
   initSegmentTabs,
   renderKaTeX,
   formulaStep,
@@ -137,6 +139,27 @@ function makeADTArrPowerSample() {
   return rows;
 }
 
+function makeADTGLL3Sample() {
+  const K_B = 8.617333262145e-5;
+  const C = 79.29112;
+  const rows = [];
+  let idx = 1;
+  for (const temp of [65, 85]) {
+    for (const rh of [70, 85]) {
+      for (const volt of [10, 15]) {
+        for (const mult of [0.94, 1.06]) {
+          const id = `M${idx++}`;
+          const b = C * Math.exp(-0.60 / (K_B * (temp + 273.15))) * Math.pow(rh, 2.0) * Math.pow(volt, 1.5) * mult;
+          for (const t of [0, 100, 200, 300, 400]) {
+            rows.push([id, temp, rh, volt, t, parseFloat((10 + b * t).toFixed(3)), false]);
+          }
+        }
+      }
+    }
+  }
+  return rows;
+}
+
 const ADT_PRESETS = {
   arrhenius: {
     label: 'Arrhenius (온도 단독)',
@@ -169,13 +192,14 @@ const ADT_PRESETS = {
     makeRows: makeADTArrPowerSample,
   },
   gll: {
-    label: 'GLL (일반 로그-선형 · 커스텀)',
+    label: 'GLL (3요인: 온도+습도+전압 · 커스텀)',
     threshold: 50,
     stresses: [
-      { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
+      { name: '습도(%RH)', type: 'log', useVal: 50 },
       { name: '전압(V)', type: 'log', useVal: 5 },
     ],
-    makeRows: makeADTArrPowerSample,
+    makeRows: makeADTGLL3Sample,
   },
 };
 
@@ -425,6 +449,7 @@ function renderGeneral(body, ctx) {
 
       const resEl = body.querySelector('#deg-result');
       resEl.innerHTML = `
+        <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('deg-res', localState.confidence)}</div>
         ${renderMetricStrip([
           { label: '시료 / 추정 수', value: `${res.summary.nUnits} / ${res.summary.nLifetimesEstimated}` },
           { label: '중앙 수명', value: fmtNum(res.summary.medianLifetime, 1), tone: 'accent' },
@@ -482,6 +507,12 @@ function renderGeneral(body, ctx) {
           <button type="button" id="deg-to-analysis" class="btn btn-secondary btn-sm">추정 수명을 수명 분석으로 보내기 →</button>
         </div>` : ''}
       `;
+      bindConfidenceBar(resEl, 'deg-res', (num) => {
+        localState.confidence = num;
+        const cIn = body.querySelector('#deg-conf');
+        if (cIn) cIn.value = String(num);
+        run();
+      });
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
         if (paneId === 'paths') Charts.resizeAll();
@@ -892,6 +923,7 @@ function renderADT(body, ctx) {
 
       const resEl = body.querySelector('#adt-result');
       resEl.innerHTML = `
+        <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('adt-res', localState.confidence)}</div>
         ${renderMetricStrip(stripItems)}
         ${renderInsightCard(insight, 'adt')}
 
@@ -938,6 +970,12 @@ function renderADT(body, ctx) {
           <button type="button" id="adt-to-acc" class="btn btn-secondary btn-sm">추정 파라미터로 가속 시험 설계 →</button>
         </div>
       `;
+      bindConfidenceBar(resEl, 'adt-res', (num) => {
+        localState.confidence = num;
+        const cIn = body.querySelector('#adt-conf');
+        if (cIn) cIn.value = String(num);
+        run();
+      });
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
         if (paneId === 'charts') Charts.resizeAll();

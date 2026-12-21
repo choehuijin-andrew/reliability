@@ -27,6 +27,8 @@ import {
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
+  renderConfidenceBar,
+  bindConfidenceBar,
   initSegmentTabs,
   formulaStep,
   renderInlineError,
@@ -493,6 +495,7 @@ function renderFittedStep(body, shellContainer, ctx) {
 
   body.innerHTML = `
     <div class="glass-card" style="margin-bottom:1rem">
+      <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('war-fit-res', localState.confidence)}</div>
       ${renderMetricStrip([
         { label: '총 출하 대수', value: fmtInt(s.totalUnits) },
         { label: '누적 반품(고장)', value: fmtInt(s.totalFailures), tone: 'danger' },
@@ -529,6 +532,14 @@ function renderFittedStep(body, shellContainer, ctx) {
     </div>
   `;
 
+  bindConfidenceBar(body, 'war-fit-res', (num) => {
+    localState.confidence = num;
+    const fits = fitDistributions(prep, num / 100);
+    localState.fits = fits;
+    localState.selectedFit = fits.find(f => f.name === fit.name) || fits[0];
+    localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
+    renderFittedStep(body, shellContainer, ctx);
+  });
   bindCommonInteractions(body);
   const pd = fit.analysisResult?.plotData;
   const empPts = (prep.empiricalCDF || []).map(pt => ({ x: pt.age, y: pt.f }));
@@ -582,6 +593,7 @@ function renderForecastStep(body) {
         <div>${labelWithHelp('건당 AS 비용 (원)', '수리·교체 1건당 평균 비용입니다.', 'fc-cost')}<input type="number" id="fc-cost" value="${localState.unitCost}" min="0" step="1000"></div>
         <div><button type="button" id="fc-run" class="btn btn-primary" style="width:100%">예측 실행</button></div>
       </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:0.65rem">${renderConfidenceBar('war-fc-res', localState.confidence)}</div>
 
       <details class="adv-panel">
         <summary>시뮬레이션 옵션 (<span id="fc-adv-sum">${intTxt} · ${simTxt} · ${localState.confidence}% · N=${fmtInt(localState.nSims)}${seedTxt}</span>)</summary>
@@ -862,6 +874,12 @@ function renderForecastStep(body) {
     }
   });
 
+  bindConfidenceBar(body, 'war-fc-res', (num) => {
+    localState.confidence = num;
+    const cIn = body.querySelector('#fc-conf');
+    if (cIn) cIn.value = String(num);
+    runForecast();
+  });
   body.querySelector('#fc-run').addEventListener('click', runForecast);
   bindCommonInteractions(body);
   runForecast();

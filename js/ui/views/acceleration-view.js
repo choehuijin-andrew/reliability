@@ -26,6 +26,8 @@ import {
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
+  renderConfidenceBar,
+  bindConfidenceBar,
   initSegmentTabs,
   renderKaTeX,
   formulaStep,
@@ -135,16 +137,21 @@ const ALT_PRESETS = {
     ],
   },
   gll: {
-    label: 'GLL (일반 로그-선형 · 커스텀)',
+    label: 'GLL (3요인: 온도+습도+전압 · 커스텀)',
     stresses: [
-      { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
+      { name: '습도(%RH)', type: 'log', useVal: 50 },
       { name: '전압(V)', type: 'log', useVal: 5 },
     ],
     rows: [
-      [85, 10, 1900, 'F', 1], [85, 10, 2500, 'F', 1], [85, 10, 3100, 'F', 1],
-      [85, 15, 720, 'F', 1], [85, 15, 960, 'F', 1], [85, 15, 1180, 'F', 1],
-      [125, 10, 240, 'F', 1], [125, 10, 310, 'F', 1], [125, 10, 390, 'F', 1],
-      [125, 15, 92, 'F', 1], [125, 15, 125, 'F', 1], [125, 15, 155, 'F', 1],
+      [65, 70, 10, 1120, 'F', 1], [65, 70, 10, 1847, 'F', 1], [65, 70, 10, 2587, 'F', 1],
+      [65, 70, 15, 610, 'F', 1], [65, 70, 15, 1005, 'F', 1], [65, 70, 15, 1408, 'F', 1],
+      [65, 85, 10, 759, 'F', 1], [65, 85, 10, 1252, 'F', 1], [65, 85, 10, 1754, 'F', 1],
+      [65, 85, 15, 413, 'F', 1], [65, 85, 15, 682, 'F', 1], [65, 85, 15, 955, 'F', 1],
+      [85, 70, 10, 355, 'F', 1], [85, 70, 10, 585, 'F', 1], [85, 70, 10, 819, 'F', 1],
+      [85, 70, 15, 193, 'F', 1], [85, 70, 15, 318, 'F', 1], [85, 70, 15, 446, 'F', 1],
+      [85, 85, 10, 241, 'F', 1], [85, 85, 10, 397, 'F', 1], [85, 85, 10, 556, 'F', 1],
+      [85, 85, 15, 131, 'F', 1], [85, 85, 15, 216, 'F', 1], [85, 85, 15, 302, 'F', 1],
     ],
   },
 };
@@ -173,10 +180,14 @@ const ALT_INTERVAL_SAMPLES = {
     [125, 15, 0, 120, 2, false], [125, 15, 120, 220, 3, false],
   ],
   gll: [
-    [85, 10, 1000, 2000, 2, false], [85, 10, 2000, 3500, 2, false], [85, 10, 3500, '*', 1, false],
-    [85, 15, 400, 900, 2, false], [85, 15, 900, 1500, 2, false], [85, 15, 1500, '*', 1, false],
-    [125, 10, 150, 320, 3, false], [125, 10, 320, 500, 2, false],
-    [125, 15, 0, 120, 2, false], [125, 15, 120, 220, 3, false],
+    [65, 70, 10, 0, 1176, 1, false], [65, 70, 10, 1176, 2245, 2, false], [65, 70, 10, 2245, 3314, 1, false], [65, 70, 10, 3314, '*', 1, false],
+    [65, 70, 15, 0, 640, 1, false], [65, 70, 15, 640, 1222, 2, false], [65, 70, 15, 1222, 1804, 1, false],
+    [65, 85, 10, 0, 798, 1, false], [65, 85, 10, 798, 1523, 2, false], [65, 85, 10, 1523, 2248, 1, false],
+    [65, 85, 15, 0, 434, 1, false], [65, 85, 15, 434, 829, 2, false], [65, 85, 15, 829, 1224, 1, false],
+    [85, 70, 10, 0, 372, 1, false], [85, 70, 10, 372, 711, 2, false], [85, 70, 10, 711, 1050, 1, false],
+    [85, 70, 15, 0, 203, 1, false], [85, 70, 15, 203, 387, 2, false], [85, 70, 15, 387, 571, 1, false],
+    [85, 85, 10, 0, 253, 1, false], [85, 85, 10, 253, 482, 2, false], [85, 85, 10, 482, 712, 1, false],
+    [85, 85, 15, 0, 137, 1, false], [85, 85, 15, 137, 262, 2, false], [85, 85, 15, 262, 387, 1, false],
   ],
 };
 
@@ -723,11 +734,20 @@ function renderDesign(body, ctx) {
 
       const kpiArea = body.querySelector('#acc-kpi-area');
       const detailArea = body.querySelector('#acc-detail-area');
-      kpiArea.innerHTML = renderMetricStrip([
-        { label: isCycleModel ? '가속 계수 (AF_cycles)' : '가속 계수 (AF)', value: `${fmtNum(af, 2)}×`, tone: 'accent' },
-        { label: kpiLabel, value: kpiValue, sub: nlDaysSub },
-        { label: '사용조건 η', value: `${fmtInt(dRes.etaUse)}`, tone: 'success' },
-      ]);
+      kpiArea.innerHTML = `
+        <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('acc-res', localState.confidence)}</div>
+        ${renderMetricStrip([
+          { label: isCycleModel ? '가속 계수 (AF_cycles)' : '가속 계수 (AF)', value: `${fmtNum(af, 2)}×`, tone: 'accent' },
+          { label: kpiLabel, value: kpiValue, sub: nlDaysSub },
+          { label: '사용조건 η', value: `${fmtInt(dRes.etaUse)}`, tone: 'success' },
+        ])}
+      `;
+      bindConfidenceBar(kpiArea, 'acc-res', (num) => {
+        localState.confidence = num;
+        const cIn = body.querySelector('#acc-conf');
+        if (cIn) cIn.value = String(num);
+        run(false);
+      });
 
       if (!preserveSlider) {
         syncSliderArea();
@@ -1210,6 +1230,7 @@ function renderALTAnalysis(body, ctx) {
 
       const resEl = body.querySelector('#alt-result');
       resEl.innerHTML = `
+        <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('alt-res', localState.altConf)}</div>
         ${renderMetricStrip(stripItems)}
         ${result.distribution === 'weibull' && Number.isFinite(result.beta) ? `<div style="margin:-0.35rem 0 0.65rem">${renderBetaBadge(result.beta)}</div>` : ''}
         ${renderInsightCard(insight, 'alt-mle')}
@@ -1230,6 +1251,12 @@ function renderALTAnalysis(body, ctx) {
         </div>
       `;
 
+      bindConfidenceBar(resEl, 'alt-res', (num) => {
+        localState.altConf = num;
+        const cIn = body.querySelector('#alt-conf');
+        if (cIn) cIn.value = String(num);
+        run();
+      });
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
         if (paneId === 'plot') Charts.resizeAll();

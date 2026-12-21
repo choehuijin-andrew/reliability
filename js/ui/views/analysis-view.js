@@ -18,6 +18,8 @@ import {
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
+  renderConfidenceBar,
+  bindConfidenceBar,
   initSegmentTabs,
   renderKaTeX,
   formulaStep,
@@ -154,41 +156,19 @@ function recomputeFromState() {
 }
 
 function renderConfControlHtml(idPrefix, currentConf) {
-  return `<div class="conf-inline-bar">
-    <span class="muted-text" style="font-size:0.78rem">신뢰수준:</span>
-    <div class="btn-group-inline">
-      ${[90, 95, 99].map(v => `<button type="button" class="btn btn-secondary btn-xs js-conf-preset${Math.abs(currentConf - v) < 0.01 ? ' active-preset' : ''}" data-conf="${v}">${v}%</button>`).join('')}
-    </div>
-    <div class="input-with-unit" style="width:82px">
-      <input type="number" id="${idPrefix}-conf" value="${currentConf}" min="50" max="99.9" step="0.5" style="height:30px;padding:0.2rem 1.7rem 0.2rem 0.45rem;font-size:0.8rem">
-      <span class="input-unit" style="font-size:0.75rem;right:0.4rem">%</span>
-    </div>
-  </div>`;
+  return renderConfidenceBar(idPrefix, currentConf);
 }
 
 function bindConfControl(root, idPrefix, onUpdate) {
-  const input = root.querySelector(`#${idPrefix}-conf`);
-  const apply = (val) => {
-    const num = parseFloat(val);
-    if (!Number.isFinite(num) || num < 50 || num > 99.9) return;
+  bindConfidenceBar(root, idPrefix, (num) => {
     localState.confidence = num;
-    if (input) input.value = String(num);
     try {
       recomputeFromState();
       onUpdate();
     } catch (e) {
       showToast(`신뢰수준 재계산 오류: ${e.message}`);
     }
-  };
-  root.querySelectorAll('.js-conf-preset').forEach(btn => {
-    btn.addEventListener('click', () => apply(btn.dataset.conf));
   });
-  if (input) {
-    input.addEventListener('change', () => apply(input.value));
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') apply(input.value);
-    });
-  }
 }
 
 function formatParamSummary(r) {
@@ -641,9 +621,12 @@ function renderInputTab(body, shellContainer, ctx) {
       sumEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
           <h3 class="section-title" style="margin:0">경쟁 위험(Competing Risks) — ${escHtml(DIST_LABELS[cr.distribution] || cr.distribution)}</h3>
-          <select id="cr-dist-sel" style="width:auto;height:30px;font-size:0.8rem">
-            ${['weibull', 'lognormal', 'normal', 'exponential'].map(k => `<option value="${k}"${cr.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k])}</option>`).join('')}
-          </select>
+          <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+            ${renderConfidenceBar('sum-res', localState.confidence)}
+            <select id="cr-dist-sel" style="width:auto;height:30px;font-size:0.8rem">
+              ${['weibull', 'lognormal', 'normal', 'exponential'].map(k => `<option value="${k}"${cr.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k])}</option>`).join('')}
+            </select>
+          </div>
         </div>
         ${renderMetricStrip([
           { label: '시스템 B10 (현재)', value: sysNow.b10 ? `${fmtNum(sysNow.b10, 1)}${unitShort}` : '—', tone: 'accent', sub: deltaTxt },
@@ -682,6 +665,12 @@ function renderInputTab(body, shellContainer, ctx) {
           </table>
         </div>
       `;
+      bindConfidenceBar(sumEl, 'sum-res', (num) => {
+        localState.confidence = num;
+        const cIn = body.querySelector('#ana-conf');
+        if (cIn) cIn.value = String(num);
+        run(false);
+      });
       bindCommonInteractions(sumEl);
       Charts.drawCompetingRisks('cr-chart', cr, sysNow, unit);
       sumEl.querySelector('#cr-dist-sel')?.addEventListener('change', (e) => {
@@ -719,7 +708,10 @@ function renderInputTab(body, shellContainer, ctx) {
       sumEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.7rem">
           <h3 class="section-title" style="margin:0">그룹(A/B) 수명 비교 — ${escHtml(DIST_LABELS[gr.distribution] || gr.distribution)}</h3>
-          ${badge}
+          <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+            ${renderConfidenceBar('sum-res', localState.confidence)}
+            ${badge}
+          </div>
         </div>
         ${renderMetricStrip([
           { label: '우도비 검정 (LRT p)', value: lrt ? (lrt.pValue < 0.0001 ? '< 0.0001' : lrt.pValue.toFixed(4)) : '—', tone: lrt?.significant ? 'success' : 'warning', sub: lrt ? `D=${lrt.stat.toFixed(2)}, df=${lrt.df}` : '' },
@@ -777,6 +769,12 @@ function renderInputTab(body, shellContainer, ctx) {
           <div class="chart-container" style="height:290px"><canvas id="ab-contour"></canvas></div>
         </div>
       `;
+      bindConfidenceBar(sumEl, 'sum-res', (num) => {
+        localState.confidence = num;
+        const cIn = body.querySelector('#ana-conf');
+        if (cIn) cIn.value = String(num);
+        run(false);
+      });
       bindCommonInteractions(sumEl);
       initSegmentTabs(sumEl, () => Charts.resizeAll());
       Charts.drawMultiGroupCDF('ab-cdf', gr.groups, unit);
@@ -819,6 +817,7 @@ function renderInputTab(body, shellContainer, ctx) {
       : '';
 
     sumEl.innerHTML = `
+      <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('sum-res', localState.confidence)}</div>
       ${renderMetricStrip([
         { label: '선택 분포', value: DIST_LABELS[r.distribution] || r.distribution, tone: 'accent' },
         {
@@ -854,6 +853,12 @@ function renderInputTab(body, shellContainer, ctx) {
         ${r.distribution === 'weibull' ? `<button type="button" id="ana-to-wbx" class="btn btn-secondary btn-sm" style="flex:1">추정 β로 Bx 계획 →</button>` : ''}
       </div>
     `;
+    bindConfidenceBar(sumEl, 'sum-res', (num) => {
+      localState.confidence = num;
+      const cIn = body.querySelector('#ana-conf');
+      if (cIn) cIn.value = String(num);
+      run(false);
+    });
     bindCommonInteractions(sumEl);
     initSegmentTabs(sumEl, (paneId) => {
       if (paneId === 'formula') renderKaTeX(sumEl);
@@ -1135,28 +1140,20 @@ function renderChartsTab(body, ctx) {
       </label>`,
     })}
     <div class="glass-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem;margin-bottom:0.85rem">
         <h3 class="section-title" style="margin:0">${escHtml(distName)} — 신뢰성 곡선 &amp; 확률지</h3>
       </div>
-      <div class="seg-tabs">
-        <button type="button" class="seg-btn active" data-pane="primary">확률지 · F(t) / R(t)</button>
-        <button type="button" class="seg-btn" data-pane="density">고장밀도 f(t) · 고장률 h(t)</button>
+      <div style="margin-bottom:1rem">
+        <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${localState.showProbCI ? ` · ${cPct}% CI` : ''})</h4>
+        <div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>
       </div>
-      <div class="seg-pane active" data-pane="primary">
-        <div style="margin-bottom:1rem">
-          <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${localState.showProbCI ? ` · ${cPct}% CI` : ''})</h4>
-          <div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>
-        </div>
-        <div class="grid-2">
-          <div><h4 class="chart-title">불신뢰도 F(t) (%)</h4><div class="chart-container" style="height:250px"><canvas id="ana-cdf"></canvas></div></div>
-          <div><h4 class="chart-title">신뢰도 R(t) (%)</h4><div class="chart-container" style="height:250px"><canvas id="ana-sf"></canvas></div></div>
-        </div>
+      <div class="grid-2" style="margin-bottom:1rem">
+        <div><h4 class="chart-title">고장밀도 f(t)</h4><div class="chart-container" style="height:250px"><canvas id="ana-pdf"></canvas></div></div>
+        <div><h4 class="chart-title">고장률 h(t)</h4><div class="chart-container" style="height:250px"><canvas id="ana-hf"></canvas></div></div>
       </div>
-      <div class="seg-pane" data-pane="density">
-        <div class="grid-2">
-          <div><h4 class="chart-title">고장밀도 f(t)</h4><div class="chart-container" style="height:280px"><canvas id="ana-pdf"></canvas></div></div>
-          <div><h4 class="chart-title">고장률 h(t)</h4><div class="chart-container" style="height:280px"><canvas id="ana-hf"></canvas></div></div>
-        </div>
+      <div class="grid-2">
+        <div><h4 class="chart-title">불신뢰도 F(t) (%)</h4><div class="chart-container" style="height:250px"><canvas id="ana-cdf"></canvas></div></div>
+        <div><h4 class="chart-title">신뢰도 R(t) (%)</h4><div class="chart-container" style="height:250px"><canvas id="ana-sf"></canvas></div></div>
       </div>
     </div>
   `;
@@ -1166,7 +1163,6 @@ function renderChartsTab(body, ctx) {
     localState.showProbCI = Boolean(e.target.checked);
     renderChartsTab(body, ctx);
   });
-  initSegmentTabs(body.querySelector('.glass-card'), () => Charts.resizeAll());
   const pd = r.plotData;
   Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도 (${cPct}% CI)`, color: '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)' });
   Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도 (${cPct}% CI)`, color: '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)' });

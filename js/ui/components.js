@@ -453,3 +453,39 @@ export function openPasteModal({ title, placeholder, onApply }) {
   });
   modal.querySelector('.paste-area').focus();
 }
+
+/**
+ * 결과 카드 상단 공통 인라인 신뢰수준 빠른 전환 바
+ */
+export function renderConfidenceBar(idPrefix, currentConf) {
+  return `<div class="conf-inline-bar">
+    <span class="muted-text" style="font-size:0.78rem">신뢰수준:</span>
+    <div class="btn-group-inline">
+      ${[90, 95, 99].map(v => `<button type="button" class="btn btn-secondary btn-xs js-conf-preset${Math.abs(currentConf - v) < 0.01 ? ' active-preset' : ''}" data-conf="${v}">${v}%</button>`).join('')}
+    </div>
+    <div class="input-with-unit" style="width:82px">
+      <input type="number" id="${escHtml(idPrefix)}-conf" value="${currentConf}" min="50" max="99.9" step="0.5" style="height:30px;padding:0.2rem 1.7rem 0.2rem 0.45rem;font-size:0.8rem">
+      <span class="input-unit" style="font-size:0.75rem;right:0.4rem">%</span>
+    </div>
+  </div>`;
+}
+
+export function bindConfidenceBar(root, idPrefix, onApply) {
+  if (!root) return;
+  const input = root.querySelector(`#${idPrefix}-conf`);
+  const trigger = (val) => {
+    const num = parseFloat(val);
+    if (!Number.isFinite(num) || num < 50 || num > 99.9) return;
+    if (input) input.value = String(num);
+    onApply(num);
+  };
+  root.querySelectorAll('.js-conf-preset').forEach(btn => {
+    btn.addEventListener('click', () => trigger(btn.dataset.conf));
+  });
+  if (input) {
+    input.addEventListener('change', () => trigger(input.value));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); trigger(input.value); }
+    });
+  }
+}
