@@ -40,6 +40,7 @@ import {
 import { Charts } from '../charts.js';
 
 let _hot = null;
+let _hotBufferKey = null;
 
 const DIST_LABELS = {
   weibull: 'Weibull 2P',
@@ -592,15 +593,24 @@ function bindContextBar(body, idPrefix, onUpdate) {
 }
 
 function flushGrid() {
-  if (_hot) {
-    try {
-      const data = _hot.getData().map(r => r.slice());
+  if (!_hot || !_hotBufferKey) return;
+  try {
+    const data = _hot.getData().map(r => r.slice());
+    localState.rowsByType[_hotBufferKey] = data;
+    if (_hotBufferKey === getBufferKey(localState.inputType, localState.groupFormat)) {
       localState.rawRows = data;
-      localState.rowsByType[getBufferKey(localState.inputType)] = data;
-    } catch {
-      // 그리드 정리 중 오류 무시
     }
+  } catch {
+    // 그리드 정리 중 오류 무시
   }
+}
+
+function destroyGrid() {
+  if (_hot) {
+    try { _hot.destroy(); } catch { /* ignore */ }
+    _hot = null;
+  }
+  _hotBufferKey = null;
 }
 
 const ALL_BUFFER_KEYS = ['standard', 'interval', 'group', 'group_interval', 'competing'];
@@ -736,13 +746,13 @@ export function mountAnalysisView(container, ctx, subTab = null, payload = null)
 
 export function unmountAnalysisView() {
   flushGrid();
-  if (_hot) { _hot.destroy(); _hot = null; }
+  destroyGrid();
   Charts.destroyAll();
 }
 
 function renderShell(container, ctx) {
   flushGrid();
-  if (_hot) { _hot.destroy(); _hot = null; }
+  destroyGrid();
   Charts.destroyAll();
 
   container.innerHTML = `
@@ -893,12 +903,12 @@ function renderInputTab(body, shellContainer, ctx) {
         <button type="button" class="btn btn-xs ${localState.groupFormat === 'interval' ? 'btn-primary' : 'btn-secondary'} js-gfmt-btn" data-gfmt="interval">구간 (Start~End)</button>
       </div>` : ''}
       <div class="toolbar-compact" style="margin-top:0.55rem">
-        <select id="ana-sample-sel" class="toolbar-select" title="현재 입력 유형에 맞는 예제 데이터">
+        <select id="ana-sample-sel" class="toolbar-select" title="${escHtml(typeSamples.find(([k]) => k === localState.sampleKey)?.[1]?.label || '현재 입력 유형에 맞는 예제 데이터')}">
           ${typeSamples.map(([k, s]) => `<option value="${k}"${k === localState.sampleKey ? ' selected' : ''}>${escHtml(s.label)}</option>`).join('')}
         </select>
         <button type="button" id="ana-load-sample" class="btn btn-secondary btn-xs">예제 불러오기</button>
         <button type="button" id="ana-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
-        <details class="compact-menu">
+        <details class="compact-menu compact-menu-left">
           <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
           <div class="menu-popover">
             <button type="button" id="ana-paste" class="menu-item">클립보드 붙여넣기</button>
@@ -932,14 +942,14 @@ function renderInputTab(body, shellContainer, ctx) {
           <div class="grid-2" style="margin-top:0.65rem">
             <div>
               ${labelWithHelp('신뢰구간 방향', '고객사·규격 보증 검증은 단측 하한(LCB)을 선택하세요 (B10 ≥ 목표수명).', 'ana-cisided')}
-              <select id="ana-cisided">
-                <option value="two"${localState.ciSided !== 'one_lower' ? ' selected' : ''}>양측 신뢰구간 (Two-sided)</option>
-                <option value="one_lower"${localState.ciSided === 'one_lower' ? ' selected' : ''}>단측 신뢰하한 (One-sided LCB)</option>
+              <select id="ana-cisided" title="양측 신뢰구간(Two-sided) 또는 단측 신뢰하한(One-sided LCB)">
+                <option value="two"${localState.ciSided !== 'one_lower' ? ' selected' : ''}>양측 (Two-sided)</option>
+                <option value="one_lower"${localState.ciSided === 'one_lower' ? ' selected' : ''}>단측 하한 (LCB)</option>
               </select>
             </div>
             <div>
               ${labelWithHelp('목표 B10 수명 (선택 판정)', '값을 입력하면 추정 B10 및 하한 기준으로 충족/주의/미달 배지를 표시합니다.', 'ana-target-b10')}
-              <div class="input-with-unit"><input type="number" id="ana-target-b10" value="${escHtml(localState.targetB10)}" min="0.01" step="10" placeholder="비워두면 미판정"><span class="input-unit">${escHtml(unitShort)}</span></div>
+              <div class="input-with-unit"><input type="number" id="ana-target-b10" value="${escHtml(localState.targetB10)}" min="0.01" step="10" placeholder="미입력 시 생략"><span class="input-unit">${escHtml(unitShort)}</span></div>
             </div>
           </div>
         </div>
@@ -960,7 +970,7 @@ function renderInputTab(body, shellContainer, ctx) {
   </div>`;
 
   const initGrid = (rows) => {
-    if (_hot) { _hot.destroy(); _hot = null; }
+    destroyGrid();
     const el = body.querySelector('#ana-hot');
     if (typeof window.Handsontable === 'undefined') {
       el.innerHTML = `<div class="muted-text">그리드 라이브러리를 불러오지 못했습니다.</div>`;
@@ -985,7 +995,11 @@ function renderInputTab(body, shellContainer, ctx) {
     headers.push('제외');
     cols.push({ type: 'checkbox' });
 
-    const normData = rows.map(r => {
+    const bKey = getBufferKey(localState.inputType, localState.groupFormat);
+    const safeRows = Array.isArray(rows) && rows.length > 0 ? rows : createEmptyRows(bKey, 1);
+    const colWidths = cols.length === 5 ? [76, 70, 50, 92, 48] : [95, 85, 58, 48];
+
+    const normData = safeRows.map(r => {
       const copy = r.slice();
       while (copy.length < cols.length) copy.push(copy.length === exCol ? false : '');
       if (typeof copy[exCol] !== 'boolean') copy[exCol] = copy[exCol] === true || copy[exCol] === 'true';
@@ -995,11 +1009,12 @@ function renderInputTab(body, shellContainer, ctx) {
     _hot = new window.Handsontable(el, {
       data: normData,
       colHeaders: headers,
+      colWidths,
       rowHeaders: true,
       height: 290,
       width: '100%',
       stretchH: 'all',
-      minSpareRows: 2,
+      minSpareRows: 0,
       licenseKey: 'non-commercial-and-evaluation',
       columns: cols,
       cells(row, col) {
@@ -1022,6 +1037,7 @@ function renderInputTab(body, shellContainer, ctx) {
         }
       },
     });
+    _hotBufferKey = bKey;
   };
 
   initGrid(localState.rawRows);
@@ -1137,6 +1153,7 @@ function renderInputTab(body, shellContainer, ctx) {
         : cr.activeDefault;
       const sysNow = evaluateCompetingSystem(cr.modes, activeNames);
       const insight = explainCompetingRisks(cr, unit);
+      const isSimulated = activeNames.length < cr.activeDefault.length;
       const baseB10 = cr.systemAll.b10;
       const deltaTxt = (baseB10 && sysNow.b10 && sysNow.b10 !== baseB10)
         ? `${(sysNow.b10 / baseB10).toFixed(2)}배 (+${fmtNum(sysNow.b10 - baseB10, 1)}${unitShort})`
@@ -1153,9 +1170,9 @@ function renderInputTab(body, shellContainer, ctx) {
           </div>
         </div>
         ${renderMetricStrip([
-          { label: '시스템 B10 (현재)', value: sysNow.b10 ? `${fmtNum(sysNow.b10, 1)}${unitShort}` : '—', tone: 'accent', sub: deltaTxt },
+          { label: isSimulated ? '시뮬레이션 B10 (개선 후)' : '시스템 B10 (전체)', value: sysNow.b10 ? `${fmtNum(sysNow.b10, 1)}${unitShort}` : '—', tone: 'accent', sub: deltaTxt },
           { label: '시스템 B50 (중앙)', value: sysNow.b50 ? `${fmtNum(sysNow.b50, 1)}${unitShort}` : '—' },
-          { label: '고장모드 수', value: `${cr.summary.nEstimableModes} / ${cr.summary.nModes}`, sub: `고장 ${cr.summary.totalFailures}F / 중단 ${cr.summary.totalCensored}C` },
+          { label: isSimulated ? '활성 모드 (시뮬레이션)' : '활성 고장모드', value: `${activeNames.length} / ${cr.summary.nEstimableModes}`, sub: `전체 ${cr.summary.nModes}모드 · ${cr.summary.totalFailures}F / ${cr.summary.totalCensored}C` },
         ])}
         ${renderInsightCard(insight, 'competing-risks')}
         <div class="whatif-chip-bar">
@@ -1569,24 +1586,49 @@ function renderInputTab(body, shellContainer, ctx) {
       }
       renderSummary();
     } catch (e) {
+      localState.result = null;
+      localState.weibayesResult = null;
+      localState.groupResult = null;
+      localState.competingResult = null;
+      localState.activeModes = null;
+      localState.isDirty = false;
+      const dirtyEl = body.querySelector('#ana-dirty-badge');
+      if (dirtyEl) dirtyEl.style.display = 'none';
+
+      const resetToTypeSample = () => {
+        const curMeta = INPUT_TYPES[localState.inputType] || INPUT_TYPES.standard;
+        const defKey = (localState.inputType === 'group' && localState.groupFormat === 'interval')
+          ? 'group_interval'
+          : curMeta.defaultSample;
+        const sample = SAMPLES[defKey];
+        localState.sampleKey = defKey;
+        localState.selectedDist = 'auto';
+        resetGroupViewState();
+        resetCalcTimeState();
+        const copied = sample.rows.map(r => r.slice());
+        localState.rowsByType[getBufferKey(localState.inputType)] = copied;
+        localState.rawRows = copied;
+        initGrid(localState.rawRows);
+        run(false);
+      };
+
+      const sumEl = body.querySelector('#ana-summary');
+      if (sumEl) {
+        sumEl.innerHTML = `
+          <div class="ana-empty-guide">
+            <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+            <h3 class="section-title" style="margin:0.5rem 0 0.35rem">분석을 완료할 수 없습니다</h3>
+            <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.86rem">
+              입력 오류로 분석을 완료할 수 없습니다. 좌측 오류 메시지를 확인한 뒤 데이터를 수정하거나 대표 예제로 초기화해 주세요.
+            </p>
+            <button type="button" id="ana-err-load-sample" class="btn btn-secondary btn-sm">이 유형 대표 예제로 초기화</button>
+          </div>`;
+        sumEl.querySelector('#ana-err-load-sample')?.addEventListener('click', resetToTypeSample);
+      }
+
       renderInlineError(errEl, e.message, {
         resetLabel: '이 유형 대표 예제로 초기화',
-        onReset: () => {
-          const curMeta = INPUT_TYPES[localState.inputType] || INPUT_TYPES.standard;
-          const defKey = (localState.inputType === 'group' && localState.groupFormat === 'interval')
-            ? 'group_interval'
-            : curMeta.defaultSample;
-          const sample = SAMPLES[defKey];
-          localState.sampleKey = defKey;
-          localState.selectedDist = 'auto';
-          resetGroupViewState();
-          resetCalcTimeState();
-          const copied = sample.rows.map(r => r.slice());
-          localState.rowsByType[getBufferKey(localState.inputType)] = copied;
-          localState.rawRows = copied;
-          initGrid(localState.rawRows);
-          run(false);
-        },
+        onReset: resetToTypeSample,
       });
     }
   };
@@ -1596,6 +1638,7 @@ function renderInputTab(body, shellContainer, ctx) {
       const nextType = btn.dataset.itype;
       if (nextType === localState.inputType) return;
       flushGrid();
+      destroyGrid();
       syncInputType(nextType);
       renderShell(shellContainer, ctx);
     });
@@ -1605,6 +1648,7 @@ function renderInputTab(body, shellContainer, ctx) {
       const nextFmt = btn.dataset.gfmt;
       if (nextFmt === localState.groupFormat) return;
       flushGrid();
+      destroyGrid();
       syncInputType('group', nextFmt);
       renderShell(shellContainer, ctx);
     });
@@ -1669,6 +1713,11 @@ function renderInputTab(body, shellContainer, ctx) {
     downloadCSV('rea-life-data-template.csv', headers, rawSample.map(r => r.slice(0, headers.length)));
     showToast('수명 분석 CSV 샘플 양식을 다운로드했습니다.');
   });
+  body.querySelector('#ana-sample-sel')?.addEventListener('change', (e) => {
+    const sel = e.target;
+    const opt = sel.options?.[sel.selectedIndex];
+    if (opt) sel.title = opt.textContent || '';
+  });
   body.querySelector('#ana-load-sample').addEventListener('click', () => {
     const key = body.querySelector('#ana-sample-sel').value;
     const sample = SAMPLES[key];
@@ -1694,7 +1743,7 @@ function renderInputTab(body, shellContainer, ctx) {
     initGrid(localState.rawRows);
   });
   body.querySelector('#ana-del-row').addEventListener('click', () => {
-    if (!_hot || _hot.countRows() <= 2) return;
+    if (!_hot || _hot.countRows() <= 1) return;
     const next = _hot.getData().slice(0, -1);
     localState.rowsByType[getBufferKey(localState.inputType)] = next;
     localState.rawRows = next;
@@ -1720,6 +1769,7 @@ function renderInputTab(body, shellContainer, ctx) {
         const loadedCount = rows.length;
         const copy = rows.map(r => r.slice());
         if (localState.dataMode === 'interval') {
+          destroyGrid();
           syncInputType('standard');
           localState.rowsByType.standard = copy;
           localState.rawRows = copy;
@@ -1743,19 +1793,27 @@ function renderInputTab(body, shellContainer, ctx) {
       onApply: (text) => {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _hot) {
-          const loadedCount = parsed.rows.length;
           const exIdx = getExcludeColIdx(localState.dataMode, localState.useGroups);
           const copy = parsed.rows.map(r => {
             const next = r.slice();
             while (next.length <= exIdx) next.push(next.length === exIdx ? false : '');
             return next;
           });
+          const { single } = toObservationRows(copy, localState.dataMode, localState.useGroups);
+          const validCount = single.length;
+          const droppedCount = copy.length - validCount;
           localState.rowsByType[getBufferKey(localState.inputType)] = copy;
           localState.rawRows = copy;
           resetGroupViewState();
           resetCalcTimeState();
           initGrid(copy);
-          showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
+          if (validCount === 0) {
+            showToast(`유효한 데이터 행이 없습니다 (${droppedCount}개 행 제외: 시간 ≤ 0 또는 형식 오류).`);
+          } else if (droppedCount > 0) {
+            showToast(`유효 ${validCount}개 행을 불러와 분석했습니다 (${droppedCount}개 행 제외: 시간 ≤ 0 또는 형식 오류).`);
+          } else {
+            showToast(`${validCount}개 행을 불러와 분석했습니다.`);
+          }
           run(false);
         }
       },
@@ -1771,19 +1829,27 @@ function renderInputTab(body, shellContainer, ctx) {
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
     const dataOnly = rows.filter(r => r.length >= 2 && Number.isFinite(parseNumericCell(r[0])));
     if (dataOnly.length > 0 && _hot) {
-      const loadedCount = dataOnly.length;
       const exIdx = getExcludeColIdx(localState.dataMode, localState.useGroups);
       const copy = dataOnly.map(r => {
         const next = r.slice();
         while (next.length <= exIdx) next.push(next.length === exIdx ? false : '');
         return next;
       });
+      const { single } = toObservationRows(copy, localState.dataMode, localState.useGroups);
+      const validCount = single.length;
+      const droppedCount = copy.length - validCount;
       localState.rowsByType[getBufferKey(localState.inputType)] = copy;
       localState.rawRows = copy;
       resetGroupViewState();
       resetCalcTimeState();
       initGrid(copy);
-      showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
+      if (validCount === 0) {
+        showToast(`${file.name}: 유효한 데이터 행이 없습니다 (${droppedCount}개 행 제외: 시간 ≤ 0 또는 형식 오류).`);
+      } else if (droppedCount > 0) {
+        showToast(`${file.name}에서 유효 ${validCount}개 행을 불러와 분석했습니다 (${droppedCount}개 행 제외: 시간 ≤ 0 또는 형식 오류).`);
+      } else {
+        showToast(`${file.name}에서 ${validCount}개 행을 불러와 분석했습니다.`);
+      }
       run(false);
     }
     e.target.value = '';
@@ -1829,21 +1895,27 @@ function renderChartsTab(body, ctx) {
   const targetB10 = Number.isFinite(targetB10Val) && targetB10Val > 0 ? targetB10Val : null;
   const effectiveMultiCI = localState.showMultiCI === null ? gctx.activeGroups.length <= 2 : Boolean(localState.showMultiCI);
 
+  const supportsCI = gctx.isOverlay
+    ? gctx.activeGroups.some(g => g.result.distribution !== 'weibull_mixture')
+    : r.distribution !== 'weibull_mixture';
+  const isMixtureSingle = !gctx.isOverlay && r.distribution === 'weibull_mixture';
+
   const ciToggleHtml = gctx.isOverlay
-    ? `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
-        <input type="checkbox" id="charts-show-multi-ci"${effectiveMultiCI ? ' checked' : ''} style="width:auto">
+    ? `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:${supportsCI ? 'pointer' : 'not-allowed'};margin:0;white-space:nowrap">
+        <input type="checkbox" id="charts-show-multi-ci"${supportsCI && effectiveMultiCI ? ' checked' : ''}${supportsCI ? '' : ' disabled'} style="width:auto">
         다중 ${cPct}% ${localState.ciSided === 'one_lower' ? '단측 ' : ''}CI 밴드
       </label>`
-    : `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
-        <input type="checkbox" id="charts-show-ci"${localState.showProbCI ? ' checked' : ''} style="width:auto">
-        확률지 ${cPct}% ${localState.ciSided === 'one_lower' ? '단측 ' : ''}CI
+    : `<label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:${supportsCI ? 'pointer' : 'not-allowed'};margin:0;white-space:nowrap"${isMixtureSingle ? ' title="Mixture(혼합분포)는 신뢰구간 밴드를 지원하지 않아 점추정만 표시합니다."' : ''}>
+        <input type="checkbox" id="charts-show-ci"${supportsCI && localState.showProbCI ? ' checked' : ''}${supportsCI ? '' : ' disabled'} style="width:auto">
+        ${isMixtureSingle ? 'Mixture(혼합분포) CI 미지원 · 점추정' : `확률지 ${cPct}% ${localState.ciSided === 'one_lower' ? '단측 ' : ''}CI`}
       </label>
       <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;margin:0;white-space:nowrap">
         <input type="checkbox" id="charts-show-km"${localState.showKM ? ' checked' : ''} style="width:auto">
         KM 실측 계단선
       </label>`;
 
-  const showCI = gctx.isOverlay ? effectiveMultiCI : localState.showProbCI;
+  const showCI = supportsCI && (gctx.isOverlay ? effectiveMultiCI : localState.showProbCI);
+  const ciSuffix = showCI ? ` (${cPct}% CI)` : (isMixtureSingle ? ' (점추정)' : '');
   const canOverlayProb = !gctx.isOverlay || gctx.sameDistribution;
   const headerDistTxt = gctx.isOverlay && !gctx.sameDistribution
     ? '그룹별 개별 분포'
@@ -1858,7 +1930,7 @@ function renderChartsTab(body, ctx) {
         <h3 class="section-title" style="margin:0">${escHtml(headerDistTxt)} — ${gctx.isOverlay ? `다중 그룹(${gctx.activeGroups.length}개) 동시 오버레이` : `${singleGroupName ? `[${escHtml(singleGroupName)}] ` : ''}신뢰성 곡선 &amp; 확률지`}</h3>
       </div>
       <div style="margin-bottom:1rem">
-        <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${showCI ? ` · ${cPct}% CI` : ''})</h4>
+        <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${showCI ? ` · ${cPct}% CI` : (isMixtureSingle ? ' · 점추정' : '')})</h4>
         ${canOverlayProb
           ? `<div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>`
           : `<div class="empty-state" style="padding:1.5rem">
@@ -1868,11 +1940,11 @@ function renderChartsTab(body, ctx) {
       </div>
       <div class="grid-2" style="margin-bottom:1rem">
         <div><h4 class="chart-title">고장밀도 f(t) <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-pdf"></canvas></div></div>
-        <div><h4 class="chart-title">고장률 h(t)${showCI ? ` (${cPct}% CI)` : ''} <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-hf"></canvas></div></div>
+        <div><h4 class="chart-title">고장률 h(t)${ciSuffix} <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-hf"></canvas></div></div>
       </div>
       <div class="grid-2">
-        <div><h4 class="chart-title">불신뢰도 F(t) (%)${showCI ? ` (${cPct}% CI)` : ''}</h4><div class="chart-container" style="height:250px"><canvas id="ana-cdf"></canvas></div></div>
-        <div><h4 class="chart-title">신뢰도 R(t) (%)${showCI ? ` (${cPct}% CI)` : ''}</h4><div class="chart-container" style="height:250px"><canvas id="ana-sf"></canvas></div></div>
+        <div><h4 class="chart-title">불신뢰도 F(t) (%)${ciSuffix}</h4><div class="chart-container" style="height:250px"><canvas id="ana-cdf"></canvas></div></div>
+        <div><h4 class="chart-title">신뢰도 R(t) (%)${ciSuffix}</h4><div class="chart-container" style="height:250px"><canvas id="ana-sf"></canvas></div></div>
       </div>
     </div>
   `;
@@ -1913,13 +1985,14 @@ function renderChartsTab(body, ctx) {
       ? r.kaplanMeier.times.map((t, i) => ({ x: t, y: r.kaplanMeier.survival[i] }))
       : null;
     const ciTagC = r.ciSided === 'one_lower' ? '단측 ' : '';
-    Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도 (${cPct}% ${ciTagC}CI)`, color: singleGroupColor || '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)', kmStep: kmF, showB10Line: true, targetB10 });
-    Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도 (${cPct}% ${ciTagC}CI)`, color: singleGroupColor || '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)', kmStep: kmR, showB10Line: true, targetB10 });
+    const curveLabelTag = supportsCI ? ` (${cPct}% ${ciTagC}CI)` : ' (점추정)';
+    Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도${curveLabelTag}`, color: singleGroupColor || '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)', kmStep: kmF, showB10Line: true, targetB10 });
+    Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도${curveLabelTag}`, color: singleGroupColor || '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)', kmStep: kmR, showB10Line: true, targetB10 });
     Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: singleGroupColor || '#d97706', unit, yTitle: 'f(t)', clipTailByCdf: true, cdf: pd.cdf });
-    Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률 (${cPct}% ${ciTagC}CI)`, color: singleGroupColor || '#7c3aed', unit, yTitle: 'h(t)', clipTailByCdf: true, cdf: pd.cdf });
+    Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률${curveLabelTag}`, color: singleGroupColor || '#7c3aed', unit, yTitle: 'h(t)', clipTailByCdf: true, cdf: pd.cdf });
     Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit, {
       plotData: pd,
-      showCI: localState.showProbCI,
+      showCI: showCI,
       confidence: r.confidence,
       accentColor: singleGroupColor,
       groupName: singleGroupName,
@@ -1949,12 +2022,12 @@ function renderAdvancedTab(body, ctx) {
     const fmtParamCI = (lo, hi, dec) => fmtBoundCell(lo, hi, dec, r.ciSided);
 
     const headCols = !gctx.sameDistribution
-      ? `<th>그룹</th><th>선택 분포</th><th>주요 모수</th><th>B10 (${mTag})</th><th>기준 대비 B10 배수</th>`
+      ? `<th>그룹</th><th>선택 분포</th><th>주요 모수</th><th>B10</th><th>기준 대비</th>`
       : r.distribution === 'weibull'
-      ? `<th>그룹</th><th>η (${mTag})</th><th>β (${mTag})</th><th>B10 (${mTag})</th><th>기준 대비 (배수 · LRT p)</th>`
+      ? `<th>그룹</th><th>η</th><th>β</th><th>B10</th><th>기준 대비</th>`
       : (r.distribution === 'lognormal' || r.distribution === 'normal')
-      ? `<th>그룹</th><th>μ (${mTag})</th><th>σ (${mTag})</th><th>B10 (${mTag})</th><th>기준 대비 (배수 · LRT p)</th>`
-      : `<th>그룹</th><th>λ (${mTag})</th><th>MTTF</th><th>B10 (${mTag})</th><th>기준 대비 (배수 · LRT p)</th>`;
+      ? `<th>그룹</th><th>μ</th><th>σ</th><th>B10</th><th>기준 대비</th>`
+      : `<th>그룹</th><th>λ</th><th>MTTF</th><th>B10</th><th>기준 대비</th>`;
 
     const multiRows = gctx.activeGroups.map(g => {
       const gp = g.result.params;
@@ -1965,7 +2038,7 @@ function renderAdvancedTab(body, ctx) {
       const refCell = g.name === refName
         ? '<span class="muted-text">기준 (Ref)</span>'
         : pm
-        ? `${pm.b10Ratio ? `<strong>${pm.b10Ratio.toFixed(2)}배</strong>` : '—'}${gctx.sameDistribution ? ` · p=${pm.lrt ? (pm.lrt.pValue < 0.0001 ? '<0.0001' : pm.lrt.pValue.toFixed(4)) : '—'}` : ''}`
+        ? `${pm.b10Ratio ? `<strong>${pm.b10Ratio.toFixed(2)}배</strong>` : '—'}${gctx.sameDistribution ? `<div class="muted-text" style="font-size:0.7rem">p=${pm.lrt ? (pm.lrt.pValue < 0.0001 ? '<0.0001' : pm.lrt.pValue.toFixed(4)) : '—'}</div>` : ''}`
         : '—';
       const b10Cell = gb10 ? `${fmtNum(gb10.estimate, 1)}<div class="muted-text" style="font-size:0.72rem">${fmtBoundCell(gb10.lower, gb10.upper, 1, r.ciSided)}</div>` : '—';
       if (!gctx.sameDistribution) {
@@ -2020,7 +2093,7 @@ function renderAdvancedTab(body, ctx) {
       <div class="grid-2">
         <div class="glass-card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
-            <h3 class="section-title" style="margin:0">다중 그룹 모수 · CI 비교 (${cPct}%)</h3>
+            <h3 class="section-title" style="margin:0">다중 그룹 모수 · CI 비교 (${mTag})</h3>
             <div style="display:flex;align-items:center;gap:0.45rem;font-size:0.78rem;flex-wrap:wrap">
               <select id="adv-ci-method" style="width:auto;height:30px;padding:0.15rem 0.5rem;font-size:0.78rem">
                 <option value="wald"${localState.ciMethod !== 'likelihood' ? ' selected' : ''}>Wald</option>
@@ -2033,7 +2106,7 @@ function renderAdvancedTab(body, ctx) {
             </div>
           </div>
           <div class="table-wrapper">
-            <table class="compact-ci-table" data-export-table="life-multi-params.csv">
+            <table class="compact-ci-table multi-cmp-table" data-export-table="life-multi-params.csv">
               <thead><tr>${headCols}</tr></thead>
               <tbody>${multiRows}</tbody>
             </table>

@@ -1986,8 +1986,9 @@ body[data-theme="black"] .logo-icon-sm {
 }
 
 .toolbar-compact .toolbar-select {
-  flex: 1;
-  min-width: 130px;
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 100%;
   height: 32px !important;
   font-size: 0.78rem !important;
 }
@@ -2278,6 +2279,12 @@ code {
   white-space: nowrap;
   padding: 0.5rem 0.65rem;
   font-size: 0.82rem;
+}
+
+.compact-ci-table.multi-cmp-table th,
+.compact-ci-table.multi-cmp-table td {
+  padding: 0.42rem 0.48rem;
+  font-size: 0.78rem;
 }
 
 /* ── v2.2 / v2.3: 표 내보내기, 경쟁 위험 What-if, 다중 결점 AQL, 제외 행 ── */

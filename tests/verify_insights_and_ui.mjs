@@ -356,6 +356,31 @@ check('analysis-view provides 4 isolated input types, empty-sheet default, and c
   anaViewSrc.includes('js-ana-mode-sel') &&
   !anaViewSrc.includes('rawRows[0]?.length < 4')
 );
+check('analysis-view isolates grid buffer with _hotBufferKey and avoids minSpareRows bloat',
+  anaViewSrc.includes('let _hotBufferKey = null;') &&
+  anaViewSrc.includes('if (!_hot || !_hotBufferKey) return;') &&
+  anaViewSrc.includes('minSpareRows: 0') &&
+  !anaViewSrc.includes('minSpareRows: 2')
+);
+check('analysis-view aligns import menu left, clears stale results on error, and reports valid/dropped paste counts',
+  anaViewSrc.includes('compact-menu compact-menu-left') &&
+  anaViewSrc.includes('ana-err-load-sample') &&
+  anaViewSrc.includes('유효 ${validCount}개 행을 불러와 분석했습니다 (${droppedCount}개 행 제외')
+);
+check('analysis-view distinguishes competing-risks What-if KPI labels and Mixture point-estimate chart titles',
+  anaViewSrc.includes('시뮬레이션 B10 (개선 후)') &&
+  anaViewSrc.includes('활성 모드 (시뮬레이션)') &&
+  anaViewSrc.includes('Mixture(혼합분포) CI 미지원') &&
+  anaViewSrc.includes('multi-cmp-table')
+);
+check('analysis-view sets explicit colWidths to prevent checkbox header clipping and shortens narrow inputs',
+  anaViewSrc.includes('const colWidths = cols.length === 5') &&
+  anaViewSrc.includes('placeholder="미입력 시 생략"') &&
+  anaViewSrc.includes('양측 (Two-sided)')
+);
+check('CSS includes multi-cmp-table compact padding rule',
+  cssSrc.includes('.compact-ci-table.multi-cmp-table th')
+);
 
 const tieIns = explainLifeAnalysis({
   distribution: 'exponential',
