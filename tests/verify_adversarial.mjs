@@ -668,6 +668,12 @@ check('UI17: acceleration-view Norris-Landzberg onReset nlEa 복원', (accView.m
 check('UI18: analysis-view 날짜 변환 effectiveDateUnit 정합성', anaView.includes('effectiveDateUnit') && anaView.includes('convertDateRowsToLife(text, effectiveDateUnit)'));
 check('UI19: planning-view AQL 규격 토글(iso1999 / z14) 노출', planView.includes('id="aql-standard"') && planView.includes('value="iso1999"') && planView.includes('value="z14"'));
 check('UI20: planning-view AQL 표 1 — 샘플문자 테이블 및 하이라이트', planView.includes('aql-code-table') && planView.includes('특별 검사수준') && planView.includes('보통 검사수준') && planView.includes('표 1 — 샘플문자'));
+check('UI21: planning-view Weibull Bx 탭 순서/평면 입력 및 AQL 슬림 레이아웃',
+  /id:\s*'success_run'[\s\S]{0,60}id:\s*'weibull_bx'/.test(planView) &&
+  !planView.includes('id="wbx-adv"') &&
+  planView.includes('aql-summary-bar') &&
+  !planView.includes('aql-oc-chart')
+);
 
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력

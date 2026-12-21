@@ -13,7 +13,6 @@ import {
   generateBxTradeoff,
   AQLStandards,
 } from '../../engines/sample-planning.js';
-import { binomialCDF } from '../../core/special-math.js';
 import { explainSamplePlan } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -43,7 +42,6 @@ const localState = {
     val: 1.0,
     type: 'Normal',
     standard: 'iso1999',
-    resultPane: 'codetable',
     mode: 'single',
     defects: [
       { enabled: true, name: '치명 결점 (Critical)', aql: 0.1 },
@@ -55,8 +53,8 @@ const localState = {
 
 const SUB_TABS = [
   { id: 'success_run', label: '무고장 보증' },
-  { id: 'ltpd', label: 'LTPD' },
   { id: 'weibull_bx', label: 'Weibull Bx' },
+  { id: 'ltpd', label: 'LTPD' },
   { id: 'ltfr', label: 'LTFR' },
   { id: 'aql', label: 'AQL (ISO 2859-1)' },
 ];
@@ -361,32 +359,29 @@ function renderWeibullBx(body, ctx) {
       <div class="input-with-unit"><input type="number" id="wbx-time" value="${s.time}" min="1" step="100"><span class="input-unit">${escHtml(unit)}</span></div>
       </div>
 
-      <details class="adv-panel" id="wbx-adv">
-        <summary>보증 옵션 (<span id="wbx-adv-sum">B${s.bx} · ${s.conf}% · c=${s.c}</span>)</summary>
-        <div class="adv-panel-body">
-          <div class="grid-2">
-            <div>
-              ${labelWithHelp('Bx 고장률 (%)', 'B1=1%, B5=5%, B10=10%', 'wbx-bx')}
-              <div class="input-with-unit"><input type="number" id="wbx-bx" value="${s.bx}" min="0.1" max="50" step="0.5"><span class="input-unit">%</span></div>
-            </div>
-            <div>
-              ${labelWithHelp('신뢰수준 (C)', '보통 90% 또는 95%', 'wbx-conf')}
-              <div class="input-with-unit"><input type="number" id="wbx-conf" value="${s.conf}" min="1" max="99.99" step="1"><span class="input-unit">%</span></div>
-            </div>
-          </div>
-          <div style="margin-top:0.65rem">
-            ${labelWithHelp('허용 고장수 (c)', 'c=0 무고장 보증', 'wbx-c')}
-            <input type="number" id="wbx-c" value="${s.c}" min="0" max="20" step="1">
-          </div>
-          <div style="margin-top:0.65rem">
-            ${labelWithHelp('계산 기준 (시험 방식)', '고정시간 비복원 시험은 Type-I(Exact Binomial)이 정확합니다.', 'wbx-type')}
-            <select id="wbx-type">
-              <option value="type1_binomial"${s.type === 'type1_binomial' ? ' selected' : ''}>Type-I 고정시간 (Exact Binomial)</option>
-              <option value="type2_chi2"${s.type === 'type2_chi2' ? ' selected' : ''}>Type-II / 복원 (χ² 근사)</option>
-            </select>
-          </div>
+      <div class="grid-2" style="margin-top:0.75rem">
+        <div>
+          ${labelWithHelp('Bx 고장률 (%)', 'B1=1%, B5=5%, B10=10%', 'wbx-bx')}
+          <div class="input-with-unit"><input type="number" id="wbx-bx" value="${s.bx}" min="0.1" max="50" step="0.5"><span class="input-unit">%</span></div>
         </div>
-      </details>
+        <div>
+          ${labelWithHelp('신뢰수준 (C)', '보통 90% 또는 95%', 'wbx-conf')}
+          <div class="input-with-unit"><input type="number" id="wbx-conf" value="${s.conf}" min="1" max="99.99" step="1"><span class="input-unit">%</span></div>
+        </div>
+      </div>
+
+      <div style="margin-top:0.75rem">
+        ${labelWithHelp('허용 고장수 (c)', 'c=0 무고장 보증', 'wbx-c')}
+        <input type="number" id="wbx-c" value="${s.c}" min="0" max="20" step="1">
+      </div>
+
+      <div style="margin-top:0.75rem">
+        ${labelWithHelp('계산 기준 (시험 방식)', '고정시간 비복원 시험은 Type-I(Exact Binomial)이 정확합니다.', 'wbx-type')}
+        <select id="wbx-type">
+          <option value="type1_binomial"${s.type === 'type1_binomial' ? ' selected' : ''}>Type-I 고정시간 (Exact Binomial)</option>
+          <option value="type2_chi2"${s.type === 'type2_chi2' ? ' selected' : ''}>Type-II / 복원 (χ² 근사)</option>
+        </select>
+      </div>
 
       <div id="wbx-err" style="display:none;margin-top:0.75rem"></div>
       <button type="button" id="wbx-run" class="btn btn-primary" style="width:100%;margin-top:1rem">시료수 계산</button>
@@ -406,8 +401,6 @@ function renderWeibullBx(body, ctx) {
       const c = parseInt(body.querySelector('#wbx-c').value, 10);
       const type = body.querySelector('#wbx-type').value;
       localState.wbx = { beta, life, bx, time, conf, c, type };
-      const sum = body.querySelector('#wbx-adv-sum');
-      if (sum) sum.textContent = `B${bx} · ${conf}% · c=${c}`;
 
       const inputs = {
         beta,
@@ -660,6 +653,7 @@ function renderAQL(body, ctx) {
           </select>
         </div>
         <div id="aql-err" style="display:none;margin-top:0.75rem"></div>
+        <div id="aql-ltpd-slot"></div>
       </div>
       <div id="aql-output" class="glass-card"></div>
     </div>
@@ -692,8 +686,10 @@ function renderAQL(body, ctx) {
 
       const outEl = body.querySelector('#aql-output');
       const masterEl = body.querySelector('#aql-master-wrap');
+      const ltpdSlot = body.querySelector('#aql-ltpd-slot');
 
       if (localState.aql.mode === 'multi') {
+        if (ltpdSlot) ltpdSlot.innerHTML = '';
         const activeDefects = localState.aql.defects.filter(d => d.enabled);
         const multi = AQLStandards.getMultiDefectPlan(lotSize, level, activeDefects, type, standard);
         const stdTitle = standard === 'z14' ? 'ANSI/ASQ Z1.4 / MIL-STD-105E' : 'ISO 2859-1:1999 / KS Q ISO 2859-1';
@@ -753,7 +749,10 @@ function renderAQL(body, ctx) {
       const insight = explainSamplePlan('aql', { lotSize, level, aql, type, standard }, plan, ctx.state.unit);
       const table = AQLStandards.getTable(type, standard);
       const letters = AQLStandards.getLettersForType(type);
-      const isCodePane = localState.aql.resultPane !== 'oc';
+      const urgentRisks = (insight.risks || []).filter(r => r.level === 'warning' || r.level === 'danger');
+      const urgentHtml = urgentRisks.map(r =>
+        `<div class="info-box ${r.level === 'danger' ? 'danger' : 'warning'}" style="margin-bottom:0.65rem"><strong>${escHtml(r.title)}:</strong> ${escHtml(r.detail)}</div>`
+      ).join('');
 
       outEl.innerHTML = `
         ${renderMetricStrip([
@@ -762,21 +761,24 @@ function renderAQL(body, ctx) {
           { label: '합격 판정 (Ac)', value: `${plan.ac}`, tone: 'success' },
           { label: '불합격 판정 (Re)', value: `${plan.re}`, tone: 'danger' },
         ])}
-        ${renderInsightCard(insight, 'aql')}
-        <div class="seg-tabs" style="margin-top:0.9rem">
-          <button type="button" class="seg-btn${isCodePane ? ' active' : ''}" data-pane="codetable">표 1 — 샘플문자</button>
-          <button type="button" class="seg-btn${!isCodePane ? ' active' : ''}" data-pane="oc">OC 곡선 (n=${fmtInt(plan.effectiveN)}, Ac=${plan.ac})</button>
+        <div class="aql-summary-bar">
+          <p class="aql-summary-text">${escHtml(insight.headline)}</p>
+          <button type="button" class="btn btn-secondary btn-xs js-copy-report" data-copy-text="${escHtml(insight.reportText || '')}">보고서 요약 복사</button>
         </div>
-        <div class="seg-pane${isCodePane ? ' active' : ''}" data-pane="codetable">
-          ${renderCodeLetterTableHtml(lotSize, level)}
-        </div>
-        <div class="seg-pane${!isCodePane ? ' active' : ''}" data-pane="oc">
-          <div class="chart-container" style="height:240px"><canvas id="aql-oc-chart"></canvas></div>
-        </div>
-        <button type="button" id="aql-to-ltpd" class="btn btn-secondary btn-sm" style="margin-top:0.85rem">
-          이 계획의 소비자 위험(LTPD, β=10%) 역산 검증 →
-        </button>
+        ${urgentHtml}
+        <div class="aql-table-caption">표 1 — 샘플문자 (로트 크기 × 검사수준)</div>
+        ${renderCodeLetterTableHtml(lotSize, level)}
       `;
+
+      if (ltpdSlot) {
+        ltpdSlot.innerHTML = `<button type="button" id="aql-to-ltpd" class="btn btn-secondary" style="width:100%;margin-top:0.9rem">
+          이 계획의 소비자 위험(LTPD, β=10%) 역산 검증 →
+        </button>`;
+        ltpdSlot.querySelector('#aql-to-ltpd').addEventListener('click', () => {
+          const ltpdPct = findLTPDForNC(plan.effectiveN, plan.ac, 0.10);
+          ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: plan.effectiveN, c: plan.ac, ltpdPct } });
+        });
+      }
 
       const masterTitle = standard === 'z14' ? 'ANSI/ASQ Z1.4 / MIL-STD-105E' : 'ISO 2859-1:1999 / KS Q ISO 2859-1';
       const masterMeta = type === 'Reduced'
@@ -829,23 +831,6 @@ function renderAQL(body, ctx) {
       `;
 
       bindCommonInteractions(outEl);
-      const drawAqlOC = () => {
-        const aqlOcData = generateOCCurve(plan.effectiveN, plan.ac, Math.min(0.5, Math.max(0.1, (aql / 100) * 6)));
-        const paAtAql = binomialCDF(plan.ac, plan.effectiveN, aql / 100);
-        Charts.drawOCCurve('aql-oc-chart', aqlOcData, plan.effectiveN, plan.ac, aql, paAtAql);
-      };
-      if (!isCodePane) drawAqlOC();
-      initSegmentTabs(outEl, (paneId) => {
-        localState.aql.resultPane = paneId;
-        if (paneId === 'oc') {
-          drawAqlOC();
-          Charts.resizeAll();
-        }
-      });
-      outEl.querySelector('#aql-to-ltpd').addEventListener('click', () => {
-        const ltpdPct = findLTPDForNC(plan.effectiveN, plan.ac, 0.10);
-        ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: plan.effectiveN, c: plan.ac, ltpdPct } });
-      });
     } catch (e) {
       renderInlineError(errEl, e.message);
     }

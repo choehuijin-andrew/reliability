@@ -1003,9 +1003,36 @@ tr:hover td { background: var(--bg-hover); }
 .aql-highlight-col { background: rgba(245, 158, 11, 0.15) !important; }
 .aql-highlight-cell { background: #f59e0b !important; color: #0f172a !important; font-weight: 700; border: 2px solid #f59e0b; }
 .aql-highlight-code { font-weight: 700; color: #f59e0b; }
-.aql-code-table th { border: 1px solid var(--border-color); padding: 0.42rem 0.5rem; }
-.aql-code-table td { padding: 0.36rem 0.5rem; }
+.aql-code-table { font-size: 0.74rem; }
+.aql-code-table th { border: 1px solid var(--border-color); padding: 0.28rem 0.42rem; }
+.aql-code-table td { padding: 0.22rem 0.42rem; line-height: 1.25; }
 .aql-code-table .aql-level-sep { border-left: 2px solid var(--border-color); }
+.aql-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  margin: 0.65rem 0 0.7rem;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-left: 3px solid var(--accent-color);
+  border-radius: 8px;
+}
+.aql-summary-text {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.45;
+  word-break: keep-all;
+}
+.aql-table-caption {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 0 0 0.35rem;
+}
 
 
 @media (max-width: 768px) { .hide-on-mobile { display: none !important; } }
