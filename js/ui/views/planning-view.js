@@ -43,6 +43,7 @@ const localState = {
     val: 1.0,
     type: 'Normal',
     standard: 'iso1999',
+    resultPane: 'codetable',
     mode: 'single',
     defects: [
       { enabled: true, name: '치명 결점 (Critical)', aql: 0.1 },
@@ -561,6 +562,48 @@ function renderAQL(body, ctx) {
     ];
   }
   const aqlOptions = (val) => AQLStandards.AQL_VALUES.map(v => `<option value="${v}"${Math.abs(v - val) < 1e-9 ? ' selected' : ''}>${v}%</option>`).join('');
+  const renderCodeLetterTableHtml = (lotSize, level) => {
+    const SPECIAL_LEVELS = ['S-1', 'S-2', 'S-3', 'S-4'];
+    const GENERAL_LEVELS = ['I', 'II', 'III'];
+    const ALL_LEVELS = [...SPECIAL_LEVELS, ...GENERAL_LEVELS];
+    return `
+      <div class="table-wrapper">
+        <table class="aql-full-table aql-code-table">
+          <thead>
+            <tr>
+              <th rowspan="2">로트 크기</th>
+              <th colspan="4">특별 검사수준</th>
+              <th colspan="3" class="aql-level-sep">보통 검사수준</th>
+            </tr>
+            <tr>
+              ${ALL_LEVELS.map(lvl => {
+                const isCol = lvl === level;
+                const sep = lvl === 'I' ? ' aql-level-sep' : '';
+                return `<th class="${(isCol ? 'aql-highlight-col' : '') + sep}">${lvl}</th>`;
+              }).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${AQLStandards.CODE_LETTERS.map(([minL, maxL, map]) => {
+              const isRow = lotSize >= minL && lotSize <= maxL;
+              const rangeText = maxL === Infinity
+                ? `${minL.toLocaleString('ko-KR')} 이상`
+                : `${minL.toLocaleString('ko-KR')} ~ ${maxL.toLocaleString('ko-KR')}`;
+              return `<tr class="${isRow ? 'aql-highlight-row' : ''}">
+                <td class="nowrap-cell${isRow ? ' aql-highlight-code' : ''}"><strong>${rangeText}</strong></td>
+                ${ALL_LEVELS.map(lvl => {
+                  const isCol = lvl === level;
+                  const sep = lvl === 'I' ? ' aql-level-sep' : '';
+                  const cls = (isRow && isCol ? 'aql-highlight-cell' : isCol ? 'aql-highlight-col' : '') + sep;
+                  return `<td class="${cls.trim()}">${map[lvl]}</td>`;
+                }).join('')}
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  };
 
   body.innerHTML = `
     <div class="grid-cols-1-2">
@@ -687,7 +730,17 @@ function renderAQL(body, ctx) {
             적용 규격: <strong>${stdTitle}</strong> · 현장 검사 시 가장 엄격한 등급의 최종 시료수 <strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 발취하여 모든 결점 항목을 동시 판정할 수 있습니다. 각 항목별로 개별 Ac/Re 기준을 적용합니다.
           </p>
         `;
-        masterEl.innerHTML = '';
+        masterEl.innerHTML = `
+          <details class="glossary-drawer glass-card" style="margin-top:0" open>
+            <summary>
+              <span>표 1 — 샘플문자 (로트 크기 × 검사수준)</span>
+              <span class="drawer-meta">클릭해 접기/펼치기</span>
+            </summary>
+            <div class="glossary-drawer-body" style="padding-top:0.85rem">
+              ${renderCodeLetterTableHtml(lotSize, level)}
+            </div>
+          </details>
+        `;
         bindCommonInteractions(outEl);
         return;
       }
@@ -700,6 +753,7 @@ function renderAQL(body, ctx) {
       const insight = explainSamplePlan('aql', { lotSize, level, aql, type, standard }, plan, ctx.state.unit);
       const table = AQLStandards.getTable(type, standard);
       const letters = AQLStandards.getLettersForType(type);
+      const isCodePane = localState.aql.resultPane !== 'oc';
 
       outEl.innerHTML = `
         ${renderMetricStrip([
@@ -709,13 +763,19 @@ function renderAQL(body, ctx) {
           { label: '불합격 판정 (Re)', value: `${plan.re}`, tone: 'danger' },
         ])}
         ${renderInsightCard(insight, 'aql')}
-        <div style="margin-top:0.9rem">
-          <h4 class="chart-title">OC 곡선 (n=${fmtInt(plan.effectiveN)}, Ac=${plan.ac})</h4>
-          <div class="chart-container" style="height:240px"><canvas id="aql-oc-chart"></canvas></div>
-          <button type="button" id="aql-to-ltpd" class="btn btn-secondary btn-sm" style="margin-top:0.85rem">
-            이 계획의 소비자 위험(LTPD, β=10%) 역산 검증 →
-          </button>
+        <div class="seg-tabs" style="margin-top:0.9rem">
+          <button type="button" class="seg-btn${isCodePane ? ' active' : ''}" data-pane="codetable">표 1 — 샘플문자</button>
+          <button type="button" class="seg-btn${!isCodePane ? ' active' : ''}" data-pane="oc">OC 곡선 (n=${fmtInt(plan.effectiveN)}, Ac=${plan.ac})</button>
         </div>
+        <div class="seg-pane${isCodePane ? ' active' : ''}" data-pane="codetable">
+          ${renderCodeLetterTableHtml(lotSize, level)}
+        </div>
+        <div class="seg-pane${!isCodePane ? ' active' : ''}" data-pane="oc">
+          <div class="chart-container" style="height:240px"><canvas id="aql-oc-chart"></canvas></div>
+        </div>
+        <button type="button" id="aql-to-ltpd" class="btn btn-secondary btn-sm" style="margin-top:0.85rem">
+          이 계획의 소비자 위험(LTPD, β=10%) 역산 검증 →
+        </button>
       `;
 
       const masterTitle = standard === 'z14' ? 'ANSI/ASQ Z1.4 / MIL-STD-105E' : 'ISO 2859-1:1999 / KS Q ISO 2859-1';
@@ -769,9 +829,19 @@ function renderAQL(body, ctx) {
       `;
 
       bindCommonInteractions(outEl);
-      const aqlOcData = generateOCCurve(plan.effectiveN, plan.ac, Math.min(0.5, Math.max(0.1, (aql / 100) * 6)));
-      const paAtAql = binomialCDF(plan.ac, plan.effectiveN, aql / 100);
-      Charts.drawOCCurve('aql-oc-chart', aqlOcData, plan.effectiveN, plan.ac, aql, paAtAql);
+      const drawAqlOC = () => {
+        const aqlOcData = generateOCCurve(plan.effectiveN, plan.ac, Math.min(0.5, Math.max(0.1, (aql / 100) * 6)));
+        const paAtAql = binomialCDF(plan.ac, plan.effectiveN, aql / 100);
+        Charts.drawOCCurve('aql-oc-chart', aqlOcData, plan.effectiveN, plan.ac, aql, paAtAql);
+      };
+      if (!isCodePane) drawAqlOC();
+      initSegmentTabs(outEl, (paneId) => {
+        localState.aql.resultPane = paneId;
+        if (paneId === 'oc') {
+          drawAqlOC();
+          Charts.resizeAll();
+        }
+      });
       outEl.querySelector('#aql-to-ltpd').addEventListener('click', () => {
         const ltpdPct = findLTPDForNC(plan.effectiveN, plan.ac, 0.10);
         ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: plan.effectiveN, c: plan.ac, ltpdPct } });

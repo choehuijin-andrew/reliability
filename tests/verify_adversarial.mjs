@@ -667,6 +667,7 @@ check('UI16: acceleration-view & planning-view 소수 수명 연계(toPrecision)
 check('UI17: acceleration-view Norris-Landzberg onReset nlEa 복원', (accView.match(/localState\.nlEa\s*=\s*ref\.inputs\.ea/g) || []).length >= 2);
 check('UI18: analysis-view 날짜 변환 effectiveDateUnit 정합성', anaView.includes('effectiveDateUnit') && anaView.includes('convertDateRowsToLife(text, effectiveDateUnit)'));
 check('UI19: planning-view AQL 규격 토글(iso1999 / z14) 노출', planView.includes('id="aql-standard"') && planView.includes('value="iso1999"') && planView.includes('value="z14"'));
+check('UI20: planning-view AQL 표 1 — 샘플문자 테이블 및 하이라이트', planView.includes('aql-code-table') && planView.includes('특별 검사수준') && planView.includes('보통 검사수준') && planView.includes('표 1 — 샘플문자'));
 
 // ══════════════════════════════════════════════════════════════
 // 최종 결과 출력

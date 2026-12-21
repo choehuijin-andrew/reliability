@@ -1001,8 +1001,11 @@ tr:hover td { background: var(--bg-hover); }
 .aql-full-table td { padding: 0.45rem; border: 1px solid var(--border-color); }
 .aql-highlight-row { background: rgba(245, 158, 11, 0.15) !important; }
 .aql-highlight-col { background: rgba(245, 158, 11, 0.15) !important; }
-.aql-highlight-cell { background: #f59e0b; color: #0f172a; font-weight: 700; border: 2px solid #f59e0b; }
+.aql-highlight-cell { background: #f59e0b !important; color: #0f172a !important; font-weight: 700; border: 2px solid #f59e0b; }
 .aql-highlight-code { font-weight: 700; color: #f59e0b; }
+.aql-code-table th { border: 1px solid var(--border-color); padding: 0.42rem 0.5rem; }
+.aql-code-table td { padding: 0.36rem 0.5rem; }
+.aql-code-table .aql-level-sep { border-left: 2px solid var(--border-color); }
 
 
 @media (max-width: 768px) { .hide-on-mobile { display: none !important; } }
