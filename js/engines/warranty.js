@@ -366,7 +366,7 @@ export function fitDistributions(preprocessed, confidence = 0.9) {
     const paramInvalid = Object.values(mapped).some(v => typeof v === 'number' && !Number.isFinite(v));
     const missingCov = comp.dist !== 'exponential' && !res.fisherCI;
     const convergenceFailed = !Number.isFinite(comp.ll) || !Number.isFinite(comp.aic_c) || paramInvalid || missingCov;
-    const extremeExtrapolation = !convergenceFailed && (!Number.isFinite(res.mttf) || res.mttf > obsMaxAge * 1000 || res.mttf > 1e5);
+    const extremeExtrapolation = !convergenceFailed && (!Number.isFinite(res.mttf) || res.mttf > obsMaxAge * 5000 || res.mttf > 1e5);
     const leftTailDistortion = !convergenceFailed && comp.dist === 'normal' && Normal.cdf(0, mapped.mean, mapped.std) > 0.005;
 
     const fAt12 = Math.max(0, Math.min(0.999999999, evalCDF(comp.dist, mapped, 12)));

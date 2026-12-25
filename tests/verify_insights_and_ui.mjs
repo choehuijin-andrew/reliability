@@ -595,7 +595,9 @@ check('v2.4.2 polish: one-sided LCB gateHint branch, weibull3p beta badge, eager
   degSrc.indexOf("body.querySelector('#adt-adv-sum')") < degSrc.indexOf('analyzeADT(data,') &&
   accViewSrc.indexOf("body.querySelector('#alt-adv-sum')") < accViewSrc.indexOf('fitALT(') &&
   accViewSrc.includes('sp.latexSymbol || sp.symbol') &&
-  fs.readFileSync('js/ui/main.js', 'utf8').includes("version: '2.4'")
+  fs.readFileSync('js/ui/main.js', 'utf8').includes("version: '2.4'") &&
+  indexHtml.includes('version-pill">v2.4<') &&
+  indexHtml.includes('css/main.css?v=12')
 );
 
 const tieIns = explainLifeAnalysis({
