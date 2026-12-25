@@ -293,6 +293,36 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
     });
   }
 
+  // 현장 물리 한계 경고 (v2.4)
+  if (model === 'peck' && Number.isFinite(params.tStress) && params.tStress > 100) {
+    risks.push({
+      level: 'warning',
+      title: '비등점 초과 (가압 HAST 챔버 필요)',
+      detail: `시험 온도(${params.tStress}°C)가 100°C를 초과하여 대기압 항온항습조로 구현할 수 없습니다. 가압 HAST(JESD22-A110) 장비 적용이 필요합니다.`,
+    });
+  }
+  if (model === 'peck' && Number.isFinite(params.rhStress) && params.rhStress >= 95) {
+    risks.push({
+      level: 'info',
+      title: '결로 위험 주의 (RH ≥ 95%)',
+      detail: `상대습도 ${params.rhStress}%RH 조건에서는 챔버 내부 결로(Condensation)로 인한 비정상 단락/부식 가능성을 확인하세요.`,
+    });
+  }
+  if (['arrhenius', 'eyring', 'arrhenius_power'].includes(model) && Number.isFinite(params.tStress) && params.tStress > 150) {
+    risks.push({
+      level: 'warning',
+      title: '고온 물리 한계 주의 (Ts > 150°C)',
+      detail: `시험 온도(${params.tStress}°C)가 150°C를 초과합니다. 패키지 수지 Tg 초과, 솔더 변질 등 비현실적 고장모드 유입 위험을 점검하세요.`,
+    });
+  }
+  if (['coffin_manson', 'norris_landzberg'].includes(model) && Number.isFinite(params.dtStress) && params.dtStress > 150) {
+    risks.push({
+      level: 'warning',
+      title: '과도한 열충격 온도폭 (ΔTs > 150°C)',
+      detail: `단일 사이클 온도폭(${params.dtStress}°C)이 150°C를 초과하면 정상 피로 대신 취성 파단·박리가 발생할 수 있습니다.`,
+    });
+  }
+
   if (refCheck?.matchedInputs) {
     risks.push({
       level: refCheck.verified ? 'ok' : 'danger',
@@ -569,11 +599,15 @@ export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonal
   }
 
   if (seasonality?.description) {
-    const maxSI = Math.max(...(seasonality.seasonalIndices || [1]));
-    if (maxSI > 1.2) {
-      risks.push({ level: 'warning', title: '계절성 변동 감지', detail: seasonality.description });
+    if (seasonality.canApplySeasonality === false) {
+      risks.push({ level: 'info', title: '계절성 분석 불가 (12개월 미만)', detail: seasonality.description });
     } else {
-      risks.push({ level: 'ok', title: '계절성 안정', detail: seasonality.description });
+      const maxSI = Math.max(...(seasonality.seasonalIndices || [1]));
+      if (maxSI > 1.2) {
+        risks.push({ level: 'warning', title: '계절성 변동 감지', detail: seasonality.description });
+      } else {
+        risks.push({ level: 'ok', title: '계절성 안정', detail: seasonality.description });
+      }
     }
   }
 
@@ -738,7 +772,22 @@ export function explainADT(result, unit = '시간') {
     implications.push(`Ea ${C}% 하한(${result.conservativeEa.toFixed(3)} eV) 적용 시 보수적 B10은 약 ${fmtVal(result.conservativeB10, 0)}${unit}입니다.`);
   }
 
-  const modelLabel = isMulti ? 'GLL 다중회귀' : (specs[0]?.type === 'reciprocal_k' ? 'Arrhenius' : '가속 회귀');
+  const detectADTModelLabel = () => {
+    if (result.modelName) return result.modelName;
+    if (specs.length === 2) {
+      const hasThermal = specs.some(sp => sp.type === 'reciprocal_k');
+      const logSpec = specs.find(sp => sp.type === 'log');
+      if (hasThermal && logSpec) {
+        return /습도|rh|humid/i.test(logSpec.name || '') ? 'Peck 다중회귀' : '복합(Arrhenius×IPL) 다중회귀';
+      }
+      return 'GLL 다중회귀';
+    }
+    if (specs.length >= 3) return 'GLL 다중회귀';
+    if (specs[0]?.type === 'reciprocal_k') return 'Arrhenius';
+    if (specs[0]?.type === 'log') return 'IPL';
+    return '가속 회귀';
+  };
+  const modelLabel = detectADTModelLabel();
   if (result.altR2 < 0.85) {
     risks.push({
       level: 'warning',

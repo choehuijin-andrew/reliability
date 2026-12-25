@@ -26,6 +26,9 @@ import {
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
+  renderAuditMeta,
+  computeReliabilityRates,
+  bindExpandGridToggle,
   renderConfidenceBar,
   bindConfidenceBar,
   initSegmentTabs,
@@ -1024,7 +1027,10 @@ function renderALTAnalysis(body, ctx) {
 
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
-      <h3 class="section-title">ALT 동시 MLE 설정</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem">
+        <h3 class="section-title" style="margin:0">ALT 동시 MLE 설정</h3>
+        <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
+      </div>
       ${labelWithHelp('가속 모델', 'Arrhenius, IPL, Peck, 복합 모델 또는 자유 조합 GLL(커스텀)을 선택합니다.', 'alt-preset')}
       <select id="alt-preset">
         ${Object.entries(ALT_PRESETS).map(([k, v]) => `<option value="${k}"${localState.altPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
@@ -1150,6 +1156,7 @@ function renderALTAnalysis(body, ctx) {
   };
 
   initGrid(localState.altRows || preset.rows);
+  bindExpandGridToggle(body, () => { if (_altHot) _altHot.render(); });
 
   const syncSpecs = () => {
     body.querySelectorAll('.js-sp-name').forEach(el => {
@@ -1261,10 +1268,36 @@ function renderALTAnalysis(body, ctx) {
       ) + result.stressParameters.map(sp => formulaStep(sp.label, `${sp.symbol} = ${sp.value.toFixed(4)}\\,\\text{${escHtml(sp.unit)}}`)).join('');
 
       const resEl = body.querySelector('#alt-result');
+      const altUnitShort = unit === '시간' ? 'h' : unit;
+      const altCdfFn = result.useCondition && typeof result.useCondition.cdf === 'function'
+        ? result.useCondition.cdf
+        : (result.useCondition?.distributionParams
+          ? (t) => {
+              const dp = result.useCondition.distributionParams;
+              if (result.distribution === 'weibull' && dp.alpha && dp.beta) {
+                return t <= 0 ? 0 : 1 - Math.exp(-Math.pow(t / dp.alpha, dp.beta));
+              }
+              return NaN;
+            }
+          : null);
+      const altRate = altCdfFn ? computeReliabilityRates(altCdfFn, unit, b10?.estimate > 0 ? Math.max(1, Math.round(b10.estimate)) : null) : null;
+      const altRateHtml = altRate ? `
+        <div class="std-rate-strip">
+          <span>${fmtNum(altRate.horizon, 0)}${escHtml(altUnitShort)} 누적: <strong>${fmtNum(altRate.ppm, 0)} ppm</strong></span>
+          ${altRate.hasHourBasis ? `<span>연간 AFR: <strong>${altRate.afrPct.toFixed(3)}%</strong></span>` : ''}
+          ${altRate.avgFit !== null ? `<span>등가 평균 FIT: <strong>${fmtNum(altRate.avgFit, 1)} FIT</strong></span>` : ''}
+          <span class="rate-note">사용조건 기준 평균 등가</span>
+        </div>` : '';
+      const altAuditHtml = renderAuditMeta([
+        `제외 체크 행: ${excludedCount}건`,
+        `모델: ${modelTitle} (${result.distribution === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'})`,
+        `적용 CI: ${Math.round(localState.altConf)}% (표준화 Fisher Hessian)`,
+      ]);
       resEl.innerHTML = `
         <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('alt-res', localState.altConf)}</div>
         ${renderMetricStrip(stripItems)}
         ${result.distribution === 'weibull' && Number.isFinite(result.beta) ? `<div style="margin:-0.35rem 0 0.65rem">${renderBetaBadge(result.beta)}</div>` : ''}
+        ${altRateHtml}
         ${renderInsightCard(insight, 'alt-mle')}
         <div class="seg-tabs">
           <button type="button" class="seg-btn active" data-pane="plot">ALT 관계 플롯</button>
@@ -1281,6 +1314,7 @@ function renderALTAnalysis(body, ctx) {
             추정 파라미터를 가속 시험 설계에 적용 →
           </button>
         </div>
+        ${altAuditHtml}
       `;
 
       bindConfidenceBar(resEl, 'alt-res', (num) => {

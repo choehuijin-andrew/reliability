@@ -26,6 +26,9 @@ import {
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
+  renderAuditMeta,
+  computeReliabilityRates,
+  bindExpandGridToggle,
   renderConfidenceBar,
   bindConfidenceBar,
   initSegmentTabs,
@@ -49,6 +52,20 @@ const DIST_LABELS = {
   normal: 'Normal 2P',
   exponential: 'Exponential 1P',
   weibull_mixture: 'Weibull Mixture (이중고장)',
+};
+
+const DIST_LABELS_SHORT = {
+  weibull: 'Weibull 2P',
+  weibull3p: 'Weibull 3P',
+  lognormal: 'Lognormal 2P',
+  normal: 'Normal 2P',
+  exponential: 'Exponential 1P',
+  weibull_mixture: 'Weibull Mixture',
+};
+
+const DIST_LABELS_SUB = {
+  weibull3p: '최소수명 γ 포함',
+  weibull_mixture: '이중고장 혼합',
 };
 
 function clampConfidence(val) {
@@ -495,13 +512,14 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx' } = {}) {
     ? `<div class="ana-dirty-banner">※ 1단계 입력 데이터가 변경되었습니다. 1단계에서 <strong>재분석</strong>을 실행해 최신 결과로 갱신하세요.</div>`
     : '';
 
+  const isMixSingle = !gctx.isMulti && r.distribution === 'weibull_mixture';
   return `${dirtyBanner}<div class="glass-card context-bar">
     <div class="context-bar-left">
       <label for="${idPrefix}-dist-sel" class="muted-text" style="margin:0;font-size:0.78rem;white-space:nowrap">분포:</label>
       <select id="${idPrefix}-dist-sel" class="js-ctx-dist" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.82rem"${gctx.isMulti && localState.perGroupDistMode ? ' disabled title="그룹별 분포 선택 해제 시 공통 분포 적용"' : ''}>
         ${distKeys.map(k => `<option value="${k}"${r.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k] || k)}</option>`).join('')}
       </select>
-      <select id="${idPrefix}-sided-sel" style="width:auto;height:32px;padding:0.2rem 0.5rem;font-size:0.78rem" title="양측 신뢰구간 vs 단측 신뢰하한(LCB)">
+      <select id="${idPrefix}-sided-sel" style="width:auto;height:32px;padding:0.2rem 0.5rem;font-size:0.78rem"${isMixSingle ? ' disabled title="Mixture(혼합분포)는 신뢰구간을 지원하지 않습니다."' : ' title="양측 신뢰구간 vs 단측 신뢰하한(LCB)"'}>
         <option value="two"${localState.ciSided !== 'one_lower' ? ' selected' : ''}>양측 CI</option>
         <option value="one_lower"${localState.ciSided === 'one_lower' ? ' selected' : ''}>단측 하한(LCB)</option>
       </select>
@@ -889,7 +907,10 @@ function renderInputTab(body, shellContainer, ctx) {
 
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
-      <h3 class="section-title">수명 데이터 입력</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem">
+        <h3 class="section-title" style="margin:0">수명 데이터 입력</h3>
+        <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
+      </div>
       <div class="ana-type-bar" role="tablist" aria-label="데이터 입력 유형">
         ${Object.entries(INPUT_TYPES).map(([k, meta]) => `
           <button type="button" class="ana-type-btn${localState.inputType === k ? ' active' : ''}" data-itype="${k}">
@@ -1041,6 +1062,7 @@ function renderInputTab(body, shellContainer, ctx) {
   };
 
   initGrid(localState.rawRows);
+  bindExpandGridToggle(body, () => { if (_hot) _hot.render(); });
 
   const renderEmptySummary = () => {
     const sumEl = body.querySelector('#ana-summary');
@@ -1404,24 +1426,41 @@ function renderInputTab(body, shellContainer, ctx) {
 
     const targetVal = parseFloat(localState.targetB10);
     let goalBadge = '';
+    let gateHint = '';
     if (b10 && Number.isFinite(targetVal) && targetVal > 0) {
       if (Number.isFinite(b10.lower) && b10.lower >= targetVal) {
-        goalBadge = `<span class="goal-badge goal-pass">목표 B10 충족 (Pass)</span>`;
+        goalBadge = `<span class="goal-badge goal-pass">PASS · 목표 B10 충족</span>`;
       } else if (b10.estimate >= targetVal) {
-        goalBadge = `<span class="goal-badge goal-warn">추정치 충족 · 하한 미달 (주의)</span>`;
+        goalBadge = `<span class="goal-badge goal-warn">조건부 주의 · 하한 미달</span>`;
+        gateHint = `점추정(${fmtNum(b10.estimate, 1)}${unitShort})은 충족하나 신뢰하한이 목표(${fmtNum(targetVal, 1)}${unitShort})에 미달합니다. 단측 LCB 전환 또는 추가 시료 확보(Weibull Bx 탭)를 검토하세요.`;
       } else {
-        goalBadge = `<span class="goal-badge goal-fail">목표 B10 미달 (Fail)</span>`;
+        goalBadge = `<span class="goal-badge goal-fail">FAIL · 목표 B10 미달</span>`;
+        gateHint = `추정 B10이 목표(${fmtNum(targetVal, 1)}${unitShort})에 미달합니다. 설계/공정 수명 개선 또는 고장모드 분리가 필요합니다.`;
       }
     }
     const betaBadge = r.distribution === 'weibull' ? renderBetaBadge(r.params?.beta) : '';
     const badgesBar = (betaBadge || goalBadge)
-      ? `<div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin:-0.35rem 0 0.65rem">${betaBadge}${goalBadge}</div>`
+      ? `<div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin:-0.35rem 0 0.65rem">${betaBadge}${goalBadge}</div>${gateHint ? `<div class="muted-text" style="font-size:0.75rem;margin:-0.35rem 0 0.6rem">${escHtml(gateHint)}</div>` : ''}`
       : '';
+    const rateHorizon = Number.isFinite(targetVal) && targetVal > 0 ? targetVal : null;
+    const rateRes = computeReliabilityRates((t) => customCalculate(r.distribution, r.params, t).F, unit, rateHorizon);
+    const rateStripHtml = rateRes ? `
+      <div class="std-rate-strip">
+        <span>${fmtNum(rateRes.horizon, 0)}${escHtml(unitShort)} 누적: <strong>${fmtNum(rateRes.ppm, 0)} ppm</strong></span>
+        ${rateRes.hasHourBasis ? `<span>연간 AFR: <strong>${rateRes.afrPct.toFixed(3)}%</strong></span>` : ''}
+        ${rateRes.avgFit !== null ? `<span>등가 평균 FIT: <strong>${fmtNum(rateRes.avgFit, 1)} FIT</strong></span>` : ''}
+        <span class="rate-note">${r.distribution === 'exponential' ? '일정 고장률' : '기준 구간 평균 등가'}</span>
+      </div>` : '';
+    const auditHtml = renderAuditMeta([
+      `제외 체크 행: ${localState.lastExcludedCount || 0}건`,
+      `적용 CI: ${Math.round(r.confidence * 100)}% ${r.ciSided === 'one_lower' ? '단측 LCB' : '양측'} (${ciTag === 'LR' ? 'Profile LR' : 'Wald'})`,
+      `적합 후보 분포: ${r.comparison.length}종`,
+    ]);
 
     sumEl.innerHTML = `
       <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('sum-res', localState.confidence)}</div>
       ${renderMetricStrip([
-        { label: '선택 분포', value: DIST_LABELS[r.distribution] || r.distribution, tone: 'accent' },
+        { label: '선택 분포', value: DIST_LABELS_SHORT[r.distribution] || r.distribution, sub: DIST_LABELS_SUB[r.distribution] || '', tone: 'accent' },
         {
           label: `B10 (${Math.round(r.confidence * 100)}% ${r.ciSided === 'one_lower' ? '단측 ' : ''}${ciTag}${r.ciSided === 'one_lower' ? ' LCB' : ''})`,
           value: b10 ? fmtNum(b10.estimate, 1) : '—',
@@ -1432,6 +1471,7 @@ function renderInputTab(body, shellContainer, ctx) {
         { label: '데이터 구성', value: `${r.dataSummary.nFailures}F / ${r.dataSummary.nCensored}C` },
       ])}
       ${badgesBar}
+      ${rateStripHtml}
       ${renderInsightCard(insight, 'life')}
       <div class="seg-tabs">
         <button type="button" class="seg-btn active" data-pane="comp">분포 적합도 비교</button>
@@ -1473,6 +1513,7 @@ function renderInputTab(body, shellContainer, ctx) {
         <button type="button" id="ana-go-calc" class="btn btn-secondary btn-sm" style="flex:1">Bx · 잔여수명 계산기 →</button>
         ${(r.distribution === 'weibull' || r.distribution === 'weibull3p') ? `<button type="button" id="ana-to-wbx" class="btn btn-secondary btn-sm" style="flex:1">추정 β로 Bx 계획 →</button>` : ''}
       </div>
+      ${auditHtml}
     `;
     bindConfidenceBar(sumEl, 'sum-res', (num) => {
       localState.confidence = clampConfidence(num);
@@ -1534,6 +1575,7 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.ciSided = body.querySelector('#ana-cisided').value === 'one_lower' ? 'one_lower' : 'two';
       localState.targetB10 = (body.querySelector('#ana-target-b10')?.value ?? '').trim();
       const { single, groups, excludedCount } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
+      localState.lastExcludedCount = excludedCount;
 
       localState.weibayesResult = null;
       if (localState.dataMode === 'competing') {

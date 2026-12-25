@@ -27,6 +27,7 @@ import {
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
+  renderAuditMeta,
   renderConfidenceBar,
   bindConfidenceBar,
   initSegmentTabs,
@@ -62,6 +63,26 @@ function makeBigSampleNevada() {
     [20000, '', '', '', 0, 1, 2],
     [20000, '', '', '', '', 0, 1],
   ];
+}
+
+function makeSeasonalSampleNevada() {
+  // 15개 출하 코호트 × 15개월 (2024-01 시작, 여름철 7~8월 반품 상승 계절성 반영)
+  const n = 15;
+  const cols = 16;
+  const mat = [];
+  const seasonMult = [0.85, 0.85, 0.9, 0.95, 1.05, 1.25, 1.65, 1.75, 1.2, 0.95, 0.85, 0.8];
+  for (let i = 0; i < n; i++) {
+    const row = Array(cols).fill('');
+    row[0] = 10000 + (i % 3) * 1000;
+    for (let j = i + 2; j < cols; j++) {
+      const age = j - (i + 1);
+      const calM = (j - 1) % 12;
+      const baseRate = 0.0007 * Math.pow(age, 0.45);
+      row[j] = Math.max(1, Math.round(row[0] * baseRate * seasonMult[calM]));
+    }
+    mat.push(row);
+  }
+  return mat;
 }
 
 const localState = {
@@ -140,7 +161,12 @@ export function restoreSessionSnapshot(snap) {
 }
 
 export function mountWarrantyView(container, ctx, subTab = null) {
-  if (['input', 'fitted', 'forecast'].includes(subTab)) localState.step = subTab;
+  if (!localState.preprocessed) {
+    localState.step = 'input';
+    if (subTab && subTab !== 'input' && ctx.syncSubTab) ctx.syncSubTab('warranty', 'input');
+  } else if (['input', 'fitted', 'forecast'].includes(subTab)) {
+    localState.step = subTab;
+  }
   renderShell(container, ctx);
 }
 
@@ -189,8 +215,9 @@ function renderInputStep(body, shellContainer, ctx) {
           <details class="compact-menu">
             <summary class="btn btn-secondary btn-xs">샘플 ▾</summary>
             <div class="menu-popover">
-              <button type="button" id="war-sample" class="menu-item">기본 샘플</button>
-              <button type="button" id="war-sample-big" class="menu-item">10만 대 샘플</button>
+              <button type="button" id="war-sample" class="menu-item">기본 샘플 (7개월)</button>
+              <button type="button" id="war-sample-seasonal" class="menu-item">계절성 샘플 (15개월)</button>
+              <button type="button" id="war-sample-big" class="menu-item">10만 대 샘플 (극저고장률)</button>
             </div>
           </details>
           <details class="compact-menu">
@@ -290,6 +317,14 @@ function renderInputStep(body, shellContainer, ctx) {
     }
   });
   body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); initGrid(localState.matrix); });
+  body.querySelector('#war-sample-seasonal').addEventListener('click', () => {
+    localState.matrix = makeSeasonalSampleNevada();
+    localState.startYearMonth = '2024-01';
+    const ymEl = body.querySelector('#war-ym');
+    if (ymEl) ymEl.value = '2024-01';
+    initGrid(localState.matrix);
+    showToast('15개월 계절성 샘플(2024-01 시작)을 불러왔습니다.');
+  });
   body.querySelector('#war-add-row').addEventListener('click', () => {
     if (!_hot) return;
     const cols = _hot.countCols();
@@ -415,7 +450,16 @@ function renderInputStep(body, shellContainer, ctx) {
       const raw = _hot.getData();
       localState.matrix = raw;
       localState.ageMode = body.querySelector('#war-agemode').value;
-      localState.warrantyMonths = parseInt(body.querySelector('#war-wm').value, 10) || null;
+      const wmRawStr = (body.querySelector('#war-wm').value ?? '').trim();
+      if (wmRawStr !== '') {
+        const wmNum = Number(wmRawStr);
+        if (!Number.isInteger(wmNum) || wmNum < 1) {
+          throw new Error(`보증 기간은 1개월 이상의 정수를 입력하세요 (입력값: ${wmRawStr}, 미입력 시 전체 기간).`);
+        }
+        localState.warrantyMonths = wmNum;
+      } else {
+        localState.warrantyMonths = null;
+      }
       localState.confidence = parseFloat(body.querySelector('#war-conf').value) || 95;
 
       const sales = [];
@@ -476,22 +520,49 @@ function renderFittedStep(body, shellContainer, ctx) {
   }
   const s = prep.summary;
   const insight = explainWarranty(prep, fit, null, localState.seasonality, localState.heatmap);
-  const compRows = localState.fits.map(f => `
+  const fmtMttf = (v) => {
+    if (!Number.isFinite(v)) return '발산';
+    if (v > 1e5) return '> 100,000개월 (외삽)';
+    return `${fmtNum(v, 1)}개월`;
+  };
+  const compRows = localState.fits.map(f => {
+    const statusBadge = f.convergenceFailed
+      ? ' <span class="goal-badge goal-fail">⚠ 수렴 실패</span>'
+      : f.extremeExtrapolation
+      ? ' <span class="goal-badge goal-warn">⚠ 장기 외삽</span>'
+      : '';
+    return `
     <tr class="js-war-dist${f.name === fit.name ? ' row-selected' : ''}" data-dist="${escHtml(f.name)}" style="cursor:pointer">
-      <td class="nowrap-cell"><strong>${escHtml(f.displayName)}</strong>${f.best ? ' <span class="badge-star">최적</span>' : ''}</td>
-      <td class="nowrap-cell">${fmtNum(f.aicc, 2)}</td>
-      <td class="nowrap-cell">${fmtNum(f.mttf, 1)}개월</td>
-      <td class="nowrap-cell">${f.b10 ? fmtNum(f.b10, 1) + '개월' : '—'}</td>
-    </tr>`).join('');
+      <td class="nowrap-cell"><strong>${escHtml(f.displayName)}</strong>${f.best ? ' <span class="badge-star">최적</span>' : ''}${statusBadge}</td>
+      <td class="nowrap-cell">${Number.isFinite(f.aicc) ? fmtNum(f.aicc, 2) : '—'}</td>
+      <td class="nowrap-cell">${fmtMttf(f.mttf)}</td>
+      <td class="nowrap-cell">${f.b10 && Number.isFinite(f.b10) ? (f.b10 > 1e5 ? '> 100,000개월' : fmtNum(f.b10, 1) + '개월') : '—'}</td>
+    </tr>`;
+  }).join('');
 
   const formatFitParams = (f) => {
     const p = f.params || {};
     if (f.name === 'weibull') return `η = ${fmtNum(p.eta ?? p.alpha, 2)}개월, β = ${fmtNum(p.beta, 3)}`;
+    if (f.name === 'weibull3p') return `η = ${fmtNum(p.eta ?? p.alpha, 2)}개월, β = ${fmtNum(p.beta, 3)}, γ = ${fmtNum(p.gamma ?? 0, 2)}개월`;
     if (f.name === 'lognormal') return `μ = ${fmtNum(p.mu, 3)}, σ = ${fmtNum(p.sigma, 3)}`;
     if (f.name === 'normal') return `μ = ${fmtNum(p.mean ?? p.mu, 2)}개월, σ = ${fmtNum(p.std ?? p.sigma, 2)}개월`;
     if (f.name === 'exponential') return `λ = ${p.lambda ? p.lambda.toExponential(3) : '—'}/개월`;
     return '—';
   };
+  const failedDists = localState.fits.filter(f => f.convergenceFailed).map(f => f.displayName);
+  const fm = fit.metrics;
+  const stdRateHtml = fm ? `
+    <div class="std-rate-strip">
+      <span>${fm.horizonMonths}개월 누적: <strong>${fmtNum(fm.ppmAtHorizon, 0)} ppm</strong></span>
+      <span>연간 AFR: <strong>${fm.afrPct.toFixed(3)}%</strong></span>
+      <span>등가 평균 FIT: <strong>${fmtNum(fm.avgFit, 1)} FIT</strong></span>
+      <span class="rate-note">1개월 = 730h 환산 기준</span>
+    </div>` : '';
+  const auditHtml = renderAuditMeta([
+    `Nevada 기준: ${prep.ageMode === 'jmp_next_month' ? 'JMP 표준(익월=1개월)' : '단순 기준(j-i)'}`,
+    `신뢰수준: ${Math.round(localState.confidence)}% (Wald Fisher)`,
+    failedDists.length > 0 ? `수렴 실패 제외: ${failedDists.join(', ')}` : '후보 분포 전량 수렴',
+  ]);
 
   body.innerHTML = `
     <div class="glass-card" style="margin-bottom:1rem">
@@ -515,8 +586,10 @@ function renderFittedStep(body, shellContainer, ctx) {
         </div>
         <div class="muted-text" style="margin-top:0.75rem;font-size:0.8rem;display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap">
           <span><strong>선택 분포 모수 (${escHtml(fit.displayName)}):</strong> ${escHtml(formatFitParams(fit))}</span>
-          ${fit.name === 'weibull' ? renderBetaBadge(fit.params?.beta) : ''}
+          ${(fit.name === 'weibull' || fit.name === 'weibull3p') ? renderBetaBadge(fit.params?.beta) : ''}
         </div>
+        ${stdRateHtml}
+        ${auditHtml}
         <button type="button" id="war-go-fc" class="btn btn-primary" style="width:100%;margin-top:0.9rem">JMP 예측 시뮬레이션 →</button>
       </div>
       <div class="glass-card">
@@ -639,14 +712,26 @@ function renderForecastStep(body) {
           </div>
         </div>
       </details>
+      <div id="fc-err" style="display:none;margin-top:0.65rem"></div>
     </div>
     <div id="fc-output"></div>
   `;
 
   const runForecast = () => {
+    const fcErrEl = body.querySelector('#fc-err');
+    clearInlineError(fcErrEl);
     localState.forecastMonths = Math.max(1, Math.min(120, parseInt(body.querySelector('#fc-months').value, 10) || 12));
     const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
-    localState.warrantyMonths = wmRaw === '' ? null : (parseInt(wmRaw, 10) || null);
+    if (wmRaw !== '') {
+      const wmNum = Number(wmRaw);
+      if (!Number.isInteger(wmNum) || wmNum < 1) {
+        renderInlineError(fcErrEl, `보증 기간은 1개월 이상의 정수를 입력하세요 (입력값: ${wmRaw}).`);
+        return;
+      }
+      localState.warrantyMonths = wmNum;
+    } else {
+      localState.warrantyMonths = null;
+    }
     localState.futureMonthly = Math.max(0, parseFloat(body.querySelector('#fc-prod').value) || 0);
     localState.unitCost = Math.max(0, parseFloat(body.querySelector('#fc-cost').value) || 0);
     localState.intervalType = body.querySelector('#fc-inttype').value;
@@ -822,6 +907,12 @@ function renderForecastStep(body) {
           <h4 class="chart-title">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · 빨간 강조: 평균+2σ 이상치)</h4>
           ${hmHtml}
         </div>
+        ${renderAuditMeta([
+          `적합 분포: ${activeFit.displayName}`,
+          `구간 방식: ${bandName} (${Math.round(fc.confidence * 100)}%, ${localState.usePoissonApprox ? 'Poisson 근사' : 'Multinomial 정밀'})`,
+          `시뮬레이션: N=${fmtInt(fc.nSims)}${localState.seed ? `, Seed=${localState.seed}` : ''}`,
+          `보증 기간: ${localState.warrantyMonths ? `${localState.warrantyMonths}개월` : '전체'}`,
+        ])}
       </div>
     `;
 
@@ -842,7 +933,11 @@ function renderForecastStep(body) {
     const m = parseInt(body.querySelector('#fc-months')?.value, 10);
     if (Number.isFinite(m) && m >= 1) localState.forecastMonths = m;
     const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
-    localState.warrantyMonths = wmRaw === '' ? null : (parseInt(wmRaw, 10) || null);
+    if (wmRaw === '') localState.warrantyMonths = null;
+    else {
+      const wmNum = Number(wmRaw);
+      if (Number.isInteger(wmNum) && wmNum >= 1) localState.warrantyMonths = wmNum;
+    }
     const prod = parseFloat(body.querySelector('#fc-prod')?.value);
     if (Number.isFinite(prod) && prod >= 0) localState.futureMonthly = prod;
     const cost = parseFloat(body.querySelector('#fc-cost')?.value);

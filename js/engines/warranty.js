@@ -13,7 +13,7 @@
  */
 
 import { cholesky } from '../core/optimizer.js';
-import { Weibull, Lognormal, Normal, Exponential } from '../core/distributions.js';
+import { Weibull, Weibull3P, Lognormal, Normal, Exponential } from '../core/distributions.js';
 import { analyze as analyzeLife } from './life-analysis.js';
 
 /**
@@ -300,6 +300,7 @@ export function evalCDF(dist, params, t) {
   if (t <= 0) return 0;
   switch (dist) {
     case 'weibull':     return Weibull.cdf(t, params.alpha ?? params.eta, params.beta);
+    case 'weibull3p':   return Weibull3P.cdf(t, params.alpha ?? params.eta, params.beta, params.gamma ?? 0);
     case 'lognormal':   return Lognormal.cdf(t, params.mu, params.sigma);
     case 'normal':      return Normal.cdf(t, params.mu ?? params.mean, params.sigma ?? params.std);
     case 'exponential': return Exponential.cdf(t, params.lambda);
@@ -309,6 +310,7 @@ export function evalCDF(dist, params, t) {
 
 function mapParams(dist, rawParams) {
   if (dist === 'weibull') return { eta: rawParams.alpha, beta: rawParams.beta, alpha: rawParams.alpha };
+  if (dist === 'weibull3p') return { eta: rawParams.alpha, beta: rawParams.beta, alpha: rawParams.alpha, gamma: rawParams.gamma ?? 0 };
   if (dist === 'lognormal') return { mu: rawParams.mu, sigma: rawParams.sigma };
   if (dist === 'normal') return { mean: rawParams.mu, std: rawParams.sigma, mu: rawParams.mu, sigma: rawParams.sigma };
   if (dist === 'exponential') return { lambda: rawParams.lambda };
@@ -316,7 +318,9 @@ function mapParams(dist, rawParams) {
 }
 
 /**
- * 2. 분포 적합 — 무손실 구간 관측중단 데이터로 4개 분포 1회씩 정밀 적합
+ * 2. 분포 적합 — 무손실 구간 관측중단 데이터로 분포 정밀 적합
+ *    - 좌측 관측중단([0, End])이 있는 경우 γ > 0이 성립하지 않으므로 JMP Warranty 기준에 맞춰 weibull3p 제외
+ *    - 수렴 실패(LL/모수 비유한, Fisher Hessian 비양정치) 및 극단 외삽(MTTF 발산) 진단 플래그 부여
  */
 export function fitDistributions(preprocessed, confidence = 0.9) {
   const obs = preprocessed.observations;
@@ -325,17 +329,24 @@ export function fitDistributions(preprocessed, confidence = 0.9) {
     throw new Error(`분포 적합을 위해 최소 3건 이상의 고장 데이터가 필요합니다 (현재: ${totalF}건).`);
   }
 
-  // 한 번의 analyze 호출로 4개 분포 전체 MLE/AICc/BIC/AD 확보 (중복 최적화 제거!)
+  const hasLeftOrZeroStart = obs.some(o => o.type === 'left' || (o.type === 'interval' && o.start <= 0));
+  const includeWeibull3P = !hasLeftOrZeroStart;
+  const obsMaxAge = Math.max(preprocessed.summary?.maxServicePeriod || 1, 1);
+  const horizonMonths = Math.max(1, preprocessed.summary?.maxServicePeriod || 12);
+
+  // 한 번의 analyze 호출로 후보 분포 전체 MLE/AICc/BIC/AD 확보
   const base = analyzeLife(obs, {
     distribution: 'auto',
     confidence,
     includeMixture: false,
+    includeWeibull3P,
     computeProfileLR: false,
     generatePlots: false,
   });
 
   const displayNames = {
     weibull: 'Weibull 2P',
+    weibull3p: 'Weibull 3P',
     lognormal: 'Lognormal 2P',
     normal: 'Normal 2P',
     exponential: 'Exponential 1P',
@@ -347,13 +358,30 @@ export function fitDistributions(preprocessed, confidence = 0.9) {
       distribution: comp.dist,
       confidence,
       includeMixture: false,
+      includeWeibull3P,
       computeProfileLR: false,
       generatePlots: true,
     });
+    const mapped = mapParams(comp.dist, res.params);
+    const paramInvalid = Object.values(mapped).some(v => typeof v === 'number' && !Number.isFinite(v));
+    const missingCov = comp.dist !== 'exponential' && !res.fisherCI;
+    const convergenceFailed = !Number.isFinite(comp.ll) || !Number.isFinite(comp.aic_c) || paramInvalid || missingCov;
+    const extremeExtrapolation = !convergenceFailed && (!Number.isFinite(res.mttf) || res.mttf > obsMaxAge * 1000 || res.mttf > 1e5);
+
+    const fAt12 = Math.max(0, Math.min(0.999999999, evalCDF(comp.dist, mapped, 12)));
+    const fAtHorizon = Math.max(0, Math.min(0.999999999, evalCDF(comp.dist, mapped, horizonMonths)));
+    const metrics = {
+      horizonMonths,
+      fAtHorizon,
+      ppmAtHorizon: fAtHorizon * 1e6,
+      afrPct: fAt12 * 100,
+      avgFit: (-Math.log1p(-fAt12) / (12 * 730)) * 1e9,
+    };
+
     fits.push({
       name: comp.dist,
       displayName: displayNames[comp.dist] || comp.dist,
-      params: mapParams(comp.dist, res.params),
+      params: mapped,
       aicc: comp.aic_c,
       bic: comp.bic,
       ad: comp.ad,
@@ -361,13 +389,24 @@ export function fitDistributions(preprocessed, confidence = 0.9) {
       mttf: res.mttf,
       b10: res.bxLife?.B10?.estimate ?? null,
       b10CI: res.bxLife?.B10 ? [res.bxLife.B10.lower, res.bxLife.B10.upper] : [null, null],
-      best: comp.best,
+      convergenceFailed,
+      extremeExtrapolation,
+      statusLabel: convergenceFailed ? '수렴 실패' : (extremeExtrapolation ? '장기 외삽 주의' : '정상'),
+      metrics,
+      best: false,
       analysisResult: res,
     });
   }
 
-  fits.sort((a, b) => a.aicc - b.aicc);
-  fits.forEach((f, idx) => { f.best = idx === 0; });
+  fits.sort((a, b) => {
+    const fa = a.convergenceFailed ? 1 : 0;
+    const fb = b.convergenceFailed ? 1 : 0;
+    if (fa !== fb) return fa - fb;
+    return a.aicc - b.aicc;
+  });
+  const firstValidIdx = fits.findIndex(f => !f.convergenceFailed);
+  if (firstValidIdx >= 0) fits[firstValidIdx].best = true;
+  else if (fits.length > 0) fits[0].best = true;
   return fits;
 }
 
@@ -671,6 +710,12 @@ export function forecastWithCI(
       const eta = Math.exp(Math.log(fitObj.params.eta) + L[0][0] * z1);
       const beta = Math.max(0.05, Math.exp(Math.log(fitObj.params.beta) + L[1][0] * z1 + L[1][1] * z2));
       simParams = { eta, alpha: eta, beta };
+    } else if (dist === 'weibull3p' && L) {
+      const z1 = sampleNormal(rng);
+      const z2 = sampleNormal(rng);
+      const eta = Math.exp(Math.log(fitObj.params.eta) + L[0][0] * z1);
+      const beta = Math.max(0.05, Math.exp(Math.log(fitObj.params.beta) + L[1][0] * z1 + L[1][1] * z2));
+      simParams = { eta, alpha: eta, beta, gamma: fitObj.params.gamma ?? 0 };
     } else if (dist === 'lognormal' && L) {
       const z1 = sampleNormal(rng);
       const z2 = sampleNormal(rng);

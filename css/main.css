@@ -1706,6 +1706,7 @@ body[data-theme="black"] .logo-icon-sm {
 .metric-item {
   padding: 0.72rem 0.9rem;
   min-width: 0;
+  overflow: hidden;
 }
 
 .metric-item + .metric-item {
@@ -1723,12 +1724,14 @@ body[data-theme="black"] .logo-icon-sm {
 }
 
 .metric-value {
-  font-size: clamp(1rem, 1.35vw, 1.25rem);
+  font-size: clamp(0.96rem, 1.25vw, 1.22rem);
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.25;
   letter-spacing: -0.015em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .metric-strip.metric-strip-grid {
@@ -2590,4 +2593,50 @@ code {
   background: var(--bg-tertiary);
   border: 1px solid var(--border-color);
   border-radius: 8px;
+}
+
+/* ── v2.4: 입력표 넓게 보기 토글 & 감사 메타 바 & 표준 지표 바 ── */
+.grid-cols-1-2.grid-expanded {
+  grid-template-columns: 1fr;
+}
+
+.audit-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+  margin-top: 0.75rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--border-color);
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.audit-meta-bar .audit-sep {
+  opacity: 0.5;
+}
+
+.std-rate-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.9rem;
+  margin: 0.55rem 0 0.75rem;
+  padding: 0.45rem 0.75rem;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.std-rate-strip strong {
+  color: var(--text-primary);
+}
+
+.std-rate-strip .rate-note {
+  margin-left: auto;
+  font-size: 0.71rem;
+  color: var(--text-muted);
 }

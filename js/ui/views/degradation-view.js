@@ -18,6 +18,8 @@ import {
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
+  renderAuditMeta,
+  bindExpandGridToggle,
   renderConfidenceBar,
   bindConfidenceBar,
   initSegmentTabs,
@@ -324,7 +326,10 @@ function renderGeneral(body, ctx) {
 
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
-      <h3 class="section-title">일반 열화 데이터 입력</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem">
+        <h3 class="section-title" style="margin:0">일반 열화 데이터 입력</h3>
+        <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
+      </div>
       <div class="grid-2">
         <div>${labelWithHelp('고장 임계값', '이 값에 도달하면 고장으로 판정합니다.', 'deg-thr')}<input type="number" id="deg-thr" value="${localState.threshold}" step="1"></div>
         <div>${labelWithHelp('변화 방향', '증가 열화(저항 증가 등) 또는 감소 열화(출력 저하 등)', 'deg-dir')}
@@ -431,6 +436,7 @@ function renderGeneral(body, ctx) {
     _hotTab = 'general';
   };
   initGrid(localState.generalRows || sample.rows);
+  bindExpandGridToggle(body, () => { if (_hot) _hot.render(); });
 
   const run = () => {
     const errEl = body.querySelector('#deg-err');
@@ -511,6 +517,9 @@ function renderGeneral(body, ctx) {
               </tr>`;
             }).join('')}</tbody>
           </table></div>
+          ${Array.isArray(res.excludedModels) && res.excludedModels.length > 0
+            ? `<div class="muted-text" style="font-size:0.75rem;margin:-0.55rem 0 0.85rem">※ 제외된 모델: ${res.excludedModels.map(em => `<strong>${escHtml(em.label)}</strong>(${escHtml(em.reason)})`).join(', ')}</div>`
+            : ''}
           <h4 class="chart-title">시료별 적합 결과 및 추정 수명 (공통 모델: ${escHtml(res.selectedCommonModel || localState.model)})</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-general-units.csv">
@@ -529,6 +538,12 @@ function renderGeneral(body, ctx) {
         <div style="margin-top:0.85rem;display:flex;justify-content:flex-end">
           <button type="button" id="deg-to-analysis" class="btn btn-secondary btn-sm">추정 수명을 수명 분석으로 보내기 →</button>
         </div>` : ''}
+        ${renderAuditMeta([
+          `제외 체크 행: ${excludedCount}건`,
+          `공통 경로 모델: ${res.selectedCommonModel || localState.model}`,
+          Array.isArray(res.excludedModels) && res.excludedModels.length > 0 ? `제외 모델: ${res.excludedModels.map(x => x.label).join(', ')}` : '7개 모델 전량 적합',
+          `신뢰수준: ${Math.round(localState.confidence)}% (${localState.dist})`,
+        ])}
       `;
       bindConfidenceBar(resEl, 'deg-res', (num) => {
         localState.confidence = num;
@@ -725,7 +740,10 @@ function renderADT(body, ctx) {
 
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
-      <h3 class="section-title">가속 열화(ADT) 데이터 입력</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem">
+        <h3 class="section-title" style="margin:0">가속 열화(ADT) 데이터 입력</h3>
+        <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
+      </div>
       <div class="grid-2">
         <div>
           ${labelWithHelp('가속 모델', 'Arrhenius, IPL, Peck, 복합 모델 또는 자유 조합 GLL(커스텀)을 선택합니다.', 'adt-preset')}
@@ -864,6 +882,7 @@ function renderADT(body, ctx) {
     localState.adtRows = (ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius).makeRows();
   }
   initGrid(localState.adtRows);
+  bindExpandGridToggle(body, () => { if (_hot) _hot.render(); });
 
   const run = () => {
     const errEl = body.querySelector('#adt-err');
@@ -1025,6 +1044,11 @@ function renderADT(body, ctx) {
           <button type="button" id="adt-to-analysis" class="btn btn-secondary btn-sm">추정 수명을 수명 분석으로 보내기 →</button>
           <button type="button" id="adt-to-acc" class="btn btn-secondary btn-sm">추정 파라미터로 가속 시험 설계 →</button>
         </div>
+        ${renderAuditMeta([
+          `제외 체크 행: ${excludedCount}건`,
+          `가속 모델: ${modelTitle} (${localState.adtPath} 경로)`,
+          `신뢰수준: ${Math.round(localState.confidence)}% (${res.bootstrapSims >= 50 ? `Bootstrap ${res.bootstrapSims}회` : '2단계 근사'})`,
+        ])}
       `;
       bindConfidenceBar(resEl, 'adt-res', (num) => {
         localState.confidence = num;
@@ -1107,6 +1131,7 @@ function renderADT(body, ctx) {
     localState.adtStresses = pr.stresses.map(s => ({ ...s }));
     localState.adtThreshold = pr.threshold;
     localState.adtRows = pr.makeRows();
+    localState.adtBootstrap = pr.stresses.length >= 2;
     renderADT(body, ctx);
   });
   body.querySelector('#adt-add-stress')?.addEventListener('click', () => {

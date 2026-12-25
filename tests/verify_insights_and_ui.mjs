@@ -20,8 +20,9 @@ import {
   explainCompetingRisks,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
-import { analyzeADT } from '../js/engines/degradation.js';
-import { renderBetaBadge, termHelp } from '../js/ui/components.js';
+import { analyzeADT, analyzeGeneral } from '../js/engines/degradation.js';
+import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
+import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta } from '../js/ui/components.js';
 
 let passed = 0;
 let failed = 0;
@@ -483,6 +484,96 @@ check('components/CSS support 3x2 metric-strip-grid and nowrap metric-value',
   compSrc.includes('metric-strip-grid') &&
   cssSrc.includes('.metric-strip.metric-strip-grid') &&
   cssSrc.includes('white-space: nowrap;')
+);
+
+// ── v2.4 대기업 실무 기준 통합 회귀 테스트 ──
+check('warranty evalCDF supports weibull3p and returns positive probability',
+  evalCDF('weibull3p', { eta: 100, beta: 2, gamma: 20 }, 60) > 0 &&
+  evalCDF('weibull3p', { eta: 100, beta: 2, gamma: 20 }, 10) === 0
+);
+
+{
+  // 10만 대 샘플(극저고장률) 검증: 좌측 중단 포함 시 weibull3p 자동 제외, 수렴/외삽 플래그, 예측 0건 아님
+  const salesBig = [20000, 20000, 20000, 20000, 20000];
+  const matBig = [
+    [20000, 0, 1, 2, 3, 4, 5],
+    [20000, null, 0, 1, 2, 3, 4],
+    [20000, null, null, 0, 1, 2, 3],
+    [20000, null, null, null, 0, 1, 2],
+    [20000, null, null, null, null, 0, 1],
+  ];
+  const prepBig = preprocessNevada(salesBig, matBig, 24, { ageMode: 'jmp_next_month' });
+  const fitsBig = fitDistributions(prepBig, 0.95);
+  const fcBig = forecastWithCI(fitsBig[0], prepBig.summary.totalCensored, Array(12).fill(12000), 12, 50000, {
+    warrantyMonths: 24, cohortsData: prepBig.cohorts, lastCalendarCol: prepBig.maxJ, nSims: 200, seed: 42,
+  });
+  check('warranty 100k sample assigns convergence/extrapolation flags, excludes invalid best, and forecasts > 0',
+    fitsBig.length >= 4 &&
+    fitsBig.every(f => typeof f.convergenceFailed === 'boolean' && typeof f.extremeExtrapolation === 'boolean' && Boolean(f.metrics)) &&
+    fcBig.totalFailures > 0
+  );
+  const seasShort = analyzeSeasonality(salesBig, matBig, fitsBig[0], { ageMode: 'jmp_next_month' });
+  const warShortIns = explainWarranty(prepBig, fitsBig[0], fcBig, seasShort, null);
+  check('explainWarranty does not show green seasonality-stable chip when < 12 months',
+    seasShort.canApplySeasonality === false &&
+    !warShortIns.risks.some(r => r.level === 'ok' && r.title.includes('계절성 안정')) &&
+    warShortIns.risks.some(r => r.title.includes('계절성 분석 불가'))
+  );
+}
+
+{
+  const degRes = analyzeGeneral([
+    { id: 'B1', time: 0, value: 100 }, { id: 'B1', time: 200, value: 96 }, { id: 'B1', time: 400, value: 92 },
+    { id: 'B2', time: 0, value: 100 }, { id: 'B2', time: 200, value: 95 }, { id: 'B2', time: 400, value: 90 },
+  ], { threshold: 80, direction: 'decreasing', selectedModel: 'auto' });
+  check('analyzeGeneral reports excludedModels with reasons when t=0 is present',
+    Array.isArray(degRes.excludedModels) &&
+    degRes.excludedModels.some(m => m.model === 'log') &&
+    degRes.excludedModels.some(m => m.model === 'lloyd')
+  );
+}
+
+const peckIns = explainADT({
+  Ea: 0.7, EaCI: [0.6, 0.8], altR2: 0.97, useTemp: 30, b_use: 1e-4, confidence: 0.95,
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '습도(%RH)', type: 'log', useVal: 60 }],
+  stressParams: [
+    { shortLabel: 'Ea', label: '온도 활성화 에너지 (Ea)', unit: 'eV', value: 0.7, ci: [0.6, 0.8] },
+    { shortLabel: 'n', label: '습도 가속 지수 (n)', unit: '', value: 2.5, ci: [2.1, 2.9] },
+  ],
+  distributionFit: { bxLife: { B10: { estimate: 25000 } } },
+});
+check('explainADT uses Peck model label instead of generic GLL',
+  peckIns.risks.some(r => r.title.includes('Peck 다중회귀'))
+);
+
+const peckHighT = explainAccelerationDesign('peck', { tStress: 120, rhStress: 95, targetLife: 20000, bxPercent: 10, confidence: 0.9, beta: 1.5 }, 50, { goal: 'test_time', n: 10, requiredTestTime: 400, allowedFailures: 0, etaUse: 50000 }, null, '시간');
+const arrHighT = explainAccelerationDesign('arrhenius', { tStress: 175, targetLife: 20000, bxPercent: 10, confidence: 0.9, beta: 1.5 }, 80, { goal: 'test_time', n: 10, requiredTestTime: 250, allowedFailures: 0, etaUse: 50000 }, null, '시간');
+check('explainAccelerationDesign warns on physical stress limits (HAST >100°C, RH>=95%, Ts>150°C)',
+  peckHighT.risks.some(r => r.title.includes('HAST')) &&
+  peckHighT.risks.some(r => r.title.includes('결로')) &&
+  arrHighT.risks.some(r => r.title.includes('150°C'))
+);
+
+const rateTest = computeReliabilityRates(t => 1 - Math.exp(-t / 100000), '시간', 8760);
+check('computeReliabilityRates and renderAuditMeta return valid outputs',
+  rateTest && rateTest.avgFit > 9999 && rateTest.avgFit < 10001 &&
+  renderAuditMeta(['A', 'B']).includes('audit-meta-bar')
+);
+
+const warViewSrc = fs.readFileSync('js/ui/views/warranty-view.js', 'utf8');
+check('v2.4 UI views include expand toggle, negative warranty validation, 15m seasonal sample, Mixture KPI fix, and audit meta',
+  warViewSrc.includes('makeSeasonalSampleNevada') &&
+  warViewSrc.includes('보증 기간은 1개월 이상의 정수를 입력하세요') &&
+  warViewSrc.includes('if (!localState.preprocessed)') &&
+  warViewSrc.includes('formatFitParams') &&
+  warViewSrc.includes("f.name === 'weibull3p'") &&
+  anaViewSrc.includes('DIST_LABELS_SHORT') &&
+  anaViewSrc.includes('js-expand-grid') &&
+  anaViewSrc.includes('isMixSingle') &&
+  accViewSrc.includes('js-expand-grid') &&
+  degSrc.includes('js-expand-grid') &&
+  degSrc.includes('excludedModels') &&
+  cssSrc.includes('.grid-cols-1-2.grid-expanded')
 );
 
 const tieIns = explainLifeAnalysis({

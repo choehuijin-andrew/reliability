@@ -154,10 +154,57 @@ export function renderMetricStrip(items = []) {
     ${items.map(it => `
       <div class="metric-item">
         <div class="metric-label" title="${escHtml(it.label)}">${escHtml(it.label)}</div>
-        <div class="metric-value${it.tone ? ` ${escHtml(it.tone)}` : ''}">${escHtml(it.value)}</div>
+        <div class="metric-value${it.tone ? ` ${escHtml(it.tone)}` : ''}" title="${escHtml(it.value)}">${escHtml(it.value)}</div>
         ${it.sub ? `<div class="metric-sub">${escHtml(it.sub)}</div>` : ''}
       </div>`).join('')}
   </div>`;
+}
+
+/**
+ * 감사(Audit) 대응 1~2줄 메타 요약 바
+ */
+export function renderAuditMeta(items = []) {
+  const valid = (items || []).filter(Boolean);
+  if (!valid.length) return '';
+  return `<div class="audit-meta-bar">${valid.map(x => `<span>${escHtml(x)}</span>`).join('<span class="audit-sep">·</span>')}</div>`;
+}
+
+/**
+ * 단위 시간을 기준 시간(hours)으로 환산해 누적 PPM / 연간 AFR(%) / 등가 평균 FIT 계산
+ * (β ≠ 1 마모형에서는 해당 기준 구간의 등가 평균 고장률임을 UI에 병기)
+ */
+export function computeReliabilityRates(cdfFn, unit = '시간', horizonUnits = null) {
+  if (typeof cdfFn !== 'function') return null;
+  const uToHours = unit === '시간' ? 1 : (unit === '일' ? 24 : (unit === '월' ? 730 : null));
+  const defaultHorizon = unit === '시간' ? 8760 : (unit === '일' ? 365 : (unit === '월' ? 12 : 1000));
+  const T = Number.isFinite(horizonUnits) && horizonUnits > 0 ? horizonUnits : defaultHorizon;
+  const fT = Number(cdfFn(T));
+  if (!Number.isFinite(fT) || fT < 0) return null;
+  const fClamped = Math.max(0, Math.min(0.999999999, fT));
+  const ppm = fClamped * 1e6;
+  const afrPct = uToHours !== null
+    ? Math.max(0, Math.min(1, Number(cdfFn(8760 / uToHours)) || 0)) * 100
+    : fClamped * 100;
+  const avgFit = uToHours !== null
+    ? (-Math.log1p(-fClamped) / (T * uToHours)) * 1e9
+    : null;
+  return { horizon: T, f: fClamped, ppm, afrPct, avgFit, hasHourBasis: uToHours !== null };
+}
+
+/**
+ * 좌우 분할 카드의 [입력표 넓게 보기 ⤢] 토글 바인딩
+ */
+export function bindExpandGridToggle(root, onResize = null) {
+  if (!root) return;
+  root.querySelectorAll('.js-expand-grid').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const grid = btn.closest('.grid-cols-1-2');
+      if (!grid) return;
+      const expanded = grid.classList.toggle('grid-expanded');
+      btn.textContent = expanded ? '원래 크기로 ⤡' : '입력표 넓게 보기 ⤢';
+      if (typeof onResize === 'function') setTimeout(onResize, 30);
+    });
+  });
 }
 
 const RISK_META = {

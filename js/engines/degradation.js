@@ -265,12 +265,31 @@ export function analyzeGeneral(data, {
 
   // 동일 로트 전체 시료에 공통 최적 모델 1종 적용 (Pooled AICc 우선, 불가 시 평균 수정 R²)
   const candidateKeys = ['linear', 'sqrt', 'log', 'power', 'exponential', 'lloyd', 'gompertz'];
+  const candidateLabels = {
+    linear: 'Linear',
+    sqrt: 'Square Root',
+    log: 'Logarithmic',
+    power: 'Power',
+    exponential: 'Exponential',
+    lloyd: 'Lloyd-Lipow',
+    gompertz: 'Gompertz',
+  };
+  const allPointsForCheck = unitIds.flatMap(id => groups[id]);
+  const hasNonPosTime = allPointsForCheck.some(pt => pt.time <= 0);
+  const hasNonPosVal = allPointsForCheck.some(pt => pt.value <= 0);
+  const excludedModels = [];
   const pooledStats = {};
   for (const key of candidateKeys) {
     const matched = unitIds
       .map(id => unitModelsMap[id].find(m => m.model === key))
       .filter(Boolean);
-    if (matched.length !== unitIds.length) continue;
+    if (matched.length !== unitIds.length) {
+      let reason = '수치 적합 불가';
+      if ((key === 'log' || key === 'lloyd') && hasNonPosTime) reason = 't ≤ 0 포함 (ln 0 / 1/0 미정의)';
+      else if ((key === 'exponential' || key === 'gompertz') && hasNonPosVal) reason = '측정값 ≤ 0 포함 (로그 변환 불가)';
+      excludedModels.push({ model: key, label: candidateLabels[key] || key, reason });
+      continue;
+    }
     const nTotal = matched.reduce((s, m) => s + (m.n || 0), 0);
     const rssTotal = matched.reduce((s, m) => s + (Number.isFinite(m.ssRes) ? m.ssRes : Infinity), 0);
     const k = matched[0].k || 2;
@@ -384,6 +403,7 @@ export function analyzeGeneral(data, {
   return {
     units: unitResults,
     globalModels,
+    excludedModels,
     selectedCommonModel: commonModel,
     lifetimes,
     rightCensored,
