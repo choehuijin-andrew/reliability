@@ -1443,7 +1443,11 @@ function renderInputTab(body, shellContainer, ctx) {
       ? `<div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin:-0.35rem 0 0.65rem">${betaBadge}${goalBadge}</div>${gateHint ? `<div class="muted-text" style="font-size:0.75rem;margin:-0.35rem 0 0.6rem">${escHtml(gateHint)}</div>` : ''}`
       : '';
     const rateHorizon = Number.isFinite(targetVal) && targetVal > 0 ? targetVal : null;
-    const rateRes = computeReliabilityRates((t) => customCalculate(r.distribution, r.params, t).F, unit, rateHorizon);
+    const rateRes = computeReliabilityRates(
+      (t) => customCalculate(r, [{ type: 'Probability', value: t }], { ciMethod: 'wald' })[0]?.result,
+      unit,
+      rateHorizon
+    );
     const rateStripHtml = rateRes ? `
       <div class="std-rate-strip">
         <span>${fmtNum(rateRes.horizon, 0)}${escHtml(unitShort)} 누적: <strong>${fmtNum(rateRes.ppm, 0)} ppm</strong></span>

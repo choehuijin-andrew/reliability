@@ -38,7 +38,7 @@ export function calcArrhenius(ea, tUse, tStress) {
   assertPositive(ea, '활성화 에너지(Ea)');
   const tuK = toKelvin(tUse, '사용 온도');
   const tsK = toKelvin(tStress, '스트레스 온도');
-  if (tsK <= tuK) throw new Error('가속 시험을 위해 스트레스 온도는 사용 온도보다 높아야 합니다.');
+  if (tsK <= tuK) throw new Error('가속 시험에서 시험 온도는 사용 온도보다 커야 합니다 (시험 > 사용).');
   return Math.exp((ea / K_B) * (1 / tuK - 1 / tsK));
 }
 
@@ -54,10 +54,10 @@ export function calcPeck(ea, n, tUse, rhUse, tStress, rhStress) {
   if (rhUse > 100 || rhStress > 100) throw new Error('상대습도(RH)는 100% 이하이어야 합니다.');
   const tuK = toKelvin(tUse, '사용 온도');
   const tsK = toKelvin(tStress, '스트레스 온도');
-  if (tsK < tuK) throw new Error('Peck 가속 시험에서 시험 온도는 사용 온도 이상이어야 합니다.');
-  if (rhStress < rhUse) throw new Error('Peck 가속 시험에서 시험 습도는 사용 습도 이상이어야 합니다.');
+  if (tsK < tuK) throw new Error('Peck 가속 시험에서 시험 온도는 사용 온도 이상이어야 합니다 (시험 ≥ 사용, 최소 1개 요인은 초과).');
+  if (rhStress < rhUse) throw new Error('Peck 가속 시험에서 시험 습도는 사용 습도 이상이어야 합니다 (시험 ≥ 사용, 최소 1개 요인은 초과).');
   if (tsK === tuK && rhStress === rhUse) {
-    throw new Error('온도 또는 습도 중 최소 한 가지는 사용 조건보다 높아야 합니다.');
+    throw new Error('온도 또는 습도 중 최소 한 가지는 사용 조건보다 커야 합니다 (시험 > 사용).');
   }
   const afT = Math.exp((ea / K_B) * (1 / tuK - 1 / tsK));
   const afRH = Math.pow(rhStress / rhUse, n);
@@ -72,7 +72,7 @@ export function calcCoffinManson(m, dtUse, dtStress) {
   assertPositive(m, '피로 지수(m)');
   assertPositive(dtUse, '사용 온도폭(ΔTu)');
   assertPositive(dtStress, '스트레스 온도폭(ΔTs)');
-  if (dtStress <= dtUse) throw new Error('시험 온도폭(ΔTs)은 사용 온도폭(ΔTu)보다 커야 합니다.');
+  if (dtStress <= dtUse) throw new Error('시험 온도폭(ΔTs)은 사용 온도폭(ΔTu)보다 커야 합니다 (시험 > 사용).');
   return Math.pow(dtStress / dtUse, m);
 }
 
@@ -84,7 +84,7 @@ export function calcInversePower(n, vUse, vStress) {
   assertPositive(n, '가속 지수(n)');
   assertPositive(vUse, '사용 스트레스(Vu)');
   assertPositive(vStress, '시험 스트레스(Vs)');
-  if (vStress <= vUse) throw new Error('시험 스트레스(Vs)는 사용 스트레스(Vu)보다 커야 합니다.');
+  if (vStress <= vUse) throw new Error('시험 스트레스(Vs)는 사용 스트레스(Vu)보다 커야 합니다 (시험 > 사용).');
   return Math.pow(vStress / vUse, n);
 }
 
@@ -101,9 +101,9 @@ export function calcEyring(ea, tUse, tStress, b = 0, sUse = 0, sStress = 0) {
   if (!Number.isFinite(b) || !Number.isFinite(sUse) || !Number.isFinite(sStress)) {
     throw new Error('Eyring 비열 스트레스 파라미터가 유효하지 않습니다.');
   }
-  if (tsK < tuK) throw new Error('Eyring 가속 시험에서 시험 온도는 사용 온도 이상이어야 합니다.');
+  if (tsK < tuK) throw new Error('Eyring 가속 시험에서 시험 온도는 사용 온도 이상이어야 합니다 (시험 ≥ 사용, 최소 1개 요인은 초과).');
   if (tsK === tuK && (b === 0 || sStress === sUse)) {
-    throw new Error('온도 또는 비열 스트레스 중 최소 한 가지는 사용 조건보다 커야 합니다.');
+    throw new Error('온도 또는 비열 스트레스 중 최소 한 가지는 사용 조건보다 커야 합니다 (시험 > 사용).');
   }
   let af = (tsK / tuK) * Math.exp((ea / K_B) * (1 / tuK - 1 / tsK));
   if (b !== 0 && sStress !== sUse) {
@@ -127,8 +127,8 @@ export function calcNorrisLandzberg(
   assertPositive(ea, '활성화 에너지(Ea)');
   const tuMaxK = toKelvin(tMaxUse, '사용 최고 온도');
   const tsMaxK = toKelvin(tMaxStress, '스트레스 최고 온도');
-  if (dtStress < dtUse) throw new Error('Norris-Landzberg에서 시험 온도폭(ΔTs)은 사용 온도폭(ΔTu) 이상이어야 합니다.');
-  if (tsMaxK < tuMaxK) throw new Error('Norris-Landzberg에서 시험 최고온도(Tmax,s)는 사용 최고온도(Tmax,u) 이상이어야 합니다.');
+  if (dtStress < dtUse) throw new Error('Norris-Landzberg에서 시험 온도폭(ΔTs)은 사용 온도폭(ΔTu) 이상이어야 합니다 (시험 ≥ 사용).');
+  if (tsMaxK < tuMaxK) throw new Error('Norris-Landzberg에서 시험 최고온도(Tmax,s)는 사용 최고온도(Tmax,u) 이상이어야 합니다 (시험 ≥ 사용).');
 
   const afFreq = Math.pow(fUse / fStress, nFreq);
   const afDt = Math.pow(dtStress / dtUse, m);
@@ -146,10 +146,10 @@ export function calcArrheniusPower(ea, n, tUse, tStress, vUse, vStress) {
   assertPositive(vStress, '시험 스트레스(Vs)');
   const tuK = toKelvin(tUse, '사용 온도');
   const tsK = toKelvin(tStress, '스트레스 온도');
-  if (tsK < tuK) throw new Error('복합 가속 시험에서 시험 온도는 사용 온도 이상이어야 합니다.');
-  if (vStress < vUse) throw new Error('복합 가속 시험에서 시험 스트레스는 사용 스트레스 이상이어야 합니다.');
+  if (tsK < tuK) throw new Error('복합 가속 시험에서 시험 온도는 사용 온도 이상이어야 합니다 (시험 ≥ 사용, 최소 1개 요인은 초과).');
+  if (vStress < vUse) throw new Error('복합 가속 시험에서 시험 스트레스는 사용 스트레스 이상이어야 합니다 (시험 ≥ 사용, 최소 1개 요인은 초과).');
   if (tsK === tuK && vStress === vUse) {
-    throw new Error('온도 또는 전압/하중 중 최소 한 가지는 사용 조건보다 높아야 합니다.');
+    throw new Error('온도 또는 전압/하중 중 최소 한 가지는 사용 조건보다 커야 합니다 (시험 > 사용).');
   }
   const afT = Math.exp((ea / K_B) * (1 / tuK - 1 / tsK));
   const afV = Math.pow(vStress / vUse, n);

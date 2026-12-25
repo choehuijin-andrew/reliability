@@ -402,11 +402,12 @@ export function explainALT(result, unit = '시간') {
       detail: `사용 조건까지의 최대 가속계수가 ${fmtVal(maxAF, 1)}배입니다. 가속 조건 간 고장 모드가 동일한지 파손 분석(FA)으로 확인하세요.`,
     });
   }
-  if (result.dataSummary.nFailures < 10) {
+  const effectiveFailures = (result.dataSummary.nFailures || 0) + (result.dataSummary.nInterval || 0) + (result.dataSummary.nLeft || 0);
+  if (effectiveFailures < 10) {
     risks.push({
       level: 'warning',
       title: '소표본 고장 데이터',
-      detail: `전체 고장 수가 ${result.dataSummary.nFailures}건으로 적어 가속 파라미터 신뢰구간이 넓습니다.`,
+      detail: `전체 고장(구간/좌측 중단 포함) 수가 ${effectiveFailures}건으로 적어 가속 파라미터 신뢰구간이 넓습니다.`,
     });
   }
   if (b10 && b10.lower > 0 && b10.upper !== null && b10.upper / b10.lower > 3) {
@@ -629,6 +630,13 @@ export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonal
     });
   }
 
+  if (selectedFit?.leftTailDistortion) {
+    risks.push({
+      level: 'warning',
+      title: 'Normal 2P 좌측 꼬리 왜곡 주의',
+      detail: 'Normal 2P는 음수 시간 영역에 확률 질량(F(0) > 0.5%)이 발생해 극저고장률 예측이 과대/왜곡될 수 있습니다. Weibull 2P 또는 Exponential 1P 선택을 권장합니다.',
+    });
+  }
   if (s.totalFailures < 10) {
     risks.push({
       level: 'warning',
@@ -799,6 +807,13 @@ export function explainADT(result, unit = '시간') {
       level: 'ok',
       title: `${modelLabel} 적합 우수 (R² = ${result.altR2.toFixed(3)})`,
       detail: '스트레스 조건과 열화 속도 간 가속 관계가 안정적으로 성립합니다.',
+    });
+  }
+  if (result.pathMismatchWarning) {
+    risks.push({
+      level: 'warning',
+      title: '경로 모델 불일치 주의 (선형 데이터에 확산 √t 적용)',
+      detail: `관측 데이터가 선형(t) 추세에 훨씬 가까워(Linear R²=${(result.meanLinearR2 ?? 0).toFixed(4)} vs Sqrt R²=${(result.meanPathR2 ?? 0).toFixed(4)}), 확산(√t, m=2) 모델 적용 시 Ea·n이 약 2배, 외삽 수명이 AF²배로 과대 추정됩니다. Linear 경로 모델로 전환하세요.`,
     });
   }
   if (Number.isFinite(result.Ea) && (result.Ea < 0.2 || result.Ea > 1.8)) {

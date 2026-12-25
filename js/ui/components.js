@@ -151,12 +151,16 @@ export function renderMetricStrip(items = []) {
   if (!items.length) return '';
   const gridCls = items.length >= 5 ? ' metric-strip-grid' : '';
   return `<div class="metric-strip${gridCls}">
-    ${items.map(it => `
+    ${items.map(it => {
+      const valStr = String(it.value ?? '');
+      const isRange = valStr.includes('~') || valStr.length > 14;
+      return `
       <div class="metric-item">
         <div class="metric-label" title="${escHtml(it.label)}">${escHtml(it.label)}</div>
-        <div class="metric-value${it.tone ? ` ${escHtml(it.tone)}` : ''}" title="${escHtml(it.value)}">${escHtml(it.value)}</div>
+        <div class="metric-value${it.tone ? ` ${escHtml(it.tone)}` : ''}${isRange ? ' metric-value-range' : ''}" title="${escHtml(it.value)}">${escHtml(it.value)}</div>
         ${it.sub ? `<div class="metric-sub">${escHtml(it.sub)}</div>` : ''}
-      </div>`).join('')}
+      </div>`;
+    }).join('')}
   </div>`;
 }
 

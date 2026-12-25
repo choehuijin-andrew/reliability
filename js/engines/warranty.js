@@ -367,6 +367,7 @@ export function fitDistributions(preprocessed, confidence = 0.9) {
     const missingCov = comp.dist !== 'exponential' && !res.fisherCI;
     const convergenceFailed = !Number.isFinite(comp.ll) || !Number.isFinite(comp.aic_c) || paramInvalid || missingCov;
     const extremeExtrapolation = !convergenceFailed && (!Number.isFinite(res.mttf) || res.mttf > obsMaxAge * 1000 || res.mttf > 1e5);
+    const leftTailDistortion = !convergenceFailed && comp.dist === 'normal' && Normal.cdf(0, mapped.mean, mapped.std) > 0.005;
 
     const fAt12 = Math.max(0, Math.min(0.999999999, evalCDF(comp.dist, mapped, 12)));
     const fAtHorizon = Math.max(0, Math.min(0.999999999, evalCDF(comp.dist, mapped, horizonMonths)));
@@ -391,7 +392,8 @@ export function fitDistributions(preprocessed, confidence = 0.9) {
       b10CI: res.bxLife?.B10 ? [res.bxLife.B10.lower, res.bxLife.B10.upper] : [null, null],
       convergenceFailed,
       extremeExtrapolation,
-      statusLabel: convergenceFailed ? '수렴 실패' : (extremeExtrapolation ? '장기 외삽 주의' : '정상'),
+      leftTailDistortion,
+      statusLabel: convergenceFailed ? '수렴 실패' : (leftTailDistortion ? '좌측 꼬리 주의' : (extremeExtrapolation ? '장기 외삽 주의' : '정상')),
       metrics,
       best: false,
       analysisResult: res,

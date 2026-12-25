@@ -309,6 +309,12 @@ export function analyzeGeneral(data, {
     if (finA !== finB) return finA ? -1 : 1;
     return b.meanAdjR2 - a.meanAdjR2;
   });
+  if (selectedModel !== 'auto') {
+    const blocked = excludedModels.find(m => m.model === selectedModel);
+    if (blocked) {
+      throw new Error(`선택한 모델(${blocked.label})은 현재 데이터에 적용할 수 없습니다: ${blocked.reason}. 다른 경로 모델을 선택하거나 t > 0 데이터를 입력하세요.`);
+    }
+  }
   const commonModel = selectedModel === 'auto'
     ? (pooledList[0]?.model || unitModelsMap[unitIds[0]]?.[0]?.model || 'linear')
     : selectedModel;
@@ -530,6 +536,7 @@ export function analyzeADT(data, {
     const tempIdx = effectiveSpecs.findIndex(sp => sp.type === 'reciprocal_k');
     const tempK = tempIdx >= 0 ? u.rawStresses[tempIdx] + K_OFF : NaN;
 
+    const linCheckFit = pathModel === 'sqrt' ? fitLinearTransform(u.points, t => t) : null;
     pathResults.push({
       id: u.id,
       stress: u.stress,
@@ -541,6 +548,7 @@ export function analyzeADT(data, {
       b: fit.b,
       absB: Math.abs(fit.b),
       r2: fit.r2,
+      linearR2: linCheckFit ? linCheckFit.r2 : null,
       points: u.points,
     });
   }
@@ -887,8 +895,17 @@ export function analyzeADT(data, {
   const medianLifetime = distributionFit?.bxLife?.B50?.estimate ?? sampleMedian;
   const primaryUseVal = effectiveSpecs[0].useVal;
 
+  const meanPathR2 = pathResults.reduce((s, pr) => s + (pr.r2 || 0), 0) / pathResults.length;
+  const meanLinearR2 = pathModel === 'sqrt'
+    ? pathResults.reduce((s, pr) => s + (pr.linearR2 ?? 0), 0) / pathResults.length
+    : null;
+  const pathMismatchWarning = pathModel === 'sqrt' && meanLinearR2 !== null && (meanLinearR2 - meanPathR2 > 0.025);
+
   return {
     pathResults,
+    meanPathR2,
+    meanLinearR2,
+    pathMismatchWarning,
     stressAverages,
     stressSpecs: effectiveSpecs,
     stressParams,

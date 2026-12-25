@@ -1734,6 +1734,15 @@ body[data-theme="black"] .logo-icon-sm {
   text-overflow: ellipsis;
 }
 
+.metric-value.metric-value-range {
+  font-size: clamp(0.8rem, 1.02vw, 0.96rem);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: keep-all;
+  line-height: 1.3;
+}
+
 .metric-strip.metric-strip-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }

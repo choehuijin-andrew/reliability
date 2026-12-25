@@ -623,11 +623,13 @@ export function getInitialParams(distName, obs) {
   const meanLin = Math.max(weightedMean(pool, t => t), 1e-6);
   const stdLin = Math.max(Math.sqrt(weightedVar(pool, meanLin, t => t)), meanLin * 0.25);
 
-  // 총 시간 & 고장 수 (지수 초기값)
+  // 총 시간 & 고장 수 (지수 초기값 + 고중단율 누적고장률 초기값)
   let totalF = 0;
+  let totalCensored = 0;
   let totalT = 0;
   for (const row of obs) {
     if (row.type === 'right') {
+      totalCensored += row.count;
       totalT += row.count * row.start;
     } else if (row.type === 'exact') {
       totalF += row.count;
@@ -640,6 +642,9 @@ export function getInitialParams(distName, obs) {
       totalT += row.count * 0.5 * (row.start + row.end);
     }
   }
+  const totalN = totalF + totalCensored;
+  const pHat = totalN > 0 ? Math.min(Math.max(totalF / totalN, 1e-9), 0.99) : 0.5;
+  const tRef = totalT > 0 && totalN > 0 ? totalT / totalN : meanLin;
   const lambdaInit = totalT > 0 && totalF > 0 ? totalF / totalT : 1 / meanLin;
 
   switch (distName) {
@@ -647,18 +652,42 @@ export function getInitialParams(distName, obs) {
       // Moment approximation from log-times: std(ln T) ≈ π / (√6 β)
       const betaMom = Math.min(Math.max((Math.PI / Math.sqrt(6)) / stdLog, 0.3), 10);
       const alphaMom = Math.exp(meanLog + 0.5772156649 / betaMom);
-      return [
+      const weibSeeds = [
         [Math.log(alphaMom), Math.log(betaMom)],
         [Math.log(Math.exp(meanLog)), Math.log(1.0)],
         [Math.log(meanLin), Math.log(2.0)],
       ];
+      if (totalCensored > totalF && totalF > 0) {
+        const expAlpha = Math.max(1 / lambdaInit, meanLin);
+        weibSeeds.push([Math.log(expAlpha), Math.log(1.0)]);
+        const negLogS = -Math.log1p(-pHat);
+        for (const b of [1.5, 2.0, 2.5]) {
+          const aEst = tRef / Math.pow(negLogS, 1 / b);
+          if (Number.isFinite(aEst) && aEst > 0) {
+            weibSeeds.push([Math.log(aEst), Math.log(b)]);
+          }
+        }
+      }
+      return weibSeeds;
     }
-    case 'lognormal':
-      return [
+    case 'lognormal': {
+      const lnSeeds = [
         [meanLog, Math.log(stdLog)],
         [meanLog, Math.log(Math.max(stdLog * 0.5, 0.1))],
         [meanLog, Math.log(stdLog * 1.5)],
       ];
+      if (totalCensored > totalF && totalF > 0) {
+        const zP = normalPPF(pHat);
+        const logTRef = Math.log(Math.max(tRef, 1e-6));
+        for (const s of [0.6, 1.0, 1.5]) {
+          const muEst = logTRef - s * zP;
+          if (Number.isFinite(muEst)) {
+            lnSeeds.push([muEst, Math.log(s)]);
+          }
+        }
+      }
+      return lnSeeds;
+    }
     case 'normal':
       return [
         [meanLin, Math.log(stdLin)],

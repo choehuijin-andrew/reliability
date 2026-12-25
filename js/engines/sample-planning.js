@@ -229,8 +229,13 @@ export function generateNCMatrix(confidence, reliability, maxC = 5) {
  */
 export function generateBxTradeoff(params) {
   const data = [];
-  for (let pct = 5; pct <= 100; pct += 5) {
-    const tTest = (params.targetBxLife * pct) / 100;
+  const maxT = Math.max(
+    params.targetBxLife * 1.2,
+    (Number.isFinite(params.testTime) && params.testTime > 0 ? params.testTime : 0) * 1.2
+  );
+  const steps = 24;
+  for (let i = 1; i <= steps; i++) {
+    const tTest = (maxT * i) / steps;
     const res = calculateWeibullBxSampleSize({ ...params, testTime: tTest });
     if (res.n > 0 && res.n <= MAX_N) {
       data.push({ t: tTest, n: res.n });

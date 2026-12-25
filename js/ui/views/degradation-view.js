@@ -89,6 +89,23 @@ function makeADTSample() {
   return rows;
 }
 
+function makeADTSqrtSample() {
+  const K_B = 8.617333262145e-5;
+  const rows = [];
+  const specs = [
+    ['S1', 85, 0.92], ['S2', 85, 1.00], ['S3', 85, 1.08],
+    ['S4', 105, 0.93], ['S5', 105, 1.02], ['S6', 105, 1.09],
+    ['S7', 125, 0.94], ['S8', 125, 1.00], ['S9', 125, 1.10],
+  ];
+  for (const [id, temp, mult] of specs) {
+    const bSqrt = Math.sqrt(5e5 * Math.exp(-0.6 / (K_B * (temp + 273.15)))) * mult;
+    for (const t of [0, 100, 200, 300, 400]) {
+      rows.push([id, temp, t, parseFloat((10 + bSqrt * Math.sqrt(t)).toFixed(3)), false]);
+    }
+  }
+  return rows;
+}
+
 function makeADTIPLSample() {
   const rows = [];
   const specs = [
@@ -166,8 +183,16 @@ const ADT_PRESETS = {
   arrhenius: {
     label: 'Arrhenius (온도 단독)',
     threshold: 50,
+    pathModel: 'linear',
     stresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }],
     makeRows: makeADTSample,
+  },
+  arrhenius_sqrt: {
+    label: 'Arrhenius 확산 (√t · Fick 법칙)',
+    threshold: 50,
+    pathModel: 'sqrt',
+    stresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }],
+    makeRows: makeADTSqrtSample,
   },
   ipl: {
     label: 'IPL (전압/전류 단독)',
@@ -216,7 +241,7 @@ const localState = {
   useTemp: 25,
   adtPreset: 'arrhenius',
   adtStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }],
-  adtBootstrap: false,
+  adtBootstrap: true,
   adtThreshold: 50,
   adtDirection: 'increasing',
   adtPath: 'linear',
@@ -613,6 +638,18 @@ function renderGeneral(body, ctx) {
     showToast('일반 열화 CSV 샘플 양식을 다운로드했습니다.');
   });
 
+  body.querySelector('#deg-sample-sel')?.addEventListener('change', (e) => {
+    localState.sampleKey = e.target.value;
+    const s = GENERAL_SAMPLES[localState.sampleKey];
+    if (!s) return;
+    localState.threshold = s.threshold;
+    localState.direction = s.direction;
+    localState.generalRows = s.rows.map(r => r.slice());
+    body.querySelector('#deg-thr').value = s.threshold;
+    body.querySelector('#deg-dir').value = s.direction;
+    initGrid(localState.generalRows);
+    run();
+  });
   body.querySelector('#deg-load-sample').addEventListener('click', () => {
     localState.sampleKey = body.querySelector('#deg-sample-sel').value;
     const s = GENERAL_SAMPLES[localState.sampleKey];
@@ -763,7 +800,7 @@ function renderADT(body, ctx) {
               <select id="adt-path">
                 <option value="linear"${localState.adtPath === 'linear' ? ' selected' : ''}>Linear</option>
                 <option value="exponential"${localState.adtPath === 'exponential' ? ' selected' : ''}>Exponential</option>
-                <option value="sqrt"${localState.adtPath === 'sqrt' ? ' selected' : ''}>Square Root</option>
+                <option value="sqrt"${localState.adtPath === 'sqrt' ? ' selected' : ''}>Square Root (확산 √t, m=2)</option>
               </select>
             </div>
             <div>${labelWithHelp('방향', '증가 또는 감소 열화', 'adt-dir')}
@@ -785,7 +822,7 @@ function renderADT(body, ctx) {
           <div style="margin-top:0.65rem">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;cursor:pointer;margin:0">
               <input type="checkbox" id="adt-boot"${localState.adtBootstrap ? ' checked' : ''} style="width:auto">
-              Parametric Bootstrap (300회)로 가속 모델 오차 반영
+              Parametric Bootstrap (500회)로 가속 모델 오차 반영
             </label>
           </div>
         </div>
@@ -926,7 +963,7 @@ function renderADT(body, ctx) {
         pathModel: localState.adtPath,
         lifetimeDist: localState.adtDist,
         confidence: localState.confidence / 100,
-        bootstrapSims: localState.adtBootstrap ? 300 : 0,
+        bootstrapSims: localState.adtBootstrap ? 500 : 0,
       });
       const insight = explainADT(res, unit);
       const b10 = res.distributionFit?.bxLife?.B10;
@@ -1130,8 +1167,9 @@ function renderADT(body, ctx) {
     const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
     localState.adtStresses = pr.stresses.map(s => ({ ...s }));
     localState.adtThreshold = pr.threshold;
+    localState.adtPath = pr.pathModel || 'linear';
     localState.adtRows = pr.makeRows();
-    localState.adtBootstrap = pr.stresses.length >= 2;
+    localState.adtBootstrap = true;
     renderADT(body, ctx);
   });
   body.querySelector('#adt-add-stress')?.addEventListener('click', () => {

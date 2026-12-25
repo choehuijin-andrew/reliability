@@ -245,7 +245,7 @@ function renderInputStep(body, shellContainer, ctx) {
       </div>
 
       <details class="adv-panel" style="margin-bottom:0.75rem">
-        <summary>전처리 옵션 (${ageTxt} · 신뢰수준 ${localState.confidence}%)</summary>
+        <summary>전처리 옵션 (<span id="war-adv-sum">${ageTxt} · 신뢰수준 ${localState.confidence}%</span>)</summary>
         <div class="adv-panel-body">
           <div class="grid-2">
             <div>
@@ -309,12 +309,29 @@ function renderInputStep(body, shellContainer, ctx) {
       initGrid(localState.matrix);
     }
   });
+  const syncWarAdvSummary = () => {
+    const sumEl = body.querySelector('#war-adv-sum');
+    if (!sumEl) return;
+    const modeEl = body.querySelector('#war-agemode');
+    const confEl = body.querySelector('#war-conf');
+    const mTxt = (modeEl?.value || localState.ageMode) === 'jmp_next_month' ? 'JMP 표준' : '단순 기준';
+    const cVal = parseFloat(confEl?.value);
+    const cTxt = Number.isFinite(cVal) ? cVal : localState.confidence;
+    sumEl.textContent = `${mTxt} · 신뢰수준 ${cTxt}%`;
+  };
   body.querySelector('#war-agemode').addEventListener('change', (e) => {
     localState.ageMode = e.target.value;
+    syncWarAdvSummary();
     if (_hot) {
       localState.matrix = _hot.getData();
       initGrid(localState.matrix);
     }
+  });
+  body.querySelector('#war-conf').addEventListener('input', syncWarAdvSummary);
+  body.querySelector('#war-conf').addEventListener('change', (e) => {
+    const cVal = parseFloat(e.target.value);
+    if (Number.isFinite(cVal) && cVal >= 50 && cVal <= 99.9) localState.confidence = cVal;
+    syncWarAdvSummary();
   });
   body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); initGrid(localState.matrix); });
   body.querySelector('#war-sample-seasonal').addEventListener('click', () => {
@@ -528,6 +545,8 @@ function renderFittedStep(body, shellContainer, ctx) {
   const compRows = localState.fits.map(f => {
     const statusBadge = f.convergenceFailed
       ? ' <span class="goal-badge goal-fail">⚠ 수렴 실패</span>'
+      : f.leftTailDistortion
+      ? ' <span class="goal-badge goal-warn">⚠ 좌측 꼬리 왜곡</span>'
       : f.extremeExtrapolation
       ? ' <span class="goal-badge goal-warn">⚠ 장기 외삽</span>'
       : '';

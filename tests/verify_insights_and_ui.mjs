@@ -576,6 +576,17 @@ check('v2.4 UI views include expand toggle, negative warranty validation, 15m se
   cssSrc.includes('.grid-cols-1-2.grid-expanded')
 );
 
+check('v2.4.1 hotfix: customCalculate signature, ADT sqrt preset & bootstrap 500, deg-sample-sel instant sync, war-adv-sum',
+  anaViewSrc.includes("customCalculate(r, [{ type: 'Probability', value: t }]") &&
+  !anaViewSrc.includes('customCalculate(r.distribution, r.params, t)') &&
+  degSrc.includes('arrhenius_sqrt') &&
+  degSrc.includes('bootstrapSims: localState.adtBootstrap ? 500 : 0') &&
+  degSrc.includes("body.querySelector('#deg-sample-sel')?.addEventListener('change'") &&
+  warViewSrc.includes('war-adv-sum') &&
+  warViewSrc.includes('syncWarAdvSummary') &&
+  cssSrc.includes('.metric-value.metric-value-range')
+);
+
 const tieIns = explainLifeAnalysis({
   distribution: 'exponential',
   params: { lambda: 0.01 },
