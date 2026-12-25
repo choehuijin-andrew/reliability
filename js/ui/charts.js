@@ -1088,6 +1088,13 @@ export const Charts = {
 
   drawDegradationPaths(canvasId, units, threshold, tMax, predictFn, unit = '시간') {
     const palette = seriesPalette();
+    const obsVals = units.flatMap(u => u.points.map(pt => pt.value)).filter(Number.isFinite);
+    const yObsMin = Math.min(...obsVals, threshold);
+    const yObsMax = Math.max(...obsVals, threshold);
+    const span = Math.max(yObsMax - yObsMin, Math.abs(yObsMax) * 0.1, 1);
+    const yClipLo = yObsMin - span * 0.35;
+    const yClipHi = yObsMax + span * 0.35;
+
     const datasets = [];
     units.forEach((u, idx) => {
       const color = palette[idx % palette.length];
@@ -1100,7 +1107,9 @@ export const Charts = {
         showLine: false,
       });
       if (u.bestModel && predictFn) {
-        const pred = predictFn(u.bestModel, u.bestModel.model, tMax, 60);
+        const tMinObs = u.points.length ? Math.min(...u.points.map(pt => pt.time)) : 0;
+        const pred = predictFn(u.bestModel, u.bestModel.model, tMax, 60, tMinObs)
+          .filter(pt => Number.isFinite(pt.value) && pt.value >= yClipLo && pt.value <= yClipHi);
         datasets.push({
           label: `${u.id} 적합`,
           data: pred.map(pt => ({ x: pt.time, y: pt.value })),
@@ -1131,7 +1140,8 @@ export const Charts = {
     });
   },
 
-  drawADTRawPaths(canvasId, adtResult, unit = '시간') {
+  drawADTRawPaths(canvasId, adtResult, unit = '시간', options = {}) {
+    const { showThreshold = true } = options;
     const palette = seriesPalette();
     const fmtStress = (pr) => {
       if (Array.isArray(pr.rawStresses) && pr.rawStresses.length > 1) {
@@ -1183,21 +1193,24 @@ export const Charts = {
         fill: false,
       });
     }
-    datasets.push({
-      label: `임계값 (${adtResult.threshold})`,
-      data: [{ x: 0, y: adtResult.threshold }, { x: tMax, y: adtResult.threshold }],
-      borderColor: CONSTANTS.CHART_COLORS.failure,
-      borderWidth: 1.8,
-      borderDash: [6, 4],
-      pointRadius: 0,
-      showLine: true,
-      fill: false,
-    });
+    if (showThreshold) {
+      datasets.push({
+        label: `임계값 (${adtResult.threshold})`,
+        data: [{ x: 0, y: adtResult.threshold }, { x: tMax, y: adtResult.threshold }],
+        borderColor: CONSTANTS.CHART_COLORS.failure,
+        borderWidth: 1.8,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
 
     this.createOrUpdate(canvasId, {
       type: 'scatter',
       data: { datasets },
       options: baseOptions(formatTimeAxis(unit), '측정 열화량', {
+        yScale: showThreshold ? {} : { grace: '10%' },
         plugins: {
           legend: {
             labels: {

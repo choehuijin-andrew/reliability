@@ -640,12 +640,15 @@ export function explainDegradation(result, unit = '시간') {
   const ld = result.lifetimeDist;
   const b10 = ld?.bxLife?.B10;
 
+  const medStr = Number.isFinite(s.medianLifetime) ? `${fmtVal(s.medianLifetime, 1)}${unit}` : '—';
   const headline = b10
-    ? `열화 추세 기반 추정 B10 수명은 약 ${fmtVal(b10.estimate, 1)}${unit} (중앙 수명: ${fmtVal(s.medianLifetime, 1)}${unit})입니다.`
-    : `시료 ${s.nUnits}대 중 ${s.nLifetimesEstimated}대의 임계값 도달 수명이 추정되었습니다 (중앙 수명: ${fmtVal(s.medianLifetime, 1)}${unit}).`;
+    ? `열화 추세 기반 추정 B10 수명은 약 ${fmtVal(b10.estimate, 1)}${unit} (중앙 수명: ${medStr})입니다.`
+    : s.nLifetimesEstimated === 0
+      ? `시료 ${s.nUnits}대 중 임계값(${result.threshold})에 도달하는 시료가 없어 수명을 추정할 수 없습니다.`
+      : `시료 ${s.nUnits}대 중 ${s.nLifetimesEstimated}대의 임계값 도달 수명이 추정되었습니다 (중앙 수명: ${medStr}).`;
 
   if (bestG) {
-    implications.push(`전체 데이터에 가장 잘 맞는 열화 경로는 ${bestG.label} 모델(R² = ${bestG.r2.toFixed(4)})입니다.`);
+    implications.push(`전체 데이터에 가장 잘 맞는 열화 경로는 ${bestG.label} 모델(통합 R² = ${bestG.r2.toFixed(4)})입니다.`);
   }
   if (s.nCensoredUnits > 0) {
     implications.push(`${s.nCensoredUnits}개 시료는 현재 추세로 임계값에 도달하지 않아 우측 관측중단으로 반영했습니다.`);
@@ -654,6 +657,13 @@ export function explainDegradation(result, unit = '시간') {
     implications.push(ld.betaInterpretation.message);
   }
 
+  if (s.nLifetimesEstimated === 0) {
+    risks.push({
+      level: 'warning',
+      title: '임계값 도달 불가 (추정 시료 0대)',
+      detail: '설정된 임계값이 열화 방향과 맞지 않거나(예: 증가/감소 반대), 포화형 모델의 점근 한계 밖에 있어 도달 시점을 산출할 수 없습니다. 임계값·열화 방향·경로 모델을 확인하세요.',
+    });
+  }
   if (bestG && bestG.r2 < 0.85) {
     risks.push({
       level: 'warning',
@@ -670,7 +680,7 @@ export function explainDegradation(result, unit = '시간') {
   const metrics = [
     { label: '시료 / 추정 수명 수', value: `${s.nUnits}대 / ${s.nLifetimesEstimated}대` },
     { label: '최적 경로 모델 (R²)', value: bestG ? `${bestG.label} (${bestG.r2.toFixed(4)})` : '—' },
-    { label: '중앙 / B10 수명', value: `${fmtVal(s.medianLifetime, 1)}${unit} / ${b10 ? fmtVal(b10.estimate, 1) + unit : '—'}` },
+    { label: '중앙 / B10 수명', value: `${medStr} / ${b10 ? fmtVal(b10.estimate, 1) + unit : '—'}` },
   ];
 
   return {
@@ -719,7 +729,12 @@ export function explainADT(result, unit = '시간') {
   } else {
     implications.push(`주의: 2단계 근사법에서는 AF를 점추정치로 고정하므로 가속 파라미터 추정 오차는 F(t) 신뢰구간에 직접 전파되지 않습니다.`);
   }
-  if (result.conservativeB10 !== null && result.conservativeB10 !== undefined && Number.isFinite(result.conservativeEa)) {
+  if (result.conservativeB10 !== null && result.conservativeB10 !== undefined && result.conservativeParam) {
+    const cp = result.conservativeParam;
+    const uTxt = cp.unit ? ` ${cp.unit}` : '';
+    const multiNote = cp.isMultiFactor ? ' (타 가속지수 점추정 고정)' : '';
+    implications.push(`${cp.shortLabel} ${C}% 하한(${cp.lower.toFixed(3)}${uTxt}) 적용 시 보수적 B10은 약 ${fmtVal(result.conservativeB10, 0)}${unit}입니다${multiNote}.`);
+  } else if (result.conservativeB10 !== null && result.conservativeB10 !== undefined && Number.isFinite(result.conservativeEa)) {
     implications.push(`Ea ${C}% 하한(${result.conservativeEa.toFixed(3)} eV) 적용 시 보수적 B10은 약 ${fmtVal(result.conservativeB10, 0)}${unit}입니다.`);
   }
 

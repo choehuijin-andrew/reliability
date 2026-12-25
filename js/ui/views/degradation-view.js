@@ -298,6 +298,26 @@ function renderShell(container, ctx) {
   else renderADT(body, ctx);
 }
 
+function formatGeneralModelLatex(m) {
+  if (!m) return '-';
+  const signB = m.b >= 0 ? '+' : '-';
+  const absB = Math.abs(m.b).toFixed(4);
+  const aStr = m.a.toFixed(3);
+  let eq;
+  switch (m.model) {
+    case 'linear':      eq = `D(t) = ${aStr} ${signB} ${absB}\\,t`; break;
+    case 'sqrt':        eq = `D(t) = ${aStr} ${signB} ${absB}\\sqrt{t}`; break;
+    case 'log':         eq = `D(t) = ${aStr} ${signB} ${absB}\\ln(t)`; break;
+    case 'power':       eq = `D(t) = ${aStr} ${signB} ${absB}\\,t^{${(m.p ?? 1).toFixed(2)}}`; break;
+    case 'exponential': eq = `D(t) = \\exp\\!\\left(${aStr} ${signB} ${absB}\\,t\\right)`; break;
+    case 'lloyd':       eq = `D(t) = ${aStr} ${signB} \\frac{${absB}}{t}`; break;
+    case 'gompertz':    eq = `D(t) = \\exp\\!\\left(${aStr} ${signB} ${absB}\\cdot ${(m.c ?? 1).toFixed(4)}^{t}\\right)`; break;
+    default:            eq = `D(t) = ${aStr} ${signB} ${absB}\\,t`; break;
+  }
+  const meanR2 = m.meanR2 ?? m.r2;
+  return `${eq}\\quad (\\text{통합 } R^2=${m.r2.toFixed(4)},\\; \\text{시료별 평균 } R^2=${meanR2.toFixed(4)})`;
+}
+
 function renderGeneral(body, ctx) {
   const unit = ctx.state.unit;
   const sample = GENERAL_SAMPLES[localState.sampleKey];
@@ -349,7 +369,7 @@ function renderGeneral(body, ctx) {
           ${Object.entries(GENERAL_SAMPLES).map(([k, s]) => `<option value="${k}"${k === localState.sampleKey ? ' selected' : ''}>${escHtml(s.label)}</option>`).join('')}
         </select>
         <button type="button" id="deg-load-sample" class="btn btn-secondary btn-xs">적용</button>
-        <details class="compact-menu">
+        <details class="compact-menu compact-menu-left">
           <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
           <div class="menu-popover">
             <button type="button" id="deg-paste" class="menu-item">클립보드 붙여넣기</button>
@@ -374,7 +394,8 @@ function renderGeneral(body, ctx) {
     if (_hot) { _hot.destroy(); _hot = null; _hotTab = null; }
     const el = body.querySelector('#deg-hot');
     if (typeof window.Handsontable === 'undefined') return;
-    const norm = rows.map(r => {
+    const safeRows = Array.isArray(rows) && rows.length > 0 ? rows : [['', '', '', false]];
+    const norm = safeRows.map(r => {
       const copy = r.slice();
       while (copy.length < 4) copy.push(copy.length === 3 ? false : '');
       if (typeof copy[3] !== 'boolean') copy[3] = copy[3] === true || copy[3] === 'true';
@@ -383,11 +404,12 @@ function renderGeneral(body, ctx) {
     _hot = new window.Handsontable(el, {
       data: norm,
       colHeaders: ['시료ID', unit === '시간' ? '시간 (h)' : `시간(${unit})`, '측정값', '제외'],
+      colWidths: [64, 78, 86, 48],
       rowHeaders: true,
       height: 270,
       width: '100%',
       stretchH: 'all',
-      minSpareRows: 2,
+      minSpareRows: 0,
       licenseKey: 'non-commercial-and-evaluation',
       columns: [
         { type: 'text' },
@@ -445,16 +467,17 @@ function renderGeneral(body, ctx) {
       const degAdv = body.querySelector('#deg-adv-sum');
       if (degAdv) degAdv.textContent = `${localState.model} · ${localState.dist} · ${localState.confidence}%`;
 
-      const degFormula = formulaStep('최적 글로벌 모델', `D(t) \\approx ${res.globalModels[0] ? `${res.globalModels[0].a.toFixed(3)} + ${res.globalModels[0].b.toFixed(4)}\\,g(t)\\; (R^2=${res.globalModels[0].r2.toFixed(4)})` : '-'}`);
+      const bestG = res.globalModels[0];
+      const degFormula = formulaStep('최적 글로벌 모델', formatGeneralModelLatex(bestG));
 
       const resEl = body.querySelector('#deg-result');
       resEl.innerHTML = `
         <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('deg-res', localState.confidence)}</div>
         ${renderMetricStrip([
           { label: '시료 / 추정 수', value: `${res.summary.nUnits} / ${res.summary.nLifetimesEstimated}` },
-          { label: '중앙 수명', value: fmtNum(res.summary.medianLifetime, 1), tone: 'accent' },
+          { label: '중앙 수명', value: Number.isFinite(res.summary.medianLifetime) ? fmtNum(res.summary.medianLifetime, 1) : '—', tone: 'accent' },
           { label: 'B10 수명', value: b10 ? fmtNum(b10.estimate, 1) : '—', tone: 'success' },
-          { label: '최적 R²', value: res.globalModels[0] ? res.globalModels[0].r2.toFixed(4) : '—' },
+          { label: '통합 R² (Pooled)', value: bestG ? bestG.r2.toFixed(4) : '—', sub: bestG ? `시료별 평균 ${(bestG.meanR2 ?? bestG.r2).toFixed(4)}` : '' },
         ])}
         ${renderInsightCard(insight, 'deg')}
 
@@ -476,7 +499,7 @@ function renderGeneral(body, ctx) {
         <div class="seg-pane" data-pane="models">
           <h4 class="chart-title">7개 열화 경로 모델 비교 (동일 로트 공통 적용 · 행 클릭으로 전환)</h4>
           <div class="table-wrapper" style="margin-bottom:0.9rem"><table class="compact-ci-table">
-            <thead><tr><th>모델</th><th>절편 (a)</th><th>기울기 (b)</th><th>R²</th><th>수정 R²</th></tr></thead>
+            <thead><tr><th>모델</th><th>절편 (a)</th><th>기울기 (b)</th><th>평균 R² (시료별)</th><th>평균 수정 R²</th></tr></thead>
             <tbody>${res.globalModels.map(m => {
               const active = m.model === (localState.model === 'auto' ? res.selectedCommonModel : localState.model);
               return `<tr class="js-deg-model${active ? ' row-selected' : ''}" data-model="${escHtml(m.model)}" style="cursor:pointer">
@@ -539,19 +562,32 @@ function renderGeneral(body, ctx) {
         });
       });
     } catch (e) {
+      Charts.destroyAll();
+      const resetDeg = () => {
+        const s = GENERAL_SAMPLES.linear;
+        localState.sampleKey = 'linear';
+        localState.threshold = s.threshold;
+        localState.direction = s.direction;
+        localState.generalRows = s.rows.map(r => r.slice());
+        body.querySelector('#deg-thr').value = s.threshold;
+        body.querySelector('#deg-dir').value = s.direction;
+        initGrid(localState.generalRows);
+        run();
+      };
+      const resEl = body.querySelector('#deg-result');
+      if (resEl) {
+        resEl.innerHTML = `
+          <div class="ana-empty-guide">
+            <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+            <h3 class="section-title" style="margin:0.5rem 0 0.35rem">열화 분석을 완료할 수 없습니다</h3>
+            <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.86rem">${escHtml(e.message)} 좌측 데이터를 수정하거나 기본 샘플로 초기화해 주세요.</p>
+            <button type="button" id="deg-err-reset" class="btn btn-secondary btn-sm">기본 샘플로 초기화</button>
+          </div>`;
+        resEl.querySelector('#deg-err-reset')?.addEventListener('click', resetDeg);
+      }
       renderInlineError(errEl, e.message, {
         resetLabel: '기본 샘플로 초기화',
-        onReset: () => {
-          const s = GENERAL_SAMPLES.linear;
-          localState.sampleKey = 'linear';
-          localState.threshold = s.threshold;
-          localState.direction = s.direction;
-          localState.generalRows = s.rows.map(r => r.slice());
-          body.querySelector('#deg-thr').value = s.threshold;
-          body.querySelector('#deg-dir').value = s.direction;
-          initGrid(localState.generalRows);
-          run();
-        },
+        onReset: resetDeg,
       });
     }
   };
@@ -579,7 +615,7 @@ function renderGeneral(body, ctx) {
     initGrid(localState.generalRows);
   });
   body.querySelector('#deg-del-row').addEventListener('click', () => {
-    if (!_hot || _hot.countRows() <= 2) return;
+    if (!_hot || _hot.countRows() <= 1) return;
     localState.generalRows = _hot.getData().slice(0, -1);
     initGrid(localState.generalRows);
   });
@@ -752,7 +788,7 @@ function renderADT(body, ctx) {
           <button type="button" id="adt-del-row" class="btn btn-secondary btn-xs">행 −</button>
         </div>
       </div>
-      <div id="adt-hot" style="margin-top:0.65rem;max-width:100%;overflow:hidden"></div>
+      <div id="adt-hot" style="margin-top:0.65rem;max-width:100%;overflow:auto"></div>
       <div id="adt-err" style="display:none;margin-top:0.75rem"></div>
       <button type="button" id="adt-run" class="btn btn-primary" style="width:100%;margin-top:1rem">ADT 가속 열화 분석 실행</button>
     </div>
@@ -786,21 +822,27 @@ function renderADT(body, ctx) {
       { type: 'numeric' },
       { type: 'checkbox' },
     ];
-    const norm = rowsData.map(r => {
+    const safeRows = Array.isArray(rowsData) && rowsData.length > 0
+      ? rowsData
+      : [Array(totalCols).fill('').map((v, i) => (i === exCol ? false : v))];
+    const norm = safeRows.map(r => {
       const copy = r.slice();
       while (copy.length < totalCols) copy.push(copy.length === exCol ? false : '');
       if (typeof copy[exCol] !== 'boolean') copy[exCol] = copy[exCol] === true || copy[exCol] === 'true';
       return copy.slice(0, totalCols);
     });
+    const stressWidths = localState.adtStresses.map(() => (p >= 2 ? 56 : 68));
+    const colWidths = [46, ...stressWidths, 56, 60, 44];
     if (typeof window.Handsontable !== 'undefined') {
       _hot = new window.Handsontable(body.querySelector('#adt-hot'), {
         data: norm,
         colHeaders,
+        colWidths,
         rowHeaders: true,
         height: 270,
         width: '100%',
-        stretchH: 'all',
-        minSpareRows: 2,
+        stretchH: totalCols <= 5 ? 'all' : 'none',
+        minSpareRows: 0,
         licenseKey: 'non-commercial-and-evaluation',
         columns: cols,
         cells(row, col) {
@@ -875,15 +917,16 @@ function renderADT(body, ctx) {
       const adtAdv = body.querySelector('#adt-adv-sum');
       if (adtAdv) adtAdv.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.confidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
 
-      const gllTerms = res.coefVector.slice(1).map((a, j) => `${a >= 0 ? '+' : ''}${a.toFixed(4)}\\,X_{${j + 1},i}`).join(' ');
+      const gllTerms = res.coefVector.slice(1).map((a, j) => `${a >= 0 ? '+' : '-'}${Math.abs(a).toFixed(4)}\\,X_{${j + 1},i}`).join(' ');
       const adtFormula = formulaStep(
         isMulti ? `${modelTitle} 다중 선형회귀 OLS (개별 시료)` : `${modelTitle} 선형회귀 OLS (개별 시료)`,
         `\\ln|b_i| = ${res.intercept.toFixed(4)} ${gllTerms}${localState.adtPath === 'sqrt' ? '\\quad (\\text{확산 }\\sqrt{t}:\\, m=2)' : ''}`
       ) + res.stressParams.map(sp => formulaStep(
         sp.label,
-        `${sp.shortLabel} = ${sp.value.toFixed(4)}\\,\\text{${escHtml(sp.unit)}}`
+        `${sp.latexSymbol || sp.shortLabel} = ${sp.value.toFixed(4)}${sp.unit ? `\\,\\text{${escHtml(sp.unit)}}` : ''}`
       )).join('');
 
+      const cp = res.conservativeParam;
       const stripItems = [
         ...res.stressParams.map(sp => ({
           label: sp.shortLabel === 'Ea' ? 'Ea (eV)' : `${sp.name} (${sp.shortLabel})`,
@@ -905,15 +948,22 @@ function renderADT(body, ctx) {
               tone: 'warning',
               sub: '가속 모델 오차 포함',
             }]
-          : (res.conservativeB10 !== null && Number.isFinite(res.conservativeEa)
+          : (res.conservativeB10 !== null && cp
               ? [{
-                  label: '보수적 B10 (Ea 하한)',
+                  label: `보수적 B10 (${cp.shortLabel} 하한)`,
                   value: `${fmtInt(res.conservativeB10)} ${unitShort}`,
                   tone: 'warning',
-                  sub: `Ea 하한 ${res.conservativeEa.toFixed(3)} eV`,
+                  sub: `${cp.shortLabel} 하한 ${cp.lower.toFixed(3)}${cp.unit ? ' ' + cp.unit : ''}${cp.isMultiFactor ? ' · 타 지수 고정' : ''}`,
                 }]
               : [])),
       ];
+
+      const obsVals = res.pathResults.flatMap(pr => pr.points.map(pt => pt.value)).filter(Number.isFinite);
+      const obsMin = obsVals.length ? Math.min(...obsVals) : 0;
+      const obsMax = obsVals.length ? Math.max(...obsVals) : 1;
+      const obsSpan = Math.max(obsMax - obsMin, 1e-6);
+      const thrFar = res.threshold > obsMax + obsSpan * 3 || res.threshold < obsMin - obsSpan * 3;
+      const defaultShowThr = !thrFar;
 
       const fmtUnitStress = (u) => {
         if (Array.isArray(u.rawStresses) && u.rawStresses.length > 1) return u.rawStresses.join(' / ');
@@ -934,7 +984,13 @@ function renderADT(body, ctx) {
 
         <div class="seg-pane active" data-pane="charts">
           <div style="margin-bottom:1rem">
-            <h4 class="chart-title">① 스트레스 조건별 원본 열화 경로 (시간 vs 열화량)</h4>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
+              <h4 class="chart-title" style="margin:0">① 스트레스 조건별 원본 열화 경로 (시간 vs 열화량)</h4>
+              <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.76rem;cursor:pointer;margin:0;white-space:nowrap">
+                <input type="checkbox" id="adt-show-thr"${defaultShowThr ? ' checked' : ''} style="width:auto;margin:0">
+                임계값(${escHtml(String(res.threshold))}) 기준선 표시
+              </label>
+            </div>
             <div class="chart-container" style="height:230px"><canvas id="adt-raw-chart"></canvas></div>
           </div>
           <div class="grid-2">
@@ -1009,22 +1065,38 @@ function renderADT(body, ctx) {
         }
         ctx.navigateTo('acceleration', 'design', { fromADT: payload });
       });
-      Charts.drawADTRawPaths('adt-raw-chart', res, unit);
+      Charts.drawADTRawPaths('adt-raw-chart', res, unit, { showThreshold: defaultShowThr });
+      resEl.querySelector('#adt-show-thr')?.addEventListener('change', (ev) => {
+        Charts.drawADTRawPaths('adt-raw-chart', res, unit, { showThreshold: Boolean(ev.target.checked) });
+      });
       Charts.drawADTArrhenius('adt-arr-chart', res);
       if (res.distributionFit?.plotData) {
         const pd = res.distributionFit.plotData;
         Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.confidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)' });
       }
     } catch (e) {
+      Charts.destroyAll();
+      const resetAdt = () => {
+        const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
+        localState.adtStresses = pr.stresses.map(s => ({ ...s }));
+        localState.adtRows = pr.makeRows();
+        localState.adtThreshold = pr.threshold;
+        renderADT(body, ctx);
+      };
+      const resEl = body.querySelector('#adt-result');
+      if (resEl) {
+        resEl.innerHTML = `
+          <div class="ana-empty-guide">
+            <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+            <h3 class="section-title" style="margin:0.5rem 0 0.35rem">ADT 분석을 완료할 수 없습니다</h3>
+            <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.86rem">${escHtml(e.message)} 좌측 데이터를 수정하거나 기본 샘플로 초기화해 주세요.</p>
+            <button type="button" id="adt-err-reset" class="btn btn-secondary btn-sm">기본 샘플로 초기화</button>
+          </div>`;
+        resEl.querySelector('#adt-err-reset')?.addEventListener('click', resetAdt);
+      }
       renderInlineError(errEl, e.message, {
         resetLabel: '기본 샘플로 초기화',
-        onReset: () => {
-          const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
-          localState.adtStresses = pr.stresses.map(s => ({ ...s }));
-          localState.adtRows = pr.makeRows();
-          localState.adtThreshold = pr.threshold;
-          renderADT(body, ctx);
-        },
+        onReset: resetAdt,
       });
     }
   };
@@ -1085,7 +1157,7 @@ function renderADT(body, ctx) {
     initGrid(localState.adtRows);
   });
   body.querySelector('#adt-del-row').addEventListener('click', () => {
-    if (!_hot || _hot.countRows() <= 2) return;
+    if (!_hot || _hot.countRows() <= 1) return;
     localState.adtRows = _hot.getData().slice(0, -1);
     initGrid(localState.adtRows);
   });

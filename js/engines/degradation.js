@@ -668,6 +668,26 @@ export function analyzeADT(data, {
     };
   });
 
+  // 동일 기호(n, B, C) 중복 시 아래첨자 인덱싱 (예: 3요인 GLL의 습도 n₁, 전압 n₂)
+  const symbolCounts = {};
+  for (const sp of stressParams) {
+    symbolCounts[sp.symbol] = (symbolCounts[sp.symbol] || 0) + 1;
+  }
+  const symbolSeq = {};
+  const SUBS = ['₁', '₂', '₃', '₄', '₅', '₆'];
+  for (const sp of stressParams) {
+    if (symbolCounts[sp.symbol] > 1) {
+      const idx = symbolSeq[sp.symbol] || 0;
+      symbolSeq[sp.symbol] = idx + 1;
+      const sub = SUBS[idx] || String(idx + 1);
+      sp.shortLabel = `${sp.symbol}${sub}`;
+      sp.latexSymbol = `${sp.symbol}_${idx + 1}`;
+      sp.label = sp.label.replace(/\([^)]+\)\s*$/, `(${sp.shortLabel})`);
+    } else {
+      sp.latexSymbol = sp.symbol;
+    }
+  }
+
   const thermalParam = stressParams.find(sp => sp.type === 'reciprocal_k') || null;
   const Ea = thermalParam ? thermalParam.value : null;
   const EaSE = thermalParam ? thermalParam.se : null;
@@ -747,13 +767,23 @@ export function analyzeADT(data, {
     }
   }
 
-  // Ea 하한 기준 보수적 B10 (단일 온도 또는 Arrhenius 포함 모델)
+  // 가속 파라미터 하한 기준 보수적 B10 (온도 포함 모델은 Ea 하한, IPL 단독 등 비온도 모델은 1번 가속 파라미터 하한)
   const conservativeEa = (EaCI[0] !== null && Number.isFinite(EaCI[0]) && EaCI[0] > 0) ? EaCI[0] : null;
+  const consIdx = thermalParam ? stressParams.indexOf(thermalParam) : (stressParams.length > 0 ? 0 : -1);
+  const targetParam = consIdx >= 0 ? stressParams[consIdx] : null;
+  const consVal = (targetParam?.ci?.[0] !== null && Number.isFinite(targetParam?.ci?.[0]) && targetParam.ci[0] > 0)
+    ? targetParam.ci[0]
+    : null;
   let conservativeB10 = null;
-  if (conservativeEa !== null && thermalParam) {
-    const consIdx = stressParams.findIndex(sp => sp.type === 'reciprocal_k');
+  if (consVal !== null && targetParam) {
     const consAlpha = alphaCoefs.slice();
-    consAlpha[consIdx] = -conservativeEa / (1000 * K_B * timeScalePower);
+    if (targetParam.type === 'reciprocal_k') {
+      consAlpha[consIdx] = -consVal / (1000 * K_B * timeScalePower);
+    } else if (targetParam.type === 'reciprocal') {
+      consAlpha[consIdx] = -consVal / timeScalePower;
+    } else {
+      consAlpha[consIdx] = consVal / timeScalePower;
+    }
     const consLifetimes = [];
     for (const pr of pathResults) {
       let lnR = 0;
@@ -777,6 +807,13 @@ export function analyzeADT(data, {
       }
     }
   }
+  const conservativeParam = targetParam && consVal !== null && conservativeB10 !== null ? {
+    name: targetParam.name,
+    shortLabel: targetParam.shortLabel,
+    unit: targetParam.unit,
+    lower: consVal,
+    isMultiFactor: p >= 2,
+  } : null;
 
   // 선택적 Parametric Bootstrap CI (회귀 계수 불확실성 → 사용조건 B10/B50 CI 전파)
   let bootstrapB10CI = [null, null];
@@ -841,6 +878,7 @@ export function analyzeADT(data, {
     EaCI,
     conservativeEa,
     conservativeB10,
+    conservativeParam,
     bootstrapSims: nBoot,
     bootstrapB10CI,
     bootstrapB50CI,
@@ -868,9 +906,11 @@ export function analyzeADT(data, {
 /**
  * 열화 경로 예측 곡선 (차트용)
  */
-export function predictDegradationPath(fit, modelType, tMax, nPoints = 100) {
+export function predictDegradationPath(fit, modelType, tMax, nPoints = 100, tMinObs = 0) {
   const pts = [];
-  const tStart = modelType === 'log' || modelType === 'lloyd' ? tMax / nPoints : 0;
+  const tStart = (modelType === 'log' || modelType === 'lloyd')
+    ? (tMinObs > 0 ? Math.max(tMinObs * 0.9, tMax / nPoints) : tMax / nPoints)
+    : 0;
   for (let i = 0; i <= nPoints; i++) {
     const t = tStart + ((tMax - tStart) * i) / nPoints;
     pts.push({ time: t, value: evalPathModel(modelType, fit, t) });

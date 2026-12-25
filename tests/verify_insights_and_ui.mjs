@@ -20,6 +20,7 @@ import {
   explainCompetingRisks,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
+import { analyzeADT } from '../js/engines/degradation.js';
 import { renderBetaBadge, termHelp } from '../js/ui/components.js';
 
 let passed = 0;
@@ -404,6 +405,84 @@ check('acceleration-view fixes ALT row bloat, colWidths overflow, dropdown layou
   accViewSrc.includes("body.querySelector('#alt-dist').addEventListener('change'") &&
   accViewSrc.includes('acc-err-reset-ref') &&
   accViewSrc.includes('alt-err-reset')
+);
+
+// ── Degradation / ADT v2.3 QA 회귀 테스트 ──
+check('degradation-view fixes row bloat, import menu alignment, R² labels, threshold toggle, colWidths, and error clearing',
+  degSrc.includes('minSpareRows: 0') &&
+  !degSrc.includes('minSpareRows: 2') &&
+  degSrc.includes('compact-menu compact-menu-left') &&
+  degSrc.includes('통합 R² (Pooled)') &&
+  degSrc.includes('평균 R² (시료별)') &&
+  degSrc.includes('adt-show-thr') &&
+  degSrc.includes("stretchH: totalCols <= 5 ? 'all' : 'none'") &&
+  degSrc.includes('deg-err-reset') &&
+  degSrc.includes('adt-err-reset') &&
+  degSrc.includes('formatGeneralModelLatex(')
+);
+
+const degZeroIns = explainDegradation({
+  threshold: 50,
+  summary: { nUnits: 4, nLifetimesEstimated: 0, nCensoredUnits: 4, medianLifetime: null },
+  globalModels: [{ label: 'Linear', r2: 0.99 }],
+  lifetimeDist: null,
+}, '시간');
+check('explainDegradation warns on 0 estimated lifetimes and omits unit after em-dash',
+  degZeroIns.risks.some(r => r.level === 'warning' && r.title.includes('도달 불가')) &&
+  !degZeroIns.headline.includes('—시간') &&
+  !JSON.stringify(degZeroIns.reportText).includes('—시간')
+);
+
+{
+  const iplRows = [];
+  for (const [id, v, m] of [['V1', 10, 0.92], ['V2', 10, 1.0], ['V3', 10, 1.08], ['V4', 15, 0.94], ['V5', 15, 1.02], ['V6', 15, 1.09], ['V7', 20, 0.91], ['V8', 20, 0.99], ['V9', 20, 1.1]]) {
+    const b = 1.2e-4 * Math.pow(v, 2.2) * m;
+    for (const t of [0, 100, 200, 300, 400]) iplRows.push({ id, stress: v, stresses: [v], time: t, value: 10 + b * t });
+  }
+  const iplRes = analyzeADT(iplRows, {
+    threshold: 50, direction: 'increasing', pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.95,
+    stressSpecs: [{ name: '전압(V)', type: 'log', useVal: 5 }],
+  });
+  check('analyzeADT IPL produces conservativeB10 and conservativeParam based on n lower bound',
+    Number.isFinite(iplRes.conservativeB10) && iplRes.conservativeB10 > 0 &&
+    iplRes.conservativeParam?.shortLabel === 'n' && !iplRes.conservativeParam.isMultiFactor
+  );
+}
+
+{
+  const K_B = 8.617333262145e-5;
+  const gllRows = [];
+  let idx = 1;
+  for (const temp of [65, 85]) {
+    for (const rh of [70, 85]) {
+      for (const volt of [10, 15]) {
+        for (const mult of [0.94, 1.06]) {
+          const id = `M${idx++}`;
+          const b = 79.29112 * Math.exp(-0.60 / (K_B * (temp + 273.15))) * Math.pow(rh, 2.0) * Math.pow(volt, 1.5) * mult;
+          for (const t of [0, 100, 200, 300, 400]) gllRows.push({ id, stress: temp, stresses: [temp, rh, volt], time: t, value: 10 + b * t });
+        }
+      }
+    }
+  }
+  const gllRes = analyzeADT(gllRows, {
+    threshold: 50, direction: 'increasing', pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.95,
+    stressSpecs: [
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
+      { name: '습도(%RH)', type: 'log', useVal: 50 },
+      { name: '전압(V)', type: 'log', useVal: 5 },
+    ],
+  });
+  check('analyzeADT 3-factor GLL distinguishes duplicate log symbols as n₁ / n₂ (latex n_1 / n_2)',
+    gllRes.stressParams[1].shortLabel === 'n₁' && gllRes.stressParams[1].latexSymbol === 'n_1' &&
+    gllRes.stressParams[2].shortLabel === 'n₂' && gllRes.stressParams[2].latexSymbol === 'n_2' &&
+    gllRes.conservativeParam?.isMultiFactor === true
+  );
+}
+
+check('components/CSS support 3x2 metric-strip-grid and nowrap metric-value',
+  compSrc.includes('metric-strip-grid') &&
+  cssSrc.includes('.metric-strip.metric-strip-grid') &&
+  cssSrc.includes('white-space: nowrap;')
 );
 
 const tieIns = explainLifeAnalysis({

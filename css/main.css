@@ -1723,12 +1723,25 @@ body[data-theme="black"] .logo-icon-sm {
 }
 
 .metric-value {
-  font-size: 1.25rem;
+  font-size: clamp(1rem, 1.35vw, 1.25rem);
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.25;
   letter-spacing: -0.015em;
-  word-break: break-word;
+  white-space: nowrap;
+}
+
+.metric-strip.metric-strip-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.metric-strip.metric-strip-grid .metric-item {
+  border-left: none;
+}
+.metric-strip.metric-strip-grid .metric-item:not(:nth-child(3n + 1)) {
+  border-left: 1px solid var(--border-color);
+}
+.metric-strip.metric-strip-grid .metric-item:nth-child(n + 4) {
+  border-top: 1px solid var(--border-color);
 }
 
 .metric-value.accent { color: var(--accent-color); }
@@ -1743,16 +1756,20 @@ body[data-theme="black"] .logo-icon-sm {
 }
 
 @media (max-width: 640px) {
-  .metric-strip {
+  .metric-strip,
+  .metric-strip.metric-strip-grid {
     grid-template-columns: repeat(2, 1fr);
   }
-  .metric-item + .metric-item {
+  .metric-item + .metric-item,
+  .metric-strip.metric-strip-grid .metric-item:not(:nth-child(3n + 1)) {
     border-left: none;
   }
-  .metric-item:nth-child(even) {
+  .metric-item:nth-child(even),
+  .metric-strip.metric-strip-grid .metric-item:nth-child(even) {
     border-left: 1px solid var(--border-color);
   }
-  .metric-item:nth-child(n+3) {
+  .metric-item:nth-child(n+3),
+  .metric-strip.metric-strip-grid .metric-item:nth-child(n+3) {
     border-top: 1px solid var(--border-color);
   }
 }
