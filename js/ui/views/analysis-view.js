@@ -1432,17 +1432,21 @@ function renderInputTab(body, shellContainer, ctx) {
         goalBadge = `<span class="goal-badge goal-pass">PASS · 목표 B10 충족</span>`;
       } else if (b10.estimate >= targetVal) {
         goalBadge = `<span class="goal-badge goal-warn">조건부 주의 · 하한 미달</span>`;
-        gateHint = `점추정(${fmtNum(b10.estimate, 1)}${unitShort})은 충족하나 신뢰하한이 목표(${fmtNum(targetVal, 1)}${unitShort})에 미달합니다. 단측 LCB 전환 또는 추가 시료 확보(Weibull Bx 탭)를 검토하세요.`;
+        gateHint = r.ciSided === 'one_lower'
+          ? `점추정(${fmtNum(b10.estimate, 1)}${unitShort})은 충족하나 단측 신뢰하한(LCB)이 목표(${fmtNum(targetVal, 1)}${unitShort})에 미달합니다. 추가 시료 확보(Weibull Bx 탭) 또는 시험시간 연장을 검토하세요.`
+          : `점추정(${fmtNum(b10.estimate, 1)}${unitShort})은 충족하나 신뢰하한이 목표(${fmtNum(targetVal, 1)}${unitShort})에 미달합니다. 단측 LCB 전환 또는 추가 시료 확보(Weibull Bx 탭)를 검토하세요.`;
       } else {
         goalBadge = `<span class="goal-badge goal-fail">FAIL · 목표 B10 미달</span>`;
         gateHint = `추정 B10이 목표(${fmtNum(targetVal, 1)}${unitShort})에 미달합니다. 설계/공정 수명 개선 또는 고장모드 분리가 필요합니다.`;
       }
     }
-    const betaBadge = r.distribution === 'weibull' ? renderBetaBadge(r.params?.beta) : '';
+    const betaBadge = (r.distribution === 'weibull' || r.distribution === 'weibull3p') ? renderBetaBadge(r.params?.beta) : '';
     const badgesBar = (betaBadge || goalBadge)
       ? `<div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin:-0.35rem 0 0.65rem">${betaBadge}${goalBadge}</div>${gateHint ? `<div class="muted-text" style="font-size:0.75rem;margin:-0.35rem 0 0.6rem">${escHtml(gateHint)}</div>` : ''}`
       : '';
-    const rateHorizon = Number.isFinite(targetVal) && targetVal > 0 ? targetVal : null;
+    const rateHorizon = Number.isFinite(targetVal) && targetVal > 0
+      ? targetVal
+      : (unit === '시간' && r.mttf < 4380 && b10?.estimate > 0 ? Math.max(1, Math.round(b10.estimate)) : null);
     const rateRes = computeReliabilityRates(
       (t) => customCalculate(r, [{ type: 'Probability', value: t }], { ciMethod: 'wald' })[0]?.result,
       unit,
@@ -1578,6 +1582,8 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.ciMethod = body.querySelector('#ana-cimethod').value;
       localState.ciSided = body.querySelector('#ana-cisided').value === 'one_lower' ? 'one_lower' : 'two';
       localState.targetB10 = (body.querySelector('#ana-target-b10')?.value ?? '').trim();
+      const advSumPre = body.querySelector('#ana-adv-sum');
+      if (advSumPre) advSumPre.textContent = advSummaryText();
       const { single, groups, excludedCount } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
       localState.lastExcludedCount = excludedCount;
 

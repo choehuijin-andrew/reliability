@@ -153,7 +153,7 @@ function collectSessionData() {
     }
   }
   return {
-    version: '2.3',
+    version: '2.4',
     state: { ...state },
     hash: window.location.hash || `#${currentTab || 'guide'}`,
     views,

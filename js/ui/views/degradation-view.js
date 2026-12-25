@@ -472,6 +472,8 @@ function renderGeneral(body, ctx) {
       localState.model = body.querySelector('#deg-mod').value;
       localState.dist = body.querySelector('#deg-dist').value;
       localState.confidence = parseFloat(body.querySelector('#deg-conf').value) || 95;
+      const degAdvPre = body.querySelector('#deg-adv-sum');
+      if (degAdvPre) degAdvPre.textContent = `${localState.model} · ${localState.dist} · ${localState.confidence}%`;
       flushGrid();
 
       let excludedCount = 0;
@@ -932,6 +934,8 @@ function renderADT(body, ctx) {
       localState.adtDist = body.querySelector('#adt-dist').value;
       localState.adtDirection = body.querySelector('#adt-dir').value;
       localState.adtBootstrap = Boolean(body.querySelector('#adt-boot')?.checked);
+      const adtAdvPre = body.querySelector('#adt-adv-sum');
+      if (adtAdvPre) adtAdvPre.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.confidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
       flushGrid();
 
       const p = localState.adtStresses.length;

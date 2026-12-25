@@ -587,6 +587,17 @@ check('v2.4.1 hotfix: customCalculate signature, ADT sqrt preset & bootstrap 500
   cssSrc.includes('.metric-value.metric-value-range')
 );
 
+check('v2.4.2 polish: one-sided LCB gateHint branch, weibull3p beta badge, eager adv-sum updates, ALT latexSymbol & session v2.4',
+  anaViewSrc.includes("r.ciSided === 'one_lower'") &&
+  anaViewSrc.includes('시험시간 연장을 검토하세요') &&
+  anaViewSrc.includes("r.distribution === 'weibull3p') ? renderBetaBadge") &&
+  degSrc.indexOf("body.querySelector('#deg-adv-sum')") < degSrc.indexOf('analyzeGeneral(rows,') &&
+  degSrc.indexOf("body.querySelector('#adt-adv-sum')") < degSrc.indexOf('analyzeADT(data,') &&
+  accViewSrc.indexOf("body.querySelector('#alt-adv-sum')") < accViewSrc.indexOf('fitALT(') &&
+  accViewSrc.includes('sp.latexSymbol || sp.symbol') &&
+  fs.readFileSync('js/ui/main.js', 'utf8').includes("version: '2.4'")
+);
+
 const tieIns = explainLifeAnalysis({
   distribution: 'exponential',
   params: { lambda: 0.01 },

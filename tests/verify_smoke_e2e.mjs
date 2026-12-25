@@ -291,6 +291,42 @@ runScenario('ADT-peck-bootstrap', () => {
   );
 });
 
+runScenario('ALT-useCondition-cdf-and-gll3-symbols', () => {
+  const K_B = 8.617333262145e-5;
+  const groups = [];
+  for (const temp of [65, 85]) {
+    for (const rh of [70, 85]) {
+      for (const volt of [10, 15]) {
+        const eta = 120 * Math.exp(0.6 / (K_B * (temp + 273.15)) - 0.6 / (K_B * (85 + 273.15))) * Math.pow(85 / rh, 2.0) * Math.pow(15 / volt, 1.5);
+        groups.push({
+          stressValues: [temp, rh, volt],
+          failures: [eta * 0.6, eta * 0.95, eta * 1.3],
+          censored: [],
+          intervals: [],
+        });
+      }
+    }
+  }
+  const specs = [
+    { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
+    { name: '습도(%RH)', type: 'log', useVal: 50 },
+    { name: '전압(V)', type: 'log', useVal: 5 },
+  ];
+  const rW = fitALT(groups, specs, { distribution: 'weibull', confidence: 0.95 });
+  const rLN = fitALT(groups, specs, { distribution: 'lognormal', confidence: 0.95 });
+  const rateW = computeReliabilityRates(rW.useCondition.cdf, '시간', 8760);
+  const rateLN = computeReliabilityRates(rLN.useCondition.cdf, '시간', 8760);
+  ok('ALT-GLL3: useCondition.cdf works for Weibull & Lognormal and disambiguates n₁/n₂',
+    typeof rW.useCondition.cdf === 'function' &&
+    typeof rLN.useCondition.cdf === 'function' &&
+    rateW !== null && Number.isFinite(rateW.ppm) &&
+    rateLN !== null && Number.isFinite(rateLN.ppm) &&
+    rW.stressParameters[1].shortLabel === 'n₁' && rW.stressParameters[1].latexSymbol === 'n_1' &&
+    rW.stressParameters[2].shortLabel === 'n₂' && rW.stressParameters[2].latexSymbol === 'n_2',
+    JSON.stringify({ sp: rW.stressParameters.map(s => s.shortLabel), rateW, rateLN })
+  );
+});
+
 console.log('\n==========================================');
 console.log(`SMOKE E2E TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

@@ -674,6 +674,8 @@ function renderDesign(body, ctx) {
       localState.confidence = parseFloat(body.querySelector('#acc-conf').value);
       localState.bxPercent = parseFloat(body.querySelector('#acc-bx').value);
       localState.allowedFailures = parseInt(body.querySelector('#acc-c').value, 10) || 0;
+      const advSumPre = body.querySelector('#acc-adv-sum');
+      if (advSumPre) advSumPre.textContent = `β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}`;
       if (!Number.isFinite(localState.confidence) || localState.confidence <= 0 || localState.confidence >= 100) {
         throw new Error(`신뢰수준(C) 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(localState.confidence) ? `${localState.confidence}%` : '미입력'}).`);
       }
@@ -1177,11 +1179,13 @@ function renderALTAnalysis(body, ctx) {
       syncSpecs();
       localState.altDist = body.querySelector('#alt-dist').value;
       localState.altConf = parseFloat(body.querySelector('#alt-conf').value) || 95;
+      const isInt = localState.altDataMode === 'interval';
+      const altSumPre = body.querySelector('#alt-adv-sum');
+      if (altSumPre) altSumPre.textContent = `${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${isInt ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%`;
       if (!_altHot) throw new Error('데이터 그리드가 준비되지 않았습니다.');
 
       const raw = _altHot.getData();
       const p = localState.altStresses.length;
-      const isInt = localState.altDataMode === 'interval';
       const exCol = p + 3;
       const groupsMap = new Map();
       let excludedCount = 0;
@@ -1264,8 +1268,8 @@ function renderALTAnalysis(body, ctx) {
 
       const formulaHtml = formulaStep(
         `${result.distribution === 'weibull' ? 'Weibull' : 'Lognormal'}–${modelTitle} 수명-스트레스 모형`,
-        `${result.distribution === 'weibull' ? '\\ln\\eta' : '\\mu'} = ${result.a0.toFixed(4)} ${result.aCoefs.map((a, i) => `${a >= 0 ? '+' : ''}${a.toFixed(4)}\\,X_${i + 1}`).join(' ')}`
-      ) + result.stressParameters.map(sp => formulaStep(sp.label, `${sp.symbol} = ${sp.value.toFixed(4)}\\,\\text{${escHtml(sp.unit)}}`)).join('');
+        `${result.distribution === 'weibull' ? '\\ln\\eta' : '\\mu'} = ${result.a0.toFixed(4)} ${result.aCoefs.map((a, i) => `${a >= 0 ? '+' : '-'}${Math.abs(a).toFixed(4)}\\,X_${i + 1}`).join(' ')}`
+      ) + result.stressParameters.map(sp => formulaStep(sp.label, `${sp.latexSymbol || sp.symbol} = ${sp.value.toFixed(4)}${sp.unit ? `\\,\\text{${escHtml(sp.unit)}}` : ''}`)).join('');
 
       const resEl = body.querySelector('#alt-result');
       const altUnitShort = unit === '시간' ? 'h' : unit;

@@ -406,6 +406,27 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     };
   });
 
+  // 동일 기호(n, B, C) 중복 시 아래첨자 인덱싱 (예: 3요인 GLL ALT의 습도 n₁, 전압 n₂)
+  const symbolCounts = {};
+  for (const sp of stressParameters) {
+    symbolCounts[sp.symbol] = (symbolCounts[sp.symbol] || 0) + 1;
+  }
+  const symbolSeq = {};
+  const SUBS = ['₁', '₂', '₃', '₄', '₅', '₆'];
+  for (const sp of stressParameters) {
+    if (symbolCounts[sp.symbol] > 1) {
+      const idx = symbolSeq[sp.symbol] || 0;
+      symbolSeq[sp.symbol] = idx + 1;
+      const sub = SUBS[idx] || String(idx + 1);
+      sp.shortLabel = `${sp.symbol}${sub}`;
+      sp.latexSymbol = `${sp.symbol}_${idx + 1}`;
+      sp.label = sp.label.replace(/\([^)]+\)\s*$/, `(${sp.shortLabel})`);
+    } else {
+      sp.shortLabel = sp.symbol;
+      sp.latexSymbol = sp.symbol;
+    }
+  }
+
   // 사용 조건(useVal) 수명 예측 및 Delta Method CI
   const hasUseVals = stressSpecs.every(s => Number.isFinite(Number(s.useVal)));
   let useCondition = null;
@@ -466,6 +487,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
       etaOrMedianCI: seLoc !== null ? [Math.exp(locUse - z * seLoc), Math.exp(locUse + z * seLoc)] : [null, null],
       mttf,
       bxLife,
+      cdf: (t) => (t <= 0 ? 0 : (distribution === 'weibull' ? Weibull.cdf(t, scaleUse, shapeHat) : Lognormal.cdf(t, locUse, shapeHat))),
       groupAFs: groups.map(g => {
         let locG = c0Hat;
         for (let j = 0; j < p; j++) locG += cHat[j] * g.zVals[j];
