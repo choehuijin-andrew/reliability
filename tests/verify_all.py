@@ -1315,6 +1315,59 @@ def main():
     check("Crow-AMSAA stagnant (β≈1) sets no_growth guardrail",
           rg["stagnant"]["projStatus"] == "no_growth" and rg["stagnant"]["growthStatus"] != "growing")
 
+    # 13.4 RBD CCF β-factor analytical & numerical derivative check
+    cc = js["rbdCCF"]
+    def py_ccf_stage(cfg, r, n, k, b):
+        ri = r ** (1.0 - b)
+        rc = r ** b
+        if cfg == "parallel":
+            return rc * (1.0 - (1.0 - ri) ** n)
+        return rc * sum(math.comb(n, j) * (ri ** j) * ((1.0 - ri) ** (n - j)) for j in range(k, n + 1))
+    eps = 1e-6
+    py_p_r = py_ccf_stage("parallel", 0.90, 2, 1, 0.10)
+    py_p_d = (py_ccf_stage("parallel", 0.90 + eps, 2, 1, 0.10) - py_ccf_stage("parallel", 0.90 - eps, 2, 1, 0.10)) / (2 * eps)
+    py_k_r = py_ccf_stage("k_of_n", 0.85, 3, 2, 0.15)
+    py_k_d = (py_ccf_stage("k_of_n", 0.85 + eps, 3, 2, 0.15) - py_ccf_stage("k_of_n", 0.85 - eps, 3, 2, 0.15)) / (2 * eps)
+    check("System RBD CCF β-factor reliability, derivative & inverse match IEC 61508-6",
+          abs(cc["ccfR"] - py_p_r) < 1e-10 and
+          abs(cc["ccfDeriv"] - py_p_d) < 1e-6 and
+          abs(cc["ccfInv"] - 0.90) < 1e-8 and
+          abs(cc["ccfKofN"] - py_k_r) < 1e-10 and
+          abs(cc["ccfKofNDeriv"] - py_k_d) < 1e-6,
+          f"pR=({cc['ccfR']:.6f},{py_p_r:.6f}), pD=({cc['ccfDeriv']:.6f},{py_p_d:.6f}), kD=({cc['ccfKofNDeriv']:.6f},{py_k_d:.6f})")
+
+    # 13.5 Grouped Crow-AMSAA MLE & Pearson χ² vs SciPy direct optimization
+    gg = js["growthGrouped"]
+    ivs = gg["intervals"]
+    T_g = ivs[-1]["end"]
+    N_g = sum(x["failures"] for x in ivs)
+    def nll_grouped(log_b):
+        b = math.exp(log_b[0])
+        lam = N_g / (T_g ** b)
+        ll = 0.0
+        for x in ivs:
+            en = lam * (x["end"] ** b - (0.0 if x["start"] <= 0 else x["start"] ** b))
+            if x["failures"] > 0:
+                ll += x["failures"] * math.log(max(en, 1e-300))
+            ll -= en
+        return -ll
+    res_g = minimize(nll_grouped, [math.log(0.7)], method="Nelder-Mead", options={"xatol": 1e-11, "fatol": 1e-11})
+    b_g = math.exp(res_g.x[0])
+    lam_g = N_g / (T_g ** b_g)
+    mtbf_g = T_g / (N_g * b_g)
+    chi2_g = sum(((x["failures"] - lam_g * (x["end"] ** b_g - (0.0 if x["start"] <= 0 else x["start"] ** b_g))) ** 2) /
+                 (lam_g * (x["end"] ** b_g - (0.0 if x["start"] <= 0 else x["start"] ** b_g))) for x in ivs)
+    df_g = len(ivs) - 2
+    p_g = 1.0 - float(stats.chi2.cdf(chi2_g, df_g))
+    check("Grouped Crow-AMSAA MLE & Pearson χ² match IEC 61164 §6.3 / SciPy",
+          rel_err(gg["betaMLE"], b_g) < 1e-6 and
+          rel_err(gg["lambdaMLE"], lam_g) < 1e-5 and
+          rel_err(gg["achievedMTBF"], mtbf_g) < 1e-6 and
+          abs(gg["chi2Stat"] - chi2_g) < 1e-5 and
+          gg["chi2Df"] == df_g and
+          abs(gg["chi2PVal"] - p_g) < 1e-5,
+          f"beta=({gg['betaMLE']:.6f},{b_g:.6f}), chi2=({gg['chi2Stat']:.4f},{chi2_g:.4f})")
+
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
     print(f"==========================================")

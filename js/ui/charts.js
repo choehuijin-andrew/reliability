@@ -58,6 +58,31 @@ function fmtSparseLogTick(v) {
   return '';
 }
 
+function makeAdaptiveLogTickCallback(minVal, maxVal) {
+  const decades = (Number.isFinite(minVal) && Number.isFinite(maxVal) && minVal > 0 && maxVal > minVal)
+    ? Math.log10(maxVal / minVal)
+    : 2.0;
+  if (decades <= 0.7) {
+    const allowed = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9];
+    return (v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      const m = n / Math.pow(10, Math.floor(Math.log10(n)));
+      return allowed.some(a => Math.abs(m - a) < 0.04) ? fmtNiceLogVal(n) : '';
+    };
+  }
+  if (decades <= 1.6) {
+    const allowed = [1, 1.5, 2, 3, 5, 7];
+    return (v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      const m = n / Math.pow(10, Math.floor(Math.log10(n)));
+      return allowed.some(a => Math.abs(m - a) < 0.05) ? fmtNiceLogVal(n) : '';
+    };
+  }
+  return fmtSparseLogTick;
+}
+
 function selectNonOverlappingProbTicks(tickObjs, minV, maxV) {
   const inRange = tickObjs.filter(t => t.value >= minV - 0.3 && t.value <= maxV + 0.3);
   if (inRange.length <= 2) return inRange;
@@ -555,15 +580,18 @@ export const Charts = {
       yScaleCfg = { min: 0, max: Math.min(100, Math.max(1, maxVal * 1.25)) };
     }
 
+    const xDataPts = pts(y).map(pt => pt.x).filter(v => Number.isFinite(v) && v > 0);
+    const xDataMin = (Number.isFinite(xMin) && xMin > 0) ? xMin : (xDataPts.length ? Math.min(...xDataPts) : 1);
+    const xDataMax = xDataPts.length ? Math.max(...xDataPts) : 100;
     const xScaleCfg = {
       type: 'logarithmic',
       ticks: {
         color: p.muted,
         autoSkip: true,
-        autoSkipPadding: 16,
-        maxTicksLimit: 7,
+        autoSkipPadding: 14,
+        maxTicksLimit: 8,
         maxRotation: 0,
-        callback: (v) => fmtSparseLogTick(v),
+        callback: makeAdaptiveLogTickCallback(xDataMin, xDataMax),
       },
     };
     if (Number.isFinite(xMin) && xMin > 0) xScaleCfg.min = xMin;
@@ -2197,6 +2225,14 @@ export const Charts = {
       }
     }
 
+    const yValsAll = [
+      ...growthResult.duanePoints.map(pt => pt.cumMTBF),
+      ...curve.map(pt => pt.instMTBF),
+      ...curve.map(pt => pt.cumMTBF),
+    ].filter(v => Number.isFinite(v) && v > 0);
+    const yMin = yValsAll.length ? Math.min(...yValsAll) : 1;
+    const yMax = yValsAll.length ? Math.max(...yValsAll) : 1000;
+
     this.createOrUpdate(canvasId, {
       type: 'scatter',
       data: { datasets },
@@ -2206,10 +2242,10 @@ export const Charts = {
           ticks: {
             color: p.muted,
             autoSkip: true,
-            autoSkipPadding: 16,
-            maxTicksLimit: 7,
+            autoSkipPadding: 14,
+            maxTicksLimit: 8,
             maxRotation: 0,
-            callback: (v) => fmtSparseLogTick(v),
+            callback: makeAdaptiveLogTickCallback(tMin, tMax),
           },
         },
         yScale: {
@@ -2217,10 +2253,10 @@ export const Charts = {
           ticks: {
             color: p.muted,
             autoSkip: true,
-            autoSkipPadding: 16,
-            maxTicksLimit: 7,
+            autoSkipPadding: 14,
+            maxTicksLimit: 8,
             maxRotation: 0,
-            callback: (v) => fmtSparseLogTick(v),
+            callback: makeAdaptiveLogTickCallback(yMin, yMax),
           },
         },
         plugins: {

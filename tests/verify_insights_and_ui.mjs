@@ -27,7 +27,7 @@ import { formatReportSummary } from '../js/insights/report-text.js';
 import { optimizeBurnIn, analyze as analyzeLife } from '../js/engines/life-analysis.js';
 import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
-import { analyzeReliabilityGrowth } from '../js/engines/reliability-growth.js';
+import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
 import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci } from '../js/ui/components.js';
 
@@ -843,6 +843,69 @@ check('v3.0 final QA static checks (unit-tag removed, _skipSaveOnUnload, model-s
   degSrc.includes('id="dest-rdist"') &&
   sysViewSrc.includes('equivFitMission') &&
   chartsSrc.includes('function fmtSparseLogTick(')
+);
+
+// v3.0.1 professional reliability polish & extensions
+const biUncIns = explainBurnIn({
+  eligible: true,
+  economicallyBeneficial: true,
+  distribution: 'weibull',
+  params: { alpha: 1000, beta: 0.78 },
+  confidence: 0.95,
+  betaCI: [0.55, 1.08],
+  betaUncertain: true,
+  inputs: { warrantyPeriod: 1000, afBurnIn: 5, fixedCost: 0, burnInCostPerUnitTime: 50, scrapCost: 10000, warrantyCost: 500000 },
+  baseline: { tBurnIn: 0, chamberTime: 0, fieldPpm: 120000, scrapPct: 0, survival: 1, totalCost: 60000 },
+  optimal: { tBurnIn: 50, chamberTime: 10, fieldPpm: 90000, scrapPct: 5, survival: 0.95, totalCost: 52000 },
+  savings: { costPerUnit: 8000, costPct: 13.3, ppmReduction: 30000, ppmReductionPct: 25 },
+  targetPpmResult: null,
+}, '시간');
+check('explainBurnIn warns when β CI includes 1.0 and clarifies chamber-time cost basis',
+  biUncIns.risks.some(r => r.level === 'warning' && r.title.includes('통계적 불확실성')) &&
+  biUncIns.implications.some(l => l.includes('실제 챔버 가동 시간'))
+);
+
+const ddWarnIns = explainDestructiveDegradation({
+  ...ddNoLifeMock,
+  bxLife: { B10: { estimate: 1200, lower: 900, upper: 1500 }, B50: { estimate: 2000, lower: 1600, upper: 2400 } },
+  heteroscedasticWarning: true,
+  sdRatio: 3.1,
+  absCorrResidMu: 0.6,
+  pathMismatchWarning: true,
+  linearR2: 0.99,
+  r2: 0.91,
+}, '시간');
+check('explainDestructiveDegradation warns on heteroscedasticity and sqrt path mismatch',
+  ddWarnIns.risks.some(r => r.title.includes('이분산 감지')) &&
+  ddWarnIns.risks.some(r => r.title.includes('경로 모델 불일치 주의'))
+);
+
+const rgGrpUnit = analyzeGroupedReliabilityGrowth([
+  { start: 0, end: 500, failures: 4 }, { start: 500, end: 1000, failures: 3 },
+  { start: 1000, end: 1500, failures: 2 }, { start: 1500, end: 2000, failures: 2 },
+  { start: 2000, end: 2500, failures: 1 }, { start: 2500, end: 3000, failures: 1 },
+], { targetMTBF: 2000, confidence: 0.90 });
+const rgGrpIns = explainReliabilityGrowth(rgGrpUnit, '시간');
+check('explainReliabilityGrowth cites Test-Find-Test & Pearson χ² for grouped mode',
+  rgGrpIns.implications.some(l => l.includes('Test-Find-Test')) &&
+  rgGrpIns.implications.some(l => l.includes('Pearson χ²'))
+);
+
+const rbdCcfIns = explainSystemRBD(analyzeSystemRBD([
+  { name: 'PSU', distribution: 'exponential', config: 'parallel', n: 2, mttf: 50000, ccfBeta: 0.1 },
+], { missionTime: 10000, targetSysR: 0.95 }), '시간');
+check('explainSystemRBD notes CCF β-factor when active',
+  rbdCcfIns.risks.some(r => r.title.includes('CCF β-factor'))
+);
+
+check('v3.0.1 static polish checks (_hasUserChanges, formula overflow-x, adaptive log ticks, FIT tooltip, CCF UI, grouped RG UI)',
+  mainSrc.includes('_hasUserChanges') &&
+  cssSrc.includes('.formula-step-math') &&
+  chartsSrc.includes('function makeAdaptiveLogTickCallback(') &&
+  sysViewSrc.includes("termHelp('등가 평균 FIT'") &&
+  sysViewSrc.includes('ccfBetaPct') &&
+  sysViewSrc.includes('analyzeGroupedReliabilityGrowth') &&
+  fs.readFileSync('package.json', 'utf8').includes('"test":')
 );
 
 console.log('\n==========================================');

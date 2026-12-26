@@ -1001,7 +1001,7 @@ export function explainBurnIn(biResult, unit = '시간') {
     `번인 미적용 대비 필드 불량률(W=${fmtIntKR(W)}${unit}): ${fmtPpm(base.fieldPpm)} → ${fmtPpm(opt.fieldPpm)} (공장 스크리닝 폐기율 ${opt.scrapPct.toFixed(2)}%, 출하 수율 ${(opt.survival * 100).toFixed(2)}%).`
   );
   if (af > 1) {
-    implications.push(`가속 번인(AF = ${af}×) 적용 시 등가 사용시간 ${fmtIntKR(opt.tBurnIn)}${unit}을 실제 챔버 가동시간 약 ${fmtVal(opt.chamberTime, 1)}${unit}으로 단축할 수 있습니다.`);
+    implications.push(`가속 번인(AF = ${af}×) 적용 시 등가 사용시간 ${fmtIntKR(opt.tBurnIn)}${unit}을 실제 챔버 가동시간 약 ${fmtVal(opt.chamberTime, 1)}${unit}으로 단축할 수 있습니다. 가동 단가(c_b)는 등가 시간이 아닌 실제 챔버 가동 시간(t_eq / AF)을 기준으로 계산됩니다.`);
   }
   if (biResult.targetPpmResult) {
     const tr = biResult.targetPpmResult;
@@ -1017,6 +1017,14 @@ export function explainBurnIn(biResult, unit = '시간') {
     implications.push(`Weibull Mixture(이중 고장 모드)는 과도한 번인 시 주 모집단 마모 구간(α₂=${fmtVal(biResult.params.alpha2, 0)}${unit})에 진입하므로 상한을 엄격히 관리해야 합니다.`);
   }
 
+  if (biResult.betaUncertain && biResult.betaCI) {
+    const confPct = Math.round((biResult.confidence ?? 0.95) * 100);
+    risks.push({
+      level: 'warning',
+      title: `초기고장형(β < 1) 통계적 불확실성 (${confPct}% CI 상한 ${biResult.betaCI[1].toFixed(2)} ≥ 1.0)`,
+      detail: `점추정치(β̂ = ${biResult.params.beta.toFixed(3)})는 1 미만이지만 ${confPct}% 신뢰구간이 [${biResult.betaCI[0].toFixed(3)}, ${biResult.betaCI[1].toFixed(3)}]로 1.0을 포함합니다. 실제 우발/마모형일 가능성을 배제할 수 없으므로 추가 시료 확인 후 번인 적용을 결정하세요.`,
+    });
+  }
   if (!biResult.economicallyBeneficial) {
     risks.push({
       level: 'info',
@@ -1152,6 +1160,21 @@ export function explainDestructiveDegradation(res, unit = '시간') {
       detail: '일반적 물리 범위(0.2 ~ 2.0 eV)를 벗어났습니다. 온도 단위(°C)와 측정 이상치를 확인하세요.',
     });
   }
+  if (res.heteroscedasticWarning && res.responseDist === 'normal') {
+    const ratioTxt = res.sdRatio ? `최대/최소 σ 비율 ${res.sdRatio.toFixed(2)}배` : `|잔차|-평균 상관계수 ${res.absCorrResidMu.toFixed(2)}`;
+    risks.push({
+      level: 'warning',
+      title: '시점별 잔차 이분산 감지 → Lognormal 전환 검토',
+      detail: `관측 시점·조건별 산포 변동이 큽니다(${ratioTxt}). 등분산 정규(Normal) 가정 대신 '응답 분포: 로그정규(Lognormal)'로 전환하여 AICc를 비교하세요.`,
+    });
+  }
+  if (res.pathMismatchWarning && Number.isFinite(res.linearR2)) {
+    risks.push({
+      level: 'warning',
+      title: `경로 모델 불일치 주의 (선형 R² ${res.linearR2.toFixed(4)} > √t R² ${res.r2.toFixed(4)})`,
+      detail: '확산(√t) 변환보다 선형(t) 경로가 데이터를 더 잘 설명합니다. 시간 변환 φ(t) 옵션을 선형(t)으로 전환해 AICc를 확인하세요.',
+    });
+  }
   if (!res.directionMismatch && hasValidLife && res.r2 >= 0.85 && res.hasCov) {
     risks.push({
       level: 'ok',
@@ -1224,11 +1247,20 @@ export function explainSystemRBD(res, unit = '시간') {
       detail: '전체 시스템 고장 위험의 절반 이상이 한 블록에서 발생합니다. 설계 개선 및 부품 신뢰성 검증(Weibull Bx)을 이 블록에 집중하세요.',
     });
   }
-  risks.push({
-    level: 'info',
-    title: '블록 간 통계적 독립 가정',
-    detail: 'RBD 계산은 각 부품·스테이지가 서로 독립적으로 고장난다고 가정합니다. 공통원인고장(CCF: 전원·온도 동시 노출)은 별도 검토가 필요합니다.',
-  });
+  if (res.hasAnyCCF) {
+    const ccfBlocks = res.stages.filter(s => s.ccfBeta > 0).map(s => `'${s.name}'(${(s.ccfBeta * 100).toFixed(1)}%)`).join(', ');
+    risks.push({
+      level: 'info',
+      title: '공통원인고장(CCF β-factor) 반영됨',
+      detail: `이중화 블록(${ccfBlocks})에 IEC 61508-6 β-factor 공통원인고장이 보수적으로 반영되었습니다(독립 가정 대비 병렬 신뢰도 감소).`,
+    });
+  } else {
+    risks.push({
+      level: 'info',
+      title: '블록 간 통계적 독립 가정',
+      detail: 'RBD 계산은 각 부품·스테이지가 서로 독립적으로 고장난다고 가정합니다. 공통원인고장(CCF: 전원·온도 동시 노출)은 병렬 블록의 CCF β(%) 옵션으로 반영할 수 있습니다.',
+    });
+  }
 
   const metrics = [
     { label: `시스템 R(${fmtIntKR(res.missionTime)}${unit})`, value: `${(res.rSysMission * 100).toFixed(2)}%` },
@@ -1259,19 +1291,30 @@ export function explainReliabilityGrowth(res, unit = '시간') {
     ? '신뢰성 악화 중 (β > 1)'
     : '신뢰성 정체 (β ≈ 1)';
 
+  const isGrouped = res.dataMode === 'grouped';
+  const modeTag = isGrouped ? '구간 집계 Crow-AMSAA' : 'Crow-AMSAA';
   const headline = res.growthStatus === 'growing'
-    ? `[Crow-AMSAA] ${statusLabel}: 형상모수 β = ${res.betaMLE.toFixed(3)}, 현재 달성 순간 MTBF는 약 ${fmtIntKR(res.achievedMTBF)}${unit} (${confPct}% CI: ${fmtIntKR(res.achievedMTBFCI[0])} ~ ${fmtIntKR(res.achievedMTBFCI[1])})입니다.`
-    : `[Crow-AMSAA] ${statusLabel}: 형상모수 β = ${res.betaMLE.toFixed(3)}로 고장 발생률이 개선되지 않고 있습니다 (현재 순간 MTBF ≈ ${fmtIntKR(res.achievedMTBF)}${unit}).`;
+    ? `[${modeTag}] ${statusLabel}: 형상모수 β = ${res.betaMLE.toFixed(3)}, 현재 달성 순간 MTBF는 약 ${fmtIntKR(res.achievedMTBF)}${unit} (${confPct}% CI: ${fmtIntKR(res.achievedMTBFCI[0])} ~ ${fmtIntKR(res.achievedMTBFCI[1])})입니다.`
+    : `[${modeTag}] ${statusLabel}: 형상모수 β = ${res.betaMLE.toFixed(3)}로 고장 발생률이 개선되지 않고 있습니다 (현재 순간 MTBF ≈ ${fmtIntKR(res.achievedMTBF)}${unit}).`;
 
   implications.push(
-    `불편추정량 β̄ = ${res.betaUnbiased.toFixed(3)}, Duane 성장률 α = ${res.growthRate.toFixed(3)} (로그-로그 OLS R² = ${res.duane.r2.toFixed(4)}).`
+    isGrouped
+      ? `집계 구간 K = ${res.nIntervals}개, 총 고장 N = ${res.nFailures}건 (Grouped MLE β = ${res.betaMLE.toFixed(3)}, Duane 성장률 α = ${res.growthRate.toFixed(3)}, R² = ${res.duane.r2.toFixed(4)}).`
+      : `불편추정량 β̄ = ${res.betaUnbiased.toFixed(3)}, Duane 성장률 α = ${res.growthRate.toFixed(3)} (로그-로그 OLS R² = ${res.duane.r2.toFixed(4)}).`
   );
-  implications.push(
-    `Laplace 추세 검정: U = ${res.laplace.U.toFixed(3)}, p = ${res.laplace.pValue < 0.0001 ? '< 0.0001' : res.laplace.pValue.toFixed(4)} (${res.statisticallySignificantGrowth ? '통계적으로 유의한 성장 확인' : '아직 유의한 성장 미확정'}).`
-  );
-  implications.push(
-    `Cramér–von Mises 적합도 검정: C_M² = ${res.cvm.stat.toFixed(4)} vs 임계값(α=5%) ${res.cvm.crit05.toFixed(4)} → ${res.cvm.passed ? 'NHPP 전력법칙 모형 적합 통과' : '적합 기각(구간별 모형 검토 필요)'}.`
-  );
+  if (isGrouped && res.gof) {
+    implications.push(
+      `Pearson χ² 적합도 검정: χ² = ${res.gof.stat.toFixed(3)} (df = ${res.gof.df}, p = ${res.gof.pValue < 0.0001 ? '< 0.0001' : res.gof.pValue.toFixed(4)}) vs 임계값(α=5%) ${res.gof.crit05.toFixed(3)} → ${res.gof.passed ? 'NHPP 전력법칙 모형 적합 통과' : '적합 기각(구간별 모형 검토 필요)'}.`
+    );
+  } else {
+    implications.push(
+      `Laplace 추세 검정: U = ${res.laplace.U.toFixed(3)}, p = ${res.laplace.pValue < 0.0001 ? '< 0.0001' : res.laplace.pValue.toFixed(4)} (${res.statisticallySignificantGrowth ? '통계적으로 유의한 성장 확인' : '아직 유의한 성장 미확정'}).`
+    );
+    implications.push(
+      `Cramér–von Mises 적합도 검정: C_M² = ${res.cvm.stat.toFixed(4)} vs 임계값(α=5%) ${res.cvm.crit05.toFixed(4)} → ${res.cvm.passed ? 'NHPP 전력법칙 모형 적합 통과' : '적합 기각(구간별 모형 검토 필요)'}.`
+    );
+  }
+  implications.push('※ 본 분석은 시험 중 고장 발견 시 즉시 설계 개선을 반영하는 Test-Find-Test 추적 모델(IEC 61164) 전제를 따릅니다.');
   if (res.projection) {
     const pr = res.projection;
     if (pr.status === 'already_met') {
@@ -1320,8 +1363,17 @@ export function explainReliabilityGrowth(res, unit = '시간') {
   if (!res.cvm.passed) {
     risks.push({
       level: 'warning',
-      title: `NHPP 적합도 기각 (C_M² = ${res.cvm.stat.toFixed(4)} > ${res.cvm.crit05.toFixed(4)})`,
+      title: isGrouped
+        ? `NHPP 적합도 기각 (χ² = ${res.cvm.stat.toFixed(3)} > ${res.cvm.crit05.toFixed(3)})`
+        : `NHPP 적합도 기각 (C_M² = ${res.cvm.stat.toFixed(4)} > ${res.cvm.crit05.toFixed(4)})`,
       detail: '전체 기간을 단일 성장률로 설명하기 어렵습니다. 대규모 설계 변경 시점 전후로 구간을 나눠 분석하세요.',
+    });
+  }
+  if (isGrouped && res.gof?.lowExpectedWarning) {
+    risks.push({
+      level: 'info',
+      title: '일부 구간 기대 고장수 < 1 (χ² 근사 주의)',
+      detail: '기대 빈도가 1 미만인 구간이 있어 Pearson χ² 근사 정확도가 낮을 수 있습니다. 인접 구간 병합을 고려하세요.',
     });
   }
 

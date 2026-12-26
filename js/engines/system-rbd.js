@@ -74,38 +74,50 @@ function solveUnitTargetParams(block, missionTime, targetUnitR) {
   return { targetScaleLabel: '목표 η', targetScale: targetEta, targetB10 };
 }
 
-export function evalStageReliability(config, r, n = 1, k = 1) {
+export function evalStageReliability(config, r, n = 1, k = 1, ccfBeta = 0) {
   const rc = Math.max(0, Math.min(1, r));
   if (config === 'series' || n <= 1) return rc;
-  if (config === 'parallel') return 1 - Math.pow(1 - rc, n);
+  const b = Number.isFinite(ccfBeta) && ccfBeta > 0 ? Math.min(0.999, ccfBeta) : 0;
+  const rInd = b > 0 ? Math.pow(rc, 1 - b) : rc;
+  const rCcf = b > 0 ? Math.pow(rc, b) : 1;
+  if (config === 'parallel') return Math.max(0, Math.min(1, rCcf * (1 - Math.pow(1 - rInd, n))));
   // k-out-of-n
   let sum = 0;
-  const q = 1 - rc;
+  const q = 1 - rInd;
   for (let j = k; j <= n; j++) {
-    sum += binomCoeff(n, j) * Math.pow(rc, j) * Math.pow(q, n - j);
+    sum += binomCoeff(n, j) * Math.pow(rInd, j) * Math.pow(q, n - j);
   }
-  return Math.max(0, Math.min(1, sum));
+  return Math.max(0, Math.min(1, rCcf * sum));
 }
 
-export function evalStageDerivative(config, r, n = 1, k = 1) {
+export function evalStageDerivative(config, r, n = 1, k = 1, ccfBeta = 0) {
   const rc = Math.max(0, Math.min(1, r));
   if (config === 'series' || n <= 1) return 1;
-  if (config === 'parallel') return n * Math.pow(1 - rc, n - 1);
-  // d/dr [sum_{j=k}^n C(n,j) r^j (1-r)^(n-j)] = k * C(n,k) * r^(k-1) * (1-r)^(n-k)
-  return k * binomCoeff(n, k) * Math.pow(rc, k - 1) * Math.pow(1 - rc, n - k);
+  const b = Number.isFinite(ccfBeta) && ccfBeta > 0 ? Math.min(0.999, ccfBeta) : 0;
+  const dBase = (rv) => {
+    if (config === 'parallel') return n * Math.pow(1 - rv, n - 1);
+    return k * binomCoeff(n, k) * Math.pow(rv, k - 1) * Math.pow(1 - rv, n - k);
+  };
+  if (b <= 0) return dBase(rc);
+  const rSafe = Math.max(1e-12, rc);
+  const rInd = Math.pow(rSafe, 1 - b);
+  const rStageNoCcf = evalStageReliability(config, rInd, n, k, 0);
+  // d/dr [r^b * R_{k-of-n}(r^(1-b))] = b * r^(b-1) * R_{k-of-n}(r^(1-b)) + (1-b) * R'_{k-of-n}(r^(1-b))
+  return b * Math.pow(rSafe, b - 1) * rStageNoCcf + (1 - b) * dBase(rInd);
 }
 
-export function invertStageReliability(config, targetStageR, n = 1, k = 1) {
+export function invertStageReliability(config, targetStageR, n = 1, k = 1, ccfBeta = 0) {
   const target = Math.max(0, Math.min(1, targetStageR));
   if (config === 'series' || n <= 1) return target;
-  if (config === 'parallel') return 1 - Math.pow(1 - target, 1 / n);
+  const b = Number.isFinite(ccfBeta) && ccfBeta > 0 ? Math.min(0.999, ccfBeta) : 0;
+  if (b <= 0 && config === 'parallel') return 1 - Math.pow(1 - target, 1 / n);
   if (target <= 0) return 0;
   if (target >= 1) return 1;
   let lo = 0;
   let hi = 1;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 65; i++) {
     const mid = 0.5 * (lo + hi);
-    if (evalStageReliability('k_of_n', mid, n, k) < target) lo = mid;
+    if (evalStageReliability(config, mid, n, k, b) < target) lo = mid;
     else hi = mid;
   }
   return 0.5 * (lo + hi);
@@ -134,7 +146,13 @@ function validateStage(raw, idx) {
     throw new Error(`'${name}': 배분 가중치는 0보다 커야 합니다.`);
   }
 
-  const out = { id: raw.id || `b-${idx + 1}`, name, distribution, config, n, k, weight };
+  const ccfRaw = raw.ccfBeta === undefined || raw.ccfBeta === null || raw.ccfBeta === '' ? 0 : Number(raw.ccfBeta);
+  if (!Number.isFinite(ccfRaw) || ccfRaw < 0 || ccfRaw >= 1) {
+    throw new Error(`'${name}': 공통원인고장(CCF β-factor)은 0 이상 1(100%) 미만이어야 합니다.`);
+  }
+  const ccfBeta = config === 'series' ? 0 : ccfRaw;
+
+  const out = { id: raw.id || `b-${idx + 1}`, name, distribution, config, n, k, weight, ccfBeta };
   if (distribution === 'weibull') {
     const eta = Number(raw.eta);
     const beta = Number(raw.beta);
@@ -191,7 +209,7 @@ export function analyzeSystemRBD(rawStages, {
     let prod = 1;
     for (const s of stages) {
       const ru = evalUnitReliability(s, t);
-      const rs = evalStageReliability(s.config, ru, s.n, s.k);
+      const rs = evalStageReliability(s.config, ru, s.n, s.k, s.ccfBeta);
       prod *= rs;
     }
     return Math.max(0, Math.min(1, prod));
@@ -217,7 +235,7 @@ export function analyzeSystemRBD(rawStages, {
 
   // 임무 시간 t_M 기준 스테이지별 신뢰도
   const rUnits = stages.map(s => evalUnitReliability(s, tM));
-  const rStages = stages.map((s, i) => evalStageReliability(s.config, rUnits[i], s.n, s.k));
+  const rStages = stages.map((s, i) => evalStageReliability(s.config, rUnits[i], s.n, s.k, s.ccfBeta));
   const rSysMission = rStages.reduce((p, r) => p * r, 1);
   const fSysMission = 1 - rSysMission;
   const ppmMission = fSysMission * 1e6;
@@ -268,7 +286,7 @@ export function analyzeSystemRBD(rawStages, {
     for (let j = 0; j < m; j++) {
       if (j !== i) birnbaumStage *= rStages[j];
     }
-    const dStage = evalStageDerivative(s.config, rUnits[i], s.n, s.k);
+    const dStage = evalStageDerivative(s.config, rUnits[i], s.n, s.k, s.ccfBeta);
     const birnbaumUnit = birnbaumStage * dStage;
     const criticalityStage = fSysMission > 1e-15
       ? Math.min(1, (birnbaumStage * (1 - rStages[i])) / fSysMission)
@@ -279,7 +297,7 @@ export function analyzeSystemRBD(rawStages, {
 
     const currentUnitB10 = evalUnitB10(s);
     const targetStageR = Math.pow(rTarget, weights[i]);
-    const targetUnitR = invertStageReliability(s.config, targetStageR, s.n, s.k);
+    const targetUnitR = invertStageReliability(s.config, targetStageR, s.n, s.k, s.ccfBeta);
     const alloc = solveUnitTargetParams(s, tM, targetUnitR);
 
     return {
@@ -322,7 +340,7 @@ export function analyzeSystemRBD(rawStages, {
     curveT.push(t);
     let prod = 1;
     for (let j = 0; j < m; j++) {
-      const rs = evalStageReliability(stages[j].config, evalUnitReliability(stages[j], t), stages[j].n, stages[j].k);
+      const rs = evalStageReliability(stages[j].config, evalUnitReliability(stages[j], t), stages[j].n, stages[j].k, stages[j].ccfBeta);
       curveRStages[j].push(rs);
       prod *= rs;
     }
@@ -330,6 +348,7 @@ export function analyzeSystemRBD(rawStages, {
   }
 
   const meetsTarget = rSysMission >= rTarget - 1e-12;
+  const hasAnyCCF = stages.some(s => s.ccfBeta > 0);
   return {
     missionTime: tM,
     targetSysR: rTarget,
@@ -341,6 +360,7 @@ export function analyzeSystemRBD(rawStages, {
     equivFitMission,
     afrMission,
     meetsTarget,
+    hasAnyCCF,
     bxLife,
     mttf,
     bottleneckIndex,

@@ -1244,15 +1244,81 @@ export function analyzeDestructiveDegradation(data, {
   // 적합도 지표 (R², RMSE, AICc, BIC — Lognormal은 원척도 야코비안 반영)
   let ssRes = 0;
   let ssTot = 0;
+  const residList = [];
+  const muList = [];
+  const cellResids = new Map();
   for (let i = 0; i < n; i++) {
     let eta = 0;
     for (let j = 0; j < p; j++) eta += cHat[j] * zMat[i][j];
     const mu = yMean + yStd * (b0Std + b1Std * phiTilde[i] * Math.exp(eta));
-    ssRes += (obs[i].workValue - mu) ** 2;
+    const rVal = obs[i].workValue - mu;
+    residList.push(rVal);
+    muList.push(mu);
+    const cellKey = `${p === 0 ? 'S' : obs[i].rawStresses.join(',')}|${obs[i].time}`;
+    if (!cellResids.has(cellKey)) cellResids.set(cellKey, []);
+    cellResids.get(cellKey).push(rVal);
+    ssRes += rVal * rVal;
     ssTot += (obs[i].workValue - yMean) ** 2;
   }
   const r2 = ssTot > 0 ? Math.max(0, 1 - ssRes / ssTot) : 0;
   const rmse = Math.sqrt(ssRes / n);
+
+  // 시점별 잔차 이분산 감지 (Normal 모드에서 Lognormal 전환 권장 판단)
+  const cellSds = [];
+  for (const arr of cellResids.values()) {
+    if (arr.length >= 2) {
+      const mCell = arr.reduce((s, v) => s + v, 0) / arr.length;
+      const sdCell = Math.sqrt(arr.reduce((s, v) => s + (v - mCell) ** 2, 0) / (arr.length - 1));
+      cellSds.push(sdCell);
+    }
+  }
+  let sdRatio = null;
+  if (cellSds.length >= 2) {
+    const minSd = Math.min(...cellSds);
+    const maxSd = Math.max(...cellSds);
+    if (minSd > 1e-9) sdRatio = maxSd / minSd;
+  }
+  const absRes = residList.map(Math.abs);
+  const absMean = absRes.reduce((s, v) => s + v, 0) / n;
+  const muAvg = muList.reduce((s, v) => s + v, 0) / n;
+  let covRM = 0, varR = 0, varM = 0;
+  for (let i = 0; i < n; i++) {
+    const dr = absRes[i] - absMean;
+    const dm = muList[i] - muAvg;
+    covRM += dr * dm;
+    varR += dr * dr;
+    varM += dm * dm;
+  }
+  const absCorrResidMu = (varR > 1e-18 && varM > 1e-18) ? Math.abs(covRM / Math.sqrt(varR * varM)) : 0;
+  const heteroscedasticWarning = Boolean(!isLogN && ((sdRatio !== null && sdRatio >= 2.0) || absCorrResidMu >= 0.45));
+
+  // √t 경로 모델 불일치 감지 (선형 t 기반 R² 대비 0.025 이상 낮을 때)
+  let linearR2 = null;
+  let pathMismatchWarning = false;
+  if (pathModel === 'sqrt') {
+    const linX = obs.map((o, i) => {
+      let eta = 0;
+      for (let j = 0; j < p; j++) eta += cHat[j] * zMat[i][j];
+      return o.time * Math.exp(eta);
+    });
+    const lxMean = linX.reduce((s, v) => s + v, 0) / n;
+    let lNum = 0, lDen = 0;
+    for (let i = 0; i < n; i++) {
+      lNum += (linX[i] - lxMean) * (obs[i].workValue - yMean);
+      lDen += (linX[i] - lxMean) ** 2;
+    }
+    if (lDen > 1e-18) {
+      const lb1 = lNum / lDen;
+      const lb0 = yMean - lb1 * lxMean;
+      let ssResLin = 0;
+      for (let i = 0; i < n; i++) {
+        const diff = obs[i].workValue - (lb0 + lb1 * linX[i]);
+        ssResLin += diff * diff;
+      }
+      linearR2 = ssTot > 0 ? Math.max(0, 1 - ssResLin / ssTot) : 0;
+      pathMismatchWarning = (linearR2 - r2) > 0.025;
+    }
+  }
   const kParams = p + 3;
   const jacobianTerm = isLogN ? -sumLnY : 0;
   const ll = -opt.fval + jacobianTerm;
@@ -1534,6 +1600,11 @@ export function analyzeDestructiveDegradation(data, {
     gammaHat,
     r2,
     rmse,
+    linearR2,
+    pathMismatchWarning,
+    heteroscedasticWarning,
+    sdRatio,
+    absCorrResidMu,
     ll,
     aicc,
     bic,

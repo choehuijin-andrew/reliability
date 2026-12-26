@@ -57,6 +57,7 @@ import {
 } from '../js/engines/system-rbd.js';
 import {
   analyzeReliabilityGrowth,
+  analyzeGroupedReliabilityGrowth,
 } from '../js/engines/reliability-growth.js';
 import {
   parseRawTabularLines,
@@ -1144,6 +1145,12 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
   const invR = invertStageReliability('k_of_n', 0.99, 10, 7);
   const fwdR = evalStageReliability('k_of_n', invR, 10, 7);
   check('RBD06: 대용량 7-of-10 이분법 역산 왕복 정밀도', Math.abs(fwdR - 0.99) < 1e-8);
+  const rInd = evalStageReliability('parallel', 0.90, 2, 1, 0);
+  const rCcf = evalStageReliability('parallel', 0.90, 2, 1, 0.15);
+  check('RBD07: CCF β-factor 적용 시 병렬 신뢰도 하락 & 0 동치', rCcf < rInd && rCcf > 0.90);
+  checkThrows('RBD08: CCF β-factor >= 1 거부', () => analyzeSystemRBD([
+    { name: 'X', distribution: 'exponential', config: 'parallel', n: 2, mttf: 10000, ccfBeta: 1.0 },
+  ], { missionTime: 1000 }));
 }
 
 // 13차 검증: Phase 4 (v3.0) Crow-AMSAA 신뢰성 성장 적대적 경계 테스트
@@ -1158,6 +1165,26 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
   check('RG06: 이미 목표 MTBF 달성 시 already_met 반환', rgMet.projection?.status === 'already_met' && rgMet.projection.additionalTime === 0);
   const rgTiny = analyzeReliabilityGrowth([100, 210, 330, 460, 600, 750, 910], { terminationType: 'time_terminated', totalTime: 1080, targetMTBF: 5000 });
   check('RG07: β≈0.98 미세 성장 시 T_goal 폭주 차단 (unrealistic)', rgTiny.projection?.status === 'unrealistic');
+  checkThrows('RG08: Grouped 구간 3개 미만 거부', () => analyzeGroupedReliabilityGrowth([{ start: 0, end: 500, failures: 2 }, { start: 500, end: 1000, failures: 2 }]));
+  checkThrows('RG09: Grouped 겹치는 구간 거부', () => analyzeGroupedReliabilityGrowth([
+    { start: 0, end: 600, failures: 2 }, { start: 500, end: 1000, failures: 2 }, { start: 1000, end: 1500, failures: 1 },
+  ]));
+  checkThrows('RG10: Grouped 총 고장 3건 미만 거부', () => analyzeGroupedReliabilityGrowth([
+    { start: 0, end: 500, failures: 1 }, { start: 500, end: 1000, failures: 1 }, { start: 1000, end: 1500, failures: 0 },
+  ]));
+  const ddHet = analyzeDestructiveDegradation([
+    { time: 0, value: 100 }, { time: 0, value: 100.5 }, { time: 0, value: 99.5 },
+    { time: 200, value: 85 }, { time: 200, value: 88 }, { time: 200, value: 82 },
+    { time: 400, value: 60 }, { time: 400, value: 72 }, { time: 400, value: 48 },
+  ], { threshold: 30, direction: 'decreasing', responseDist: 'normal', stressSpecs: [] });
+  check('DD11: 시점별 이분산(σ 비율 ≥ 2) 자동 감지', ddHet.heteroscedasticWarning === true && ddHet.sdRatio >= 2.0);
+  const ddSqrtBad = analyzeDestructiveDegradation([
+    { time: 0, value: 100 }, { time: 0, value: 101 },
+    { time: 200, value: 80 }, { time: 200, value: 79 },
+    { time: 400, value: 60 }, { time: 400, value: 61 },
+    { time: 600, value: 40 }, { time: 600, value: 39 },
+  ], { threshold: 20, direction: 'decreasing', pathModel: 'sqrt', stressSpecs: [] });
+  check('DD12: 선형 데이터에 √t 적용 시 pathMismatchWarning 감지', ddSqrtBad.pathMismatchWarning === true && ddSqrtBad.linearR2 > ddSqrtBad.r2);
 }
 
 // ══════════════════════════════════════════════════════════════

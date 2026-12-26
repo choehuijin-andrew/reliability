@@ -33,7 +33,7 @@ import {
 } from '../js/engines/warranty.js';
 import { analyzeGeneral, analyzeADT, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
-import { analyzeReliabilityGrowth } from '../js/engines/reliability-growth.js';
+import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import {
   explainSamplePlan,
   explainAccelerationDesign,
@@ -410,8 +410,31 @@ runScenario('RG-All-Modes-E2E', () => {
   const rStag = analyzeReliabilityGrowth([480, 990, 1480, 2020, 2510, 3010, 3520, 4010, 4490], {
     terminationType: 'time_terminated', totalTime: 5000, targetMTBF: 2000, confidence: 0.90,
   });
-  ok('RG-All-Modes-E2E: valid estimates & clean insights',
-    [rTime, rFail, rStag].every(r => Number.isFinite(r.achievedMTBF) && r.achievedMTBF > 0 && noBadTokens(explainReliabilityGrowth(r, '시간')))
+  const rGrp = analyzeGroupedReliabilityGrowth([
+    { start: 0, end: 500, failures: 4 }, { start: 500, end: 1000, failures: 3 },
+    { start: 1000, end: 1500, failures: 2 }, { start: 1500, end: 2000, failures: 2 },
+    { start: 2000, end: 2500, failures: 1 }, { start: 2500, end: 3000, failures: 1 },
+  ], { targetMTBF: 2000, confidence: 0.90 });
+  ok('RG-All-Modes-E2E: exact + failure + stagnant + grouped valid & clean insights',
+    [rTime, rFail, rStag, rGrp].every(r => Number.isFinite(r.achievedMTBF) && r.achievedMTBF > 0 && noBadTokens(explainReliabilityGrowth(r, '시간')))
+  );
+});
+
+runScenario('RBD-CCF-And-DD-Het-E2E', () => {
+  const rbdCcf = analyzeSystemRBD([
+    { name: 'MCU', distribution: 'weibull', config: 'series', eta: 90000, beta: 1.8 },
+    { name: 'Cap', distribution: 'weibull', config: 'parallel', n: 2, eta: 42000, beta: 2.2, ccfBeta: 0.1 },
+    { name: 'Fan', distribution: 'weibull', config: 'k_of_n', n: 3, k: 2, eta: 36000, beta: 2.5, ccfBeta: 0.05 },
+  ], { missionTime: 10000, targetSysR: 0.90, allocationMethod: 'arinc' });
+  const insRbd = explainSystemRBD(rbdCcf, '시간');
+  const ddHet = analyzeDestructiveDegradation([
+    { time: 0, value: 100 }, { time: 0, value: 100.5 }, { time: 0, value: 99.5 },
+    { time: 200, value: 85 }, { time: 200, value: 88 }, { time: 200, value: 82 },
+    { time: 400, value: 60 }, { time: 400, value: 72 }, { time: 400, value: 48 },
+  ], { threshold: 30, direction: 'decreasing', responseDist: 'normal', stressSpecs: [] });
+  const insDd = explainDestructiveDegradation(ddHet, '시간');
+  ok('RBD-CCF-And-DD-Het-E2E: CCF flag & heteroscedasticity insight valid',
+    rbdCcf.hasAnyCCF && noBadTokens(insRbd) && ddHet.heteroscedasticWarning && noBadTokens(insDd)
   );
 });
 

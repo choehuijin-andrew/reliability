@@ -7,7 +7,7 @@
  * Ref: Crow, L. H. (1974), Reliability Analysis for Complex, Repairable Systems
  */
 
-import { normalCDF, normalPPF, chi2PPF } from '../core/special-math.js';
+import { normalCDF, normalPPF, chi2CDF, chi2PPF } from '../core/special-math.js';
 
 // IEC 61164 Table 3 / MIL-HDBK-189C Table X — Cramér–von Mises (C_M^2) 임계값
 const CVM_TABLE = [
@@ -230,6 +230,7 @@ export function analyzeReliabilityGrowth(rawFailureTimes, {
   const stepPoints = [{ t: 0, n: 0 }, ...times.map((t, i) => ({ t, n: i + 1 })), { t: T, n: N }];
 
   return {
+    dataMode: 'exact',
     terminationType,
     confidence: conf,
     nFailures: N,
@@ -250,6 +251,273 @@ export function analyzeReliabilityGrowth(rawFailureTimes, {
     laplace: { U: laplaceU, pValue: laplaceP },
     cvm: { stat: cvmStat, crit10: cvmCrit10, crit05: cvmCrit05, passed: cvmPassed },
     duane: { alpha: duaneAlpha, beta: duaneBeta, r2: duaneR2 },
+    projection,
+    duanePoints,
+    duaneCurve,
+    cumCurve,
+    stepPoints,
+  };
+}
+
+/**
+ * 구간 집계형(Grouped) Crow-AMSAA / NHPP 분석 (IEC 61164 §6.3 / MIL-HDBK-189C §5.3)
+ * 주차·단계별 고장 건수 (start, end, failures)로부터 프로파일 스코어 방정식으로 MLE 추정 및 Pearson χ² 적합도 검정 수행.
+ */
+export function analyzeGroupedReliabilityGrowth(rawIntervals, {
+  targetMTBF = null,
+  confidence = 0.90,
+} = {}) {
+  const conf = Number(confidence);
+  if (!Number.isFinite(conf) || conf <= 0.5 || conf >= 1) {
+    throw new Error('신뢰수준은 50% 초과 100% 미만이어야 합니다.');
+  }
+  if (!Array.isArray(rawIntervals) || rawIntervals.length < 3) {
+    throw new Error('구간 집계 Crow-AMSAA 분석에는 최소 3개 이상의 구간이 필요합니다.');
+  }
+
+  const parsed = [];
+  for (const row of rawIntervals) {
+    const start = Number(row.start);
+    const end = Number(row.end);
+    const failures = Number(row.failures);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(failures)) continue;
+    if (start < 0) throw new Error(`구간 시작 시점은 0 이상이어야 합니다 (입력값: ${start}).`);
+    if (end <= start) throw new Error(`구간 종료(${end})는 시작(${start})보다 커야 합니다.`);
+    if (failures < 0 || !Number.isInteger(failures)) {
+      throw new Error(`구간 고장 건수는 0 이상의 정수여야 합니다 (입력값: ${failures}).`);
+    }
+    parsed.push({ start, end, failures });
+  }
+  if (parsed.length < 3) {
+    throw new Error(`구간 집계 분석에는 최소 3개 이상의 유효 구간이 필요합니다 (현재: ${parsed.length}개).`);
+  }
+  parsed.sort((a, b) => a.start - b.start || a.end - b.end);
+  for (let i = 1; i < parsed.length; i++) {
+    if (parsed[i].start < parsed[i - 1].end - 1e-9) {
+      throw new Error(`구간이 겹칩니다: [${parsed[i - 1].start}, ${parsed[i - 1].end}] 와 [${parsed[i].start}, ${parsed[i].end}].`);
+    }
+  }
+
+  // 구간 사이 공백은 고장 0건 구간으로 채워 T까지 완전 분할 보장
+  const intervals = [];
+  let cursor = 0;
+  for (const iv of parsed) {
+    if (iv.start > cursor + 1e-9) {
+      intervals.push({ start: cursor, end: iv.start, failures: 0, syntheticGap: true });
+    }
+    intervals.push({ start: iv.start, end: iv.end, failures: iv.failures, syntheticGap: false });
+    cursor = iv.end;
+  }
+
+  const K = parsed.length;
+  const T = cursor;
+  const N = parsed.reduce((s, iv) => s + iv.failures, 0);
+  if (N < 3) {
+    throw new Error(`구간 집계 Crow-AMSAA 분석에는 총 3건 이상의 고장이 필요합니다 (현재: ${N}건).`);
+  }
+  if (parsed.every(iv => iv.failures === 0 || iv.end === 0)) {
+    throw new Error('유효한 고장 건수가 없습니다.');
+  }
+
+  // 무차원 시간 u = t / T ∈ [0, 1] 스케일로 오버플로 완전 차단
+  // 프로파일 로그우도: ℓ_p(b) = Σ n_j ln(u_j^b - u_{j-1}^b) + const
+  // 정확 도함수: g(b) = Σ n_j * (u_j^b ln u_j - u_{j-1}^b ln u_{j-1}) / (u_j^b - u_{j-1}^b)
+  // 특히 첫 구간(u_0 = 0)의 도함수는 d/db[b ln u_1] = ln u_1 (단조감소 g(b)!)
+  const uPowLn = (u, b) => (u <= 0 ? 0 : Math.pow(u, b) * Math.log(u));
+  const intervalScoreTerm = (t0, t1, b) => {
+    const u1 = t1 / T;
+    if (t0 <= 0) return Math.log(u1);
+    const u0 = t0 / T;
+    const p1 = Math.pow(u1, b);
+    const p0 = Math.pow(u0, b);
+    const denom = p1 - p0;
+    if (denom <= 1e-300) return 0.5 * (Math.log(u0) + Math.log(u1));
+    if (Math.abs(1 - p0 / p1) < 1e-8) return 0.5 * (Math.log(u0) + Math.log(u1));
+    return (uPowLn(u1, b) - uPowLn(u0, b)) / denom;
+  };
+
+  // g(b)는 오목 로그우도의 도함수이므로 b에 대해 단조 감소 (b→0+: +∞, b→∞: -∞ 부근)
+  const scoreBeta = (b) => {
+    let s = 0;
+    for (const iv of parsed) {
+      if (iv.failures <= 0) continue;
+      s += iv.failures * intervalScoreTerm(iv.start, iv.end, b);
+    }
+    return s;
+  };
+
+  let lo = 0.02;
+  let hi = 5.0;
+  let iterB = 0;
+  while (scoreBeta(lo) < 0 && lo > 1e-5 && iterB < 30) { lo *= 0.5; iterB++; }
+  iterB = 0;
+  while (scoreBeta(hi) > 0 && hi < 50 && iterB < 30) { hi *= 2.0; iterB++; }
+  for (let i = 0; i < 85; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (scoreBeta(mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  const betaMLE = 0.5 * (lo + hi);
+  const lambdaMLE = N / Math.pow(T, betaMLE);
+  const betaUnbiased = betaMLE; // Grouped MLE는 점근 불편
+  const growthRate = 1 - betaMLE;
+
+  // 프로파일 로그우도 기반 관측 Fisher 정보 I(β̂) = -ℓ_p''(β̂)
+  const profileLL = (b) => {
+    let ll = N * Math.log(N) - N;
+    for (const iv of parsed) {
+      if (iv.failures <= 0) continue;
+      const u1 = iv.end / T;
+      const u0 = iv.start <= 0 ? 0 : iv.start / T;
+      const pj = Math.pow(u1, b) - (u0 <= 0 ? 0 : Math.pow(u0, b));
+      ll += iv.failures * Math.log(Math.max(1e-300, pj));
+    }
+    return ll;
+  };
+  const h = Math.max(1e-5, betaMLE * 1e-4);
+  const d2 = (profileLL(betaMLE + h) - 2 * profileLL(betaMLE) + profileLL(betaMLE - h)) / (h * h);
+  const infoBeta = Math.max(1e-9, -d2);
+  const seLnBeta = 1 / (betaMLE * Math.sqrt(infoBeta));
+
+  const alpha = 1 - conf;
+  const zCrit = normalPPF(1 - alpha / 2);
+  const betaCI = [
+    betaMLE * Math.exp(-zCrit * seLnBeta),
+    betaMLE * Math.exp(zCrit * seLnBeta),
+  ];
+
+  const cumMTBF = T / N;
+  const achievedMTBF = T / (N * betaMLE);
+  const achievedFailureRate = 1 / achievedMTBF;
+  // Delta Method on ln(M_I) = ln(T) - ln(N) - ln(β) => Var ≈ 1/N + Var(ln β)
+  const seLnMtbf = Math.sqrt(1 / N + seLnBeta * seLnBeta);
+  const achievedMTBFCI = [
+    achievedMTBF * Math.exp(-zCrit * seLnMtbf),
+    achievedMTBF * Math.exp(zCrit * seLnMtbf),
+  ];
+
+  const growthStatus = betaMLE >= 1.05
+    ? 'deteriorating'
+    : betaMLE > 0.95
+    ? 'stagnant'
+    : 'growing';
+  const statisticallySignificantGrowth = betaCI[1] < 1.0;
+
+  // Pearson χ² 적합도 검정 (IEC 61164 §6.3)
+  let chi2Stat = 0;
+  let lowExpectedWarning = false;
+  const enrichedIntervals = parsed.map(iv => {
+    const expN = lambdaMLE * (Math.pow(iv.end, betaMLE) - (iv.start <= 0 ? 0 : Math.pow(iv.start, betaMLE)));
+    if (expN < 1.0) lowExpectedWarning = true;
+    const contrib = expN > 1e-12 ? ((iv.failures - expN) ** 2) / expN : 0;
+    chi2Stat += contrib;
+    return { ...iv, expected: expN, chi2Contrib: contrib };
+  });
+  const df = Math.max(1, K - 2);
+  const chi2Crit05 = chi2PPF(0.95, df);
+  const chi2PVal = Math.max(0, Math.min(1, 1 - chi2CDF(chi2Stat, df)));
+  const chi2Passed = chi2Stat <= chi2Crit05;
+
+  // Duane 비교점 (누적 종료 시점 & 누적 고장수)
+  let cumF = 0;
+  const duanePoints = [];
+  const stepPoints = [{ t: 0, n: 0 }];
+  for (const iv of parsed) {
+    cumF += iv.failures;
+    stepPoints.push({ t: iv.end, n: cumF });
+    if (cumF > 0) {
+      duanePoints.push({ t: iv.end, n: cumF, cumMTBF: iv.end / cumF });
+    }
+  }
+  const lnTs = duanePoints.map(pt => Math.log(pt.t));
+  const lnCumM = duanePoints.map(pt => Math.log(pt.cumMTBF));
+  const meanX = lnTs.reduce((s, v) => s + v, 0) / duanePoints.length;
+  const meanY = lnCumM.reduce((s, v) => s + v, 0) / duanePoints.length;
+  let num = 0, den = 0, ssTot = 0;
+  for (let i = 0; i < duanePoints.length; i++) {
+    num += (lnTs[i] - meanX) * (lnCumM[i] - meanY);
+    den += (lnTs[i] - meanX) ** 2;
+    ssTot += (lnCumM[i] - meanY) ** 2;
+  }
+  const duaneAlpha = den > 1e-15 ? num / den : 0;
+  const duaneIntercept = meanY - duaneAlpha * meanX;
+  const ssRes = lnCumM.reduce((s, y, i) => s + (y - (duaneIntercept + duaneAlpha * lnTs[i])) ** 2, 0);
+  const duaneR2 = ssTot > 0 ? Math.max(0, 1 - ssRes / ssTot) : 0;
+
+  // 목표 MTBF 도달 시간 역산
+  let projection = null;
+  const hasGoal = targetMTBF !== null && targetMTBF !== undefined && targetMTBF !== '';
+  if (hasGoal) {
+    const mGoal = Number(targetMTBF);
+    if (!Number.isFinite(mGoal) || mGoal <= 0) {
+      throw new Error(`목표 MTBF는 0보다 커야 합니다 (입력값: ${targetMTBF}).`);
+    }
+    if (betaMLE >= 1) {
+      projection = { status: 'no_growth', targetMTBF: mGoal };
+    } else if (achievedMTBF >= mGoal) {
+      projection = { status: 'already_met', targetMTBF: mGoal, tGoal: T, additionalTime: 0, expectedAdditionalFailures: 0 };
+    } else {
+      const tGoal = T * Math.pow(mGoal / achievedMTBF, 1 / (1 - betaMLE));
+      if (!Number.isFinite(tGoal) || tGoal > T * 1e6 || tGoal > 1e12) {
+        projection = { status: 'unrealistic', targetMTBF: mGoal, tGoal: Number.isFinite(tGoal) ? tGoal : Infinity };
+      } else {
+        projection = {
+          status: 'projected',
+          targetMTBF: mGoal,
+          tGoal,
+          additionalTime: tGoal - T,
+          expectedAdditionalFailures: lambdaMLE * (Math.pow(tGoal, betaMLE) - Math.pow(T, betaMLE)),
+        };
+      }
+    }
+  }
+
+  const firstEnd = duanePoints[0]?.t ?? parsed[0].end;
+  const tLo = Math.max(1e-6, firstEnd * 0.7);
+  const projCap = projection?.status === 'projected' && Number.isFinite(projection.tGoal)
+    ? Math.min(projection.tGoal * 1.25, T * 25)
+    : T * 1.5;
+  const tHi = Math.max(T * 1.5, projCap);
+  const duaneCurve = [];
+  for (let i = 0; i < 60; i++) {
+    const t = tLo * Math.pow(tHi / tLo, i / 59);
+    const expN = lambdaMLE * Math.pow(t, betaMLE);
+    duaneCurve.push({
+      t,
+      cumMTBF: t / expN,
+      instMTBF: 1 / (lambdaMLE * betaMLE * Math.pow(t, betaMLE - 1)),
+    });
+  }
+  const cumCurve = [];
+  for (let i = 0; i <= 60; i++) {
+    const t = (T * i) / 60;
+    cumCurve.push({ t, expectedN: t === 0 ? 0 : lambdaMLE * Math.pow(t, betaMLE) });
+  }
+
+  return {
+    dataMode: 'grouped',
+    terminationType: 'time_terminated',
+    confidence: conf,
+    nFailures: N,
+    nIntervals: K,
+    mCount: K,
+    totalTime: T,
+    intervals: enrichedIntervals,
+    betaMLE,
+    betaUnbiased,
+    betaCI,
+    lambdaMLE,
+    growthRate,
+    cumMTBF,
+    achievedMTBF,
+    achievedMTBFCI,
+    achievedFailureRate,
+    growthStatus,
+    statisticallySignificantGrowth,
+    laplace: null,
+    cvm: { stat: chi2Stat, crit05: chi2Crit05, df, pValue: chi2PVal, passed: chi2Passed, type: 'chi2', lowExpectedWarning },
+    gof: { type: 'chi2', stat: chi2Stat, crit05: chi2Crit05, df, pValue: chi2PVal, passed: chi2Passed, lowExpectedWarning },
+    duane: { alpha: duaneAlpha, beta: 1 - duaneAlpha, r2: duaneR2 },
     projection,
     duanePoints,
     duaneCurve,

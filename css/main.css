@@ -900,6 +900,26 @@ tr:hover td { background: var(--bg-hover); }
   font-size: 1.05em;
 }
 
+.formula-section,
+.formula-step {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.formula-step-math {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 0.25rem;
+}
+
+.formula-step-math .katex-display {
+  font-size: 0.94em;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+}
+
 .katex-display {
   overflow-x: auto !important;
   overflow-y: hidden !important;

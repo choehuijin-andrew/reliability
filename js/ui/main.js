@@ -157,6 +157,7 @@ function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
 const AUTO_DRAFT_KEY = 'rea-autodraft-v2';
 let _draftTimer = null;
 let _skipSaveOnUnload = false;
+let _hasUserChanges = false;
 
 function collectSessionData() {
   const views = {};
@@ -174,7 +175,7 @@ function collectSessionData() {
 }
 
 function saveAutoDraftNow() {
-  if (_skipSaveOnUnload) return;
+  if (_skipSaveOnUnload || !_hasUserChanges) return;
   try {
     localStorage.setItem(AUTO_DRAFT_KEY, JSON.stringify(collectSessionData()));
   } catch {
@@ -183,6 +184,7 @@ function saveAutoDraftNow() {
 }
 
 function scheduleAutoDraft() {
+  _hasUserChanges = true;
   clearTimeout(_draftTimer);
   _draftTimer = setTimeout(saveAutoDraftNow, 500);
 }
@@ -209,6 +211,7 @@ function restoreAutoDraft() {
 function init() {
   applyTheme(state.theme);
   const restored = restoreAutoDraft();
+  if (restored) _hasUserChanges = true;
 
   const unitSel = document.getElementById('global-unit-select');
   if (unitSel) {
@@ -242,9 +245,10 @@ function init() {
     resetDraftBtn.addEventListener('click', () => {
       closeHeaderMenu();
       _skipSaveOnUnload = true;
+      _hasUserChanges = false;
       clearTimeout(_draftTimer);
       try { localStorage.removeItem(AUTO_DRAFT_KEY); } catch { /* 무시 */ }
-      window.location.href = `${window.location.pathname}${window.location.search}#guide`;
+      try { window.history.replaceState(null, '', '#guide'); } catch { /* 무시 */ }
       window.location.reload();
     });
   }

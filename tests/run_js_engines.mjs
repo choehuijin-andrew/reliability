@@ -984,4 +984,36 @@ out.growth = {
   },
 };
 
+// 14. RBD CCF β-factor cross-verification
+const ccfR = RBD.evalStageReliability('parallel', 0.90, 2, 1, 0.10);
+const ccfDeriv = RBD.evalStageDerivative('parallel', 0.90, 2, 1, 0.10);
+const ccfInv = RBD.invertStageReliability('parallel', ccfR, 2, 1, 0.10);
+const ccfKofN = RBD.evalStageReliability('k_of_n', 0.85, 3, 2, 0.15);
+const ccfKofNDeriv = RBD.evalStageDerivative('k_of_n', 0.85, 3, 2, 0.15);
+out.rbdCCF = { ccfR, ccfDeriv, ccfInv, ccfKofN, ccfKofNDeriv };
+
+// 15. Grouped Crow-AMSAA cross-verification
+const grpIntervals = [
+  { start: 0, end: 500, failures: 4 },
+  { start: 500, end: 1000, failures: 3 },
+  { start: 1000, end: 1500, failures: 2 },
+  { start: 1500, end: 2000, failures: 2 },
+  { start: 2000, end: 2500, failures: 1 },
+  { start: 2500, end: 3000, failures: 1 },
+  { start: 3000, end: 3500, failures: 2 },
+  { start: 3500, end: 4000, failures: 1 },
+  { start: 4000, end: 4500, failures: 1 },
+  { start: 4500, end: 5000, failures: 1 },
+];
+const rgGrp = RG.analyzeGroupedReliabilityGrowth(grpIntervals, { targetMTBF: 2000, confidence: 0.90 });
+out.growthGrouped = {
+  intervals: grpIntervals,
+  betaMLE: rgGrp.betaMLE,
+  lambdaMLE: rgGrp.lambdaMLE,
+  achievedMTBF: rgGrp.achievedMTBF,
+  chi2Stat: rgGrp.gof.stat,
+  chi2Df: rgGrp.gof.df,
+  chi2PVal: rgGrp.gof.pValue,
+};
+
 console.log(JSON.stringify(out));

@@ -1,5 +1,8 @@
 {
   "name": "rea-static",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "test": "node tests/verify_insights_and_ui.mjs && node tests/verify_adversarial.mjs && node tests/verify_smoke_e2e.mjs"
+  }
 }

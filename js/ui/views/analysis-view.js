@@ -2798,6 +2798,14 @@ function renderBurnInTab(body, shellContainer, ctx) {
           </div>
         </div>` : '';
 
+      const betaUncertainBanner = bi.betaUncertain && bi.betaCI ? `
+        <div class="info-box warning" style="margin-bottom:0.85rem">
+          <div>
+            <strong>초기고장형(β &lt; 1) 통계적 불확실성 주의</strong>
+            <p style="margin:0.3rem 0 0;font-size:0.83rem">점추정치(β̂ = ${bi.params.beta.toFixed(3)})는 1 미만이지만 ${Math.round((bi.confidence ?? 0.95) * 100)}% 신뢰구간 [${bi.betaCI[0].toFixed(3)}, ${bi.betaCI[1].toFixed(3)}]이 1.0을 포함합니다. 실제 우발/마모형일 가능성을 배제할 수 없으므로 추가 시료 검증 후 번인을 결정하세요.</p>
+          </div>
+        </div>` : '';
+
       const activePane = localState.burnInPane || 'tradeoff';
       const formulaHtml =
         formulaStep('조건부 보증 불신뢰도 (번인 생존 조건)', `F_W(t_b) = 1 - \\frac{R(t_b + W)}{R(t_b)}, \\quad \\text{PPM} = F_W(t_b) \\times 10^6`) +
@@ -2805,7 +2813,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
 
       resEl.innerHTML = `
         <div class="glass-card">
-          ${ineligibleBanner}
+          ${ineligibleBanner}${betaUncertainBanner}
           ${renderMetricStrip([
             {
               label: bi.eligible ? '최적 번인 시간 (등가 t_b*)' : '권장 번인 시간',
@@ -2886,7 +2894,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
           <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
             <div class="formula-section">${formulaHtml}</div>
             <p class="muted-text" style="font-size:0.76rem;margin-top:0.55rem">
-              참고: 폐기율이 <code>F(t_b)</code>일 때 양품 1대 출하를 위해 평균 <code>1 / R(t_b)</code>대가 번인에 투입됩니다. 비용 함수는 이 수율 손실 계수를 분모에 반영한 신뢰성 공학 표준식입니다.
+              참고: 폐기율이 <code>F(t_b)</code>일 때 양품 1대 출하를 위해 평균 <code>1 / R(t_b)</code>대가 번인에 투입됩니다. 가속 번인(<code>AF &gt; 1</code>) 적용 시 가동 단가 <code>c_b</code>는 등가 시간이 아닌 <strong>실제 챔버 가동 시간(<code>t_b / AF</code>)</strong> 기준입니다.
             </p>
           </div>
 

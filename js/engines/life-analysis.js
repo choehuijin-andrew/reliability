@@ -1719,12 +1719,31 @@ export function optimizeBurnIn(analysisResult, options = {}) {
   const costPerUnit = baseline.totalCost - optimal.totalCost;
   const ppmReduction = baseline.fieldPpm - optimal.fieldPpm;
 
+  // β 신뢰구간 불확실성 점검 (점추정 < 1 이지만 CI 상한 ≥ 1.0 인 경우)
+  const rawBetaCI = analysisResult.profileLRCI?.params?.beta ?? analysisResult.fisherCI?.beta ?? null;
+  let betaCI = null;
+  if (Array.isArray(rawBetaCI) && rawBetaCI.length === 2 && rawBetaCI.every(Number.isFinite)) {
+    betaCI = [rawBetaCI[0], rawBetaCI[1]];
+  } else if (rawBetaCI && Number.isFinite(rawBetaCI.lower) && Number.isFinite(rawBetaCI.upper)) {
+    betaCI = [rawBetaCI.lower, rawBetaCI.upper];
+  }
+  const betaUncertain = Boolean(
+    distribution === 'weibull' &&
+    params.beta < 1 &&
+    betaCI &&
+    Number.isFinite(betaCI[1]) &&
+    betaCI[1] >= 1.0
+  );
+
   return {
     eligible,
     ineligibleReason,
     economicallyBeneficial,
     distribution,
     params,
+    confidence: analysisResult.confidence ?? 0.95,
+    betaCI,
+    betaUncertain,
     inputs: {
       warrantyPeriod: W,
       afBurnIn: af,

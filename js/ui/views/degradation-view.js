@@ -1686,9 +1686,12 @@ function renderDestructive(body, ctx) {
         : `\\exp\\!\\left(${res.stressParams.map((sp, j) => `${res.gammaHat[j].toFixed(3)}\\,(x_${j + 1}-x_{\\text{use},${j + 1}})`).join(' + ')}\\right)`;
       const respLatex = isLogN ? '\\ln Y(t, S)' : 'Y(t, S)';
       const thrLatex = isLogN ? '\\ln D_f' : 'D_f';
+      const muEqLatex = stressTermLatex
+        ? `\\begin{aligned} ${respLatex} &\\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right) \\\\ \\mu(t, S) &= ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,${phiLatex}\\,${stressTermLatex} \\end{aligned}`
+        : `${respLatex} \\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right), \\quad \\mu(t, S) = ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,${phiLatex}`;
       const formulaHtml =
-        formulaStep(`파괴 열화 ${isLogN ? '로그정규' : '정규'} 분포 모델 (JMP 표준)`, `${respLatex} \\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right), \\quad \\mu(t, S) = ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,${phiLatex}${stressTermLatex ? '\\,' + stressTermLatex : ''}`) +
-        formulaStep('임계값 도달 고장 확률 & z-공간 Delta Method 신뢰구간', `F(t\\mid S_{\\text{use}}) = \\Phi\\!\\left(z(t)\\right), \\quad z(t) = ${localState.destDirection === 'increasing' ? '+' : '-'}\\frac{\\mu(t, S_{\\text{use}}) - ${thrLatex}}{\\sigma}, \\quad \\text{CI} = \\Phi\\!\\left(z(t) \\pm z_{\\alpha/2}\\,\\text{SE}_z\\right)`);
+        formulaStep(`파괴 열화 ${isLogN ? '로그정규' : '정규'} 분포 모델 (JMP 표준)`, muEqLatex) +
+        formulaStep('임계값 도달 고장 확률 & z-공간 Delta Method 신뢰구간', `\\begin{aligned} F(t\\mid S_{\\text{use}}) &= \\Phi\\!\\left(z(t)\\right), \\quad z(t) = ${localState.destDirection === 'increasing' ? '+' : '-'}\\frac{\\mu(t, S_{\\text{use}}) - ${thrLatex}}{\\sigma} \\\\ \\text{CI} &= \\Phi\\!\\left(z(t) \\pm z_{\\alpha/2}\\,\\text{SE}_z\\right) \\end{aligned}`);
 
       const bxRows = [['B1', res.bxLife.B1], ['B5', res.bxLife.B5], ['B10', res.bxLife.B10], ['B50', res.bxLife.B50], ['B90', res.bxLife.B90]];
 

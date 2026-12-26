@@ -4,7 +4,7 @@
  */
 
 import { analyzeSystemRBD } from '../../engines/system-rbd.js';
-import { analyzeReliabilityGrowth } from '../../engines/reliability-growth.js';
+import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../../engines/reliability-growth.js';
 import { parseTabularText, parseNumericCell } from '../../core/parser.js';
 import { explainSystemRBD, explainReliabilityGrowth } from '../../insights/explainer.js';
 import {
@@ -13,6 +13,7 @@ import {
   fmtInt,
   fmtCI,
   labelWithHelp,
+  termHelp,
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
@@ -73,6 +74,12 @@ const SUB_TABS = [
   { id: 'growth', label: '2. 신뢰성 성장 (Crow-AMSAA)' },
 ];
 
+const GROWTH_GROUPED_PRESET = [
+  [0, 500, 4], [500, 1000, 3], [1000, 1500, 2], [1500, 2000, 2],
+  [2000, 2500, 1], [2500, 3000, 1], [3000, 3500, 2], [3500, 4000, 1],
+  [4000, 4500, 1], [4500, 5000, 1],
+];
+
 const GROWTH_PRESETS = {
   dvt_growth: {
     label: '개발 DVT 성장 시험 (시간 중단 · T=5,000)',
@@ -121,6 +128,7 @@ const localState = {
   rbdPane: 'curves',
   stages: RBD_PRESETS.ev_inverter.stages.map(s => ({ ...s })),
   nextId: 10,
+  growthMode: 'exact',
   growthPreset: 'dvt_growth',
   growthTermType: 'time_terminated',
   growthTotalTime: 5000,
@@ -128,12 +136,15 @@ const localState = {
   growthConf: 90,
   growthPane: 'duane',
   growthRows: GROWTH_PRESETS.dvt_growth.rows.map(r => r.slice()),
+  growthGroupedRows: GROWTH_GROUPED_PRESET.map(r => r.slice()),
 };
 
 function flushGrowthGrid() {
   if (!_growthHot) return;
   try {
-    localState.growthRows = _growthHot.getData().map(r => r.slice());
+    const data = _growthHot.getData().map(r => r.slice());
+    if (localState.growthMode === 'grouped') localState.growthGroupedRows = data;
+    else localState.growthRows = data;
   } catch { /* ignore */ }
 }
 
@@ -143,18 +154,22 @@ export function getSessionSnapshot() {
     ...localState,
     stages: localState.stages.map(s => ({ ...s })),
     growthRows: localState.growthRows.map(r => r.slice()),
+    growthGroupedRows: localState.growthGroupedRows.map(r => r.slice()),
   };
 }
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { stages, growthRows, ...rest } = snap;
+  const { stages, growthRows, growthGroupedRows, ...rest } = snap;
   Object.assign(localState, rest);
   if (Array.isArray(stages) && stages.length > 0) {
     localState.stages = stages.map(s => ({ ...s }));
   }
   if (Array.isArray(growthRows) && growthRows.length > 0) {
     localState.growthRows = growthRows.map(r => r.slice());
+  }
+  if (Array.isArray(growthGroupedRows) && growthGroupedRows.length > 0) {
+    localState.growthGroupedRows = growthGroupedRows.map(r => r.slice());
   }
 }
 
@@ -220,6 +235,7 @@ function renderShell(container, ctx) {
 function renderGrowthTab(body, shellContainer, ctx) {
   const unit = ctx.state.unit;
   const unitShort = unit === '시간' ? 'h' : unit;
+  const isGrouped = localState.growthMode === 'grouped';
 
   body.innerHTML = `
     <div class="grid-cols-1-2">
@@ -229,6 +245,15 @@ function renderGrowthTab(body, shellContainer, ctx) {
           <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
         </div>
 
+        <div class="form-group">
+          ${labelWithHelp('데이터 형식', '개별 누적 고장 시점 또는 주차·단계별 고장 건수 구간 집계(IEC 61164 §6.3)를 선택합니다.', 'rg-mode')}
+          <select id="rg-mode">
+            <option value="exact"${!isGrouped ? ' selected' : ''}>개별 고장 시점 (Exact Times)</option>
+            <option value="grouped"${isGrouped ? ' selected' : ''}>구간 집계 (주차·단계별 건수)</option>
+          </select>
+        </div>
+
+        ${!isGrouped ? `
         <div class="form-group">
           <label for="rg-preset">예제 프리셋</label>
           <select id="rg-preset">
@@ -248,7 +273,10 @@ function renderGrowthTab(body, shellContainer, ctx) {
             ${labelWithHelp(`총 시험시간 T (${unitShort})`, '시간 중단 시 마지막 고장 시점 이상의 총 누적 시간을 입력하세요.', 'rg-total-t')}
             <input type="number" id="rg-total-t" value="${localState.growthTotalTime}" min="0.01" step="any"${localState.growthTermType === 'failure_terminated' ? ' disabled' : ''}>
           </div>
-        </div>
+        </div>` : `
+        <div class="muted-text" style="font-size:0.78rem;padding:0.45rem 0.6rem;border-radius:8px;background:var(--bg-tertiary);border:1px solid var(--border-color);margin-bottom:0.65rem">
+          구간 집계 모드(IEC 61164 §6.3): 각 행에 <code>시작 · 종료 · 고장 건수</code>를 입력하면 프로파일 스코어 방정식으로 MLE 및 Pearson χ² 적합도를 계산합니다.
+        </div>`}
 
         <div class="form-row">
           <div class="form-group">
@@ -256,7 +284,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
             <input type="number" id="rg-goal" value="${escHtml(String(localState.growthTargetMTBF ?? ''))}" min="0.01" step="any" placeholder="선택">
           </div>
           <div class="form-group">
-            ${labelWithHelp('신뢰수준 (%)', '형상모수 β(정확 χ²) 및 달성 순간 MTBF(Fisher 로그) 신뢰구간 수준입니다.', 'rg-conf')}
+            ${labelWithHelp('신뢰수준 (%)', isGrouped ? '관측 Fisher 정보 기반 Wald 로그 신뢰구간 수준입니다.' : '형상모수 β(정확 χ²) 및 달성 순간 MTBF(Fisher 로그) 신뢰구간 수준입니다.', 'rg-conf')}
             <input type="number" id="rg-conf" value="${localState.growthConf}" min="50" max="99.9" step="0.5">
           </div>
         </div>
@@ -275,7 +303,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
         </div>
 
         <div id="rg-grid" style="height:260px;overflow:hidden;margin-bottom:0.75rem"></div>
-        <button type="button" id="rg-run" class="btn btn-primary" style="width:100%">Crow-AMSAA 성장 분석 실행</button>
+        <button type="button" id="rg-run" class="btn btn-primary" style="width:100%">${isGrouped ? '구간 집계 Crow-AMSAA 실행' : 'Crow-AMSAA 성장 분석 실행'}</button>
         <div id="rg-err" style="display:none;margin-top:0.65rem"></div>
       </div>
 
@@ -290,12 +318,14 @@ function renderGrowthTab(body, shellContainer, ctx) {
 
   const initGrid = (rows) => {
     destroyGrowthGrid();
-    const padded = rows.map(r => [r?.[0] ?? '']);
+    const padded = isGrouped
+      ? rows.map(r => [r?.[0] ?? '', r?.[1] ?? '', r?.[2] ?? ''])
+      : rows.map(r => [r?.[0] ?? '']);
     _growthHot = new window.Handsontable(body.querySelector('#rg-grid'), {
       data: padded,
-      colHeaders: [`누적 고장 시점 (${unitShort})`],
-      columns: [{ type: 'numeric' }],
-      colWidths: [180],
+      colHeaders: isGrouped ? [`시작 (${unitShort})`, `종료 (${unitShort})`, '고장 건수'] : [`누적 고장 시점 (${unitShort})`],
+      columns: isGrouped ? [{ type: 'numeric' }, { type: 'numeric' }, { type: 'numeric' }] : [{ type: 'numeric' }],
+      colWidths: isGrouped ? [74, 74, 68] : [180],
       rowHeaders: true,
       width: '100%',
       height: 260,
@@ -304,14 +334,19 @@ function renderGrowthTab(body, shellContainer, ctx) {
       licenseKey: 'non-commercial-and-evaluation',
     });
   };
-  initGrid(localState.growthRows);
+  initGrid(isGrouped ? localState.growthGroupedRows : localState.growthRows);
 
   const resetGrowth = () => {
-    const pr = GROWTH_PRESETS[localState.growthPreset] || GROWTH_PRESETS.dvt_growth;
-    localState.growthTermType = pr.terminationType;
-    localState.growthTotalTime = pr.totalTime;
-    localState.growthTargetMTBF = pr.targetMTBF;
-    localState.growthRows = pr.rows.map(r => r.slice());
+    if (isGrouped) {
+      localState.growthTargetMTBF = 2000;
+      localState.growthGroupedRows = GROWTH_GROUPED_PRESET.map(r => r.slice());
+    } else {
+      const pr = GROWTH_PRESETS[localState.growthPreset] || GROWTH_PRESETS.dvt_growth;
+      localState.growthTermType = pr.terminationType;
+      localState.growthTotalTime = pr.totalTime;
+      localState.growthTargetMTBF = pr.targetMTBF;
+      localState.growthRows = pr.rows.map(r => r.slice());
+    }
     renderGrowthTab(body, shellContainer, ctx);
   };
 
@@ -320,32 +355,51 @@ function renderGrowthTab(body, shellContainer, ctx) {
     const resEl = body.querySelector('#rg-result');
     clearInlineError(errEl);
     try {
-      localState.growthTermType = body.querySelector('#rg-term').value;
-      const ttRaw = body.querySelector('#rg-total-t').value;
-      localState.growthTotalTime = parseFloat(ttRaw);
       const goalRaw = body.querySelector('#rg-goal').value.trim();
       localState.growthTargetMTBF = goalRaw;
       const confVal = parseFloat(body.querySelector('#rg-conf').value);
       localState.growthConf = Number.isFinite(confVal) ? Math.min(99.9, Math.max(50, confVal)) : 90;
 
-      const raw = _growthHot ? _growthHot.getData() : localState.growthRows;
-      localState.growthRows = raw.map(r => r.slice());
-      const fTimes = [];
-      for (const r of raw) {
-        if (!r || r[0] === '' || r[0] === null || r[0] === undefined) continue;
-        const v = parseNumericCell(r[0]);
-        if (Number.isFinite(v)) fTimes.push(v);
-      }
-
-      const res = analyzeReliabilityGrowth(fTimes, {
-        terminationType: localState.growthTermType,
-        totalTime: localState.growthTermType === 'time_terminated' ? localState.growthTotalTime : null,
-        targetMTBF: goalRaw === '' ? null : Number(goalRaw),
-        confidence: localState.growthConf / 100,
-      });
-      if (localState.growthTermType === 'failure_terminated') {
-        const tIn = body.querySelector('#rg-total-t');
-        if (tIn) tIn.value = String(res.totalTime);
+      let res;
+      if (isGrouped) {
+        const raw = _growthHot ? _growthHot.getData() : localState.growthGroupedRows;
+        localState.growthGroupedRows = raw.map(r => r.slice());
+        const ivs = [];
+        for (const r of raw) {
+          if (!r || r[0] === '' || r[0] === null || r[1] === '' || r[1] === null || r[2] === '' || r[2] === null) continue;
+          const s = parseNumericCell(r[0]);
+          const e = parseNumericCell(r[1]);
+          const f = parseNumericCell(r[2]);
+          if (Number.isFinite(s) && Number.isFinite(e) && Number.isFinite(f)) {
+            ivs.push({ start: s, end: e, failures: f });
+          }
+        }
+        res = analyzeGroupedReliabilityGrowth(ivs, {
+          targetMTBF: goalRaw === '' ? null : Number(goalRaw),
+          confidence: localState.growthConf / 100,
+        });
+      } else {
+        localState.growthTermType = body.querySelector('#rg-term').value;
+        const ttRaw = body.querySelector('#rg-total-t').value;
+        localState.growthTotalTime = parseFloat(ttRaw);
+        const raw = _growthHot ? _growthHot.getData() : localState.growthRows;
+        localState.growthRows = raw.map(r => r.slice());
+        const fTimes = [];
+        for (const r of raw) {
+          if (!r || r[0] === '' || r[0] === null || r[0] === undefined) continue;
+          const v = parseNumericCell(r[0]);
+          if (Number.isFinite(v)) fTimes.push(v);
+        }
+        res = analyzeReliabilityGrowth(fTimes, {
+          terminationType: localState.growthTermType,
+          totalTime: localState.growthTermType === 'time_terminated' ? localState.growthTotalTime : null,
+          targetMTBF: goalRaw === '' ? null : Number(goalRaw),
+          confidence: localState.growthConf / 100,
+        });
+        if (localState.growthTermType === 'failure_terminated') {
+          const tIn = body.querySelector('#rg-total-t');
+          if (tIn) tIn.value = String(res.totalTime);
+        }
       }
 
       const insight = explainReliabilityGrowth(res, unit);
@@ -369,17 +423,47 @@ function renderGrowthTab(body, shellContainer, ctx) {
         ? '현실적 도달 불가 (100만 배 초과)'
         : 'β≥1 도달 불가';
 
-      const formulaHtml =
-        formulaStep('NHPP 누적 고장수 & 순간 MTBF (IEC 61164 / Crow-AMSAA)', `N(t) = \\lambda t^{\\beta}, \\quad M_I(t) = \\frac{1}{\\lambda \\beta t^{\\beta-1}} = \\frac{t}{N(t)\\beta}`) +
-        formulaStep('MLE & 불편추정량', `\\hat{\\beta} = \\frac{N}{\\sum_{i=1}^{M} \\ln(T/t_i)}, \\quad \\bar{\\beta} = ${res.terminationType === 'time_terminated' ? '\\frac{N-1}{N}' : '\\frac{N-2}{N}'}\\hat{\\beta}, \\quad \\hat{\\lambda} = \\frac{N}{T^{\\hat{\\beta}}}`) +
-        formulaStep('Cramér–von Mises (C_M²) 적합도 검정', `C_M^2 = \\frac{1}{12M} + \\sum_{i=1}^{M}\\left[\\left(\\frac{t_i}{T}\\right)^{\\bar{\\beta}} - \\frac{2i-1}{2M}\\right]^2 = ${res.cvm.stat.toFixed(4)}`);
+      const formulaHtml = isGrouped
+        ? formulaStep('NHPP 구간 기대 고장수 (IEC 61164 §6.3)', `E_j = \\lambda \\left(t_j^{\\beta} - t_{j-1}^{\\beta}\\right), \\quad \\hat{\\lambda} = \\frac{N}{T^{\\hat{\\beta}}}`) +
+          formulaStep('구간 집계 프로파일 스코어 방정식 (MLE)', `\\sum_{j=1}^{K} n_j \\left[\\frac{t_j^{\\beta}\\ln t_j - t_{j-1}^{\\beta}\\ln t_{j-1}}{t_j^{\\beta} - t_{j-1}^{\\beta}} - \\ln T\\right] = 0`) +
+          formulaStep('Pearson χ² 적합도 검정', `\\chi^2 = \\sum_{j=1}^{K} \\frac{(n_j - E_j)^2}{E_j} = ${res.gof.stat.toFixed(3)}, \\quad df = ${res.gof.df}, \\quad p = ${res.gof.pValue.toFixed(4)}`)
+        : formulaStep('NHPP 누적 고장수 & 순간 MTBF (IEC 61164 / Crow-AMSAA)', `N(t) = \\lambda t^{\\beta}, \\quad M_I(t) = \\frac{1}{\\lambda \\beta t^{\\beta-1}} = \\frac{t}{N(t)\\beta}`) +
+          formulaStep('MLE & 불편추정량', `\\hat{\\beta} = \\frac{N}{\\sum_{i=1}^{M} \\ln(T/t_i)}, \\quad \\bar{\\beta} = ${res.terminationType === 'time_terminated' ? '\\frac{N-1}{N}' : '\\frac{N-2}{N}'}\\hat{\\beta}, \\quad \\hat{\\lambda} = \\frac{N}{T^{\\hat{\\beta}}}`) +
+          formulaStep('Cramér–von Mises (C_M²) 적합도 검정', `C_M^2 = \\frac{1}{12M} + \\sum_{i=1}^{M}\\left[\\left(\\frac{t_i}{T}\\right)^{\\bar{\\beta}} - \\frac{2i-1}{2M}\\right]^2 = ${res.cvm.stat.toFixed(4)}`);
+
+      const historyTableHtml = isGrouped
+        ? `<table class="compact-ci-table" data-export-table="crow-amsaa-grouped.csv">
+            <thead><tr><th class="nowrap-cell">구간 (${escHtml(unitShort)})</th><th class="nowrap-cell">관측 고장 (n_j)</th><th class="nowrap-cell">기대 고장 (E_j)</th><th class="nowrap-cell">χ² 기여</th></tr></thead>
+            <tbody>
+              ${res.intervals.map(iv => `<tr>
+                <td class="nowrap-cell">${fmtNum(iv.start, 0)} ~ ${fmtNum(iv.end, 0)}</td>
+                <td class="nowrap-cell">${iv.failures}</td>
+                <td class="nowrap-cell">${iv.expected.toFixed(2)}</td>
+                <td class="nowrap-cell">${iv.chi2Contrib.toFixed(3)}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>`
+        : `<table class="compact-ci-table" data-export-table="crow-amsaa-history.csv">
+            <thead><tr><th class="nowrap-cell">순번 (i)</th><th class="nowrap-cell">누적 고장 시점 t_i (${escHtml(unitShort)})</th><th class="nowrap-cell">누적 MTBF (t_i / i)</th><th class="nowrap-cell">예측 순간 MTBF</th></tr></thead>
+            <tbody>
+              ${res.duanePoints.map(pt => {
+                const inst = 1 / (res.lambdaMLE * res.betaMLE * Math.pow(pt.t, res.betaMLE - 1));
+                return `<tr>
+                  <td class="nowrap-cell">${pt.n}</td>
+                  <td class="nowrap-cell">${fmtNum(pt.t, 1)}</td>
+                  <td class="nowrap-cell">${fmtNum(pt.cumMTBF, 1)}</td>
+                  <td class="nowrap-cell">${fmtNum(inst, 1)}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>`;
 
       resEl.innerHTML = `
         <div class="glass-card">
           <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('rg-res', localState.growthConf)}</div>
           ${renderMetricStrip([
             {
-              label: `형상모수 β (${confPct}% χ² CI)`,
+              label: isGrouped ? `형상모수 β (${confPct}% Wald CI)` : `형상모수 β (${confPct}% χ² CI)`,
               value: res.betaMLE.toFixed(3),
               sub: `CI ${fmtCI(res.betaCI[0], res.betaCI[1], 3)}`,
               tone: res.growthStatus === 'growing' ? 'success' : (res.growthStatus === 'deteriorating' ? 'danger' : 'warning'),
@@ -395,12 +479,19 @@ function renderGrowthTab(body, shellContainer, ctx) {
               value: res.growthRate.toFixed(3),
               sub: projSub,
             },
-            {
-              label: '적합도 C_M² (α=5%)',
-              value: res.cvm.stat.toFixed(4),
-              sub: `임계 ${res.cvm.crit05.toFixed(4)} · ${res.cvm.passed ? '통과' : '기각'}`,
-              tone: res.cvm.passed ? 'success' : 'warning',
-            },
+            isGrouped
+              ? {
+                  label: `적합도 χ² (df=${res.gof.df})`,
+                  value: res.gof.stat.toFixed(3),
+                  sub: `임계 ${res.gof.crit05.toFixed(3)} · ${res.gof.passed ? '통과' : '기각'}`,
+                  tone: res.gof.passed ? 'success' : 'warning',
+                }
+              : {
+                  label: '적합도 C_M² (α=5%)',
+                  value: res.cvm.stat.toFixed(4),
+                  sub: `임계 ${res.cvm.crit05.toFixed(4)} · ${res.cvm.passed ? '통과' : '기각'}`,
+                  tone: res.cvm.passed ? 'success' : 'warning',
+                },
           ])}
           <div style="margin:-0.3rem 0 0.65rem">${growthBadge}</div>
           ${renderInsightCard(insight, 'system-growth')}
@@ -411,7 +502,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
           <div class="seg-tabs">
             <button type="button" class="seg-btn${activePane === 'duane' ? ' active' : ''}" data-pane="duane">Duane 로그-로그 플롯</button>
             <button type="button" class="seg-btn${activePane === 'cum' ? ' active' : ''}" data-pane="cum">누적 고장수 N(t)</button>
-            <button type="button" class="seg-btn${activePane === 'table' ? ' active' : ''}" data-pane="table">고장 이력 표</button>
+            <button type="button" class="seg-btn${activePane === 'table' ? ' active' : ''}" data-pane="table">${isGrouped ? '구간 집계 표' : '고장 이력 표'}</button>
             <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
           </div>
 
@@ -426,22 +517,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
           </div>
 
           <div class="seg-pane${activePane === 'table' ? ' active' : ''}" data-pane="table">
-            <div class="table-wrapper">
-              <table class="compact-ci-table" data-export-table="crow-amsaa-history.csv">
-                <thead><tr><th class="nowrap-cell">순번 (i)</th><th class="nowrap-cell">누적 고장 시점 t_i (${escHtml(unitShort)})</th><th class="nowrap-cell">누적 MTBF (t_i / i)</th><th class="nowrap-cell">예측 순간 MTBF</th></tr></thead>
-                <tbody>
-                  ${res.duanePoints.map(pt => {
-                    const inst = 1 / (res.lambdaMLE * res.betaMLE * Math.pow(pt.t, res.betaMLE - 1));
-                    return `<tr>
-                      <td class="nowrap-cell">${pt.n}</td>
-                      <td class="nowrap-cell">${fmtNum(pt.t, 1)}</td>
-                      <td class="nowrap-cell">${fmtNum(pt.cumMTBF, 1)}</td>
-                      <td class="nowrap-cell">${fmtNum(inst, 1)}</td>
-                    </tr>`;
-                  }).join('')}
-                </tbody>
-              </table>
-            </div>
+            <div class="table-wrapper">${historyTableHtml}</div>
           </div>
 
           <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
@@ -449,9 +525,13 @@ function renderGrowthTab(body, shellContainer, ctx) {
           </div>
 
           ${renderAuditMeta([
-            `고장 건수: ${res.nFailures}건 · 종료 시점 T=${fmtInt(res.totalTime)}${unitShort} (${res.terminationType === 'time_terminated' ? '시간 중단' : '고장 중단'})`,
-            `불편 β̄=${res.betaUnbiased.toFixed(3)} · Laplace p=${res.laplace.pValue < 0.0001 ? '<0.0001' : res.laplace.pValue.toFixed(4)}`,
-            `IEC 61164 / MIL-HDBK-189C 기준`,
+            isGrouped
+              ? `구간 수: ${res.nIntervals}개 · 총 고장: ${res.nFailures}건 · 종료 T=${fmtInt(res.totalTime)}${unitShort}`
+              : `고장 건수: ${res.nFailures}건 · 종료 시점 T=${fmtInt(res.totalTime)}${unitShort} (${res.terminationType === 'time_terminated' ? '시간 중단' : '고장 중단'})`,
+            isGrouped
+              ? `Grouped MLE · Pearson χ² p=${res.gof.pValue < 0.0001 ? '<0.0001' : res.gof.pValue.toFixed(4)}`
+              : `불편 β̄=${res.betaUnbiased.toFixed(3)} · Laplace p=${res.laplace.pValue < 0.0001 ? '<0.0001' : res.laplace.pValue.toFixed(4)}`,
+            `Test-Find-Test 추적 모델 · IEC 61164 / MIL-HDBK-189C`,
           ])}
         </div>
       `;
@@ -492,11 +572,16 @@ function renderGrowthTab(body, shellContainer, ctx) {
     }
   };
 
-  body.querySelector('#rg-preset').addEventListener('change', (e) => {
+  body.querySelector('#rg-mode').addEventListener('change', (e) => {
+    flushGrowthGrid();
+    localState.growthMode = e.target.value === 'grouped' ? 'grouped' : 'exact';
+    renderGrowthTab(body, shellContainer, ctx);
+  });
+  body.querySelector('#rg-preset')?.addEventListener('change', (e) => {
     localState.growthPreset = e.target.value;
     resetGrowth();
   });
-  body.querySelector('#rg-term').addEventListener('change', (e) => {
+  body.querySelector('#rg-term')?.addEventListener('change', (e) => {
     localState.growthTermType = e.target.value;
     const tIn = body.querySelector('#rg-total-t');
     if (tIn) {
@@ -515,41 +600,64 @@ function renderGrowthTab(body, shellContainer, ctx) {
   });
   body.querySelector('#rg-add-row').addEventListener('click', () => {
     if (!_growthHot) return;
-    localState.growthRows = [..._growthHot.getData(), ['']];
-    initGrid(localState.growthRows);
+    if (isGrouped) {
+      const cur = _growthHot.getData();
+      const lastEnd = cur.length > 0 ? parseNumericCell(cur[cur.length - 1][1]) : 0;
+      const start = Number.isFinite(lastEnd) ? lastEnd : 0;
+      localState.growthGroupedRows = [...cur, [start, start + 500, 0]];
+      initGrid(localState.growthGroupedRows);
+    } else {
+      localState.growthRows = [..._growthHot.getData(), ['']];
+      initGrid(localState.growthRows);
+    }
   });
   body.querySelector('#rg-del-row').addEventListener('click', () => {
     if (!_growthHot || _growthHot.countRows() <= 1) return;
-    localState.growthRows = _growthHot.getData().slice(0, -1);
-    initGrid(localState.growthRows);
+    const sliced = _growthHot.getData().slice(0, -1);
+    if (isGrouped) localState.growthGroupedRows = sliced;
+    else localState.growthRows = sliced;
+    initGrid(sliced);
   });
   body.querySelector('#rg-csv-tpl').addEventListener('click', () => {
-    downloadCSV('rea-crow-amsaa-template.csv', [`누적고장시점(${unitShort})`], GROWTH_PRESETS.dvt_growth.rows);
-    showToast('Crow-AMSAA CSV 샘플 양식을 다운로드했습니다.');
+    if (isGrouped) {
+      downloadCSV('rea-crow-amsaa-grouped-template.csv', [`시작(${unitShort})`, `종료(${unitShort})`, '고장건수'], GROWTH_GROUPED_PRESET);
+      showToast('구간 집계 Crow-AMSAA CSV 샘플 양식을 다운로드했습니다.');
+    } else {
+      downloadCSV('rea-crow-amsaa-template.csv', [`누적고장시점(${unitShort})`], GROWTH_PRESETS.dvt_growth.rows);
+      showToast('Crow-AMSAA CSV 샘플 양식을 다운로드했습니다.');
+    }
   });
   body.querySelector('#rg-paste').addEventListener('click', () => {
     openPasteModal({
-      title: '누적 고장 시점 붙여넣기',
-      placeholder: '120\n290\n510\n820 (또는 순번\\t시간 2열)',
+      title: isGrouped ? '구간 집계 데이터 붙여넣기 (시작, 종료, 고장수)' : '누적 고장 시점 붙여넣기',
+      placeholder: isGrouped ? '0\t500\t4\n500\t1000\t3\n1000\t1500\t2' : '120\n290\n510\n820 (또는 순번\\t시간 2열)',
       onApply: (text) => {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _growthHot) {
-          let useCol = 0;
-          const twoColRows = parsed.rows.filter(r => r.length >= 2 && Number.isFinite(parseNumericCell(r[1])) && parseNumericCell(r[1]) > 0);
-          if (twoColRows.length >= Math.max(2, parsed.rows.length * 0.8)) {
-            const col0Seq = twoColRows.every((r, idx) => {
-              const v0 = parseNumericCell(r[0]);
-              return !Number.isFinite(v0) || (Number.isInteger(v0) && Math.abs(v0 - (idx + 1)) <= 1);
-            });
-            if (col0Seq) useCol = 1;
+          if (isGrouped) {
+            const copy = parsed.rows.map(r => [r[0] ?? '', r[1] ?? '', r[2] ?? '']);
+            localState.growthGroupedRows = copy;
+            initGrid(copy);
+            showToast(`구간 집계 ${copy.length}개 행을 불러와 분석했습니다.`);
+            run();
+          } else {
+            let useCol = 0;
+            const twoColRows = parsed.rows.filter(r => r.length >= 2 && Number.isFinite(parseNumericCell(r[1])) && parseNumericCell(r[1]) > 0);
+            if (twoColRows.length >= Math.max(2, parsed.rows.length * 0.8)) {
+              const col0Seq = twoColRows.every((r, idx) => {
+                const v0 = parseNumericCell(r[0]);
+                return !Number.isFinite(v0) || (Number.isInteger(v0) && Math.abs(v0 - (idx + 1)) <= 1);
+              });
+              if (col0Seq) useCol = 1;
+            }
+            const copy = parsed.rows.map(r => [r[useCol] ?? r[0]]);
+            localState.growthRows = copy;
+            initGrid(copy);
+            showToast(useCol === 1
+              ? `2열(누적 고장 시점)을 자동 인식해 ${copy.length}개 행을 불러왔습니다.`
+              : `${copy.length}개 행을 불러와 분석했습니다.`);
+            run();
           }
-          const copy = parsed.rows.map(r => [r[useCol] ?? r[0]]);
-          localState.growthRows = copy;
-          initGrid(copy);
-          showToast(useCol === 1
-            ? `2열(누적 고장 시점)을 자동 인식해 ${copy.length}개 행을 불러왔습니다.`
-            : `${copy.length}개 행을 불러와 분석했습니다.`);
-          run();
         }
       },
     });
@@ -559,12 +667,22 @@ function renderGrowthTab(body, shellContainer, ctx) {
     if (!file || typeof window.XLSX === 'undefined' || !_growthHot) { e.target.value = ''; return; }
     const wb = window.XLSX.read(await file.arrayBuffer());
     const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
-    const dataOnly = rows.filter(r => r.length >= 1 && Number.isFinite(parseNumericCell(r[0]))).map(r => [r[0]]);
-    if (dataOnly.length > 0) {
-      localState.growthRows = dataOnly;
-      initGrid(dataOnly);
-      showToast(`${file.name}에서 ${dataOnly.length}개 행을 불러와 분석했습니다.`);
-      run();
+    if (isGrouped) {
+      const dataOnly = rows.filter(r => r.length >= 3 && Number.isFinite(parseNumericCell(r[0]))).map(r => [r[0], r[1], r[2]]);
+      if (dataOnly.length > 0) {
+        localState.growthGroupedRows = dataOnly;
+        initGrid(dataOnly);
+        showToast(`${file.name}에서 구간 ${dataOnly.length}개 행을 불러와 분석했습니다.`);
+        run();
+      }
+    } else {
+      const dataOnly = rows.filter(r => r.length >= 1 && Number.isFinite(parseNumericCell(r[0]))).map(r => [r[0]]);
+      if (dataOnly.length > 0) {
+        localState.growthRows = dataOnly;
+        initGrid(dataOnly);
+        showToast(`${file.name}에서 ${dataOnly.length}개 행을 불러와 분석했습니다.`);
+        run();
+      }
     }
     e.target.value = '';
   });
@@ -648,6 +766,7 @@ function renderRbdSvg(res) {
       const frameH = stackH + 44;
 
       const cfgTag = st.config === 'parallel' ? `병렬 1-of-${st.n}` : `${st.k}-of-${st.n} 중복`;
+      const ccfTag = st.ccfBeta > 0 ? ` · CCF ${Math.round(st.ccfBeta * 100)}%` : '';
       const unitLbl = st.name.length > 14 ? `${st.name.slice(0, 13)}…` : st.name;
 
       // 이전 스테이지 -> 좌측 분기 레일
@@ -690,7 +809,7 @@ function renderRbdSvg(res) {
       });
 
       // 하단 합산 신뢰도 및 구조 표기
-      parts.push(`<text x="${cx}" y="${frameTop + frameH - 7}" text-anchor="middle" font-size="9.8" font-weight="700" fill="${valColor}">${escHtml(cfgTag)} · R ${(st.rStageMission * 100).toFixed(2)}%</text>`);
+      parts.push(`<text x="${cx}" y="${frameTop + frameH - 7}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${valColor}">${escHtml(cfgTag + ccfTag)} · R ${(st.rStageMission * 100).toFixed(2)}%</text>`);
 
       prevEndX = railR;
       curX = curX + frameW + gap;
@@ -751,6 +870,7 @@ function renderRbdTab(body, shellContainer, ctx) {
         ${paramInputs}
         ${isDup ? `<label>총 수량 (n)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="n" value="${st.n ?? 2}" min="2" max="20" step="1"></label>` : ''}
         ${st.config === 'k_of_n' ? `<label>필요 수량 (k)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="k" value="${st.k ?? 2}" min="1" max="${st.n ?? 3}" step="1"></label>` : ''}
+        ${isDup ? `<label>CCF β (%)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="1" title="공통원인고장(IEC 61508-6 β-factor, 0=독립 가정)"></label>` : ''}
         ${localState.allocationMethod === 'weighted' ? `<label>배분 가중치<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="weight" value="${st.weight ?? 1}" min="0.01" step="any"></label>` : ''}
       </div>
     </div>`;
@@ -825,6 +945,9 @@ function renderRbdTab(body, shellContainer, ctx) {
             localState.stages[i].k = Math.min(nVal, Math.max(1, localState.stages[i].k || 1));
           }
           paintBlocks();
+        } else if (f === 'ccfBetaPct') {
+          const pct = parseFloat(el.value);
+          localState.stages[i].ccfBeta = Number.isFinite(pct) ? Math.max(0, Math.min(0.99, pct / 100)) : 0;
         } else {
           localState.stages[i][f] = parseFloat(el.value);
         }
@@ -900,6 +1023,7 @@ function renderRbdTab(body, shellContainer, ctx) {
       const bn = res.bottleneckStage;
       const formulaHtml =
         formulaStep('계층형 Series-Parallel 시스템 신뢰도', `R_{\\text{sys}}(t) = \\prod_{i=1}^{M} R_{\\text{stage},i}(t), \\quad R_{k\\text{-of-}n}(t) = \\sum_{j=k}^{n}\\binom{n}{j} r_i(t)^j (1-r_i(t))^{n-j}`) +
+        (res.hasAnyCCF ? formulaStep('공통원인고장 CCF β-factor 모델 (IEC 61508-6 일반화)', `R_{\\text{stage}}^{\\text{CCF}}(t) = r_i(t)^{\\beta_{\\text{ccf}}} \\cdot R_{k\\text{-of-}n}\\!\\left(r_i(t)^{1-\\beta_{\\text{ccf}}}\\right)`) : '') +
         formulaStep('Birnbaum & Criticality 중요도', `I_{B,i} = \\frac{\\partial R_{\\text{sys}}}{\\partial R_i}, \\quad I_{CR,i} = I_{B,i} \\cdot \\frac{1 - R_i}{1 - R_{\\text{sys}}}`) +
         formulaStep('누적위험도 기반 목표 배분 (ARINC 일반화)', `R_{\\text{stage},i}^*(t_M) = \\left[R_{\\text{sys}}^*(t_M)\\right]^{w_i}, \\quad w_i = \\frac{-\\ln R_i(t_M)}{\\sum_m (-\\ln R_m(t_M))}`);
 
@@ -935,7 +1059,7 @@ function renderRbdTab(body, shellContainer, ctx) {
           ${unit === '시간' ? `
           <div class="std-rate-strip">
             <span class="std-rate-item">임무시간(@${fmtInt(res.missionTime)}h) 불량률: <strong>${fmtInt(res.ppmMission)} ppm</strong></span>
-            <span class="std-rate-item">등가 평균 FIT: <strong>${fmtInt(res.equivFitMission)} FIT</strong></span>
+            <span class="std-rate-item">${termHelp('등가 평균 FIT', '임무시간 t_M 구간의 평균 고장률 h̄ = -ln(R_sys(t_M))/t_M × 10⁹입니다. 마모형(β>1)은 시점에 따라 순간 고장률이 증가하므로 t_M 구간 평균치로 해석하세요.')}: <strong>${fmtInt(res.equivFitMission)} FIT</strong></span>
             <span class="std-rate-item">연환산 AFR: <strong>${res.afrMission.toFixed(2)}%</strong></span>
           </div>` : ''}
           ${renderInsightCard(insight, 'system-rbd')}
