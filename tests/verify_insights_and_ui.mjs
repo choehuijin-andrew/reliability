@@ -753,6 +753,8 @@ check('Phase 3 System RBD tab, handoffs, charts, and CSS wired cleanly',
   sysViewSrc.includes('analyzeSystemRBD') &&
   sysViewSrc.includes('ctx.state.unit') &&
   sysViewSrc.includes('renderRbdSvg') &&
+  sysViewSrc.includes('stroke-dasharray="4 3"') &&
+  sysViewSrc.includes('rUnitMission') &&
   chartsSrc.includes('drawRbdCurves') &&
   chartsSrc.includes('drawRbdImportance') &&
   anaViewSrc.includes('ana-to-rbd') &&

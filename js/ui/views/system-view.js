@@ -158,51 +158,132 @@ function renderGrowthPlaceholder(body) {
 
 function renderRbdSvg(res) {
   const stages = res.stages;
-  const colW = 148;
-  const startX = 64;
-  const midY = 72;
-  const svgW = Math.max(420, startX * 2 + stages.length * colW);
-  const svgH = 144;
+  const startX = 56;
+  const endPad = 56;
+  const gap = 28;
+  const unitH = 34;
+  const unitGap = 10;
 
-  const nodes = stages.map((st, idx) => {
-    const cx = startX + idx * colW + colW / 2;
-    const x = cx - 54;
-    const w = 108;
+  const getVisualCount = (st) => {
+    if (st.config === 'series' || st.n <= 1) return 1;
+    return st.n <= 4 ? st.n : 4; // #1, #2, ellipsis, #n
+  };
+
+  let maxRows = 1;
+  for (const st of stages) {
+    maxRows = Math.max(maxRows, getVisualCount(st));
+  }
+  const maxStackH = maxRows * unitH + (maxRows - 1) * unitGap;
+  const topPad = 48;
+  const botPad = 38;
+  const svgH = Math.max(176, topPad + maxStackH + botPad);
+  const midY = topPad + maxStackH / 2;
+
+  let curX = startX;
+  let prevEndX = 28;
+  const parts = [];
+
+  stages.forEach((st) => {
+    const isParallel = st.config !== 'series' && st.n >= 2;
     const stroke = st.isBottleneck ? 'var(--danger)' : (st.needsImprovement ? 'var(--warning)' : 'var(--border-color-hover)');
     const fill = st.isBottleneck ? 'var(--danger-bg)' : 'var(--bg-secondary)';
-    const cfgTxt = st.config === 'series' ? '단일' : st.config === 'parallel' ? `병렬 1-of-${st.n}` : `${st.k}-of-${st.n}`;
-    const shortName = st.name.length > 11 ? `${st.name.slice(0, 10)}…` : st.name;
+    const valColor = st.isBottleneck ? 'var(--danger)' : 'var(--accent-color)';
+    const shortName = st.name.length > 12 ? `${st.name.slice(0, 11)}…` : st.name;
 
-    // 중복 블록 표현용 배경 겹침 사각형
-    const dupRects = st.n >= 2
-      ? `<rect x="${x + 5}" y="${midY - 37}" width="${w}" height="64" rx="8" fill="var(--bg-tertiary)" stroke="${stroke}" stroke-width="1" opacity="0.65"/>`
-      : '';
-    const lineLeft = idx === 0
-      ? `<line x1="28" y1="${midY}" x2="${x}" y2="${midY}" stroke="var(--text-muted)" stroke-width="2"/>`
-      : `<line x1="${x - 40}" y1="${midY}" x2="${x}" y2="${midY}" stroke="var(--text-muted)" stroke-width="2"/>`;
-    const badge = st.isBottleneck
-      ? `<rect x="${cx - 24}" y="12" width="48" height="16" rx="8" fill="var(--danger)"/><text x="${cx}" y="23.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff">병목</text>`
-      : '';
-    return `
-      ${badge}
-      ${lineLeft}
-      ${dupRects}
-      <rect x="${x}" y="${midY - 32}" width="${w}" height="64" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${st.isBottleneck ? 2.2 : 1.5}"/>
-      <text x="${cx}" y="${midY - 12}" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--text-primary)">${escHtml(shortName)}</text>
-      <text x="${cx}" y="${midY + 4}" text-anchor="middle" font-size="10" fill="var(--text-muted)">${escHtml(cfgTxt)}</text>
-      <text x="${cx}" y="${midY + 21}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${st.isBottleneck ? 'var(--danger)' : 'var(--accent-color)'}">${(st.rStageMission * 100).toFixed(2)}%</text>
-    `;
-  }).join('');
+    if (!isParallel) {
+      const w = 114;
+      const h = 64;
+      const x = curX;
+      const cx = x + w / 2;
+      parts.push(`<line x1="${prevEndX}" y1="${midY}" x2="${x}" y2="${midY}" stroke="var(--text-muted)" stroke-width="2"/>`);
+      if (st.isBottleneck) {
+        parts.push(`<rect x="${cx - 22}" y="${midY - h / 2 - 21}" width="44" height="16" rx="8" fill="var(--danger)"/><text x="${cx}" y="${midY - h / 2 - 9.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff">병목</text>`);
+      }
+      parts.push(`
+        <rect x="${x}" y="${midY - h / 2}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${st.isBottleneck ? 2.2 : 1.5}"/>
+        <text x="${cx}" y="${midY - 11}" text-anchor="middle" font-size="11.2" font-weight="700" fill="var(--text-primary)">${escHtml(shortName)}</text>
+        <text x="${cx}" y="${midY + 4}" text-anchor="middle" font-size="9.8" fill="var(--text-muted)">단일</text>
+        <text x="${cx}" y="${midY + 21}" text-anchor="middle" font-size="11.2" font-weight="700" fill="${valColor}">${(st.rStageMission * 100).toFixed(2)}%</text>
+      `);
+      prevEndX = x + w;
+      curX = prevEndX + gap;
+    } else {
+      const frameW = 154;
+      const boxW = 112;
+      const railL = curX + 10;
+      const railR = curX + frameW - 10;
+      const boxX = curX + (frameW - boxW) / 2;
+      const cx = curX + frameW / 2;
 
-  const lastX = startX + (stages.length - 1) * colW + colW / 2 + 54;
+      const items = st.n <= 4
+        ? Array.from({ length: st.n }, (_, i) => ({ type: 'unit', num: i + 1 }))
+        : [{ type: 'unit', num: 1 }, { type: 'unit', num: 2 }, { type: 'ellipsis' }, { type: 'unit', num: st.n }];
+
+      const stackH = items.length * unitH + (items.length - 1) * unitGap;
+      const stackTop = midY - stackH / 2;
+      const frameTop = stackTop - 22;
+      const frameH = stackH + 44;
+
+      const cfgTag = st.config === 'parallel' ? `병렬 1-of-${st.n}` : `${st.k}-of-${st.n} 중복`;
+      const unitLbl = st.name.length > 9 ? `${st.name.slice(0, 8)}…` : st.name;
+
+      // 이전 스테이지 -> 좌측 분기 레일
+      parts.push(`<line x1="${prevEndX}" y1="${midY}" x2="${railL}" y2="${midY}" stroke="var(--text-muted)" stroke-width="2"/>`);
+
+      // 점선 병렬 그룹 프레임
+      parts.push(`<rect x="${curX}" y="${frameTop}" width="${frameW}" height="${frameH}" rx="10" fill="none" stroke="${stroke}" stroke-width="${st.isBottleneck ? 1.8 : 1.2}" stroke-dasharray="4 3" opacity="0.88"/>`);
+
+      // 병목 배지 / 스테이지 헤더
+      if (st.isBottleneck) {
+        parts.push(`<rect x="${cx - 22}" y="${frameTop - 19}" width="44" height="16" rx="8" fill="var(--danger)"/><text x="${cx}" y="${frameTop - 7.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff">병목</text>`);
+      }
+      parts.push(`<text x="${cx}" y="${frameTop + 14}" text-anchor="middle" font-size="10.2" font-weight="700" fill="var(--text-primary)">${escHtml(shortName)}</text>`);
+
+      // 수직 레일 (첫 행 중앙 ~ 마지막 행 중앙)
+      const firstCY = stackTop + unitH / 2;
+      const lastCY = stackTop + (items.length - 1) * (unitH + unitGap) + unitH / 2;
+      parts.push(`<line x1="${railL}" y1="${firstCY}" x2="${railL}" y2="${lastCY}" stroke="var(--text-muted)" stroke-width="2"/>`);
+      parts.push(`<line x1="${railR}" y1="${firstCY}" x2="${railR}" y2="${lastCY}" stroke="var(--text-muted)" stroke-width="2"/>`);
+
+      // 병렬 분기 노드들
+      items.forEach((it, idx) => {
+        const yTop = stackTop + idx * (unitH + unitGap);
+        const yMid = yTop + unitH / 2;
+        if (it.type === 'ellipsis') {
+          parts.push(`
+            <line x1="${railL}" y1="${yMid}" x2="${railR}" y2="${yMid}" stroke="var(--border-color-hover)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.6"/>
+            <rect x="${boxX + 18}" y="${yMid - 10}" width="${boxW - 36}" height="20" rx="6" fill="var(--bg-tertiary)"/>
+            <text x="${cx}" y="${yMid + 4}" text-anchor="middle" font-size="10" fill="var(--text-muted)">⋮ 총 ${st.n}대</text>
+          `);
+        } else {
+          parts.push(`
+            <line x1="${railL}" y1="${yMid}" x2="${boxX}" y2="${yMid}" stroke="var(--text-muted)" stroke-width="1.6"/>
+            <line x1="${boxX + boxW}" y1="${yMid}" x2="${railR}" y2="${yMid}" stroke="var(--text-muted)" stroke-width="1.6"/>
+            <rect x="${boxX}" y="${yTop}" width="${boxW}" height="${unitH}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="1.3"/>
+            <text x="${cx}" y="${yTop + 13.5}" text-anchor="middle" font-size="9.6" font-weight="600" fill="var(--text-primary)">${escHtml(unitLbl)} #${it.num}</text>
+            <text x="${cx}" y="${yTop + 26.5}" text-anchor="middle" font-size="9.4" fill="var(--text-muted)">r = ${(st.rUnitMission * 100).toFixed(1)}%</text>
+          `);
+        }
+      });
+
+      // 하단 합산 신뢰도 및 구조 표기
+      parts.push(`<text x="${cx}" y="${frameTop + frameH - 7}" text-anchor="middle" font-size="9.8" font-weight="700" fill="${valColor}">${escHtml(cfgTag)} · R ${(st.rStageMission * 100).toFixed(2)}%</text>`);
+
+      prevEndX = railR;
+      curX = curX + frameW + gap;
+    }
+  });
+
+  const svgW = Math.max(440, curX - gap + endPad);
+  const outX = svgW - 20;
   return `<div class="rbd-svg-wrap" aria-label="시스템 신뢰성 블록도">
     <svg viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" xmlns="http://www.w3.org/2000/svg">
       <circle cx="20" cy="${midY}" r="8" fill="var(--accent-color)"/>
       <text x="20" y="${midY + 22}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">IN</text>
-      ${nodes}
-      <line x1="${lastX}" y1="${midY}" x2="${svgW - 28}" y2="${midY}" stroke="var(--text-muted)" stroke-width="2"/>
-      <circle cx="${svgW - 20}" cy="${midY}" r="8" fill="${res.meetsTarget ? 'var(--success)' : 'var(--danger)'}"/>
-      <text x="${svgW - 20}" y="${midY + 22}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">OUT</text>
+      ${parts.join('')}
+      <line x1="${prevEndX}" y1="${midY}" x2="${outX - 8}" y2="${midY}" stroke="var(--text-muted)" stroke-width="2"/>
+      <circle cx="${outX}" cy="${midY}" r="8" fill="${res.meetsTarget ? 'var(--success)' : 'var(--danger)'}"/>
+      <text x="${outX}" y="${midY + 22}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">OUT</text>
     </svg>
   </div>`;
 }
