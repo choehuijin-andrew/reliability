@@ -2100,6 +2100,126 @@ export const Charts = {
       }),
     });
   },
+
+  drawDuanePlot(canvasId, growthResult, unit = '시간') {
+    if (!growthResult?.duaneCurve?.length) return;
+    const p = themePalette();
+    const uShort = unit === '시간' ? 'h' : unit;
+    const curve = growthResult.duaneCurve;
+    const tMin = curve[0].t;
+    const tMax = curve[curve.length - 1].t;
+
+    const datasets = [
+      {
+        label: '실측 누적 MTBF (t_i / i)',
+        data: growthResult.duanePoints.map(pt => ({ x: pt.t, y: pt.cumMTBF })),
+        borderColor: p.red,
+        backgroundColor: p.red,
+        pointRadius: 4.5,
+        pointStyle: 'circle',
+        showLine: false,
+      },
+      {
+        label: 'Crow-AMSAA 순간 MTBF',
+        data: curve.map(pt => ({ x: pt.t, y: pt.instMTBF })),
+        borderColor: p.accent,
+        borderWidth: 2.5,
+        pointRadius: 0,
+        pointStyle: 'line',
+        showLine: true,
+        fill: false,
+      },
+      {
+        label: 'Crow-AMSAA 누적 MTBF',
+        data: curve.map(pt => ({ x: pt.t, y: pt.cumMTBF })),
+        borderColor: p.purple,
+        borderWidth: 1.8,
+        borderDash: [5, 4],
+        pointRadius: 0,
+        pointStyle: 'line',
+        showLine: true,
+        fill: false,
+      },
+    ];
+
+    if (growthResult.projection?.targetMTBF > 0) {
+      const mGoal = growthResult.projection.targetMTBF;
+      datasets.push({
+        label: `목표 MTBF (${Math.round(mGoal).toLocaleString('ko-KR')})`,
+        data: [{ x: tMin, y: mGoal }, { x: tMax, y: mGoal }],
+        borderColor: p.green,
+        borderWidth: 1.6,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        pointStyle: 'line',
+        showLine: true,
+        fill: false,
+      });
+      if (growthResult.projection.status === 'projected' && growthResult.projection.tGoal <= tMax) {
+        datasets.push({
+          label: `예상 도달점 (${Math.round(growthResult.projection.tGoal).toLocaleString('ko-KR')})`,
+          data: [{ x: growthResult.projection.tGoal, y: mGoal }],
+          borderColor: p.green,
+          backgroundColor: p.green,
+          pointRadius: 7,
+          pointStyle: 'triangle',
+          showLine: false,
+        });
+      }
+    }
+
+    this.createOrUpdate(canvasId, {
+      type: 'scatter',
+      data: { datasets },
+      options: baseOptions(`누적 시험 시간 (${uShort}, 로그 눈금)`, `MTBF (${uShort}, 로그 눈금)`, {
+        xScale: { type: 'logarithmic', ticks: { color: p.muted, callback: (v) => fmtNiceLogVal(v) } },
+        yScale: { type: 'logarithmic', ticks: { color: p.muted, callback: (v) => fmtNiceLogVal(v) } },
+        plugins: {
+          legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } },
+        },
+      }),
+    });
+  },
+
+  drawGrowthCumulative(canvasId, growthResult, unit = '시간') {
+    if (!growthResult?.cumCurve?.length) return;
+    const p = themePalette();
+    const uShort = unit === '시간' ? 'h' : unit;
+    const datasets = [
+      {
+        label: '실측 누적 고장수 N(t)',
+        data: growthResult.stepPoints.map(pt => ({ x: pt.t, y: pt.n })),
+        borderColor: p.red,
+        backgroundColor: p.red,
+        borderWidth: 2,
+        pointRadius: 2.5,
+        stepped: 'after',
+        showLine: true,
+        fill: false,
+      },
+      {
+        label: 'NHPP 적합선 (λ t^β)',
+        data: growthResult.cumCurve.map(pt => ({ x: pt.t, y: pt.expectedN })),
+        borderColor: p.accent,
+        borderWidth: 2.4,
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      },
+    ];
+
+    this.createOrUpdate(canvasId, {
+      type: 'line',
+      data: { datasets },
+      options: baseOptions(`누적 시험 시간 (${uShort})`, '누적 고장수 N(t)', {
+        xScale: { min: 0, max: growthResult.totalTime, ticks: { color: p.muted, callback: (v) => Number(v).toLocaleString('ko-KR') } },
+        yScale: { beginAtZero: true },
+        plugins: {
+          legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } } },
+        },
+      }),
+    });
+  },
 };
 
 export { normalPPF };

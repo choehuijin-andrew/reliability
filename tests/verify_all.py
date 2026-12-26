@@ -1222,6 +1222,55 @@ def main():
           rel_err(mcu_s["targetUnitB10"], py_mcu_b10) < 1e-6,
           f"js={mcu_s['targetUnitB10']:.2f}, py={py_mcu_b10:.2f}")
 
+    # ── Group 13: Phase 4 (v3.0) Crow-AMSAA / Duane Reliability Growth vs SciPy ──
+    print("\n[13] Phase 4 (v3.0) Reliability Growth (Crow-AMSAA) Cross-Verification")
+    rg = js["growth"]
+
+    # 13.1 Time-terminated MLE, unbiased beta, chi2 CI, Laplace, CvM, T_goal
+    rt = rg["time"]
+    N_t, T_t = len(rt["times"]), rt["totalTime"]
+    b_t = N_t / sum(math.log(T_t / x) for x in rt["times"])
+    bu_t = ((N_t - 1) / N_t) * b_t
+    lam_t = N_t / (T_t ** b_t)
+    mtbf_t = T_t / (N_t * b_t)
+    ci_lo_t = (stats.chi2.ppf(0.05, 2 * N_t) / (2 * N_t)) * b_t
+    ci_hi_t = (stats.chi2.ppf(0.95, 2 * N_t) / (2 * N_t)) * b_t
+    lap_t = (sum(rt["times"]) / N_t - T_t / 2.0) / (T_t * math.sqrt(1.0 / (12.0 * N_t)))
+    cvm_t = 1.0 / (12.0 * N_t) + sum(((x / T_t) ** bu_t - (2 * (i + 1) - 1) / (2.0 * N_t)) ** 2 for i, x in enumerate(rt["times"]))
+    tgoal_t = T_t * ((2000.0 / mtbf_t) ** (1.0 / (1.0 - b_t)))
+    check("Crow-AMSAA time-terminated matches IEC 61164 / SciPy exactly",
+          rel_err(rt["betaMLE"], b_t) < 1e-8 and
+          rel_err(rt["betaUnbiased"], bu_t) < 1e-8 and
+          rel_err(rt["lambdaMLE"], lam_t) < 1e-8 and
+          rel_err(rt["achievedMTBF"], mtbf_t) < 1e-8 and
+          rel_err(rt["betaCI"][0], ci_lo_t) < 1e-6 and
+          rel_err(rt["betaCI"][1], ci_hi_t) < 1e-6 and
+          abs(rt["laplaceU"] - lap_t) < 1e-8 and
+          abs(rt["cvmStat"] - cvm_t) < 1e-8 and
+          rel_err(rt["projection"]["tGoal"], tgoal_t) < 1e-6,
+          f"js_b={rt['betaMLE']:.5f}, py_b={b_t:.5f}, cvm=({rt['cvmStat']:.5f},{cvm_t:.5f})")
+
+    # 13.2 Failure-terminated MLE, unbiased beta (N-2)/N, chi2 df=2(N-1)
+    rf = rg["fail"]
+    N_f, T_f = len(rf["times"]), rf["times"][-1]
+    M_f = N_f - 1
+    b_f = N_f / sum(math.log(T_f / x) for x in rf["times"][:-1])
+    bu_f = ((N_f - 2) / N_f) * b_f
+    ci_lo_f = (stats.chi2.ppf(0.05, 2 * M_f) / (2 * N_f)) * b_f
+    ci_hi_f = (stats.chi2.ppf(0.95, 2 * M_f) / (2 * N_f)) * b_f
+    cvm_f = 1.0 / (12.0 * M_f) + sum(((x / T_f) ** bu_f - (2 * (i + 1) - 1) / (2.0 * M_f)) ** 2 for i, x in enumerate(rf["times"][:-1]))
+    check("Crow-AMSAA failure-terminated matches MIL-HDBK-189C / SciPy exactly",
+          rel_err(rf["betaMLE"], b_f) < 1e-8 and
+          rel_err(rf["betaUnbiased"], bu_f) < 1e-8 and
+          rel_err(rf["betaCI"][0], ci_lo_f) < 1e-6 and
+          rel_err(rf["betaCI"][1], ci_hi_f) < 1e-6 and
+          abs(rf["cvmStat"] - cvm_f) < 1e-8,
+          f"js_b={rf['betaMLE']:.5f}, py_b={b_f:.5f}, cvm=({rf['cvmStat']:.5f},{cvm_f:.5f})")
+
+    # 13.3 Stagnant HPP blocks T_goal projection
+    check("Crow-AMSAA stagnant (β≈1) sets no_growth guardrail",
+          rg["stagnant"]["projStatus"] == "no_growth" and rg["stagnant"]["growthStatus"] != "growing")
+
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
     print(f"==========================================")

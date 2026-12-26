@@ -191,4 +191,10 @@ export const GLOSSARY = [
     analogy: 'Birnbaum 중요도(I_B)는 부품 1% 개선 시 시스템 개선폭이고, Criticality(I_CR)는 실제 고장 기여 비중입니다.',
     practicalTip: 'I_CR이 가장 높은 병목 블록부터 설계 개선 또는 이중화(병렬/k-of-n)를 적용하면 효율이 극대화됩니다.',
   },
+  {
+    term: 'Crow-AMSAA (신뢰성 성장)',
+    short: '개발 시험 중 고장 수정·개선이 누적될 때 MTBF가 향상되는 속도를 정량화하는 NHPP 모형',
+    analogy: '형상모수 β < 1이면 고장 간격이 점점 길어지는 성장 상태이며, 성장률은 α = 1 - β입니다.',
+    practicalTip: 'β ≥ 1이면 단순 시험 연장으로 목표 MTBF에 도달할 수 없으므로 근본 원인 개선(FRACAS)이 우선입니다.',
+  },
 ];

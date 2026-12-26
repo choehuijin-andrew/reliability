@@ -33,6 +33,7 @@ import {
 } from '../js/engines/warranty.js';
 import { analyzeGeneral, analyzeADT, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
+import { analyzeReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import {
   explainSamplePlan,
   explainAccelerationDesign,
@@ -46,6 +47,7 @@ import {
   explainBurnIn,
   explainDestructiveDegradation,
   explainSystemRBD,
+  explainReliabilityGrowth,
 } from '../js/insights/explainer.js';
 import { computeReliabilityRates } from '../js/ui/components.js';
 
@@ -393,6 +395,22 @@ runScenario('RBD-Mixed-And-Allocation', () => {
   const ins = explainSystemRBD(res, '시간');
   ok('RBD-Mixed-And-Allocation: valid R_sys, B10, MTTF, bottleneck & clean insight',
     res.rSysMission > 0 && res.rSysMission < 1 && res.bxLife.B10 > 0 && res.mttf > 0 && noBadTokens(ins)
+  );
+});
+
+// ── Phase 4 (v3.0) Crow-AMSAA Reliability Growth E2E ──
+runScenario('RG-All-Modes-E2E', () => {
+  const rTime = analyzeReliabilityGrowth([120, 290, 510, 820, 1250, 1800, 2480, 3260, 4190], {
+    terminationType: 'time_terminated', totalTime: 5000, targetMTBF: 2000, confidence: 0.90,
+  });
+  const rFail = analyzeReliabilityGrowth([75, 190, 340, 580, 890, 1280, 1760, 2340, 3020, 3780, 4600], {
+    terminationType: 'failure_terminated', targetMTBF: 2500, confidence: 0.90,
+  });
+  const rStag = analyzeReliabilityGrowth([480, 990, 1480, 2020, 2510, 3010, 3520, 4010, 4490], {
+    terminationType: 'time_terminated', totalTime: 5000, targetMTBF: 2000, confidence: 0.90,
+  });
+  ok('RG-All-Modes-E2E: valid estimates & clean insights',
+    [rTime, rFail, rStag].every(r => Number.isFinite(r.achievedMTBF) && r.achievedMTBF > 0 && noBadTokens(explainReliabilityGrowth(r, '시간')))
   );
 });
 

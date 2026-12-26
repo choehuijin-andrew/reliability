@@ -1230,3 +1230,89 @@ export function explainSystemRBD(res, unit = '시간') {
     reportText: formatReportSummary({ title: '시스템 RBD · 목표 수명 배분 요약', metrics, headline, implications, risks }),
   };
 }
+
+// ──────────────────────────────────────────────────────────────
+// 13. 신뢰성 성장 분석 (Crow-AMSAA / Duane) 해설
+// ──────────────────────────────────────────────────────────────
+export function explainReliabilityGrowth(res, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const confPct = Math.round((res.confidence ?? 0.90) * 100);
+  const fmtIntKR = (v) => (Number.isFinite(v) ? Math.round(v).toLocaleString('ko-KR') : '—');
+  const statusLabel = res.growthStatus === 'growing'
+    ? '신뢰성 성장 중 (β < 1)'
+    : res.growthStatus === 'deteriorating'
+    ? '신뢰성 악화 중 (β > 1)'
+    : '신뢰성 정체 (β ≈ 1)';
+
+  const headline = res.growthStatus === 'growing'
+    ? `[Crow-AMSAA] ${statusLabel}: 형상모수 β = ${res.betaMLE.toFixed(3)}, 현재 달성 순간 MTBF는 약 ${fmtIntKR(res.achievedMTBF)}${unit} (${confPct}% CI: ${fmtIntKR(res.achievedMTBFCI[0])} ~ ${fmtIntKR(res.achievedMTBFCI[1])})입니다.`
+    : `[Crow-AMSAA] ${statusLabel}: 형상모수 β = ${res.betaMLE.toFixed(3)}로 고장 발생률이 개선되지 않고 있습니다 (현재 순간 MTBF ≈ ${fmtIntKR(res.achievedMTBF)}${unit}).`;
+
+  implications.push(
+    `불편추정량 β̄ = ${res.betaUnbiased.toFixed(3)}, Duane 성장률 α = ${res.growthRate.toFixed(3)} (로그-로그 OLS R² = ${res.duane.r2.toFixed(4)}).`
+  );
+  implications.push(
+    `Laplace 추세 검정: U = ${res.laplace.U.toFixed(3)}, p = ${res.laplace.pValue < 0.0001 ? '< 0.0001' : res.laplace.pValue.toFixed(4)} (${res.statisticallySignificantGrowth ? '통계적으로 유의한 성장 확인' : '아직 유의한 성장 미확정'}).`
+  );
+  implications.push(
+    `Cramér–von Mises 적합도 검정: C_M² = ${res.cvm.stat.toFixed(4)} vs 임계값(α=5%) ${res.cvm.crit05.toFixed(4)} → ${res.cvm.passed ? 'NHPP 전력법칙 모형 적합 통과' : '적합 기각(구간별 모형 검토 필요)'}.`
+  );
+  if (res.projection) {
+    const pr = res.projection;
+    if (pr.status === 'already_met') {
+      implications.push(`목표 MTBF(${fmtIntKR(pr.targetMTBF)}${unit})는 현재 누적 시간(${fmtIntKR(res.totalTime)}${unit})에서 이미 달성했습니다.`);
+    } else if (pr.status === 'projected') {
+      implications.push(`목표 MTBF(${fmtIntKR(pr.targetMTBF)}${unit}) 도달 예상 누적 시간은 약 ${fmtIntKR(pr.tGoal)}${unit}(추가 +${fmtIntKR(pr.additionalTime)}${unit}, 예상 추가 고장 약 ${pr.expectedAdditionalFailures.toFixed(1)}건)입니다.`);
+    } else {
+      implications.push(`β ≥ 1 상태에서는 시험을 계속 연장해도 목표 MTBF(${fmtIntKR(pr.targetMTBF)}${unit})에 도달할 수 없습니다. 근본 원인 제거(설계 변경)가 선행되어야 합니다.`);
+    }
+  }
+
+  if (res.growthStatus === 'deteriorating') {
+    risks.push({
+      level: 'danger',
+      title: `신뢰성 악화 추세 (β = ${res.betaMLE.toFixed(3)} > 1)`,
+      detail: '시험이 진행될수록 고장 간격이 짧아지고 있습니다. 설계 변경 부작용, 시험 과부하, 누적 마모를 점검하세요.',
+    });
+  } else if (res.growthStatus === 'stagnant') {
+    risks.push({
+      level: 'warning',
+      title: `신뢰성 정체 구간 (β = ${res.betaMLE.toFixed(3)})`,
+      detail: '고장률이 일정한 HPP 상태에 가깝습니다. 단순 반복 시험보다 고장 원인 개선(FRACAS) 강도를 높이세요.',
+    });
+  } else if (res.statisticallySignificantGrowth) {
+    risks.push({
+      level: 'ok',
+      title: `유의한 신뢰성 성장 확인 (β 상한 ${res.betaCI[1].toFixed(3)} < 1)`,
+      detail: `고장 개선 활동이 통계적으로 입증되었습니다. 목표 MTBF 도달 시점을 계획해 검증 시험(LTFR)으로 전환하세요.`,
+    });
+  } else {
+    risks.push({
+      level: 'info',
+      title: '표본 부족으로 유의 성장 미확정',
+      detail: `β 점추정은 1 미만이지만 ${confPct}% 상한(${res.betaCI[1].toFixed(3)})이 1을 포함합니다. 고장 이력이 더 누적되면 재평가하세요.`,
+    });
+  }
+  if (!res.cvm.passed) {
+    risks.push({
+      level: 'warning',
+      title: `NHPP 적합도 기각 (C_M² = ${res.cvm.stat.toFixed(4)} > ${res.cvm.crit05.toFixed(4)})`,
+      detail: '전체 기간을 단일 성장률로 설명하기 어렵습니다. 대규모 설계 변경 시점 전후로 구간을 나눠 분석하세요.',
+    });
+  }
+
+  const metrics = [
+    { label: '형상모수 β (성장률)', value: `${res.betaMLE.toFixed(3)} (α=${res.growthRate.toFixed(3)})` },
+    { label: `달성 순간 MTBF (${confPct}% CI)`, value: `${fmtIntKR(res.achievedMTBF)}${unit}` },
+    { label: '누적 MTBF (T/N)', value: `${fmtIntKR(res.cumMTBF)}${unit}` },
+    { label: 'C_M² 적합도', value: `${res.cvm.stat.toFixed(4)} (${res.cvm.passed ? '통과' : '기각'})` },
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '신뢰성 성장 분석 (Crow-AMSAA / Duane) 요약', metrics, headline, implications, risks }),
+  };
+}

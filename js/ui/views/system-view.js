@@ -4,21 +4,29 @@
  */
 
 import { analyzeSystemRBD } from '../../engines/system-rbd.js';
-import { explainSystemRBD } from '../../insights/explainer.js';
+import { analyzeReliabilityGrowth } from '../../engines/reliability-growth.js';
+import { parseTabularText, parseNumericCell } from '../../core/parser.js';
+import { explainSystemRBD, explainReliabilityGrowth } from '../../insights/explainer.js';
 import {
   escHtml,
   fmtNum,
   fmtInt,
+  fmtCI,
   labelWithHelp,
+  downloadCSV,
   renderMetricStrip,
   renderInsightCard,
   renderAuditMeta,
+  bindExpandGridToggle,
+  renderConfidenceBar,
+  bindConfidenceBar,
   initSegmentTabs,
   renderKaTeX,
   formulaStep,
   renderInlineError,
   clearInlineError,
   bindCommonInteractions,
+  openPasteModal,
   showToast,
 } from '../components.js';
 import { Charts } from '../charts.js';
@@ -65,6 +73,45 @@ const SUB_TABS = [
   { id: 'growth', label: '2. 신뢰성 성장 (Crow-AMSAA)' },
 ];
 
+const GROWTH_PRESETS = {
+  dvt_growth: {
+    label: '개발 DVT 성장 시험 (시간 중단 · T=5,000)',
+    terminationType: 'time_terminated',
+    totalTime: 5000,
+    targetMTBF: 2000,
+    rows: [
+      [120], [290], [510], [820], [1250], [1800], [2480], [3260], [4190],
+    ],
+  },
+  mil189_failure: {
+    label: 'MIL-HDBK-189 고장 중단 예제 (β<1)',
+    terminationType: 'failure_terminated',
+    totalTime: 4600,
+    targetMTBF: 2500,
+    rows: [
+      [75], [190], [340], [580], [890], [1280], [1760], [2340], [3020], [3780], [4600],
+    ],
+  },
+  stagnant_hpp: {
+    label: '정체 / 비성장 (HPP, β≈1)',
+    terminationType: 'time_terminated',
+    totalTime: 5000,
+    targetMTBF: 2000,
+    rows: [
+      [480], [990], [1480], [2020], [2510], [3010], [3520], [4010], [4490],
+    ],
+  },
+};
+
+let _growthHot = null;
+
+function destroyGrowthGrid() {
+  if (_growthHot) {
+    try { _growthHot.destroy(); } catch { /* ignore */ }
+    _growthHot = null;
+  }
+}
+
 const localState = {
   subTab: 'rbd',
   presetKey: 'ev_inverter',
@@ -74,21 +121,40 @@ const localState = {
   rbdPane: 'curves',
   stages: RBD_PRESETS.ev_inverter.stages.map(s => ({ ...s })),
   nextId: 10,
+  growthPreset: 'dvt_growth',
+  growthTermType: 'time_terminated',
+  growthTotalTime: 5000,
+  growthTargetMTBF: 2000,
+  growthConf: 90,
+  growthPane: 'duane',
+  growthRows: GROWTH_PRESETS.dvt_growth.rows.map(r => r.slice()),
 };
 
+function flushGrowthGrid() {
+  if (!_growthHot) return;
+  try {
+    localState.growthRows = _growthHot.getData().map(r => r.slice());
+  } catch { /* ignore */ }
+}
+
 export function getSessionSnapshot() {
+  flushGrowthGrid();
   return {
     ...localState,
     stages: localState.stages.map(s => ({ ...s })),
+    growthRows: localState.growthRows.map(r => r.slice()),
   };
 }
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { stages, ...rest } = snap;
+  const { stages, growthRows, ...rest } = snap;
   Object.assign(localState, rest);
   if (Array.isArray(stages) && stages.length > 0) {
     localState.stages = stages.map(s => ({ ...s }));
+  }
+  if (Array.isArray(growthRows) && growthRows.length > 0) {
+    localState.growthRows = growthRows.map(r => r.slice());
   }
 }
 
@@ -118,10 +184,14 @@ export function mountSystemView(container, ctx, subTab = null, payload = null) {
 }
 
 export function unmountSystemView() {
+  flushGrowthGrid();
+  destroyGrowthGrid();
   Charts.destroyAll();
 }
 
 function renderShell(container, ctx) {
+  flushGrowthGrid();
+  destroyGrowthGrid();
   Charts.destroyAll();
   container.innerHTML = `
     <div class="sub-tabs">
@@ -134,6 +204,8 @@ function renderShell(container, ctx) {
   `;
   container.querySelectorAll('.sub-tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      flushGrowthGrid();
+      destroyGrowthGrid();
       localState.subTab = btn.dataset.sub;
       if (ctx.syncSubTab) ctx.syncSubTab('system', localState.subTab);
       renderShell(container, ctx);
@@ -142,18 +214,345 @@ function renderShell(container, ctx) {
 
   const body = container.querySelector('#sys-body');
   if (localState.subTab === 'rbd') renderRbdTab(body, container, ctx);
-  else renderGrowthPlaceholder(body);
+  else renderGrowthTab(body, container, ctx);
 }
 
-function renderGrowthPlaceholder(body) {
+function renderGrowthTab(body, shellContainer, ctx) {
+  const unit = ctx.state.unit;
+  const unitShort = unit === '시간' ? 'h' : unit;
+
   body.innerHTML = `
-    <div class="glass-card empty-state" style="padding:2.2rem 1.5rem">
-      <div class="ana-empty-badge" style="margin:0 auto 0.65rem">Phase 4 예정</div>
-      <h3 class="section-title" style="margin:0 0 0.45rem">신뢰성 성장 분석 (Crow-AMSAA / Duane)</h3>
-      <p class="muted-text" style="margin:0;font-size:0.86rem">
-        IEC 61164 / MIL-HDBK-189C 기준 NHPP MLE, 시간/고장 중단 구분, Cramér–von Mises 적합도 검정 및 목표 MTBF 도달 시간 역산 모듈이 Phase 4에서 추가됩니다.
-      </p>
-    </div>`;
+    <div class="grid-cols-1-2">
+      <div class="glass-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;margin-bottom:0.65rem">
+          <h3 class="section-title" style="margin:0">신뢰성 성장 (Crow-AMSAA)</h3>
+          <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
+        </div>
+
+        <div class="form-group">
+          <label for="rg-preset">예제 프리셋</label>
+          <select id="rg-preset">
+            ${Object.entries(GROWTH_PRESETS).map(([k, v]) => `<option value="${k}"${localState.growthPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            ${labelWithHelp('시험 중단 유형', '시간 중단(마지막 고장 후 추가 가동 T)과 고장 중단(T=마지막 고장 시점)에 따라 IEC 61164 보정 계수와 χ² 자유도가 달라집니다.', 'rg-term')}
+            <select id="rg-term">
+              <option value="time_terminated"${localState.growthTermType === 'time_terminated' ? ' selected' : ''}>시간 중단 (Time)</option>
+              <option value="failure_terminated"${localState.growthTermType === 'failure_terminated' ? ' selected' : ''}>고장 중단 (Failure)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            ${labelWithHelp(`총 시험시간 T (${unitShort})`, '시간 중단 시 마지막 고장 시점 이상의 총 누적 시간을 입력하세요.', 'rg-total-t')}
+            <input type="number" id="rg-total-t" value="${localState.growthTotalTime}" min="0.01" step="any"${localState.growthTermType === 'failure_terminated' ? ' disabled' : ''}>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            ${labelWithHelp(`목표 MTBF (${unitShort}, 선택)`, 'β < 1 성장 중일 때 목표 순간 MTBF 도달 예상 누적 시간(T_goal)을 역산합니다.', 'rg-goal')}
+            <input type="number" id="rg-goal" value="${escHtml(String(localState.growthTargetMTBF ?? ''))}" min="0.01" step="any" placeholder="선택">
+          </div>
+          <div class="form-group">
+            ${labelWithHelp('신뢰수준 (%)', '형상모수 β(정확 χ²) 및 달성 순간 MTBF(Fisher 로그) 신뢰구간 수준입니다.', 'rg-conf')}
+            <input type="number" id="rg-conf" value="${localState.growthConf}" min="50" max="99.9" step="0.5">
+          </div>
+        </div>
+
+        <div class="compact-toolbar">
+          <details class="compact-menu compact-menu-left">
+            <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
+            <div class="menu-popover">
+              <button type="button" id="rg-paste" class="menu-item">클립보드 붙여넣기</button>
+              <label class="menu-item">Excel / CSV 파일<input type="file" id="rg-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+              <button type="button" id="rg-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
+            </div>
+          </details>
+          <button type="button" id="rg-add-row" class="btn btn-secondary btn-xs">행 +</button>
+          <button type="button" id="rg-del-row" class="btn btn-secondary btn-xs">행 −</button>
+        </div>
+
+        <div id="rg-grid" style="height:260px;overflow:hidden;margin-bottom:0.75rem"></div>
+        <button type="button" id="rg-run" class="btn btn-primary" style="width:100%">Crow-AMSAA 성장 분석 실행</button>
+        <div id="rg-err" style="display:none;margin-top:0.65rem"></div>
+      </div>
+
+      <div id="rg-result"></div>
+    </div>
+  `;
+
+  bindExpandGridToggle(body, () => {
+    if (_growthHot) _growthHot.render();
+    Charts.resizeAll();
+  });
+
+  const initGrid = (rows) => {
+    destroyGrowthGrid();
+    const padded = rows.map(r => [r?.[0] ?? '']);
+    _growthHot = new window.Handsontable(body.querySelector('#rg-grid'), {
+      data: padded,
+      colHeaders: [`누적 고장 시점 (${unitShort})`],
+      columns: [{ type: 'numeric' }],
+      colWidths: [180],
+      rowHeaders: true,
+      width: '100%',
+      height: 260,
+      stretchH: 'all',
+      minSpareRows: 0,
+      licenseKey: 'non-commercial-and-evaluation',
+    });
+  };
+  initGrid(localState.growthRows);
+
+  const resetGrowth = () => {
+    const pr = GROWTH_PRESETS[localState.growthPreset] || GROWTH_PRESETS.dvt_growth;
+    localState.growthTermType = pr.terminationType;
+    localState.growthTotalTime = pr.totalTime;
+    localState.growthTargetMTBF = pr.targetMTBF;
+    localState.growthRows = pr.rows.map(r => r.slice());
+    renderGrowthTab(body, shellContainer, ctx);
+  };
+
+  const run = () => {
+    const errEl = body.querySelector('#rg-err');
+    const resEl = body.querySelector('#rg-result');
+    clearInlineError(errEl);
+    try {
+      localState.growthTermType = body.querySelector('#rg-term').value;
+      const ttRaw = body.querySelector('#rg-total-t').value;
+      localState.growthTotalTime = parseFloat(ttRaw);
+      const goalRaw = body.querySelector('#rg-goal').value.trim();
+      localState.growthTargetMTBF = goalRaw;
+      const confVal = parseFloat(body.querySelector('#rg-conf').value);
+      localState.growthConf = Number.isFinite(confVal) ? Math.min(99.9, Math.max(50, confVal)) : 90;
+
+      const raw = _growthHot ? _growthHot.getData() : localState.growthRows;
+      localState.growthRows = raw.map(r => r.slice());
+      const fTimes = [];
+      for (const r of raw) {
+        if (!r || r[0] === '' || r[0] === null || r[0] === undefined) continue;
+        const v = parseNumericCell(r[0]);
+        if (Number.isFinite(v)) fTimes.push(v);
+      }
+
+      const res = analyzeReliabilityGrowth(fTimes, {
+        terminationType: localState.growthTermType,
+        totalTime: localState.growthTermType === 'time_terminated' ? localState.growthTotalTime : null,
+        targetMTBF: goalRaw === '' ? null : Number(goalRaw),
+        confidence: localState.growthConf / 100,
+      });
+      if (localState.growthTermType === 'failure_terminated') {
+        const tIn = body.querySelector('#rg-total-t');
+        if (tIn) tIn.value = String(res.totalTime);
+      }
+
+      const insight = explainReliabilityGrowth(res, unit);
+      const confPct = Math.round(res.confidence * 100);
+      const activePane = localState.growthPane || 'duane';
+      const growthBadge = res.growthStatus === 'deteriorating'
+        ? `<span class="goal-badge goal-fail">악화 (β > 1)</span>`
+        : res.growthStatus === 'stagnant'
+        ? `<span class="goal-badge goal-warn">정체 (β ≈ 1)</span>`
+        : res.statisticallySignificantGrowth
+        ? `<span class="goal-badge goal-pass">유의한 신뢰성 성장 (β 상한 &lt; 1)</span>`
+        : `<span class="goal-badge goal-warn">성장 추세 (표본 추가 권장)</span>`;
+
+      const projSub = !res.projection
+        ? `누적 MTBF ${fmtInt(res.cumMTBF)}${unitShort}`
+        : res.projection.status === 'already_met'
+        ? '목표 달성 완료'
+        : res.projection.status === 'projected'
+        ? `목표 T_goal ≈ ${fmtInt(res.projection.tGoal)}${unitShort}`
+        : 'β≥1 도달 불가';
+
+      const formulaHtml =
+        formulaStep('NHPP 누적 고장수 & 순간 MTBF (IEC 61164 / Crow-AMSAA)', `N(t) = \\lambda t^{\\beta}, \\quad M_I(t) = \\frac{1}{\\lambda \\beta t^{\\beta-1}} = \\frac{t}{N(t)\\beta}`) +
+        formulaStep('MLE & 불편추정량', `\\hat{\\beta} = \\frac{N}{\\sum_{i=1}^{M} \\ln(T/t_i)}, \\quad \\bar{\\beta} = ${res.terminationType === 'time_terminated' ? '\\frac{N-1}{N}' : '\\frac{N-2}{N}'}\\hat{\\beta}, \\quad \\hat{\\lambda} = \\frac{N}{T^{\\hat{\\beta}}}`) +
+        formulaStep('Cramér–von Mises (C_M²) 적합도 검정', `C_M^2 = \\frac{1}{12M} + \\sum_{i=1}^{M}\\left[\\left(\\frac{t_i}{T}\\right)^{\\bar{\\beta}} - \\frac{2i-1}{2M}\\right]^2 = ${res.cvm.stat.toFixed(4)}`);
+
+      resEl.innerHTML = `
+        <div class="glass-card">
+          <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('rg-res', localState.growthConf)}</div>
+          ${renderMetricStrip([
+            {
+              label: `형상모수 β (${confPct}% χ² CI)`,
+              value: res.betaMLE.toFixed(3),
+              sub: `CI ${fmtCI(res.betaCI[0], res.betaCI[1], 3)}`,
+              tone: res.growthStatus === 'growing' ? 'success' : (res.growthStatus === 'deteriorating' ? 'danger' : 'warning'),
+            },
+            {
+              label: `달성 순간 MTBF (${confPct}% CI)`,
+              value: `${fmtInt(res.achievedMTBF)} ${unitShort}`,
+              sub: fmtCI(res.achievedMTBFCI[0], res.achievedMTBFCI[1], 0),
+              tone: 'accent',
+            },
+            {
+              label: '성장률 α (1 - β)',
+              value: res.growthRate.toFixed(3),
+              sub: projSub,
+            },
+            {
+              label: '적합도 C_M² (α=5%)',
+              value: res.cvm.stat.toFixed(4),
+              sub: `임계 ${res.cvm.crit05.toFixed(4)} · ${res.cvm.passed ? '통과' : '기각'}`,
+              tone: res.cvm.passed ? 'success' : 'warning',
+            },
+          ])}
+          <div style="margin:-0.3rem 0 0.65rem">${growthBadge}</div>
+          ${renderInsightCard(insight, 'system-growth')}
+          <div style="margin-top:0.65rem;display:flex;gap:0.5rem;flex-wrap:wrap">
+            <button type="button" id="rg-to-ltfr" class="btn btn-secondary btn-xs">달성 MTBF로 LTFR 시료수 검증 →</button>
+          </div>
+
+          <div class="seg-tabs">
+            <button type="button" class="seg-btn${activePane === 'duane' ? ' active' : ''}" data-pane="duane">Duane 로그-로그 플롯</button>
+            <button type="button" class="seg-btn${activePane === 'cum' ? ' active' : ''}" data-pane="cum">누적 고장수 N(t)</button>
+            <button type="button" class="seg-btn${activePane === 'table' ? ' active' : ''}" data-pane="table">고장 이력 표</button>
+            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
+          </div>
+
+          <div class="seg-pane${activePane === 'duane' ? ' active' : ''}" data-pane="duane">
+            <h4 class="chart-title">Duane 로그-로그 플롯 (누적 · 순간 MTBF & 목표 도달 예상)</h4>
+            <div class="chart-container" style="height:280px"><canvas id="rg-duane-chart"></canvas></div>
+          </div>
+
+          <div class="seg-pane${activePane === 'cum' ? ' active' : ''}" data-pane="cum">
+            <h4 class="chart-title">누적 고장수 N(t) 계단선 vs Crow-AMSAA 적합 곡선</h4>
+            <div class="chart-container" style="height:260px"><canvas id="rg-cum-chart"></canvas></div>
+          </div>
+
+          <div class="seg-pane${activePane === 'table' ? ' active' : ''}" data-pane="table">
+            <div class="table-wrapper">
+              <table class="compact-ci-table" data-export-table="crow-amsaa-history.csv">
+                <thead><tr><th class="nowrap-cell">순번 (i)</th><th class="nowrap-cell">누적 고장 시점 t_i (${escHtml(unitShort)})</th><th class="nowrap-cell">누적 MTBF (t_i / i)</th><th class="nowrap-cell">예측 순간 MTBF</th></tr></thead>
+                <tbody>
+                  ${res.duanePoints.map(pt => {
+                    const inst = 1 / (res.lambdaMLE * res.betaMLE * Math.pow(pt.t, res.betaMLE - 1));
+                    return `<tr>
+                      <td class="nowrap-cell">${pt.n}</td>
+                      <td class="nowrap-cell">${fmtNum(pt.t, 1)}</td>
+                      <td class="nowrap-cell">${fmtNum(pt.cumMTBF, 1)}</td>
+                      <td class="nowrap-cell">${fmtNum(inst, 1)}</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
+            <div class="formula-section">${formulaHtml}</div>
+          </div>
+
+          ${renderAuditMeta([
+            `고장 건수: ${res.nFailures}건 · 종료 시점 T=${fmtInt(res.totalTime)}${unitShort} (${res.terminationType === 'time_terminated' ? '시간 중단' : '고장 중단'})`,
+            `불편 β̄=${res.betaUnbiased.toFixed(3)} · Laplace p=${res.laplace.pValue < 0.0001 ? '<0.0001' : res.laplace.pValue.toFixed(4)}`,
+            `IEC 61164 / MIL-HDBK-189C 기준`,
+          ])}
+        </div>
+      `;
+
+      bindConfidenceBar(resEl, 'rg-res', (num) => {
+        localState.growthConf = num;
+        const cIn = body.querySelector('#rg-conf');
+        if (cIn) cIn.value = String(num);
+        run();
+      });
+      bindCommonInteractions(resEl);
+      initSegmentTabs(resEl, (paneId) => {
+        localState.growthPane = paneId;
+        if (paneId === 'duane' || paneId === 'cum') Charts.resizeAll();
+        if (paneId === 'formula') renderKaTeX(resEl);
+      });
+      if (activePane === 'formula') renderKaTeX(resEl);
+
+      Charts.drawDuanePlot('rg-duane-chart', res, unit);
+      Charts.drawGrowthCumulative('rg-cum-chart', res, unit);
+
+      resEl.querySelector('#rg-to-ltfr')?.addEventListener('click', () => {
+        ctx.navigateTo('planning', 'ltfr', { fromGrowth: { mtbf: res.achievedMTBF } });
+      });
+    } catch (e) {
+      Charts.destroyAll();
+      if (resEl) {
+        resEl.innerHTML = `
+          <div class="ana-empty-guide">
+            <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+            <h3 class="section-title" style="margin:0.5rem 0 0.35rem">신뢰성 성장 분석을 완료할 수 없습니다</h3>
+            <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.86rem">${escHtml(e.message)}</p>
+            <button type="button" id="rg-err-reset" class="btn btn-secondary btn-sm">프리셋 기본값 복원</button>
+          </div>`;
+        resEl.querySelector('#rg-err-reset')?.addEventListener('click', resetGrowth);
+      }
+      renderInlineError(errEl, e.message, { resetLabel: '프리셋 기본값 복원', onReset: resetGrowth });
+    }
+  };
+
+  body.querySelector('#rg-preset').addEventListener('change', (e) => {
+    localState.growthPreset = e.target.value;
+    resetGrowth();
+  });
+  body.querySelector('#rg-term').addEventListener('change', (e) => {
+    localState.growthTermType = e.target.value;
+    const tIn = body.querySelector('#rg-total-t');
+    if (tIn) tIn.disabled = localState.growthTermType === 'failure_terminated';
+    run();
+  });
+  body.querySelector('#rg-add-row').addEventListener('click', () => {
+    if (!_growthHot) return;
+    localState.growthRows = [..._growthHot.getData(), ['']];
+    initGrid(localState.growthRows);
+  });
+  body.querySelector('#rg-del-row').addEventListener('click', () => {
+    if (!_growthHot || _growthHot.countRows() <= 1) return;
+    localState.growthRows = _growthHot.getData().slice(0, -1);
+    initGrid(localState.growthRows);
+  });
+  body.querySelector('#rg-csv-tpl').addEventListener('click', () => {
+    downloadCSV('rea-crow-amsaa-template.csv', [`누적고장시점(${unitShort})`], GROWTH_PRESETS.dvt_growth.rows);
+    showToast('Crow-AMSAA CSV 샘플 양식을 다운로드했습니다.');
+  });
+  body.querySelector('#rg-paste').addEventListener('click', () => {
+    openPasteModal({
+      title: '누적 고장 시점 붙여넣기',
+      placeholder: '120\n290\n510\n820',
+      onApply: (text) => {
+        const parsed = parseTabularText(text);
+        if (parsed.rows.length > 0 && _growthHot) {
+          const copy = parsed.rows.map(r => [r[0]]);
+          localState.growthRows = copy;
+          initGrid(copy);
+          showToast(`${copy.length}개 행을 불러와 분석했습니다.`);
+          run();
+        }
+      },
+    });
+  });
+  body.querySelector('#rg-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || typeof window.XLSX === 'undefined' || !_growthHot) { e.target.value = ''; return; }
+    const wb = window.XLSX.read(await file.arrayBuffer());
+    const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+    const dataOnly = rows.filter(r => r.length >= 1 && Number.isFinite(parseNumericCell(r[0]))).map(r => [r[0]]);
+    if (dataOnly.length > 0) {
+      localState.growthRows = dataOnly;
+      initGrid(dataOnly);
+      showToast(`${file.name}에서 ${dataOnly.length}개 행을 불러와 분석했습니다.`);
+      run();
+    }
+    e.target.value = '';
+  });
+  ['#rg-total-t', '#rg-goal', '#rg-conf'].forEach(sel => {
+    body.querySelector(sel)?.addEventListener('change', run);
+    body.querySelector(sel)?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); run(); }
+    });
+  });
+  body.querySelector('#rg-run').addEventListener('click', run);
+  bindCommonInteractions(body);
+  run();
 }
 
 function renderRbdSvg(res) {

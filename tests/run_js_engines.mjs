@@ -11,6 +11,7 @@ import * as ALT from '../js/engines/alt-analysis.js';
 import * as W from '../js/engines/warranty.js';
 import * as DEG from '../js/engines/degradation.js';
 import * as RBD from '../js/engines/system-rbd.js';
+import * as RG from '../js/engines/reliability-growth.js';
 import { computeModifiedAD, computeKaplanMeier, computeMedianRanks } from '../js/core/inference.js';
 import { normalizeObservations, Weibull, computeAICc } from '../js/core/distributions.js';
 import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife, buildNevadaFromDates, normalizeNevadaPasteRows } from '../js/core/parser.js';
@@ -905,6 +906,38 @@ out.systemRbd = {
     targetUnitB10: s.targetUnitB10,
   })),
   weightedTargetProd: rbdWeighted.stages.reduce((p, s) => p * s.targetStageR, 1),
+};
+
+// 13. Phase 4 (v3.0) Reliability Growth (Crow-AMSAA / Duane) cross-verification cases
+const rgTimeTimes = [120, 290, 510, 820, 1250, 1800, 2480, 3260, 4190];
+const rgTime = RG.analyzeReliabilityGrowth(rgTimeTimes, {
+  terminationType: 'time_terminated', totalTime: 5000, targetMTBF: 2000, confidence: 0.90,
+});
+const rgFailTimes = [75, 190, 340, 580, 890, 1280, 1760, 2340, 3020, 3780, 4600];
+const rgFail = RG.analyzeReliabilityGrowth(rgFailTimes, {
+  terminationType: 'failure_terminated', targetMTBF: 2500, confidence: 0.90,
+});
+const rgStagTimes = [480, 990, 1480, 2020, 2510, 3010, 3520, 4010, 4490];
+const rgStag = RG.analyzeReliabilityGrowth(rgStagTimes, {
+  terminationType: 'time_terminated', totalTime: 5000, targetMTBF: 2000, confidence: 0.90,
+});
+out.growth = {
+  time: {
+    times: rgTimeTimes, totalTime: 5000,
+    betaMLE: rgTime.betaMLE, betaUnbiased: rgTime.betaUnbiased, betaCI: rgTime.betaCI,
+    lambdaMLE: rgTime.lambdaMLE, achievedMTBF: rgTime.achievedMTBF, achievedMTBFCI: rgTime.achievedMTBFCI,
+    laplaceU: rgTime.laplace.U, cvmStat: rgTime.cvm.stat, cvmPassed: rgTime.cvm.passed,
+    projection: rgTime.projection,
+  },
+  fail: {
+    times: rgFailTimes,
+    betaMLE: rgFail.betaMLE, betaUnbiased: rgFail.betaUnbiased, betaCI: rgFail.betaCI,
+    lambdaMLE: rgFail.lambdaMLE, achievedMTBF: rgFail.achievedMTBF, cvmStat: rgFail.cvm.stat,
+    projection: rgFail.projection,
+  },
+  stagnant: {
+    betaMLE: rgStag.betaMLE, growthStatus: rgStag.growthStatus, projStatus: rgStag.projection.status,
+  },
 };
 
 console.log(JSON.stringify(out));

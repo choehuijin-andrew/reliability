@@ -119,6 +119,19 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
     }
     localState.subTab = 'weibull_bx';
   }
+  if (payload?.fromGrowth && Number.isFinite(payload.fromGrowth.mtbf) && payload.fromGrowth.mtbf > 0) {
+    const lambda = 1 / payload.fromGrowth.mtbf;
+    // 읽기 편한 단위 자동 선택 (1,000시간당 % 우선)
+    const pct1kh = lambda * 1000 * 100;
+    if (pct1kh >= 0.05 && pct1kh <= 500) {
+      localState.ltfr.unit = 'pct1kh';
+      localState.ltfr.fr = Number(pct1kh.toPrecision(3));
+    } else {
+      localState.ltfr.unit = 'FIT';
+      localState.ltfr.fr = Math.max(1, Math.round(lambda * 1e9));
+    }
+    localState.subTab = 'ltfr';
+  }
   renderShell(container, ctx);
 }
 

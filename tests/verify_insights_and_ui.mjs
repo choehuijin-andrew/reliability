@@ -21,11 +21,13 @@ import {
   explainBurnIn,
   explainDestructiveDegradation,
   explainSystemRBD,
+  explainReliabilityGrowth,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
 import { optimizeBurnIn, analyze as analyzeLife } from '../js/engines/life-analysis.js';
 import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
+import { analyzeReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
 import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta } from '../js/ui/components.js';
 
@@ -44,7 +46,7 @@ function check(name, cond, detail = '') {
 
 console.log('\n[1] Insights & Advisor Unit Tests');
 check('SCENARIOS has 7 cards', SCENARIOS.length === 7);
-check('GLOSSARY has 15 terms', GLOSSARY.length === 15);
+check('GLOSSARY has 16 terms', GLOSSARY.length === 16);
 
 const srIns = explainSamplePlan('success_run', { confidence: 90, reliability: 99, allowedFailures: 0, nextCN: 388 }, { n: 230 });
 check('Sample plan warns on large n > 100', srIns.risks.some(r => r.level === 'warning'));
@@ -600,8 +602,8 @@ check('v2.4.2 polish: one-sided LCB gateHint branch, weibull3p beta badge, eager
   degSrc.indexOf("body.querySelector('#adt-adv-sum')") < degSrc.indexOf('analyzeADT(data,') &&
   accViewSrc.indexOf("body.querySelector('#alt-adv-sum')") < accViewSrc.indexOf('fitALT(') &&
   accViewSrc.includes('sp.latexSymbol || sp.symbol') &&
-  fs.readFileSync('js/ui/main.js', 'utf8').includes("version: '2.4'") &&
-  indexHtml.includes('version-pill">v2.4<') &&
+  fs.readFileSync('js/ui/main.js', 'utf8').includes("version: '3.0'") &&
+  indexHtml.includes('version-pill">v3.0<') &&
   /css\/main\.css\?v=\d+/.test(indexHtml)
 );
 
@@ -761,6 +763,30 @@ check('Phase 3 System RBD tab, handoffs, charts, and CSS wired cleanly',
   accViewSrc.includes('alt-to-rbd') &&
   degSrc.includes('adt-to-rbd') &&
   cssSrc.includes('.rbd-svg-wrap')
+);
+
+// Phase 4 Crow-AMSAA Reliability Growth unit & static UI wiring checks
+const rgUnitRes = analyzeReliabilityGrowth([120, 290, 510, 820, 1250, 1800, 2480, 3260, 4190], {
+  terminationType: 'time_terminated', totalTime: 5000, targetMTBF: 2000, confidence: 0.90,
+});
+const rgUnitIns = explainReliabilityGrowth(rgUnitRes, '시간');
+check('explainReliabilityGrowth reports growth status, MTBF, Laplace, CvM, and T_goal',
+  rgUnitIns.headline.includes('Crow-AMSAA') &&
+  rgUnitIns.implications.some(l => l.includes('Laplace')) &&
+  rgUnitIns.implications.some(l => l.includes('Cramér–von Mises')) &&
+  rgUnitIns.implications.some(l => l.includes('목표 MTBF')),
+  rgUnitIns.headline
+);
+check('Phase 4 Crow-AMSAA UI, charts, LTFR handoff, and v3.0 version wired cleanly',
+  sysViewSrc.includes('analyzeReliabilityGrowth') &&
+  sysViewSrc.includes('rg-duane-chart') &&
+  sysViewSrc.includes('rg-cum-chart') &&
+  sysViewSrc.includes('rg-to-ltfr') &&
+  chartsSrc.includes('drawDuanePlot') &&
+  chartsSrc.includes('drawGrowthCumulative') &&
+  fs.readFileSync('js/ui/views/planning-view.js', 'utf8').includes('fromGrowth') &&
+  indexHtml.includes('version-pill">v3.0<') &&
+  mainSrc.includes("version: '3.0'")
 );
 
 console.log('\n==========================================');

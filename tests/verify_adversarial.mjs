@@ -56,6 +56,9 @@ import {
   invertStageReliability,
 } from '../js/engines/system-rbd.js';
 import {
+  analyzeReliabilityGrowth,
+} from '../js/engines/reliability-growth.js';
+import {
   parseRawTabularLines,
   parseNumericCell,
   normalizeNevadaPasteRows,
@@ -1095,6 +1098,18 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
   const invR = invertStageReliability('k_of_n', 0.99, 10, 7);
   const fwdR = evalStageReliability('k_of_n', invR, 10, 7);
   check('RBD06: 대용량 7-of-10 이분법 역산 왕복 정밀도', Math.abs(fwdR - 0.99) < 1e-8);
+}
+
+// 13차 검증: Phase 4 (v3.0) Crow-AMSAA 신뢰성 성장 적대적 경계 테스트
+{
+  checkThrows('RG01: 고장 2건 미만 거부', () => analyzeReliabilityGrowth([100, 200], { totalTime: 500 }));
+  checkThrows('RG02: 비양수 고장 시점(0) 거부', () => analyzeReliabilityGrowth([0, 100, 200], { totalTime: 500 }));
+  checkThrows('RG03: T < 마지막 고장 시점 거부', () => analyzeReliabilityGrowth([100, 200, 400], { terminationType: 'time_terminated', totalTime: 300 }));
+  checkThrows('RG04: 모든 고장 시점 == T 퇴화 데이터 거부', () => analyzeReliabilityGrowth([500, 500, 500], { terminationType: 'time_terminated', totalTime: 500 }));
+  const rgFail = analyzeReliabilityGrowth([100, 250, 500, 900], { terminationType: 'failure_terminated', targetMTBF: 2000 });
+  check('RG05: 고장 중단 시 T=t_N 자동 설정 및 불편추정량 (N-2)/N', rgFail.totalTime === 900 && Math.abs(rgFail.betaUnbiased - rgFail.betaMLE * 0.5) < 1e-12);
+  const rgMet = analyzeReliabilityGrowth([50, 200, 600, 1500, 3200], { terminationType: 'time_terminated', totalTime: 4000, targetMTBF: 500 });
+  check('RG06: 이미 목표 MTBF 달성 시 already_met 반환', rgMet.projection?.status === 'already_met' && rgMet.projection.additionalTime === 0);
 }
 
 // ══════════════════════════════════════════════════════════════
