@@ -182,27 +182,27 @@ function makeADTGLL3Sample() {
 
 const ADT_PRESETS = {
   arrhenius: {
-    label: 'Arrhenius (온도 단독)',
+    label: 'Arrhenius (온도)',
     threshold: 50,
     pathModel: 'linear',
     stresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }],
     makeRows: makeADTSample,
   },
   arrhenius_sqrt: {
-    label: 'Arrhenius 확산 (√t · Fick 법칙)',
+    label: 'Arrhenius 확산 (√t)',
     threshold: 50,
     pathModel: 'sqrt',
     stresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }],
     makeRows: makeADTSqrtSample,
   },
   ipl: {
-    label: 'IPL (전압/전류 단독)',
+    label: 'IPL (전압/전류)',
     threshold: 50,
     stresses: [{ name: '전압(V)', type: 'log', useVal: 5 }],
     makeRows: makeADTIPLSample,
   },
   peck: {
-    label: 'Peck (온도 + 습도)',
+    label: 'Peck (온도+습도)',
     threshold: 50,
     stresses: [
       { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
@@ -211,7 +211,7 @@ const ADT_PRESETS = {
     makeRows: makeADTPeckSample,
   },
   arrhenius_power: {
-    label: '복합 (온도 + 전압)',
+    label: '복합 (온도+전압)',
     threshold: 50,
     stresses: [
       { name: '온도(°C)', type: 'reciprocal_k', useVal: 40 },
@@ -220,7 +220,7 @@ const ADT_PRESETS = {
     makeRows: makeADTArrPowerSample,
   },
   gll: {
-    label: 'GLL (3요인: 온도+습도+전압 · 커스텀)',
+    label: 'GLL 3요인 (T+RH+V)',
     threshold: 50,
     stresses: [
       { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
@@ -353,6 +353,7 @@ const localState = {
   destThreshold: 70,
   destDirection: 'decreasing',
   destPath: 'linear',
+  destResponseDist: 'normal',
   destConfidence: 95,
   destShowBands: true,
   destShowThr: true,
@@ -910,7 +911,7 @@ function renderADT(body, ctx) {
         <h3 class="section-title" style="margin:0">가속 열화(ADT) 데이터 입력</h3>
         <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
       </div>
-      <div class="grid-2">
+      <div style="display:grid;grid-template-columns:1.55fr 0.95fr;gap:0.65rem">
         <div>
           ${labelWithHelp('가속 모델', 'Arrhenius, IPL, Peck, 복합 모델 또는 자유 조합 GLL(커스텀)을 선택합니다.', 'adt-preset')}
           <select id="adt-preset">
@@ -1482,7 +1483,7 @@ function renderDestructive(body, ctx) {
         </div>
 
         <details class="accordion-details" style="margin-bottom:0.75rem" open>
-          <summary class="accordion-summary">모델 옵션 (<span id="dest-adv-sum">${escHtml(pathLabelMap[localState.destPath] || localState.destPath)} · ${localState.destConfidence}%</span>)</summary>
+          <summary class="accordion-summary">모델 옵션 (<span id="dest-adv-sum">${escHtml(pathLabelMap[localState.destPath] || localState.destPath)} · ${localState.destResponseDist === 'lognormal' ? 'Lognormal' : 'Normal'} · ${localState.destConfidence}%</span>)</summary>
           <div class="accordion-content">
             <div class="form-row">
               <div class="form-group">
@@ -1494,18 +1495,27 @@ function renderDestructive(body, ctx) {
                 </select>
               </div>
               <div class="form-group">
+                ${labelWithHelp('응답 분포', '양수 강도/저항 데이터의 오른쪽 치우침을 반영하려면 Lognormal을 선택합니다. AICc는 원척도 야코비안이 반영되어 Normal과 직접 비교 가능합니다.', 'dest-rdist')}
+                <select id="dest-rdist">
+                  <option value="normal"${localState.destResponseDist === 'normal' ? ' selected' : ''}>정규 (Normal)</option>
+                  <option value="lognormal"${localState.destResponseDist === 'lognormal' ? ' selected' : ''}>로그정규 (Lognormal)</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group" style="margin-bottom:0.55rem">
                 ${labelWithHelp('신뢰수준 (%)', 'z-공간 Delta Method 기반 F(t) 및 Bx 신뢰구간 수준입니다.', 'dest-conf')}
                 <input type="number" id="dest-conf" value="${localState.destConfidence}" min="50" max="99.9" step="0.5">
               </div>
-            </div>
-            <div class="form-group" style="margin-bottom:0.55rem">
-              ${labelWithHelp('스트레스 구성 모드', '단일 조건(시간만) 또는 가속 모델(Arrhenius/IPL/Peck)로 입력 열을 전환합니다.', 'dest-stress-mode')}
-              <select id="dest-stress-mode">
-                <option value="single"${curStressMode === 'single' ? ' selected' : ''}>단일 조건 (시간만)</option>
-                <option value="arrhenius"${curStressMode === 'arrhenius' ? ' selected' : ''}>온도 단독 (Arrhenius)</option>
-                <option value="ipl"${curStressMode === 'ipl' ? ' selected' : ''}>전압/하중 단독 (IPL)</option>
-                <option value="peck"${curStressMode === 'peck' ? ' selected' : ''}>온도 + 습도 (Peck)</option>
-              </select>
+              <div class="form-group" style="margin-bottom:0.55rem">
+                ${labelWithHelp('스트레스 구성 모드', '단일 조건(시간만) 또는 가속 모델(Arrhenius/IPL/Peck)로 입력 열을 전환합니다.', 'dest-stress-mode')}
+                <select id="dest-stress-mode">
+                  <option value="single"${curStressMode === 'single' ? ' selected' : ''}>단일 조건 (시간만)</option>
+                  <option value="arrhenius"${curStressMode === 'arrhenius' ? ' selected' : ''}>온도 단독 (Arrhenius)</option>
+                  <option value="ipl"${curStressMode === 'ipl' ? ' selected' : ''}>전압/하중 단독 (IPL)</option>
+                  <option value="peck"${curStressMode === 'peck' ? ' selected' : ''}>온도 + 습도 (Peck)</option>
+                </select>
+              </div>
             </div>
             ${stressConfigHtml}
           </div>
@@ -1593,6 +1603,7 @@ function renderDestructive(body, ctx) {
       localState.destThreshold = parseFloat(body.querySelector('#dest-thr').value);
       localState.destDirection = body.querySelector('#dest-dir').value;
       localState.destPath = body.querySelector('#dest-path').value;
+      localState.destResponseDist = body.querySelector('#dest-rdist')?.value || 'normal';
       const confVal = parseFloat(body.querySelector('#dest-conf').value);
       localState.destConfidence = Number.isFinite(confVal) ? Math.min(99.9, Math.max(50, confVal)) : 95;
       body.querySelectorAll('.js-dest-sname').forEach(el => {
@@ -1605,7 +1616,7 @@ function renderDestructive(body, ctx) {
       });
 
       const advSum = body.querySelector('#dest-adv-sum');
-      if (advSum) advSum.textContent = `${pathLabelMap[localState.destPath] || localState.destPath} · ${localState.destConfidence}%`;
+      if (advSum) advSum.textContent = `${pathLabelMap[localState.destPath] || localState.destPath} · ${localState.destResponseDist === 'lognormal' ? 'Lognormal' : 'Normal'} · ${localState.destConfidence}%`;
 
       const curP = localState.destStresses.length;
       const exCol = curP + 2;
@@ -1635,6 +1646,7 @@ function renderDestructive(body, ctx) {
         direction: localState.destDirection,
         stressSpecs: localState.destStresses,
         pathModel: localState.destPath,
+        responseDist: localState.destResponseDist,
         confidence: localState.destConfidence / 100,
       });
       const insight = explainDestructiveDegradation(res, unit);
@@ -1667,13 +1679,16 @@ function renderDestructive(body, ctx) {
         : res.stressSpecs.map(s => `${s.name}=${s.useVal}`).join(', ');
       const activePane = localState.destPane || 'charts';
 
+      const isLogN = res.responseDist === 'lognormal';
       const phiLatex = localState.destPath === 'sqrt' ? '\\sqrt{t}' : localState.destPath === 'log1p' ? '\\ln(t+1)' : 't';
       const stressTermLatex = isSingle
         ? ''
         : `\\exp\\!\\left(${res.stressParams.map((sp, j) => `${res.gammaHat[j].toFixed(3)}\\,(x_${j + 1}-x_{\\text{use},${j + 1}})`).join(' + ')}\\right)`;
+      const respLatex = isLogN ? '\\ln Y(t, S)' : 'Y(t, S)';
+      const thrLatex = isLogN ? '\\ln D_f' : 'D_f';
       const formulaHtml =
-        formulaStep('파괴 열화 정규 분포 모델 (JMP 표준)', `Y(t, S) \\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right), \\quad \\mu(t, S) = ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,${phiLatex}${stressTermLatex ? '\\,' + stressTermLatex : ''}`) +
-        formulaStep('임계값 도달 고장 확률 & z-공간 Delta Method 신뢰구간', `F(t\\mid S_{\\text{use}}) = \\Phi\\!\\left(z(t)\\right), \\quad z(t) = ${localState.destDirection === 'increasing' ? '+' : '-'}\\frac{\\mu(t, S_{\\text{use}}) - D_f}{\\sigma}, \\quad \\text{CI} = \\Phi\\!\\left(z(t) \\pm z_{\\alpha/2}\\,\\text{SE}_z\\right)`);
+        formulaStep(`파괴 열화 ${isLogN ? '로그정규' : '정규'} 분포 모델 (JMP 표준)`, `${respLatex} \\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right), \\quad \\mu(t, S) = ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,${phiLatex}${stressTermLatex ? '\\,' + stressTermLatex : ''}`) +
+        formulaStep('임계값 도달 고장 확률 & z-공간 Delta Method 신뢰구간', `F(t\\mid S_{\\text{use}}) = \\Phi\\!\\left(z(t)\\right), \\quad z(t) = ${localState.destDirection === 'increasing' ? '+' : '-'}\\frac{\\mu(t, S_{\\text{use}}) - ${thrLatex}}{\\sigma}, \\quad \\text{CI} = \\Phi\\!\\left(z(t) \\pm z_{\\alpha/2}\\,\\text{SE}_z\\right)`);
 
       const bxRows = [['B1', res.bxLife.B1], ['B5', res.bxLife.B5], ['B10', res.bxLife.B10], ['B50', res.bxLife.B50], ['B90', res.bxLife.B90]];
 
@@ -1693,7 +1708,7 @@ function renderDestructive(body, ctx) {
           <div class="seg-pane${activePane === 'charts' ? ' active' : ''}" data-pane="charts">
             <div style="margin-bottom:1rem">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
-                <h4 class="chart-title" style="margin:0">① 단면 산점도 + μ(t) ± 2σ 밴드 + 임계값 (${escHtml(String(res.threshold))})</h4>
+                <h4 class="chart-title" style="margin:0">① 단면 산점도 + ${isLogN ? '중앙값 exp(μ) · exp(μ±2σ)' : 'μ(t) ± 2σ'} 밴드 + 임계값 (${escHtml(String(res.threshold))})</h4>
                 <div style="display:flex;gap:0.75rem;flex-wrap:wrap;font-size:0.75rem">
                   <label style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;margin:0;white-space:nowrap">
                     <input type="checkbox" id="dest-show-bands"${localState.destShowBands ? ' checked' : ''} style="width:auto;margin:0">±2σ 밴드 표시
@@ -1768,7 +1783,7 @@ function renderDestructive(body, ctx) {
 
           ${renderAuditMeta([
             `관측치: ${res.nObs}건 (${res.nGroups}개 조건) · 제외 체크: ${excludedCount}건`,
-            `경로 모델: ${localState.destPath} · AICc: ${Number.isFinite(res.aicc) ? res.aicc.toFixed(2) : '—'}`,
+            `경로: ${localState.destPath} · 응답 분포: ${isLogN ? 'Lognormal' : 'Normal'} · AICc: ${Number.isFinite(res.aicc) ? res.aicc.toFixed(2) : '—'}`,
             `CI: ${confPct}% z-공간 Delta Method (관측 Fisher Hessian)`,
           ])}
         </div>
@@ -1974,7 +1989,7 @@ function renderDestructive(body, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  ['#dest-path', '#dest-dir', '#dest-conf'].forEach(sel => {
+  ['#dest-path', '#dest-rdist', '#dest-dir', '#dest-conf'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('change', run);
   });
   ['#dest-thr', '#dest-conf'].forEach(sel => {

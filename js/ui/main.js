@@ -156,6 +156,7 @@ function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
 
 const AUTO_DRAFT_KEY = 'rea-autodraft-v2';
 let _draftTimer = null;
+let _skipSaveOnUnload = false;
 
 function collectSessionData() {
   const views = {};
@@ -173,6 +174,7 @@ function collectSessionData() {
 }
 
 function saveAutoDraftNow() {
+  if (_skipSaveOnUnload) return;
   try {
     localStorage.setItem(AUTO_DRAFT_KEY, JSON.stringify(collectSessionData()));
   } catch {
@@ -239,7 +241,10 @@ function init() {
   if (resetDraftBtn) {
     resetDraftBtn.addEventListener('click', () => {
       closeHeaderMenu();
+      _skipSaveOnUnload = true;
+      clearTimeout(_draftTimer);
       try { localStorage.removeItem(AUTO_DRAFT_KEY); } catch { /* 무시 */ }
+      window.location.href = `${window.location.pathname}${window.location.search}#guide`;
       window.location.reload();
     });
   }

@@ -29,7 +29,7 @@ import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
-import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta } from '../js/ui/components.js';
+import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci } from '../js/ui/components.js';
 
 let passed = 0;
 let failed = 0;
@@ -804,6 +804,45 @@ check('v3.0 QA 10-item fixes: burnInWarranty reset, showGroupBar, dest stress mo
   fs.readFileSync('js/ui/views/planning-view.js', 'utf8').includes("localState.ltfr.unit = 'perHour'") &&
   chartsSrc.includes('/^#[0-9a-f]{8}$/') &&
   cssSrc.includes('max-height: 460px;')
+);
+
+// v3.0 final QA 6-item regression tests
+check('sanitizeLatexSci converts e-notation without corrupting \\exp()',
+  sanitizeLatexSci('1.927e-3 + 1.510e-03 - 3.14e+6 \\exp(x)') === '1.927 \\times 10^{-3} + 1.510 \\times 10^{-3} - 3.14 \\times 10^{6} \\exp(x)'
+);
+const ddNoLifeMock = {
+  pathModel: 'log1p',
+  responseDist: 'normal',
+  direction: 'decreasing',
+  threshold: 60,
+  confidence: 0.95,
+  stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 30 }],
+  stressParams: [{ name: '온도', type: 'reciprocal_k', shortLabel: 'Ea', symbol: 'Ea', unit: 'eV', value: 0.7 }],
+  Ea: 0.7,
+  beta0: 100,
+  beta1Use: -0.05,
+  sigma: 2.0,
+  r2: 0.96,
+  rmse: 1.8,
+  f0: 0.0,
+  hasCov: true,
+  directionMismatch: false,
+  nObs: 24,
+  bxLife: { B10: null, B50: null },
+};
+const ddNoLifeIns = explainDestructiveDegradation(ddNoLifeMock, '시간');
+check('explainDestructiveDegradation warns instead of ok badge when B10/B50 missing',
+  !ddNoLifeIns.risks.some(r => r.level === 'ok') &&
+  ddNoLifeIns.risks.some(r => r.level === 'warning' && r.title.includes('임계값 도달 불가')),
+  JSON.stringify(ddNoLifeIns.risks)
+);
+check('v3.0 final QA static checks (unit-tag removed, _skipSaveOnUnload, model-scoped stress bounds, dest-rdist, RBD FIT, sparse log ticks)',
+  !anaViewSrc.includes('class="unit-tag"') &&
+  mainSrc.includes('_skipSaveOnUnload') &&
+  accViewSrc.includes("const usesRH = localState.model === 'peck';") &&
+  degSrc.includes('id="dest-rdist"') &&
+  sysViewSrc.includes('equivFitMission') &&
+  chartsSrc.includes('function fmtSparseLogTick(')
 );
 
 console.log('\n==========================================');

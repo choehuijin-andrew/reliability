@@ -47,6 +47,17 @@ function buildNiceLogTicks(minLog, maxLog) {
   return ticks;
 }
 
+function fmtSparseLogTick(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const exp = Math.floor(Math.log10(n));
+  const m = n / Math.pow(10, exp);
+  if (Math.abs(m - 1) < 0.05 || Math.abs(m - 2) < 0.05 || Math.abs(m - 5) < 0.05) {
+    return fmtNiceLogVal(n);
+  }
+  return '';
+}
+
 function selectNonOverlappingProbTicks(tickObjs, minV, maxV) {
   const inRange = tickObjs.filter(t => t.value >= minV - 0.3 && t.value <= maxV + 0.3);
   if (inRange.length <= 2) return inRange;
@@ -544,7 +555,17 @@ export const Charts = {
       yScaleCfg = { min: 0, max: Math.min(100, Math.max(1, maxVal * 1.25)) };
     }
 
-    const xScaleCfg = { type: 'logarithmic' };
+    const xScaleCfg = {
+      type: 'logarithmic',
+      ticks: {
+        color: p.muted,
+        autoSkip: true,
+        autoSkipPadding: 16,
+        maxTicksLimit: 7,
+        maxRotation: 0,
+        callback: (v) => fmtSparseLogTick(v),
+      },
+    };
     if (Number.isFinite(xMin) && xMin > 0) xScaleCfg.min = xMin;
 
     this.createOrUpdate(canvasId, {
@@ -2180,8 +2201,28 @@ export const Charts = {
       type: 'scatter',
       data: { datasets },
       options: baseOptions(`누적 시험 시간 (${uShort}, 로그 눈금)`, `MTBF (${uShort}, 로그 눈금)`, {
-        xScale: { type: 'logarithmic', ticks: { color: p.muted, callback: (v) => fmtNiceLogVal(v) } },
-        yScale: { type: 'logarithmic', ticks: { color: p.muted, callback: (v) => fmtNiceLogVal(v) } },
+        xScale: {
+          type: 'logarithmic',
+          ticks: {
+            color: p.muted,
+            autoSkip: true,
+            autoSkipPadding: 16,
+            maxTicksLimit: 7,
+            maxRotation: 0,
+            callback: (v) => fmtSparseLogTick(v),
+          },
+        },
+        yScale: {
+          type: 'logarithmic',
+          ticks: {
+            color: p.muted,
+            autoSkip: true,
+            autoSkipPadding: 16,
+            maxTicksLimit: 7,
+            maxRotation: 0,
+            callback: (v) => fmtSparseLogTick(v),
+          },
+        },
         plugins: {
           legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } },
         },

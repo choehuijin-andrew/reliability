@@ -379,8 +379,9 @@ runScenario('DD-Single-Arrhenius-IPL-Peck', () => {
     return [0, 250, 500].flatMap((t, i) => [0, 1].map(k => ({ stresses: [temp, rh], time: t, value: 100 - rate * t + noise[(i * 2 + k) % 6] * 2 })));
   }));
   const rP = analyzeDestructiveDegradation(pData, { threshold: 60, direction: 'decreasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 30 }, { name: '습도', type: 'log', useVal: 50 }] });
-  const allClean = [rS, rA, rI, rP].every(res => res.bxLife?.B10?.estimate > 0 && noBadTokens(explainDestructiveDegradation(res, '시간')));
-  ok('DD-Single-Arrhenius-IPL-Peck: all 4 modes valid & clean', allClean);
+  const rLogN = analyzeDestructiveDegradation(aData, { threshold: 70, direction: 'decreasing', responseDist: 'lognormal', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }] });
+  const allClean = [rS, rA, rI, rP, rLogN].every(res => res.bxLife?.B10?.estimate > 0 && noBadTokens(explainDestructiveDegradation(res, '시간')));
+  ok('DD-Single-Arrhenius-IPL-Peck-Lognormal: all 5 modes valid & clean', allClean);
 });
 
 // ── Phase 3 (v3.0) System RBD E2E ──
@@ -393,8 +394,8 @@ runScenario('RBD-Mixed-And-Allocation', () => {
     { name: 'Seal', distribution: 'lognormal', config: 'series', mu: 10.8, sigma: 0.5 },
   ], { missionTime: 10000, targetSysR: 0.90, allocationMethod: 'arinc' });
   const ins = explainSystemRBD(res, '시간');
-  ok('RBD-Mixed-And-Allocation: valid R_sys, B10, MTTF, bottleneck & clean insight',
-    res.rSysMission > 0 && res.rSysMission < 1 && res.bxLife.B10 > 0 && res.mttf > 0 && noBadTokens(ins)
+  ok('RBD-Mixed-And-Allocation: valid R_sys, B10, MTTF, FIT, bottleneck & clean insight',
+    res.rSysMission > 0 && res.rSysMission < 1 && res.bxLife.B10 > 0 && res.mttf > 0 && res.equivFitMission > 0 && noBadTokens(ins)
   );
 });
 

@@ -221,6 +221,9 @@ export function analyzeSystemRBD(rawStages, {
   const rSysMission = rStages.reduce((p, r) => p * r, 1);
   const fSysMission = 1 - rSysMission;
   const ppmMission = fSysMission * 1e6;
+  const equivHazardMission = -Math.log(Math.max(1e-15, rSysMission)) / tM;
+  const equivFitMission = equivHazardMission * 1e9;
+  const afrMission = (1 - Math.exp(-equivHazardMission * 8760)) * 100;
 
   // 시스템 수명 분위수
   const bxLife = {
@@ -334,6 +337,9 @@ export function analyzeSystemRBD(rawStages, {
     rSysMission,
     fSysMission,
     ppmMission,
+    equivHazardMission,
+    equivFitMission,
+    afrMission,
     meetsTarget,
     bxLife,
     mttf,

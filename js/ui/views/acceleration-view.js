@@ -211,15 +211,18 @@ const formatHandoffLife = (v) => (v >= 10 ? Math.round(v) : Number(v.toPrecision
 
 function ensureValidStressBounds() {
   const adjusted = [];
-  if (Number.isFinite(localState.tUse) && (!Number.isFinite(localState.tStress) || localState.tStress <= localState.tUse)) {
+  const usesTemp = ['arrhenius', 'peck', 'eyring', 'arrhenius_power'].includes(localState.model);
+  const usesVolt = ['inverse_power', 'eyring', 'arrhenius_power'].includes(localState.model);
+  const usesRH = localState.model === 'peck';
+  if (usesTemp && Number.isFinite(localState.tUse) && (!Number.isFinite(localState.tStress) || localState.tStress <= localState.tUse)) {
     localState.tStress = Math.round(localState.tUse + 60);
     adjusted.push(`시험 온도 ${localState.tStress}°C`);
   }
-  if (Number.isFinite(localState.vUse) && localState.vUse > 0 && (!Number.isFinite(localState.vStress) || localState.vStress <= localState.vUse)) {
+  if (usesVolt && Number.isFinite(localState.vUse) && localState.vUse > 0 && (!Number.isFinite(localState.vStress) || localState.vStress <= localState.vUse)) {
     localState.vStress = parseFloat((localState.vUse * 1.5).toFixed(2));
     adjusted.push(`시험 전압 ${localState.vStress}`);
   }
-  if (Number.isFinite(localState.rhUse)) {
+  if (usesRH && Number.isFinite(localState.rhUse)) {
     if (localState.rhUse >= 99) {
       localState.rhUse = 85;
       localState.rhStress = 95;

@@ -611,7 +611,7 @@ function renderRbdSvg(res) {
     const stroke = st.isBottleneck ? 'var(--danger)' : (st.needsImprovement ? 'var(--warning)' : 'var(--border-color-hover)');
     const fill = st.isBottleneck ? 'var(--danger-bg)' : 'var(--bg-secondary)';
     const valColor = st.isBottleneck ? 'var(--danger)' : 'var(--accent-color)';
-    const shortName = st.name.length > 12 ? `${st.name.slice(0, 11)}…` : st.name;
+    const shortName = st.name.length > 15 ? `${st.name.slice(0, 14)}…` : st.name;
 
     if (!isParallel) {
       const w = 114;
@@ -631,8 +631,8 @@ function renderRbdSvg(res) {
       prevEndX = x + w;
       curX = prevEndX + gap;
     } else {
-      const frameW = 154;
-      const boxW = 112;
+      const frameW = 184;
+      const boxW = 146;
       const railL = curX + 10;
       const railR = curX + frameW - 10;
       const boxX = curX + (frameW - boxW) / 2;
@@ -648,7 +648,7 @@ function renderRbdSvg(res) {
       const frameH = stackH + 44;
 
       const cfgTag = st.config === 'parallel' ? `병렬 1-of-${st.n}` : `${st.k}-of-${st.n} 중복`;
-      const unitLbl = st.name.length > 9 ? `${st.name.slice(0, 8)}…` : st.name;
+      const unitLbl = st.name.length > 14 ? `${st.name.slice(0, 13)}…` : st.name;
 
       // 이전 스테이지 -> 좌측 분기 레일
       parts.push(`<line x1="${prevEndX}" y1="${midY}" x2="${railL}" y2="${midY}" stroke="var(--text-muted)" stroke-width="2"/>`);
@@ -683,7 +683,7 @@ function renderRbdSvg(res) {
             <line x1="${railL}" y1="${yMid}" x2="${boxX}" y2="${yMid}" stroke="var(--text-muted)" stroke-width="1.6"/>
             <line x1="${boxX + boxW}" y1="${yMid}" x2="${railR}" y2="${yMid}" stroke="var(--text-muted)" stroke-width="1.6"/>
             <rect x="${boxX}" y="${yTop}" width="${boxW}" height="${unitH}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="1.3"/>
-            <text x="${cx}" y="${yTop + 13.5}" text-anchor="middle" font-size="9.6" font-weight="600" fill="var(--text-primary)">${escHtml(unitLbl)} #${it.num}</text>
+            <text x="${cx}" y="${yTop + 13.5}" text-anchor="middle" font-size="9.4" font-weight="600" fill="var(--text-primary)">${escHtml(unitLbl)} #${it.num}</text>
             <text x="${cx}" y="${yTop + 26.5}" text-anchor="middle" font-size="9.4" fill="var(--text-muted)">r = ${(st.rUnitMission * 100).toFixed(1)}%</text>
           `);
         }
@@ -921,7 +921,9 @@ function renderRbdTab(body, shellContainer, ctx) {
             {
               label: '시스템 MTTF',
               value: `${fmtInt(res.mttf)} ${unitShort}`,
-              sub: `${fmtInt(res.ppmMission)} ppm (@t_M)`,
+              sub: unit === '시간'
+                ? `${fmtInt(res.ppmMission)} ppm · ${fmtInt(res.equivFitMission)} FIT`
+                : `${fmtInt(res.ppmMission)} ppm (@t_M)`,
             },
             {
               label: '최우선 병목 블록',
@@ -930,6 +932,12 @@ function renderRbdTab(body, shellContainer, ctx) {
               tone: bn.criticalityStage > 0.5 ? 'danger' : 'warning',
             },
           ])}
+          ${unit === '시간' ? `
+          <div class="std-rate-strip">
+            <span class="std-rate-item">임무시간(@${fmtInt(res.missionTime)}h) 불량률: <strong>${fmtInt(res.ppmMission)} ppm</strong></span>
+            <span class="std-rate-item">등가 평균 FIT: <strong>${fmtInt(res.equivFitMission)} FIT</strong></span>
+            <span class="std-rate-item">연환산 AFR: <strong>${res.afrMission.toFixed(2)}%</strong></span>
+          </div>` : ''}
           ${renderInsightCard(insight, 'system-rbd')}
           ${renderRbdSvg(res)}
 

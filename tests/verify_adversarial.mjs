@@ -798,7 +798,7 @@ check('UI23: 공통 renderConfidenceBar 전 모듈 적용 & 3요인 GLL 프리�
   degViewSrc.includes('renderConfidenceBar') &&
   warView.includes('renderConfidenceBar') &&
   accView.includes('GLL (3요인: 온도+습도+전압') &&
-  degViewSrc.includes('GLL (3요인: 온도+습도+전압')
+  degViewSrc.includes('GLL 3요인 (T+RH+V)')
 );
 
 // 5차 검증: 다중 그룹(3개) 동시 오버레이 / Contour / 다중 행 계산기
@@ -1084,6 +1084,52 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
     { threshold: 50, direction: 'decreasing', stressSpecs: [] }
   );
   check('DD06: t=0 임계값 근접 시 높은 F(0) 정확 산출 & CI ∈ (0,1)', Math.abs(f0High.f0 - 0.158655) < 0.005 && f0High.useCurve.cdfLower.every(v => v > 0 && v < 1) && f0High.useCurve.cdfUpper.every(v => v > 0 && v < 1));
+  checkThrows('DD07: Lognormal 응답 분포에서 0 이하 측정값 거부', () => analyzeDestructiveDegradation(
+    [
+      { time: 0, value: 100 }, { time: 0, value: 0 },
+      { time: 100, value: 80 }, { time: 100, value: 78 },
+      { time: 200, value: 60 }, { time: 200, value: 58 },
+    ],
+    { threshold: 50, direction: 'decreasing', responseDist: 'lognormal', stressSpecs: [] }
+  ));
+  checkThrows('DD08: Lognormal 응답 분포에서 0 이하 임계값 거부', () => analyzeDestructiveDegradation(
+    [
+      { time: 0, value: 100 }, { time: 0, value: 98 },
+      { time: 100, value: 80 }, { time: 100, value: 78 },
+      { time: 200, value: 60 }, { time: 200, value: 58 },
+    ],
+    { threshold: 0, direction: 'decreasing', responseDist: 'lognormal', stressSpecs: [] }
+  ));
+  const ddNormCmp = analyzeDestructiveDegradation(
+    [
+      { time: 0, value: 100 }, { time: 0, value: 102 },
+      { time: 100, value: 80 }, { time: 100, value: 82 },
+      { time: 200, value: 64 }, { time: 200, value: 66 },
+    ],
+    { threshold: 50, direction: 'decreasing', responseDist: 'normal', stressSpecs: [] }
+  );
+  const ddLogNCmp = analyzeDestructiveDegradation(
+    [
+      { time: 0, value: 100 }, { time: 0, value: 102 },
+      { time: 100, value: 80 }, { time: 100, value: 82 },
+      { time: 200, value: 64 }, { time: 200, value: 66 },
+    ],
+    { threshold: 50, direction: 'decreasing', responseDist: 'lognormal', stressSpecs: [] }
+  );
+  check('DD09: Lognormal 응답 분포 야코비안 반영 및 유한 AICc/B10 산출',
+    Number.isFinite(ddLogNCmp.aicc) && Number.isFinite(ddNormCmp.aicc) && ddLogNCmp.jacobianTerm < 0 && ddLogNCmp.bxLife.B10?.estimate > 0
+  );
+  const ddLog1pOut = analyzeDestructiveDegradation(
+    [
+      { stresses: [65], time: 0, value: 100 }, { stresses: [65], time: 100, value: 99 },
+      { stresses: [65], time: 200, value: 98.5 }, { stresses: [85], time: 0, value: 100 },
+      { stresses: [85], time: 100, value: 97 }, { stresses: [85], time: 200, value: 96 },
+    ],
+    { threshold: 20, direction: 'decreasing', pathModel: 'log1p', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 30 }] }
+  );
+  check('DD10: log1p 극단 도달 불가 시 B10/B50 안전하게 null 반환',
+    ddLog1pOut.bxLife.B10 === null && ddLog1pOut.bxLife.B50 === null
+  );
 }
 
 // 12차 검증: Phase 3 (v3.0) 시스템 RBD 적대적 경계 테스트

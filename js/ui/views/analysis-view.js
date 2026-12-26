@@ -771,7 +771,14 @@ const SUB_TABS = [
 ];
 
 export function mountAnalysisView(container, ctx, subTab = null, payload = null) {
-  if (subTab && SUB_TABS.some(t => t.id === subTab)) localState.subTab = subTab;
+  const hasAnyResult = Boolean(
+    localState.result || localState.groupResult || localState.competingResult || localState.weibayesResult
+  );
+  if (subTab && SUB_TABS.some(t => t.id === subTab)) {
+    localState.subTab = subTab;
+  } else if (!hasAnyResult) {
+    localState.subTab = 'input';
+  }
   const handoff = payload?.fromDegradation || (typeof window !== 'undefined' && window.__reaHandoff?.target === 'analysis' ? window.__reaHandoff : null);
   if (handoff && Array.isArray(handoff.rows) && handoff.rows.length > 0) {
     if (typeof window !== 'undefined' && window.__reaHandoff?.target === 'analysis') window.__reaHandoff = null;
@@ -2673,11 +2680,11 @@ function renderBurnInTab(body, shellContainer, ctx) {
         <h3 class="section-title">번인(Burn-in) 공정 · 비용 설정</h3>
         <div class="form-group">
           ${labelWithHelp(`보증 기간 W (${unitShort})`, '번인 후 필드에 출하된 제품이 생존해야 하는 목표 보증 기간입니다.', 'bi-warranty')}
-          <div class="input-with-unit"><input type="number" id="bi-warranty" value="${defaultW}" min="1" step="any"><span class="unit-tag">${escHtml(unitShort)}</span></div>
+          <div class="input-with-unit"><input type="number" id="bi-warranty" value="${defaultW}" min="1" step="any"><span class="input-unit">${escHtml(unitShort)}</span></div>
         </div>
         <div class="form-group">
           ${labelWithHelp('번인 가속계수 (AF)', '고온·고전압 가속 번인 시 등가 사용시간 / 실제 챔버 가동시간 배수입니다. 상온 번인은 1을 입력하세요.', 'bi-af')}
-          <div class="input-with-unit"><input type="number" id="bi-af" value="${localState.burnInAF}" min="1" step="any"><span class="unit-tag">×</span></div>
+          <div class="input-with-unit"><input type="number" id="bi-af" value="${localState.burnInAF}" min="1" step="any"><span class="input-unit">×</span></div>
         </div>
         <div class="form-row">
           <div class="form-group">

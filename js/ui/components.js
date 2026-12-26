@@ -289,18 +289,26 @@ export function initSegmentTabs(root, onActivate = null) {
   });
 }
 
+export function sanitizeLatexSci(latex) {
+  return String(latex ?? '').replace(/(^|[^a-zA-Z_\\])(\d+(?:\.\d+)?)[eE]([+-]?)0*(\d+)/g, (_, prefix, mant, sign, exp) => {
+    const cleanSign = sign === '-' ? '-' : '';
+    return `${prefix}${mant} \\times 10^{${cleanSign}${parseInt(exp, 10)}}`;
+  });
+}
+
 export function formulaStep(label, latex) {
-  let rendered = `<span class="katex-pending">${escHtml(latex)}</span>`;
+  const cleanLatex = sanitizeLatexSci(latex);
+  let rendered = `<span class="katex-pending">${escHtml(cleanLatex)}</span>`;
   if (typeof window !== 'undefined' && window.katex) {
     try {
-      rendered = window.katex.renderToString(latex, { throwOnError: false, displayMode: true });
+      rendered = window.katex.renderToString(cleanLatex, { throwOnError: false, displayMode: true });
     } catch {
-      rendered = `<span class="katex-pending">${escHtml(latex)}</span>`;
+      rendered = `<span class="katex-pending">${escHtml(cleanLatex)}</span>`;
     }
   }
   return `<div class="formula-step">
     ${label ? `<div class="formula-step-label">${escHtml(label)}</div>` : ''}
-    <div class="formula-step-math" data-latex="${escHtml(latex)}">${rendered}</div>
+    <div class="formula-step-math" data-latex="${escHtml(cleanLatex)}">${rendered}</div>
   </div>`;
 }
 

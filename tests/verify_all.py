@@ -1222,6 +1222,50 @@ def main():
           rel_err(mcu_s["targetUnitB10"], py_mcu_b10) < 1e-6,
           f"js={mcu_s['targetUnitB10']:.2f}, py={py_mcu_b10:.2f}")
 
+    # Check RBD equivalent FIT and AFR
+    py_hz = -math.log(rb["rSysMission"]) / tM
+    py_fit = py_hz * 1e9
+    py_afr = (1.0 - math.exp(-py_hz * 8760.0)) * 100.0
+    check("System RBD equivalent FIT and AFR match analytical definition",
+          rel_err(rb["equivFitMission"], py_fit) < 1e-8 and rel_err(rb["afrMission"], py_afr) < 1e-8,
+          f"fit=({rb['equivFitMission']:.3f},{py_fit:.3f}), afr=({rb['afrMission']:.5f},{py_afr:.5f})")
+
+    # 12b. Destructive Degradation Lognormal MLE (with exact Jacobian) vs SciPy
+    dl = js["destructiveLognormal"]
+    KB = 8.617333262145e-5
+    ln_y = np.array([math.log(d["value"]) for d in dl["data"]], dtype=float)
+    t_arr = np.array([d["time"] for d in dl["data"]], dtype=float)
+    x_arr = np.array([1000.0 / (d["stresses"][0] + 273.15) for d in dl["data"]], dtype=float)
+    x_use = 1000.0 / (dl["useTemp"] + 273.15)
+    xm, xs = x_arr.mean(), x_arr.std()
+    zm = (x_arr - xm) / xs
+    sum_ln_y = float(np.sum(ln_y))
+    n_dl = len(ln_y)
+    def nll_dd_ln(th):
+        b0, b1, ls, c1 = th
+        s = math.exp(ls)
+        mu = b0 + b1 * t_arr * np.exp(c1 * zm)
+        return 0.5 * n_dl * math.log(2 * math.pi) + n_dl * ls + np.sum((ln_y - mu) ** 2) / (2 * s * s)
+    res_dl = minimize(nll_dd_ln, [4.8, -5e-4, math.log(0.03), -6.0 * xs], method="BFGS")
+    b0_py, b1_py, ls_py, c1_py = res_dl.x
+    sig_py = math.exp(ls_py)
+    gamma_py = c1_py / xs
+    ea_py = -1000.0 * KB * gamma_py
+    b1u_py = b1_py * math.exp(c1_py * ((x_use - xm) / xs))
+    ll_py = -float(res_dl.fun) - sum_ln_y
+    b10_py = (math.log(dl["threshold"]) - b0_py - stats.norm.ppf(0.1) * sig_py) / b1u_py
+    b50_py = (math.log(dl["threshold"]) - b0_py) / b1u_py
+    check("Destructive Degradation Lognormal MLE (β0, β1, σ, Ea, ll Jacobian, B10, B50) vs SciPy",
+          rel_err(dl["beta0"], b0_py) < 1e-4 and
+          rel_err(dl["beta1Use"], b1u_py) < 5e-3 and
+          rel_err(dl["sigma"], sig_py) < 5e-3 and
+          rel_err(dl["Ea"], ea_py) < 5e-3 and
+          abs(dl["ll"] - ll_py) < 1e-2 and
+          rel_err(dl["b10"], b10_py) < 5e-3 and
+          rel_err(dl["b50"], b50_py) < 5e-3 and
+          abs(dl["fAtB10"] - 0.10) < 1e-4,
+          f"Ea=({dl['Ea']:.5f},{ea_py:.5f}), ll=({dl['ll']:.3f},{ll_py:.3f}), B10=({dl['b10']:.1f},{b10_py:.1f}), sig=({dl['sigma']:.5f},{sig_py:.5f})")
+
     # ── Group 13: Phase 4 (v3.0) Crow-AMSAA / Duane Reliability Growth vs SciPy ──
     print("\n[13] Phase 4 (v3.0) Reliability Growth (Crow-AMSAA) Cross-Verification")
     rg = js["growth"]

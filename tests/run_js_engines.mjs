@@ -891,6 +891,8 @@ out.systemRbd = {
   missionTime: 10000,
   targetSysR: 0.90,
   rSysMission: rbdArinc.rSysMission,
+  equivFitMission: rbdArinc.equivFitMission,
+  afrMission: rbdArinc.afrMission,
   b10: rbdArinc.bxLife.B10,
   mttf: rbdArinc.mttf,
   bottleneckName: rbdArinc.bottleneckStage.name,
@@ -906,6 +908,48 @@ out.systemRbd = {
     targetUnitB10: s.targetUnitB10,
   })),
   weightedTargetProd: rbdWeighted.stages.reduce((p, s) => p * s.targetStageR, 1),
+};
+
+// 12b. Destructive Degradation Lognormal cross-verification case
+const ddLogNNoise = [0.03, -0.02, 0.01, -0.04, 0.02, -0.01];
+const ddLogNData = [];
+{
+  const K_B = 8.617333262145e-5;
+  let idx = 0;
+  for (const temp of [85, 105, 125]) {
+    const rate = 2.0e4 * Math.exp(-0.55 / (K_B * (temp + 273.15)));
+    for (const t of [0, 200, 400, 600]) {
+      for (let r = 0; r < 2; r++) {
+        ddLogNData.push({
+          stresses: [temp],
+          time: t,
+          value: Math.exp(4.8 - rate * t + ddLogNNoise[idx++ % ddLogNNoise.length]),
+        });
+      }
+    }
+  }
+}
+const ddLogNRes = DEG.analyzeDestructiveDegradation(ddLogNData, {
+  threshold: 60,
+  direction: 'decreasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  pathModel: 'linear',
+  responseDist: 'lognormal',
+  confidence: 0.95,
+});
+out.destructiveLognormal = {
+  data: ddLogNData,
+  threshold: 60,
+  useTemp: 55,
+  beta0: ddLogNRes.beta0,
+  beta1Use: ddLogNRes.beta1Use,
+  sigma: ddLogNRes.sigma,
+  Ea: ddLogNRes.Ea,
+  ll: ddLogNRes.ll,
+  jacobianTerm: ddLogNRes.jacobianTerm,
+  b10: ddLogNRes.bxLife.B10?.estimate,
+  b50: ddLogNRes.bxLife.B50?.estimate,
+  fAtB10: ddLogNRes.cdf(ddLogNRes.bxLife.B10?.estimate),
 };
 
 // 13. Phase 4 (v3.0) Reliability Growth (Crow-AMSAA / Duane) cross-verification cases

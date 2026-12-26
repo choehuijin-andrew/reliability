@@ -983,6 +983,7 @@ export function analyzeDestructiveDegradation(data, {
   direction = 'decreasing',
   stressSpecs = [],
   pathModel = 'linear',
+  responseDist = 'normal',
   confidence = 0.95,
 } = {}) {
   if (!Number.isFinite(threshold)) {
@@ -994,6 +995,14 @@ export function analyzeDestructiveDegradation(data, {
   if (!['increasing', 'decreasing'].includes(direction)) {
     throw new Error(`지원하지 않는 열화 방향: ${direction}`);
   }
+  if (!['normal', 'lognormal'].includes(responseDist)) {
+    throw new Error(`지원하지 않는 응답 분포: ${responseDist}`);
+  }
+  const isLogN = responseDist === 'lognormal';
+  if (isLogN && threshold <= 0) {
+    throw new Error('로그정규(Lognormal) 응답 분포에서는 고장 임계값이 0보다 커야 합니다.');
+  }
+  const workThreshold = isLogN ? Math.log(threshold) : threshold;
   const conf = Number(confidence);
   if (!Number.isFinite(conf) || conf <= 0.5 || conf >= 1) {
     throw new Error('신뢰수준은 50% 초과 100% 미만이어야 합니다.');
@@ -1010,10 +1019,16 @@ export function analyzeDestructiveDegradation(data, {
   const xUse = effectiveSpecs.map(sp => transformStressValue(sp.useVal, sp.type));
 
   const obs = [];
+  let sumLnY = 0;
   for (const d of data || []) {
     const time = Number(d.time);
     const value = Number(d.value);
     if (!Number.isFinite(time) || time < 0 || !Number.isFinite(value)) continue;
+    if (isLogN && value <= 0) {
+      throw new Error(`로그정규(Lognormal) 응답 분포에서는 모든 측정값이 0보다 커야 합니다 (입력값: ${value}).`);
+    }
+    const workValue = isLogN ? Math.log(value) : value;
+    if (isLogN) sumLnY += workValue;
     let rawStresses = [];
     if (p > 0) {
       if (Array.isArray(d.stresses)) {
@@ -1026,9 +1041,9 @@ export function analyzeDestructiveDegradation(data, {
       if (rawStresses.length < p || rawStresses.some(v => !Number.isFinite(v))) continue;
       // 스트레스 변환 검증
       const xVals = rawStresses.map((rv, j) => transformStressValue(rv, effectiveSpecs[j].type));
-      obs.push({ time, value, rawStresses, xVals, phi: phiTransform(pathModel, time) });
+      obs.push({ time, value, workValue, rawStresses, xVals, phi: phiTransform(pathModel, time) });
     } else {
-      obs.push({ time, value, rawStresses: [], xVals: [], phi: phiTransform(pathModel, time) });
+      obs.push({ time, value, workValue, rawStresses: [], xVals: [], phi: phiTransform(pathModel, time) });
     }
   }
 
@@ -1041,9 +1056,9 @@ export function analyzeDestructiveDegradation(data, {
     throw new Error('시간 변화 추정을 위해 최소 2개 이상의 서로 다른 시점이 필요합니다.');
   }
 
-  // 표준화
-  const yMean = obs.reduce((s, o) => s + o.value, 0) / n;
-  const yVar = obs.reduce((s, o) => s + (o.value - yMean) ** 2, 0) / n;
+  // 표준화 (작업 공간: Normal → y, Lognormal → ln y)
+  const yMean = obs.reduce((s, o) => s + o.workValue, 0) / n;
+  const yVar = obs.reduce((s, o) => s + (o.workValue - yMean) ** 2, 0) / n;
   const yStd = Math.sqrt(yVar);
   if (yStd < 1e-12) {
     throw new Error('모든 측정값이 동일하여 파괴 열화 모델을 적합할 수 없습니다.');
@@ -1082,7 +1097,7 @@ export function analyzeDestructiveDegradation(data, {
     }
   }
 
-  const yTilde = obs.map(o => (o.value - yMean) / yStd);
+  const yTilde = obs.map(o => (o.workValue - yMean) / yStd);
   const phiTilde = obs.map(o => o.phi / phiScale);
   const zMat = obs.map(o => o.xVals.map((xv, j) => (xv - xMeans[j]) / xStds[j]));
   const zUse = xUse.map((xv, j) => (xv - xMeans[j]) / xStds[j]);
@@ -1226,20 +1241,21 @@ export function analyzeDestructiveDegradation(data, {
   const beta1Base = (yStd * b1Std) / phiScale;
   const beta1Use = beta1Base * Math.exp(etaUse);
 
-  // 적합도 지표 (R², RMSE, AICc, BIC)
+  // 적합도 지표 (R², RMSE, AICc, BIC — Lognormal은 원척도 야코비안 반영)
   let ssRes = 0;
   let ssTot = 0;
   for (let i = 0; i < n; i++) {
     let eta = 0;
     for (let j = 0; j < p; j++) eta += cHat[j] * zMat[i][j];
     const mu = yMean + yStd * (b0Std + b1Std * phiTilde[i] * Math.exp(eta));
-    ssRes += (obs[i].value - mu) ** 2;
-    ssTot += (obs[i].value - yMean) ** 2;
+    ssRes += (obs[i].workValue - mu) ** 2;
+    ssTot += (obs[i].workValue - yMean) ** 2;
   }
   const r2 = ssTot > 0 ? Math.max(0, 1 - ssRes / ssTot) : 0;
   const rmse = Math.sqrt(ssRes / n);
   const kParams = p + 3;
-  const ll = -opt.fval;
+  const jacobianTerm = isLogN ? -sumLnY : 0;
+  const ll = -opt.fval + jacobianTerm;
   const aicc = n - kParams - 1 > 0
     ? -2 * ll + 2 * kParams + (2 * kParams * (kParams + 1)) / (n - kParams - 1)
     : Infinity;
@@ -1364,7 +1380,7 @@ export function analyzeDestructiveDegradation(data, {
     const b1u = ((yStd * th[1]) / phiScale) * Math.exp(eta);
     const sig = yStd * Math.exp(th[2]);
     const mu = b0 + b1u * phiTransform(pathModel, t);
-    return sign * ((mu - threshold) / sig);
+    return sign * ((mu - workThreshold) / sig);
   };
 
   const evalCDFWithCI = (t) => {
@@ -1397,7 +1413,7 @@ export function analyzeDestructiveDegradation(data, {
     const b1u = ((yStd * th[1]) / phiScale) * Math.exp(eta);
     const sig = yStd * Math.exp(th[2]);
     if (b1u * sign <= 0) return NaN;
-    const phiQ = (threshold - b0 + sign * zq * sig) / b1u;
+    const phiQ = (workThreshold - b0 + sign * zq * sig) / b1u;
     if (phiQ <= 0) return 0;
     return phiInverse(pathModel, phiQ);
   };
@@ -1450,7 +1466,16 @@ export function analyzeDestructiveDegradation(data, {
     for (let i = 0; i <= 50; i++) {
       const t = (tMaxG * i) / 50;
       const mu = beta0 + b1G * phiTransform(pathModel, t);
-      curve.push({ time: t, mean: mu, upper2s: mu + 2 * sigma, lower2s: mu - 2 * sigma });
+      if (isLogN) {
+        curve.push({
+          time: t,
+          mean: Math.exp(Math.min(700, mu)),
+          upper2s: Math.exp(Math.min(700, mu + 2 * sigma)),
+          lower2s: Math.exp(Math.min(700, mu - 2 * sigma)),
+        });
+      } else {
+        curve.push({ time: t, mean: mu, upper2s: mu + 2 * sigma, lower2s: mu - 2 * sigma });
+      }
     }
     return {
       key: g.key,
@@ -1490,6 +1515,8 @@ export function analyzeDestructiveDegradation(data, {
   const firstThermal = stressParams.find(sp => sp.type === 'reciprocal_k') || null;
   return {
     pathModel,
+    responseDist,
+    jacobianTerm,
     direction,
     threshold,
     confidence: conf,

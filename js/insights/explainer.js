@@ -1085,19 +1085,27 @@ export function explainDestructiveDegradation(res, unit = '시간') {
     .map(sp => `${sp.shortLabel || sp.symbol} = ${sp.value.toFixed(3)}${sp.unit ? ' ' + sp.unit : ''}`)
     .join(', ');
 
+  const isLogN = res.responseDist === 'lognormal';
+  const distTag = isLogN ? '로그정규' : '정규';
+  const hasValidLife = Boolean(
+    b10 && Number.isFinite(b10.estimate) && b10.estimate > 0 &&
+    b50 && Number.isFinite(b50.estimate) && b50.estimate > 0
+  );
+
   const headline = res.directionMismatch
     ? `[${modelTag}] 추정된 열화 기울기 부호가 지정 방향(${res.direction === 'decreasing' ? '감소' : '증가'})과 반대입니다. 임계값·방향·데이터를 확인하세요.`
-    : b10 && Number.isFinite(b10.estimate)
-    ? `[${modelTag}] 직접 정규 MLE 적합 결과, 사용 조건 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}${b10.lower !== null ? ` (${confPct}% CI: ${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}${unit})` : ''}입니다.`
-    : `[${modelTag}] 파괴 열화 직접 MLE 적합을 완료했습니다 (R² = ${res.r2.toFixed(4)}, 잔차 σ = ${res.sigma.toFixed(3)}).`;
+    : !hasValidLife
+    ? `[${modelTag}] 현재 시간 변환 모델에서 사용 조건 임계값 도달 수명(B10/B50)을 산출할 수 없습니다. 경로 모델·임계값을 확인하세요.`
+    : `[${modelTag}] 직접 ${distTag} MLE 적합 결과, 사용 조건 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}${b10.lower !== null ? ` (${confPct}% CI: ${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}${unit})` : ''}입니다.`;
 
   implications.push(
-    `초기 평균 절편 β₀ = ${res.beta0.toFixed(3)}, 사용조건 열화 기울기 β₁ = ${res.beta1Use.toExponential(3)}, 잔차 표준편차 σ = ${res.sigma.toFixed(3)} (결정계수 R² = ${res.r2.toFixed(4)}, RMSE = ${res.rmse.toFixed(3)}).`
+    `초기 평균 절편 β₀ = ${res.beta0.toFixed(3)}, 사용조건 열화 기울기 β₁ = ${res.beta1Use.toExponential(3)}, ${isLogN ? '로그 척도 ' : ''}잔차 표준편차 σ = ${res.sigma.toFixed(3)} (결정계수 R² = ${res.r2.toFixed(4)}, RMSE = ${res.rmse.toFixed(3)}).`
   );
   if (!isSingle && spSummary) {
-    implications.push(`추정 가속 파라미터: ${spSummary}. 1단계 직접 MLE 방식이므로 가속 파라미터와 잔차 σ의 불확실성이 모두 z-공간 Delta Method를 통해 F(t) ${confPct}% 신뢰구간에 직접 반영됩니다.`);
+    implications.push(`추정 가속 파라미터: ${spSummary}. 1단계 직접 ${distTag} MLE 방식이므로 가속 파라미터와 잔차 σ의 불확실성이 모두 z-공간 Delta Method를 통해 F(t) ${confPct}% 신뢰구간에 직접 반영됩니다.`);
   } else {
-    implications.push(`단면 파괴 측정 데이터 ${res.nObs}건에 Y(t) ~ N(μ(t), σ²)를 직접 적합하여 동일 시료 반복 측정 없이도 F(t)와 ${confPct}% 신뢰구간을 정밀 추정합니다.`);
+    const modelEq = isLogN ? 'ln Y(t) ~ N(μ(t), σ²)' : 'Y(t) ~ N(μ(t), σ²)';
+    implications.push(`단면 파괴 측정 데이터 ${res.nObs}건에 ${modelEq}를 직접 적합하여 동일 시료 반복 측정 없이도 F(t)와 ${confPct}% 신뢰구간을 정밀 추정합니다.`);
   }
   if (b50 && Number.isFinite(b50.estimate)) {
     implications.push(`중앙 수명(B50)은 약 ${fmtVal(b50.estimate, 0)}${unit}이며, t=0 초기 시점 임계값 이탈 확률 F(0)은 ${(res.f0 * 100).toFixed(3)}%입니다.`);
@@ -1108,6 +1116,12 @@ export function explainDestructiveDegradation(res, unit = '시간') {
       level: 'danger',
       title: '열화 방향 불일치',
       detail: '데이터 추세 기울기가 선택한 열화 방향과 반대입니다. 방향 옵션을 변경하거나 입력 데이터의 시간·측정값 열을 확인하세요.',
+    });
+  } else if (!hasValidLife) {
+    risks.push({
+      level: 'warning',
+      title: '임계값 도달 불가 / 수명 미산출',
+      detail: '현재 시간 변환 경로(예: ln(t+1))에서는 사용 조건 임계값 도달 시점이 수치 범위 밖이거나 이미 t=0에서 이탈했습니다. 선형(t)·확산(√t) 경로와 AICc를 비교하세요.',
     });
   }
   if (res.r2 < 0.7) {
@@ -1138,7 +1152,7 @@ export function explainDestructiveDegradation(res, unit = '시간') {
       detail: '일반적 물리 범위(0.2 ~ 2.0 eV)를 벗어났습니다. 온도 단위(°C)와 측정 이상치를 확인하세요.',
     });
   }
-  if (!res.directionMismatch && res.r2 >= 0.85 && res.hasCov) {
+  if (!res.directionMismatch && hasValidLife && res.r2 >= 0.85 && res.hasCov) {
     risks.push({
       level: 'ok',
       title: '파괴 열화 MLE 적합 우수',
