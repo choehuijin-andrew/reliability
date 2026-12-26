@@ -10,6 +10,9 @@ import {
   compareGroups,
   analyzeCompetingRisks,
   evaluateCompetingSystem,
+  evaluateCompetingSystemAt,
+  solveCompetingSystemBx,
+  computeCompetingConditional,
   analyzeWeibayes,
   computeConditionalReliability,
   optimizeBurnIn,
@@ -40,6 +43,7 @@ import {
   bindCommonInteractions,
   openPasteModal,
   showToast,
+  notifyDraftDirty,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -78,6 +82,13 @@ function clampConfidence(val) {
 function fmtBoundCell(lo, hi, dec, ciSided, unitSuffix = '') {
   if (ciSided === 'one_lower') {
     return Number.isFinite(lo) ? `≥ ${fmtNum(lo, dec)}${unitSuffix}` : '—';
+  }
+  return `${fmtCI(lo, hi, dec)}${unitSuffix ? ` ${unitSuffix}` : ''}`;
+}
+
+function fmtUpperBoundCell(lo, hi, dec, ciSided, unitSuffix = '') {
+  if (ciSided === 'one_lower') {
+    return Number.isFinite(hi) ? `≤ ${fmtNum(hi, dec)}${unitSuffix}` : '—';
   }
   return `${fmtCI(lo, hi, dec)}${unitSuffix ? ` ${unitSuffix}` : ''}`;
 }
@@ -322,6 +333,7 @@ const localState = {
   groupResult: null,
   competingResult: null,
   activeModes: null,
+  crViewScope: 'system',
 };
 
 function resetGroupViewState() {
@@ -495,10 +507,16 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBa
     : ['weibull', 'lognormal', 'normal', 'exponential'];
   const distKeys = hasMixture ? [...baseKeys, 'weibull_mixture'] : baseKeys;
   const isCRSingle = localState.dataMode === 'competing' && localState.competingResult?.modes?.length > 0;
+  const isCRSys = isCRSingle && localState.crViewScope !== 'mode';
   const estModes = isCRSingle ? localState.competingResult.modes.filter(m => m.estimable && m.result) : [];
   const activeModeObj = estModes.length > 0 ? estModes[Math.max(0, Math.min(localState.activeModeIdx, estModes.length - 1))] : null;
+  const crActiveCount = isCRSingle
+    ? ((Array.isArray(localState.activeModes) && localState.activeModes.length > 0) ? localState.activeModes.length : (localState.competingResult.activeDefault?.length || 0))
+    : 0;
   const summaryChipText = gctx.isOverlay
     ? `${gctx.activeGroups.length}/${gctx.allGroups.length}개 그룹 동시 비교${gctx.sameDistribution ? '' : ' · 개별 분포'}`
+    : isCRSys
+    ? `[경쟁 위험 전체 시스템 R_sys · 활성 ${crActiveCount}/${estModes.length}개 모드]`
     : `${activeModeObj ? `[고장모드: ${activeModeObj.mode} 단독] ` : (gctx.isMulti ? `[${gctx.activeSingle.name}] ` : '')}${formatParamSummary(r)}`;
 
   const grpDistOptions = ['auto', 'weibull', 'lognormal', 'normal', 'exponential'];
@@ -724,13 +742,19 @@ function getActiveResult() {
 
 function renderGroupSwitcherHtml() {
   if (localState.dataMode === 'competing' && localState.competingResult?.modes?.length) {
-    const estModes = localState.competingResult.modes.filter(m => m.estimable && m.result);
+    const cr = localState.competingResult;
+    const estModes = cr.modes.filter(m => m.estimable && m.result);
     if (estModes.length === 0) return '';
+    const activeNames = Array.isArray(localState.activeModes) && localState.activeModes.length > 0
+      ? localState.activeModes
+      : cr.activeDefault;
+    const isSys = localState.crViewScope !== 'mode';
     const idx = Math.max(0, Math.min(localState.activeModeIdx, estModes.length - 1));
     return `<div class="group-switch-bar">
-      <span class="muted-text">표시 고장모드 (경쟁 위험):</span>
+      <span class="muted-text">표시 범위 (경쟁 위험):</span>
       <select class="js-ana-mode-sel" style="width:auto">
-        ${estModes.map((m, i) => `<option value="${i}"${i === idx ? ' selected' : ''}>${escHtml(m.mode)} (${m.nFailures}건 / 비중 ${m.sharePct.toFixed(0)}%)</option>`).join('')}
+        <option value="__system__"${isSys ? ' selected' : ''}>★ 전체 시스템 R_sys (활성 ${activeNames.length}/${estModes.length}개 모드)</option>
+        ${estModes.map((m, i) => `<option value="${i}"${!isSys && i === idx ? ' selected' : ''}>${escHtml(m.mode)} (${m.nFailures}건 / 비중 ${m.sharePct.toFixed(0)}%)</option>`).join('')}
       </select>
     </div>`;
   }
@@ -750,7 +774,12 @@ function bindGroupSwitcher(body, onChange) {
   const modeSel = body.querySelector('.js-ana-mode-sel');
   if (modeSel) {
     modeSel.addEventListener('change', (e) => {
-      localState.activeModeIdx = parseInt(e.target.value, 10) || 0;
+      if (e.target.value === '__system__') {
+        localState.crViewScope = 'system';
+      } else {
+        localState.crViewScope = 'mode';
+        localState.activeModeIdx = parseInt(e.target.value, 10) || 0;
+      }
       onChange();
     });
   }
@@ -771,13 +800,29 @@ const SUB_TABS = [
 ];
 
 export function mountAnalysisView(container, ctx, subTab = null, payload = null) {
-  const hasAnyResult = Boolean(
+  let hasAnyResult = Boolean(
     localState.result || localState.groupResult || localState.competingResult || localState.weibayesResult
   );
   if (subTab && SUB_TABS.some(t => t.id === subTab)) {
     localState.subTab = subTab;
   } else if (!hasAnyResult) {
     localState.subTab = 'input';
+  }
+  if (!hasAnyResult && localState.subTab !== 'input') {
+    const hasRows = Array.isArray(localState.rawRows) && localState.rawRows.some(r =>
+      Array.isArray(r) && r.some(c => c !== '' && c !== null && c !== undefined && c !== false)
+    );
+    if (hasRows) {
+      try {
+        recomputeFromState();
+        hasAnyResult = Boolean(
+          localState.result || localState.groupResult || localState.competingResult || localState.weibayesResult
+        );
+      } catch {
+        localState.subTab = 'input';
+      }
+    }
+    if (!hasAnyResult) localState.subTab = 'input';
   }
   const handoff = payload?.fromDegradation || (typeof window !== 'undefined' && window.__reaHandoff?.target === 'analysis' ? window.__reaHandoff : null);
   if (handoff && Array.isArray(handoff.rows) && handoff.rows.length > 0) {
@@ -1088,6 +1133,7 @@ function renderInputTab(body, shellContainer, ctx) {
       },
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
+        notifyDraftDirty();
         if (changes.some(([, col]) => col === exCol)) {
           this.render();
         }
@@ -2012,12 +2058,53 @@ function renderChartsTab(body, ctx) {
     body.innerHTML = `<div class="glass-card empty-state">먼저 "1. 데이터 입력 &amp; 요약"에서 분석을 실행해 주세요.</div>`;
     return;
   }
-  const gctx = getGroupContext();
   const unit = ctx.state.unit;
-  const distName = DIST_LABELS[r.distribution] || r.distribution;
-  const cPct = Math.round(r.confidence * 100);
   const targetB10Val = parseFloat(localState.targetB10);
   const targetB10 = Number.isFinite(targetB10Val) && targetB10Val > 0 ? targetB10Val : null;
+  if (localState.dataMode === 'competing' && localState.competingResult && localState.crViewScope !== 'mode') {
+    const cr = localState.competingResult;
+    const activeNames = Array.isArray(localState.activeModes) && localState.activeModes.length > 0
+      ? localState.activeModes
+      : cr.activeDefault;
+    const sysNow = evaluateCompetingSystem(cr.modes, activeNames);
+    const grid = sysNow.curve.t;
+    const sysPts = grid.map(t => evaluateCompetingSystemAt(cr.modes, activeNames, t));
+    const sysPdf = sysPts.map(pt => pt.fPdfSys);
+    const sysHf = sysPts.map(pt => pt.hSys);
+    const sysCdf = sysPts.map(pt => pt.fSys);
+    const sysSf = sysPts.map(pt => pt.rSys);
+    body.innerHTML = `
+      ${renderContextBarHtml(r, { idPrefix: 'charts' })}
+      <div class="glass-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem;margin-bottom:0.85rem">
+          <h3 class="section-title" style="margin:0">경쟁 위험 전체 시스템 R_sys (${escHtml(DIST_LABELS[cr.distribution] || cr.distribution)} · 활성 ${activeNames.length}/${cr.summary.nEstimableModes}개 모드)</h3>
+          <span class="muted-text" style="font-size:0.78rem">독립 고장모드 가정: R_sys(t) = ∏ R_k(t), h_sys(t) = ∑ h_k(t) (점추정)</span>
+        </div>
+        <div style="margin-bottom:1rem">
+          <h4 class="chart-title">시스템 F_sys(t) vs 모드별 누적 고장 확률 F_k(t)</h4>
+          <div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>
+        </div>
+        <div class="grid-2" style="margin-bottom:1rem">
+          <div><h4 class="chart-title">시스템 고장밀도 f_sys(t)</h4><div class="chart-container" style="height:250px"><canvas id="ana-pdf"></canvas></div></div>
+          <div><h4 class="chart-title">시스템 고장률 h_sys(t)</h4><div class="chart-container" style="height:250px"><canvas id="ana-hf"></canvas></div></div>
+        </div>
+        <div class="grid-2">
+          <div><h4 class="chart-title">시스템 불신뢰도 F_sys(t) (%)</h4><div class="chart-container" style="height:250px"><canvas id="ana-cdf"></canvas></div></div>
+          <div><h4 class="chart-title">시스템 신뢰도 R_sys(t) (%)</h4><div class="chart-container" style="height:250px"><canvas id="ana-sf"></canvas></div></div>
+        </div>
+      </div>
+    `;
+    bindContextBar(body, 'charts', () => renderChartsTab(body, ctx));
+    Charts.drawCompetingRisks('ana-prob', cr, sysNow, unit);
+    Charts.drawLifeCurve('ana-pdf', { x: grid, y: sysPdf, label: 'f_sys(t) 시스템 고장밀도', color: '#d97706', unit, yTitle: 'f_sys(t)', clipTailByCdf: true, cdf: sysCdf });
+    Charts.drawLifeCurve('ana-hf', { x: grid, y: sysHf, label: 'h_sys(t) 시스템 고장률', color: '#7c3aed', unit, yTitle: 'h_sys(t)', clipTailByCdf: true, cdf: sysCdf });
+    Charts.drawLifeCurve('ana-cdf', { x: grid, y: sysCdf, label: 'F_sys(t) 시스템 불신뢰도', color: '#ef4444', unit, yAsPercent: true, yTitle: 'F_sys(t) (%)', showB10Line: true, targetB10 });
+    Charts.drawLifeCurve('ana-sf', { x: grid, y: sysSf, label: 'R_sys(t) 시스템 신뢰도', color: '#16a34a', unit, yAsPercent: true, yTitle: 'R_sys(t) (%)', showB10Line: true, targetB10 });
+    return;
+  }
+  const gctx = getGroupContext();
+  const distName = DIST_LABELS[r.distribution] || r.distribution;
+  const cPct = Math.round(r.confidence * 100);
   const effectiveMultiCI = localState.showMultiCI === null ? gctx.activeGroups.length <= 2 : Boolean(localState.showMultiCI);
 
   const supportsCI = gctx.isOverlay
@@ -2152,7 +2239,7 @@ function renderAdvancedTab(body, ctx) {
       ? `<th>그룹</th><th>η</th><th>β</th><th>B10</th><th>기준 대비</th>`
       : (r.distribution === 'lognormal' || r.distribution === 'normal')
       ? `<th>그룹</th><th>μ</th><th>σ</th><th>B10</th><th>기준 대비</th>`
-      : `<th>그룹</th><th>λ</th><th>MTTF</th><th>B10</th><th>기준 대비</th>`;
+      : `<th>그룹</th><th>${r.ciSided === 'one_lower' ? 'λ (단측 상한 UCB)' : 'λ'}</th><th>MTTF</th><th>B10</th><th>기준 대비</th>`;
 
     const multiRows = gctx.activeGroups.map(g => {
       const gp = g.result.params;
@@ -2195,7 +2282,7 @@ function renderAdvancedTab(body, ctx) {
       }
       return `<tr>
         <td class="nowrap-cell">${dot}<strong>${escHtml(g.name)}</strong></td>
-        <td class="nowrap-cell">${fmtNum(gp.lambda, 6)}<div class="muted-text" style="font-size:0.72rem">${gci ? fmtParamCI(gci.lambdaLower, gci.lambdaUpper, 5) : '—'}</div></td>
+        <td class="nowrap-cell">${fmtNum(gp.lambda, 6)}<div class="muted-text" style="font-size:0.72rem">${gci ? fmtUpperBoundCell(gci.lambdaLower, gci.lambdaUpper, 5, r.ciSided) : '—'}</div></td>
         <td class="nowrap-cell">${fmtNum(g.result.mttf, 1)}</td>
         <td class="nowrap-cell">${b10Cell}</td>
         <td class="nowrap-cell">${refCell}</td>
@@ -2333,7 +2420,8 @@ function renderAdvancedTab(body, ctx) {
       <tr><td>μ (위치/평균)</td><td>${fmtNum(p.mu, 4)}</td><td>${fi ? fmtAdvCI(fi.muLower, fi.muUpper, 3) : '—'}</td><td>${lr ? fmtAdvCI(lr.muLower, lr.muUpper, 3) : '—'}</td></tr>
       <tr><td>σ (척도/표준편차)</td><td>${fmtNum(p.sigma, 4)}</td><td>${fi ? fmtAdvCI(fi.sigmaLower, fi.sigmaUpper, 3) : '—'}</td><td>${lr ? fmtAdvCI(lr.sigmaLower, lr.sigmaUpper, 3) : '—'}</td></tr>`;
   } else if (r.distribution === 'exponential') {
-    rows = `<tr><td>λ (고장률)</td><td>${fmtNum(p.lambda, 6)}</td><td>${fi ? fmtAdvCI(fi.lambdaLower, fi.lambdaUpper, 6) : '—'}</td><td>${lr ? fmtAdvCI(lr.lambdaLower, lr.lambdaUpper, 6) : '—'}</td></tr>`;
+    const lamLbl = r.ciSided === 'one_lower' ? 'λ (고장률 · 단측 상한 UCB)' : 'λ (고장률)';
+    rows = `<tr><td>${lamLbl}</td><td>${fmtNum(p.lambda, 6)}</td><td>${fi ? fmtUpperBoundCell(fi.lambdaLower, fi.lambdaUpper, 6, r.ciSided) : '—'}</td><td>${lr ? fmtUpperBoundCell(lr.lambdaLower, lr.lambdaUpper, 6, r.ciSided) : '—'}</td></tr>`;
   } else {
     rows = `<tr><td colspan="4" class="muted-text" style="white-space:normal">혼합 분포(5모수)는 단일 모수 신뢰구간 및 Contour 플롯 대상이 아닙니다.</td></tr>`;
   }
@@ -2424,10 +2512,16 @@ function renderCalculatorTab(body, ctx) {
     localState.condDeltaT = fmtPosDefault(r.bxLife?.B10?.estimate ?? (r.mttf ? r.mttf * 0.3 : 100));
   }
 
+  const isCRSys = localState.dataMode === 'competing' && localState.competingResult && localState.crViewScope !== 'mode';
+  const crActiveNames = isCRSys
+    ? ((Array.isArray(localState.activeModes) && localState.activeModes.length > 0) ? localState.activeModes : localState.competingResult.activeDefault)
+    : [];
   const grpHeadSuffix = (g) => (!gctx.sameDistribution ? ` <span class="muted-text" style="font-weight:400;font-size:0.7rem">(${escHtml(DIST_LABELS[g.result.distribution] || g.result.distribution)})</span>` : '');
   const renderBxTableHtml = () => {
     const rows = localState.calcBxRows;
-    const head = gctx.isOverlay
+    const head = isCRSys
+      ? `<tr><th>고장률 x (%)</th><th>시스템 추정 수명 (${escHtml(unit)})</th><th>비고</th><th></th></tr>`
+      : gctx.isOverlay
       ? `<tr><th>고장률 x (%)</th>${gctx.activeGroups.map(g => `<th class="nowrap-cell">${dotFor(g)}${escHtml(g.name)}${grpHeadSuffix(g)} (${tag()})</th>`).join('')}<th></th></tr>`
       : `<tr><th>고장률 x (%)</th><th>추정 수명 (${escHtml(unit)})</th><th>${isOneLower ? `단측 하한 LCB (${tag()})` : `하한 (${tag()})`}</th>${isOneLower ? '' : `<th>상한 (${tag()})</th>`}<th></th></tr>`;
     const bodyRows = rows.map((xv, i) => {
@@ -2435,8 +2529,12 @@ function renderCalculatorTab(body, ctx) {
       const inputCell = `<td class="nowrap-cell"><div class="input-with-unit" style="width:96px"><input type="number" class="calc-inline-input js-bx-in" data-idx="${i}" value="${Number.isFinite(xv) ? xv : ''}" min="0.01" max="99.9" step="1"><span class="input-unit" style="right:0.4rem;font-size:0.75rem">%</span></div></td>`;
       const delCell = `<td style="width:40px;text-align:center"><button type="button" class="btn btn-secondary btn-xs js-bx-del" data-idx="${i}"${rows.length <= 1 ? ' disabled' : ''}>×</button></td>`;
       if (!valid) {
-        const span = gctx.isOverlay ? gctx.activeGroups.length : (isOneLower ? 2 : 3);
+        const span = isCRSys ? 2 : (gctx.isOverlay ? gctx.activeGroups.length : (isOneLower ? 2 : 3));
         return `<tr>${inputCell}<td colspan="${span}" class="muted-text">0 &lt; x &lt; 100 값을 입력하세요.</td>${delCell}</tr>`;
+      }
+      if (isCRSys) {
+        const sysVal = solveCompetingSystemBx(localState.competingResult.modes, crActiveNames, xv);
+        return `<tr>${inputCell}<td class="nowrap-cell"><strong>${Number.isFinite(sysVal) ? fmtNum(sysVal, 1) : '—'}</strong></td><td class="muted-text" style="font-size:0.76rem">경쟁위험 시스템 (점추정)</td>${delCell}</tr>`;
       }
       if (gctx.isOverlay) {
         const cells = gctx.activeGroups.map(g => {
@@ -2457,7 +2555,9 @@ function renderCalculatorTab(body, ctx) {
     const qType = isF ? 'Probability' : 'Reliability';
     const fmtFC = (lo, hi) => isOneLower ? `≤ ${fmtPct(hi, 2)}` : `[${fmtPct(lo, 2)} ~ ${fmtPct(hi, 2)}]`;
     const fmtRC = (lo, hi) => isOneLower ? `≥ ${fmtPct(lo, 2)}` : `[${fmtPct(lo, 2)} ~ ${fmtPct(hi, 2)}]`;
-    const head = gctx.isOverlay
+    const head = isCRSys
+      ? `<tr><th>시점 t (${escHtml(unitShort)})</th><th>시스템 F_sys(t)</th><th>시스템 R_sys(t)</th><th>비고</th><th></th></tr>`
+      : gctx.isOverlay
       ? `<tr><th>시점 t (${escHtml(unitShort)})</th>${gctx.activeGroups.map(g => `<th class="nowrap-cell">${dotFor(g)}${escHtml(g.name)}${grpHeadSuffix(g)} ${isF ? 'F(t)' : 'R(t)'} (${tag()})</th>`).join('')}<th></th></tr>`
       : `<tr><th>시점 t (${escHtml(unitShort)})</th><th>불신뢰도 F(t) (${isOneLower ? `단측 UCB` : tag()})</th><th>신뢰도 R(t) (${isOneLower ? `단측 LCB` : tag()})</th><th></th></tr>`;
     const bodyRows = rows.map((tv, i) => {
@@ -2465,8 +2565,16 @@ function renderCalculatorTab(body, ctx) {
       const inputCell = `<td class="nowrap-cell"><input type="number" class="calc-inline-input js-time-in" data-idx="${i}" value="${Number.isFinite(tv) ? tv : ''}" min="0.01" step="10"></td>`;
       const delCell = `<td style="width:40px;text-align:center"><button type="button" class="btn btn-secondary btn-xs js-time-del" data-idx="${i}"${rows.length <= 1 ? ' disabled' : ''}>×</button></td>`;
       if (!valid) {
-        const span = gctx.isOverlay ? gctx.activeGroups.length : 2;
+        const span = isCRSys ? 3 : (gctx.isOverlay ? gctx.activeGroups.length : 2);
         return `<tr>${inputCell}<td colspan="${span}" class="muted-text">0보다 큰 시점을 입력하세요.</td>${delCell}</tr>`;
+      }
+      if (isCRSys) {
+        const pt = evaluateCompetingSystemAt(localState.competingResult.modes, crActiveNames, tv);
+        return `<tr>${inputCell}
+          <td class="nowrap-cell"><strong style="color:var(--danger)">${fmtPct(pt.fSys, 2)}</strong></td>
+          <td class="nowrap-cell"><strong style="color:var(--success)">${fmtPct(pt.rSys, 2)}</strong></td>
+          <td class="muted-text" style="font-size:0.76rem">경쟁위험 시스템 (점추정)</td>
+          ${delCell}</tr>`;
       }
       if (gctx.isOverlay) {
         const cells = gctx.activeGroups.map(g => {
@@ -2487,6 +2595,22 @@ function renderCalculatorTab(body, ctx) {
   const renderConditionalHtml = () => {
     const t0 = localState.condT0;
     const dt = localState.condDeltaT;
+    if (isCRSys) {
+      try {
+        const crCond = computeCompetingConditional(localState.competingResult.modes, crActiveNames, t0, dt);
+        return `<div class="table-wrapper"><table class="compact-ci-table" data-export-table="life-conditional-mrl.csv">
+          <thead><tr><th>대상</th><th>추가 생존 확률 R_sys(t₀+Δt | t₀)</th><th>추가 고장 확률</th><th>기대 잔여수명 MRL_sys(t₀)</th></tr></thead>
+          <tbody><tr>
+            <td class="nowrap-cell"><strong>전체 시스템 R_sys</strong><div class="muted-text" style="font-size:0.72rem">활성 ${crActiveNames.length}개 모드</div></td>
+            <td class="nowrap-cell"><strong style="color:var(--success)">${fmtPct(crCond.rCond, 2)}</strong><div class="muted-text" style="font-size:0.72rem">경쟁위험 시스템 (점추정)</div></td>
+            <td class="nowrap-cell"><strong style="color:var(--danger)">${fmtPct(crCond.fCond, 2)}</strong></td>
+            <td class="nowrap-cell"><strong>${Number.isFinite(crCond.mrl) ? `${fmtNum(crCond.mrl, 1)} ${escHtml(unitShort)}` : '—'}</strong></td>
+          </tr></tbody>
+        </table></div>`;
+      } catch (e) {
+        return `<div class="muted-text">${escHtml(e.message)}</div>`;
+      }
+    }
     const targets = gctx.isOverlay ? gctx.activeGroups : [{ name: gctx.isMulti ? gctx.activeSingle.name : '현재 분포', colorIndex: gctx.isMulti ? gctx.activeSingle.colorIndex : 0, result: r }];
     try {
       const cRows = targets.map(g => {
@@ -2789,7 +2913,20 @@ function renderBurnInTab(body, shellContainer, ctx) {
       localState.burnInTargetPpm = tPpmRaw;
       localState.burnInMaxTime = maxTRaw;
 
-      const bi = optimizeBurnIn(r, {
+      const isCRSys = localState.dataMode === 'competing' && localState.competingResult && localState.crViewScope !== 'mode';
+      const crActiveNames = isCRSys
+        ? ((Array.isArray(localState.activeModes) && localState.activeModes.length > 0) ? localState.activeModes : localState.competingResult.activeDefault)
+        : [];
+      const biTarget = isCRSys
+        ? {
+            distribution: 'competing_system',
+            params: { activeModes: crActiveNames },
+            sfFn: (t) => evaluateCompetingSystemAt(localState.competingResult.modes, crActiveNames, t).rSys,
+            mttf: solveCompetingSystemBx(localState.competingResult.modes, crActiveNames, 50) ?? r.mttf,
+            confidence: localState.confidence / 100,
+          }
+        : r;
+      const bi = optimizeBurnIn(biTarget, {
         warrantyPeriod: wVal,
         afBurnIn: afVal,
         fixedCost: cFix,
@@ -2813,7 +2950,9 @@ function renderBurnInTab(body, shellContainer, ctx) {
       })();
 
       const allowSwitchMix = !localState.useGroups && localState.dataMode !== 'competing' && (r.dataSummary?.nFailures ?? 0) >= 5 && r.distribution !== 'weibull_mixture';
-      const competingSingleWarn = localState.dataMode === 'competing'
+      const competingSingleWarn = isCRSys
+        ? `<div class="info-box" style="margin-bottom:0.75rem"><div><strong>경쟁 위험 전체 시스템 R_sys 기준 번인 평가</strong> — 활성 고장모드(${escHtml(crActiveNames.join(', '))})의 결합 생존함수 <code>∏ R_k(t)</code>로 평가하여, 초기고장형 제거 효과와 마모형 모드 수명 소모를 동시에 반영했습니다.</div></div>`
+        : localState.dataMode === 'competing'
         ? `<div class="info-box warning" style="margin-bottom:0.75rem"><div><strong>단일 고장모드 기준 분석</strong> — 경쟁 위험 모드에서는 현재 선택된 단일 고장모드만 번인 평가합니다. 타 마모형 고장모드의 수명 소모는 반영되지 않으므로 결과 해석에 주의하세요.</div></div>`
         : '';
       const ineligibleBanner = !bi.eligible ? `

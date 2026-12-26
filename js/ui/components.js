@@ -34,6 +34,29 @@ export function fmtCI(lo, hi, digits = 1, unit = '') {
   return `[${fmtNum(lo, digits)} ~ ${fmtNum(hi, digits)}]${unit}`;
 }
 
+export function notifyDraftDirty() {
+  if (typeof document !== 'undefined') {
+    document.dispatchEvent(new CustomEvent('rea:dirty'));
+  }
+}
+
+export function positionTooltipPopup(popup) {
+  if (!popup || typeof window === 'undefined') return;
+  popup.classList.remove('tooltip-below');
+  popup.style.setProperty('--tip-shift-x', '0px');
+  const rect = popup.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return;
+  if (rect.top < 8) {
+    popup.classList.add('tooltip-below');
+  }
+  const margin = 8;
+  if (rect.left < margin) {
+    popup.style.setProperty('--tip-shift-x', `${Math.ceil(margin - rect.left)}px`);
+  } else if (rect.right > window.innerWidth - margin) {
+    popup.style.setProperty('--tip-shift-x', `${Math.floor(window.innerWidth - margin - rect.right)}px`);
+  }
+}
+
 export function helpTooltip(text) {
   return `<span class="tooltip-container" tabindex="0">
     <button class="help-btn" type="button" aria-label="도움말">?</button>
@@ -479,6 +502,12 @@ export function bindCommonInteractions(root) {
       if (det) det.removeAttribute('open');
     });
   });
+  root.querySelectorAll('.tooltip-container').forEach(wrap => {
+    const popup = wrap.querySelector('.tooltip-popup');
+    if (!popup) return;
+    wrap.addEventListener('mouseenter', () => positionTooltipPopup(popup));
+    wrap.addEventListener('focusin', () => positionTooltipPopup(popup));
+  });
   root.querySelectorAll('.tooltip-container .help-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -486,7 +515,10 @@ export function bindCommonInteractions(root) {
       if (!popup) return;
       const isOpen = popup.classList.contains('show');
       document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
-      if (!isOpen) popup.classList.add('show');
+      if (!isOpen) {
+        popup.classList.add('show');
+        positionTooltipPopup(popup);
+      }
     });
   });
   root.querySelectorAll('select').forEach(sel => {
@@ -547,7 +579,10 @@ export function openPasteModal({ title, placeholder, onApply }) {
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
   modal.querySelector('.js-apply').addEventListener('click', () => {
     const text = modal.querySelector('.paste-area').value;
-    if (text.trim()) onApply(text);
+    if (text.trim()) {
+      onApply(text);
+      notifyDraftDirty();
+    }
     close();
   });
   modal.querySelector('.paste-area').focus();

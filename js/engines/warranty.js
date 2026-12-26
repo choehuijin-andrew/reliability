@@ -310,7 +310,15 @@ export function evalCDF(dist, params, t) {
     case 'weibull':     return Weibull.cdf(t, params.alpha ?? params.eta, params.beta);
     case 'weibull3p':   return Weibull3P.cdf(t, params.alpha ?? params.eta, params.beta, params.gamma ?? 0);
     case 'lognormal':   return Lognormal.cdf(t, params.mu, params.sigma);
-    case 'normal':      return Normal.cdf(t, params.mu ?? params.mean, params.sigma ?? params.std);
+    case 'normal': {
+      // 양수 수명 절단 정규분포: F+(t) = P(T <= t | T > 0) = (Φ(t) - Φ(0)) / (1 - Φ(0))
+      const mu = params.mu ?? params.mean;
+      const sigma = params.sigma ?? params.std;
+      const f0 = Normal.cdf(0, mu, sigma);
+      if (f0 >= 1 - 1e-12) return 1;
+      const ft = Normal.cdf(t, mu, sigma);
+      return Math.max(0, Math.min(1, (ft - f0) / (1 - f0)));
+    }
     case 'exponential': return Exponential.cdf(t, params.lambda);
     default: return 0;
   }
@@ -918,6 +926,20 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
     obsMonth[mIdx] += O;
     expMonth[mIdx] += E;
     riskMonth[mIdx] += risk;
+  }
+
+  const activeCalendarMonths = fittedDist
+    ? expMonth.filter(e => e > 0).length
+    : riskMonth.filter(r => r > 0).length;
+  if (activeCalendarMonths < 12) {
+    return {
+      method: 'insufficient_cycle',
+      canApplySeasonality: false,
+      seasonalIndices: Array(12).fill(1.0),
+      observedByMonth: obsMonth,
+      expectedByMonth: expMonth,
+      description: `유효 노출 달력 월이 ${activeCalendarMonths}개월(12개월 미만)이므로 1년 주기 계절성 지수를 산출하지 않습니다(기준값 1.0 유지). JMP 익월 기준은 최소 13기 이상의 코호트가 필요합니다.`,
+    };
   }
 
   const method = fittedDist ? 'age_adjusted_oe' : 'unadjusted_mrr';

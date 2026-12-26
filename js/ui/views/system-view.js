@@ -29,6 +29,7 @@ import {
   bindCommonInteractions,
   openPasteModal,
   showToast,
+  notifyDraftDirty,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -616,6 +617,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
       localState.growthRows = [..._growthHot.getData(), ['']];
       initGrid(localState.growthRows);
     }
+    notifyDraftDirty();
   });
   body.querySelector('#rg-del-row').addEventListener('click', () => {
     if (!_growthHot || _growthHot.countRows() <= 1) return;
@@ -623,6 +625,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
     if (isGrouped) localState.growthGroupedRows = sliced;
     else localState.growthRows = sliced;
     initGrid(sliced);
+    notifyDraftDirty();
     run();
   });
   body.querySelector('#rg-csv-tpl').addEventListener('click', () => {
@@ -983,6 +986,7 @@ function renderRbdTab(body, shellContainer, ctx) {
       btn.addEventListener('click', () => {
         if (localState.stages.length <= 1) return;
         localState.stages.splice(parseInt(btn.dataset.idx, 10), 1);
+        notifyDraftDirty();
         paintBlocks();
         run();
       });
@@ -1195,6 +1199,7 @@ function renderRbdTab(body, shellContainer, ctx) {
       beta: 2.0,
       weight: 1,
     });
+    notifyDraftDirty();
     paintBlocks();
     run();
   });

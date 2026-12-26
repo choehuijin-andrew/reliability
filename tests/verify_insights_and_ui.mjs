@@ -354,7 +354,7 @@ const accViewSrc = fs.readFileSync('js/ui/views/acceleration-view.js', 'utf8');
 check('acceleration-view guards cycle models in FIT tab and prevents stress inversion on handoff',
   accViewSrc.includes('ensureValidStressBounds()') &&
   accViewSrc.includes('getAltSampleRows(') &&
-  accViewSrc.includes("failures / 10⁶ cycles")
+  accViewSrc.includes('failures / 10⁶ ${effUnit}')
 );
 
 const anaViewSrc = fs.readFileSync('js/ui/views/analysis-view.js', 'utf8');
@@ -612,7 +612,7 @@ check('v2.4.3 UX & chart readability: resetDeg model/dropdown sync, ADT bootstra
   degSrc.includes("localState.model = 'auto';") &&
   degSrc.includes("if (sel) sel.value = 'linear';") &&
   degSrc.includes("if (modSel) modSel.value = 'auto';") &&
-  degSrc.includes('Parametric Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)') &&
+  degSrc.includes('Student-t 회귀계수 + 시료 재샘플링 Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)') &&
   !degSrc.includes('Parametric Bootstrap (300회)') &&
   degSrc.includes("clipTailByCdf: true, cdf: pd.cdf, showB10Line: true") &&
   chartsSrc.includes('altLinePalette') &&
@@ -918,6 +918,16 @@ check('Sprint 2 static checks (@media print, tableToMatrix input extraction, ALT
   compSrc.includes("cell.querySelector('input, select')") &&
   accViewSrc.includes("['charts', 'fit', 'formula'].includes(localState.designPane)") &&
   degSrc.includes("arrhenius_sqrt: 'Arrhenius (√t)'")
+);
+
+// v3.0.5 Sprint 4 checks
+const guideSrc = fs.readFileSync('js/ui/views/guide-view.js', 'utf8');
+check('Sprint 4 static checks (guide-view nested role=button removed, rea:dirty listener, tooltip viewport clamp)',
+  !/<article[^>]*role="button"/i.test(guideSrc) &&
+  guideSrc.includes('guide-card-title-btn') &&
+  mainSrc.includes("document.addEventListener('rea:dirty', scheduleAutoDraft)") &&
+  compSrc.includes('export function positionTooltipPopup(') &&
+  cssSrc.includes('.tooltip-popup.tooltip-below')
 );
 
 console.log('\n==========================================');

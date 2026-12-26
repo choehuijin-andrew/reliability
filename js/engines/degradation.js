@@ -35,6 +35,23 @@ function sampleStdNormal(rng) {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 }
 
+function sampleChi2(df, rng) {
+  const k = Math.max(1, Number(df) || 1);
+  if (k <= 50 && Number.isInteger(k)) {
+    let s = 0;
+    for (let i = 0; i < k; i++) {
+      const z = sampleStdNormal(rng);
+      s += z * z;
+    }
+    return s;
+  }
+  // Wilson-Hilferty 근사 (자유도 > 50 또는 비정수)
+  const z = sampleStdNormal(rng);
+  const c = 2 / (9 * k);
+  const t = 1 - c + z * Math.sqrt(c);
+  return Math.max(1e-12, k * Math.pow(Math.max(0.01, t), 3));
+}
+
 function quantileArr(sorted, q) {
   if (!sorted.length) return null;
   const pos = q * (sorted.length - 1);
@@ -843,7 +860,7 @@ export function analyzeADT(data, {
     isMultiFactor: p >= 2,
   } : null;
 
-  // 선택적 Parametric Bootstrap CI (회귀 계수 불확실성 → 사용조건 B10/B50 CI 전파)
+  // 선택적 Student-t Parametric + 시료 재샘플링 Bootstrap CI (회귀 계수 + 시료 간 수명 분산 전파)
   let bootstrapB10CI = [null, null];
   let bootstrapB50CI = [null, null];
   const nBoot = Math.max(0, Math.round(Number(bootstrapSims) || 0));
@@ -854,16 +871,20 @@ export function analyzeADT(data, {
       const rng = createMulberry32(bootstrapSeed);
       const b10Draws = [];
       const b50Draws = [];
+      const nUnits = pathResults.length;
       for (let m = 0; m < nBoot; m++) {
+        const chi2Draw = sampleChi2(df, rng);
+        const tScale = Math.min(10, Math.sqrt(df / Math.max(chi2Draw, 1e-12)));
         const zVec = Array.from({ length: dim }, () => sampleStdNormal(rng));
         const cDraw = coefStd.map((val, r) => {
           let delta = 0;
           for (let c = 0; c <= r; c++) delta += L[r][c] * zVec[c];
-          return val + delta;
+          return val + tScale * delta;
         });
         const aDraw = cDraw.slice(1).map((cj, j) => cj / xScales[j]);
         const drawTimes = [];
-        for (const pr of pathResults) {
+        for (let uIdx = 0; uIdx < nUnits; uIdx++) {
+          const pr = pathResults[Math.floor(rng() * nUnits)];
           let lnR = 0;
           for (let j = 0; j < p; j++) lnR += aDraw[j] * (pr.xVals[j] - xUse[j]);
           if (Math.abs(timeScalePower * lnR) > 35) continue;
@@ -989,9 +1010,10 @@ export function analyzeDestructiveDegradation(data, {
   if (!Number.isFinite(threshold)) {
     throw new Error('유효한 고장 임계값(Threshold)을 입력하세요.');
   }
-  if (!['linear', 'sqrt', 'log1p'].includes(pathModel)) {
+  if (!['linear', 'sqrt', 'log1p', 'log1p_time'].includes(pathModel)) {
     throw new Error(`지원하지 않는 파괴 열화 경로 모델: ${pathModel}`);
   }
+  const isLogTimeAccel = pathModel === 'log1p_time';
   if (!['increasing', 'decreasing'].includes(direction)) {
     throw new Error(`지원하지 않는 열화 방향: ${direction}`);
   }
@@ -1067,6 +1089,7 @@ export function analyzeDestructiveDegradation(data, {
   if (phiScale < 1e-12) {
     throw new Error('시간 변환값의 분산이 없어 분석할 수 없습니다.');
   }
+  const timeScaleRaw = Math.max(1e-12, ...obs.map(o => o.time));
 
   const xMeans = new Array(p).fill(0);
   const xStds = new Array(p).fill(1);
@@ -1204,7 +1227,9 @@ export function analyzeDestructiveDegradation(data, {
       let eta = 0;
       for (let j = 0; j < p; j++) eta += theta[3 + j] * zMat[i][j];
       if (eta > 30 || eta < -30) return 1e30;
-      const mu = b0 + b1 * phiTilde[i] * Math.exp(eta);
+      const mu = isLogTimeAccel
+        ? b0 + b1 * Math.log1p(obs[i].time * Math.exp(eta))
+        : b0 + b1 * phiTilde[i] * Math.exp(eta);
       const diff = yTilde[i] - mu;
       sse += diff * diff;
     }
@@ -1216,6 +1241,11 @@ export function analyzeDestructiveDegradation(data, {
     ? [
         [baseOls.b0, baseOls.b1, Math.log(Math.sqrt(resVarBase))],
         [initB0, initB1 * 0.8, Math.log(Math.sqrt(resVarBase) * 1.2)],
+      ]
+    : isLogTimeAccel
+    ? [
+        [initB0, initB1 / Math.max(0.5, phiScale), Math.log(Math.max(0.05, Math.sqrt(resVarBase) * 0.5)), ...initC],
+        [baseOls.b0, (baseOls.b1 || sign * 0.5) / Math.max(0.5, phiScale), Math.log(Math.max(0.1, Math.sqrt(resVarBase))), ...new Array(p).fill(0)],
       ]
     : [
         [initB0, initB1, Math.log(Math.max(0.05, Math.sqrt(resVarBase) * 0.5)), ...initC],
@@ -1238,8 +1268,8 @@ export function analyzeDestructiveDegradation(data, {
   const sigma = yStd * Math.exp(lnSigStd);
   const gammaHat = cHat.map((cj, j) => cj / xStds[j]);
   const etaUse = cHat.reduce((s, cj, j) => s + cj * zUse[j], 0);
-  const beta1Base = (yStd * b1Std) / phiScale;
-  const beta1Use = beta1Base * Math.exp(etaUse);
+  const beta1Base = isLogTimeAccel ? (yStd * b1Std) : (yStd * b1Std) / phiScale;
+  const beta1Use = isLogTimeAccel ? beta1Base : beta1Base * Math.exp(etaUse);
 
   // 적합도 지표 (R², RMSE, AICc, BIC — Lognormal은 원척도 야코비안 반영)
   let ssRes = 0;
@@ -1250,7 +1280,9 @@ export function analyzeDestructiveDegradation(data, {
   for (let i = 0; i < n; i++) {
     let eta = 0;
     for (let j = 0; j < p; j++) eta += cHat[j] * zMat[i][j];
-    const mu = yMean + yStd * (b0Std + b1Std * phiTilde[i] * Math.exp(eta));
+    const mu = isLogTimeAccel
+      ? yMean + yStd * (b0Std + b1Std * Math.log1p(obs[i].time * Math.exp(eta)))
+      : yMean + yStd * (b0Std + b1Std * phiTilde[i] * Math.exp(eta));
     const rVal = obs[i].workValue - mu;
     residList.push(rVal);
     muList.push(mu);
@@ -1293,30 +1325,44 @@ export function analyzeDestructiveDegradation(data, {
   // 소표본(df=1~2) max/min 비율 오경보(99.8%) 완화: |r|-μ 상관 >= 0.45 또는 sdRatio >= 4.0 일 때만 경고
   const heteroscedasticWarning = Boolean(!isLogN && ((sdRatio !== null && sdRatio >= 4.0) || absCorrResidMu >= 0.45));
 
-  // √t 경로 모델 불일치 감지 (선형 t 기반 R² 대비 0.025 이상 낮을 때)
+  // √t 경로 모델 불일치 감지 (선형 t 모델 c_lin 재적합 R² 대비 0.025 이상 낮을 때)
   let linearR2 = null;
   let pathMismatchWarning = false;
   if (pathModel === 'sqrt') {
-    const linX = obs.map((o, i) => {
-      let eta = 0;
-      for (let j = 0; j < p; j++) eta += cHat[j] * zMat[i][j];
-      return o.time * Math.exp(eta);
-    });
-    const lxMean = linX.reduce((s, v) => s + v, 0) / n;
-    let lNum = 0, lDen = 0;
-    for (let i = 0; i < n; i++) {
-      lNum += (linX[i] - lxMean) * (obs[i].workValue - yMean);
-      lDen += (linX[i] - lxMean) ** 2;
-    }
-    if (lDen > 1e-18) {
-      const lb1 = lNum / lDen;
-      const lb0 = yMean - lb1 * lxMean;
+    const tTilde = obs.map(o => o.time / timeScaleRaw);
+    if (p === 0) {
+      const linOls = olsSimple(tTilde, yTilde);
       let ssResLin = 0;
       for (let i = 0; i < n; i++) {
-        const diff = obs[i].workValue - (lb0 + lb1 * linX[i]);
+        const diff = obs[i].workValue - (yMean + yStd * (linOls.b0 + linOls.b1 * tTilde[i]));
         ssResLin += diff * diff;
       }
       linearR2 = ssTot > 0 ? Math.max(0, 1 - ssResLin / ssTot) : 0;
+    } else {
+      const linSseObj = (th) => {
+        const b0l = th[0];
+        const b1l = th[1];
+        let sse = 0;
+        for (let i = 0; i < n; i++) {
+          let eta = 0;
+          for (let j = 0; j < p; j++) eta += th[2 + j] * zMat[i][j];
+          if (eta > 30 || eta < -30) return 1e30;
+          const d = yTilde[i] - (b0l + b1l * tTilde[i] * Math.exp(eta));
+          sse += d * d;
+        }
+        return Number.isFinite(sse) ? sse : 1e30;
+      };
+      const initCLin = cHat.map(v => Math.max(-6, Math.min(6, 2 * v)));
+      const linOpt = multiStartMinimize(linSseObj, [
+        [b0Std, b1Std, ...initCLin],
+        [baseOls.b0, baseOls.b1 || sign * 0.5, ...new Array(p).fill(0)],
+      ], { maxIter: 150, nmMaxIter: 1500 });
+      if (linOpt && Number.isFinite(linOpt.fval)) {
+        const ssResLin = linOpt.fval * yStd * yStd;
+        linearR2 = ssTot > 0 ? Math.max(0, 1 - ssResLin / ssTot) : 0;
+      }
+    }
+    if (linearR2 !== null) {
       pathMismatchWarning = (linearR2 - r2) > 0.025;
     }
   }
@@ -1421,6 +1467,7 @@ export function analyzeDestructiveDegradation(data, {
   const seBeta0 = hasCov ? yStd * Math.sqrt(Math.max(0, covStd[0][0])) : null;
   const seSigma = hasCov ? sigma * Math.sqrt(Math.max(0, covStd[2][2])) : null;
   const lnBeta1UseFn = (th) => {
+    if (isLogTimeAccel) return Math.log(Math.max(1e-30, Math.abs(th[1])));
     const eta = th.slice(3).reduce((s, cj, j) => s + cj * zUse[j], 0);
     return Math.log(Math.max(1e-30, Math.abs(th[1]))) + eta;
   };
@@ -1444,9 +1491,10 @@ export function analyzeDestructiveDegradation(data, {
   const evalZ = (th, t) => {
     const b0 = yMean + yStd * th[0];
     const eta = th.slice(3).reduce((s, cj, j) => s + cj * zUse[j], 0);
-    const b1u = ((yStd * th[1]) / phiScale) * Math.exp(eta);
     const sig = yStd * Math.exp(th[2]);
-    const mu = b0 + b1u * phiTransform(pathModel, t);
+    const mu = isLogTimeAccel
+      ? b0 + (yStd * th[1]) * Math.log1p(Math.max(0, t) * Math.exp(Math.max(-30, Math.min(30, eta))))
+      : b0 + ((yStd * th[1]) / phiScale) * Math.exp(eta) * phiTransform(pathModel, t);
     return sign * ((mu - workThreshold) / sig);
   };
 
@@ -1477,8 +1525,16 @@ export function analyzeDestructiveDegradation(data, {
     const zq = normalPPF(q);
     const b0 = yMean + yStd * th[0];
     const eta = th.slice(3).reduce((s, cj, j) => s + cj * zUse[j], 0);
-    const b1u = ((yStd * th[1]) / phiScale) * Math.exp(eta);
     const sig = yStd * Math.exp(th[2]);
+    if (isLogTimeAccel) {
+      const b1l = yStd * th[1];
+      if (b1l * sign <= 0) return NaN;
+      const phiQ = (workThreshold - b0 + sign * zq * sig) / b1l;
+      if (phiQ <= 0) return 0;
+      if (phiQ > 700) return NaN;
+      return Math.expm1(phiQ) / Math.exp(Math.max(-30, Math.min(30, eta)));
+    }
+    const b1u = ((yStd * th[1]) / phiScale) * Math.exp(eta);
     if (b1u * sign <= 0) return NaN;
     const phiQ = (workThreshold - b0 + sign * zq * sig) / b1u;
     if (phiQ <= 0) return 0;
@@ -1527,12 +1583,14 @@ export function analyzeDestructiveDegradation(data, {
     const etaG = cHat.reduce((s, cj, j) => s + cj * g.zVals[j], 0);
     const rateRatio = Math.exp(etaG - etaUse);
     const afTime = pathModel === 'sqrt' ? rateRatio * rateRatio : rateRatio;
-    const b1G = beta1Base * Math.exp(etaG);
+    const b1G = isLogTimeAccel ? beta1Base : beta1Base * Math.exp(etaG);
     const tMaxG = Math.max(...g.points.map(pt => pt.time));
     const curve = [];
     for (let i = 0; i <= 50; i++) {
       const t = (tMaxG * i) / 50;
-      const mu = beta0 + b1G * phiTransform(pathModel, t);
+      const mu = isLogTimeAccel
+        ? beta0 + beta1Base * Math.log1p(t * Math.exp(Math.max(-30, Math.min(30, etaG))))
+        : beta0 + b1G * phiTransform(pathModel, t);
       if (isLogN) {
         curve.push({
           time: t,

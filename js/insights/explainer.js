@@ -456,6 +456,7 @@ const DIST_NAMES = {
   normal: 'Normal 2P',
   exponential: 'Exponential 1P',
   weibull_mixture: 'Weibull Mixture (이중/경쟁 고장)',
+  competing_system: '경쟁 위험 전체 시스템 (R_sys)',
 };
 
 export function explainLifeAnalysis(result, unit = '시간') {
@@ -641,7 +642,7 @@ export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonal
     risks.push({
       level: 'warning',
       title: 'Normal 2P 좌측 꼬리 왜곡 주의',
-      detail: 'Normal 2P는 음수 시간 영역에 확률 질량(F(0) > 0.5%)이 발생해 극저고장률 예측이 과대/왜곡될 수 있습니다. Weibull 2P 또는 Exponential 1P 선택을 권장합니다.',
+      detail: 'Normal 2P는 음수 시간 영역에 확률 질량(F(0) > 0.5%)이 발생하므로 예측 시 양수 절단 정규분포 F₊(t) = P(T ≤ t | T > 0)을 적용합니다. 다만 적합 왜곡 가능성이 있으므로 Weibull 2P 또는 Exponential 1P 선택을 권장합니다.',
     });
   }
   if (s.totalFailures < 10) {

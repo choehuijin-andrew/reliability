@@ -37,6 +37,7 @@ import {
   bindCommonInteractions,
   openPasteModal,
   showToast,
+  notifyDraftDirty,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -291,12 +292,16 @@ function renderInputStep(body, shellContainer, ctx) {
           }
           return {};
         },
+        afterChange(changes, source) {
+          if (source === 'loadData' || !changes) return;
+          notifyDraftDirty();
+        },
       });
     }
   };
   initGrid(localState.matrix);
 
-  body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); initGrid(localState.matrix); });
+  body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); initGrid(localState.matrix); notifyDraftDirty(); });
   body.querySelector('#war-csv-tpl').addEventListener('click', () => {
     const sample = makeSampleNevada();
     const cols = ['출하량', ...Array.from({ length: sample[0].length - 1 }, (_, i) => `M${i + 1}`)];
@@ -334,13 +339,14 @@ function renderInputStep(body, shellContainer, ctx) {
     if (Number.isFinite(cVal) && cVal >= 50 && cVal <= 99.9) localState.confidence = cVal;
     syncWarAdvSummary();
   });
-  body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); initGrid(localState.matrix); });
+  body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); initGrid(localState.matrix); notifyDraftDirty(); });
   body.querySelector('#war-sample-seasonal').addEventListener('click', () => {
     localState.matrix = makeSeasonalSampleNevada();
     localState.startYearMonth = '2024-01';
     const ymEl = body.querySelector('#war-ym');
     if (ymEl) ymEl.value = '2024-01';
     initGrid(localState.matrix);
+    notifyDraftDirty();
     showToast('15개월 계절성 샘플(2024-01 시작)을 불러왔습니다.');
   });
   body.querySelector('#war-add-row').addEventListener('click', () => {
@@ -348,21 +354,25 @@ function renderInputStep(body, shellContainer, ctx) {
     const cols = _hot.countCols();
     localState.matrix = [..._hot.getData(), Array(cols).fill('')];
     initGrid(localState.matrix);
+    notifyDraftDirty();
   });
   body.querySelector('#war-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 2) return;
     localState.matrix = _hot.getData().slice(0, -1);
     initGrid(localState.matrix);
+    notifyDraftDirty();
   });
   body.querySelector('#war-add-col').addEventListener('click', () => {
     if (!_hot) return;
     localState.matrix = _hot.getData().map(r => [...r, '']);
     initGrid(localState.matrix);
+    notifyDraftDirty();
   });
   body.querySelector('#war-del-col').addEventListener('click', () => {
     if (!_hot || _hot.countCols() <= 3) return;
     localState.matrix = _hot.getData().map(r => r.slice(0, -1));
     initGrid(localState.matrix);
+    notifyDraftDirty();
   });
   body.querySelector('#war-date-modal').addEventListener('click', () => {
     const existing = document.getElementById('rea-nevada-date-modal');
@@ -611,6 +621,7 @@ function renderFittedStep(body, shellContainer, ctx) {
           <span><strong>선택 분포 모수 (${escHtml(fit.displayName)}):</strong> ${escHtml(formatFitParams(fit))}</span>
           ${(fit.name === 'weibull' || fit.name === 'weibull3p') ? renderBetaBadge(fit.params?.beta) : ''}
         </div>
+        ${fit.name === 'normal' ? `<p class="muted-text" style="font-size:0.75rem;margin:0.35rem 0 0">※ 예측 시 음수 수명 꼬리를 제외한 양수 절단 정규분포 F₊(t) = P(T ≤ t | T &gt; 0)을 적용합니다.</p>` : ''}
         ${stdRateHtml}
         ${auditHtml}
         <button type="button" id="war-go-fc" class="btn btn-primary" style="width:100%;margin-top:0.9rem">JMP 예측 시뮬레이션 →</button>

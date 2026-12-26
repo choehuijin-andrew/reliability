@@ -44,6 +44,7 @@ const localState = {
     type: 'Normal',
     standard: 'iso1999',
     mode: 'single',
+    multiEvalMode: 'separate',
     defects: [
       { enabled: true, name: '치명 결점 (Critical)', aql: 0.1 },
       { enabled: true, name: '중 결점 (Major)', aql: 0.65 },
@@ -508,7 +509,12 @@ function renderWeibullBx(body, ctx) {
 
 function renderLTFR(body, ctx) {
   const unit = ctx.state.unit;
+  const TIME_UNIT_HOURS = { '시간': 1, '일': 24, '월': 730 };
+  const hoursPerUnit = TIME_UNIT_HOURS[unit] ?? null;
+  const isCalendarUnit = hoursPerUnit !== null && unit !== '시간';
+  const isNonTimeUnit = hoursPerUnit === null;
   const s = localState.ltfr;
+  const unitLabel = isNonTimeUnit ? unit : (isCalendarUnit ? unit : 'h');
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
       <h3 class="section-title">LTFR (고장률 기반)</h3>
@@ -519,13 +525,13 @@ function renderLTFR(body, ctx) {
           <option value="pct1kh"${s.unit === 'pct1kh' ? ' selected' : ''}>% / 1,000h</option>
           <option value="FIT"${s.unit === 'FIT' ? ' selected' : ''}>FIT (10⁻⁹/h)</option>
           <option value="pct1h"${s.unit === 'pct1h' ? ' selected' : ''}>% / h</option>
-          <option value="perHour"${s.unit === 'perHour' ? ' selected' : ''}>/ h</option>
+          <option value="perHour"${s.unit === 'perHour' ? ' selected' : ''}>${isNonTimeUnit ? `/ ${escHtml(unit)}` : '/ h'}</option>
         </select>
       </div>
 
       <div style="margin-top:0.75rem">
-      ${labelWithHelp('1대당 시험 시간 (h)', '총 누적 시험시간을 이 시간으로 나누어 시료수를 구합니다.', 'ltfr-time')}
-      <div class="input-with-unit"><input type="number" id="ltfr-time" value="${s.time}" min="1" step="100"><span class="input-unit">h</span></div>
+      ${labelWithHelp(`1대당 시험 ${isCalendarUnit ? '기간' : '시간'} (${unitLabel})`, isCalendarUnit ? `1${unit} = ${hoursPerUnit}h 기준으로 자동 환산하여 시료수를 계산합니다.` : '총 누적 시험시간을 이 시간으로 나누어 시료수를 구합니다.', 'ltfr-time')}
+      <div class="input-with-unit"><input type="number" id="ltfr-time" value="${s.time}" min="1" step="100"><span class="input-unit">${escHtml(unitLabel)}</span></div>
       </div>
 
       <div class="grid-2" style="margin-top:0.75rem">
@@ -557,25 +563,37 @@ function renderLTFR(body, ctx) {
       localState.ltfr = { fr, unit: frUnit, time, conf, c };
 
       assertPercentOpen(conf, '신뢰수준(C)');
+      const useRawUnit = isNonTimeUnit && frUnit === 'perHour';
+      const testTimeForCalc = isCalendarUnit ? time * hoursPerUnit : time;
+      const calcUnitText = useRawUnit ? unit : '시간';
+      const dispUnitShort = useRawUnit ? unit : 'h';
       const inputs = {
         targetFR: fr,
         frUnit,
-        testTime: time,
+        testTime: testTimeForCalc,
         confidence: conf / 100,
         allowedFailures: c,
       };
       const res = calculateLTFR(inputs);
-      const insight = explainSamplePlan('ltfr', inputs, res, unit);
+      const insight = explainSamplePlan('ltfr', inputs, res, calcUnitText);
+      const nonTimeWarn = (isNonTimeUnit && frUnit !== 'perHour')
+        ? `<div class="info-box warning" style="margin-bottom:0.75rem"><strong>단위 기준 안내:</strong> FIT·%/1,000h·%/h는 시간(h) 기준 지표이므로 입력 시험시간(${fmtInt(time)})과 결과는 <strong>시간(h)</strong> 기준으로 계산됩니다. ${escHtml(unit)} 단위를 직접 쓰려면 고장률 단위를 <code>/ ${escHtml(unit)}</code>로 변경하세요.</div>`
+        : (isCalendarUnit
+          ? `<div class="info-box" style="margin-bottom:0.75rem">1${escHtml(unit)} = ${hoursPerUnit}h 기준으로 자동 환산되었습니다 (1대당 ${fmtInt(time)}${escHtml(unit)} = ${fmtInt(testTimeForCalc)}h).</div>`
+          : '');
       const steps =
-        formulaStep('총 누적 시험시간 공식', `T_{\\text{total}} = \\frac{\\chi^2(${(inputs.confidence * 100).toFixed(0)}\\%,\\,${res.df})}{2\\lambda} = \\frac{${res.chi2Val.toFixed(4)}}{2 \\times ${res.lambda.toExponential(3)}} = ${Math.round(res.totalTime).toLocaleString()} \\text{ h}`) +
+        formulaStep(`총 누적 시험${useRawUnit ? unit : '시간'} 공식`, `T_{\\text{total}} = \\frac{\\chi^2(${(inputs.confidence * 100).toFixed(0)}\\%,\\,${res.df})}{2\\lambda} = \\frac{${res.chi2Val.toFixed(4)}}{2 \\times ${res.lambda.toExponential(3)}} = ${Math.round(res.totalTime).toLocaleString()} \\text{ ${dispUnitShort}}`) +
         formulaStep('필요 시료수', `n = \\left\\lceil \\frac{T_{\\text{total}}}{t_{\\text{test}}} \\right\\rceil = \\left\\lceil \\frac{${Math.round(res.totalTime)}}{${inputs.testTime}} \\right\\rceil = ${res.n}`);
 
       const resEl = body.querySelector('#ltfr-result');
+      const totalSub = isCalendarUnit ? `약 ${(res.totalTime / hoursPerUnit).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}` : '';
+      const mtbfSub = isCalendarUnit ? `약 ${(res.mtbf / hoursPerUnit).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}` : '';
       resEl.innerHTML = `
+        ${nonTimeWarn}
         ${renderMetricStrip([
           { label: '필요 시료수 (n)', value: `${fmtInt(res.n)}개`, tone: 'accent' },
-          { label: '총 누적 시험시간', value: `${fmtInt(res.totalTime)}h` },
-          { label: '목표 MTBF', value: `${fmtInt(res.mtbf)}h`, tone: 'success' },
+          { label: `총 누적 시험${useRawUnit ? unit : '시간'}`, value: `${fmtInt(res.totalTime)}${escHtml(dispUnitShort)}`, sub: totalSub },
+          { label: '목표 MTBF', value: `${fmtInt(res.mtbf)}${escHtml(dispUnitShort)}`, sub: mtbfSub, tone: 'success' },
         ])}
         ${renderInsightCard(insight, 'ltfr')}
         <div class="formula-section" style="margin-top:0.85rem">${steps}</div>
@@ -589,6 +607,7 @@ function renderLTFR(body, ctx) {
   };
 
   body.querySelector('#ltfr-run').addEventListener('click', run);
+  body.querySelector('#ltfr-unit')?.addEventListener('change', run);
   bindCommonInteractions(body);
   run();
 }
@@ -742,39 +761,76 @@ function renderAQL(body, ctx) {
         const activeDefects = localState.aql.defects.filter(d => d.enabled);
         const multi = AQLStandards.getMultiDefectPlan(lotSize, level, activeDefects, type, standard);
         const stdTitle = standard === 'z14' ? 'ANSI/ASQ Z1.4 / MIL-STD-105E' : 'ISO 2859-1:1999 / KS Q ISO 2859-1';
+        const evalMode = localState.aql.multiEvalMode === 'unified' ? 'unified' : 'separate';
         const multiAlert = multi.fullInspectionRequired
           ? `<div class="info-box warning" style="margin:0.75rem 0">일부 결점 등급의 권장 시료수가 로트 크기(${fmtInt(lotSize)}) 이상이므로 <strong>전수검사(100%)</strong>가 필요합니다.</div>`
           : '';
+        const diffNToggleHtml = multi.hasDifferentN ? `
+          <div class="seg-tabs" style="margin:0.65rem 0 0.5rem">
+            <button type="button" class="seg-btn${evalMode === 'separate' ? ' active' : ''}" data-multi-eval="separate">결점별 지정 n 판정 (ISO 표준)</button>
+            <button type="button" class="seg-btn${evalMode === 'unified' ? ' active' : ''}" data-multi-eval="unified">max(n) 일괄 검사 (Ac/Re 상향)</button>
+          </div>
+          <div class="info-box warning" style="margin:0 0 0.65rem;font-size:0.8rem">
+            ${evalMode === 'separate'
+              ? `<strong>판정 주의:</strong> 발취는 max(n)=<strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 수행하되, 각 결점 등급은 <strong>지정 시료수(n)만큼만 검사</strong>해 개별 Ac/Re를 적용합니다 (원래 Ac/Re를 더 큰 max(n) 전체에 그대로 적용하면 과잉 불합격이 발생합니다).`
+              : `<strong>일괄 검사 기준:</strong> 발취한 <strong>${fmtInt(multi.maxSampleSize)}개</strong>(코드 ${escHtml(multi.maxUsedCode)}) 전체에서 모든 결점 등급을 판정할 수 있도록 각 등급의 Ac/Re를 코드 ${escHtml(multi.maxUsedCode)} 기준으로 재조회했습니다.`}
+          </div>` : '';
         outEl.innerHTML = `
           ${renderMetricStrip([
             { label: '기본 코드 문자', value: multi.code, tone: 'accent', sub: `로트 ${multi.range}` },
-            { label: '최종 적용 시료수 (max n)', value: `${fmtInt(multi.maxSampleSize)}개`, tone: 'accent' },
+            { label: '최종 발취 시료수 (max n)', value: `${fmtInt(multi.maxSampleSize)}개`, tone: 'accent' },
             { label: '적용 결점 등급', value: `${multi.plans.length}종` },
             { label: '전수검사 여부', value: multi.fullInspectionRequired ? '필요 (100%)' : '샘플링', tone: multi.fullInspectionRequired ? 'danger' : 'success' },
           ])}
           ${multiAlert}
-          <div class="table-wrapper" style="margin-top:0.75rem">
+          ${diffNToggleHtml}
+          <div class="table-wrapper" style="margin-top:0.5rem">
             <table data-export-table="aql-multi-defect.csv">
               <thead>
-                <tr><th>결점 등급</th><th>AQL</th><th>적용 코드</th><th>시료수 (n)</th><th>Ac</th><th>Re</th><th>비고</th></tr>
+                ${evalMode === 'unified' && multi.hasDifferentN
+                  ? '<tr><th>결점 등급</th><th>AQL</th><th>적용 코드</th><th>일괄 n (= max n)</th><th>일괄 Ac</th><th>일괄 Re</th><th>비고</th></tr>'
+                  : '<tr><th>결점 등급</th><th>AQL</th><th>적용 코드</th><th>시료수 (n)</th><th>Ac</th><th>Re</th><th>비고</th></tr>'}
               </thead>
               <tbody>
-                ${multi.plans.map(p => `<tr>
-                  <td><strong>${escHtml(p.name)}</strong></td>
-                  <td class="nowrap-cell">${p.aql}%</td>
-                  <td class="nowrap-cell">${p.arrowDir ? `${p.code} → ${p.usedCode}` : p.usedCode}</td>
-                  <td class="nowrap-cell"><strong>${fmtInt(p.effectiveN)}</strong></td>
-                  <td class="nowrap-cell" style="color:var(--success)"><strong>${p.ac}</strong></td>
-                  <td class="nowrap-cell" style="color:var(--danger)"><strong>${p.re}</strong></td>
-                  <td>${p.fullInspectionRequired ? '전수검사' : (p.hasGap ? '공백규칙(복귀)' : (p.arrowDir ? '화살표 이동' : '표준'))}</td>
-                </tr>`).join('')}
+                ${multi.plans.map(p => {
+                  const u = p.unifiedPlan;
+                  if (evalMode === 'unified' && multi.hasDifferentN && u) {
+                    const note = !u.unifiedMatchesMaxN
+                      ? `코드 ${u.unifiedCode}로 재이동 (개별 n 권장)`
+                      : (p.effectiveN < multi.maxSampleSize ? `Ac/Re 상향 (${p.ac}/${p.re}→${u.unifiedAc}/${u.unifiedRe})` : (p.fullInspectionRequired ? '전수검사' : '표준'));
+                    return `<tr>
+                      <td><strong>${escHtml(p.name)}</strong></td>
+                      <td class="nowrap-cell">${p.aql}%</td>
+                      <td class="nowrap-cell">${u.unifiedCode}</td>
+                      <td class="nowrap-cell"><strong>${fmtInt(u.unifiedN)}</strong></td>
+                      <td class="nowrap-cell" style="color:var(--success)"><strong>${u.unifiedAc}</strong></td>
+                      <td class="nowrap-cell" style="color:var(--danger)"><strong>${u.unifiedRe}</strong></td>
+                      <td>${escHtml(note)}</td>
+                    </tr>`;
+                  }
+                  return `<tr>
+                    <td><strong>${escHtml(p.name)}</strong></td>
+                    <td class="nowrap-cell">${p.aql}%</td>
+                    <td class="nowrap-cell">${p.arrowDir ? `${p.code} → ${p.usedCode}` : p.usedCode}</td>
+                    <td class="nowrap-cell"><strong>${fmtInt(p.effectiveN)}</strong></td>
+                    <td class="nowrap-cell" style="color:var(--success)"><strong>${p.ac}</strong></td>
+                    <td class="nowrap-cell" style="color:var(--danger)"><strong>${p.re}</strong></td>
+                    <td>${p.fullInspectionRequired ? '전수검사' : (p.hasGap ? '공백규칙(복귀)' : (p.arrowDir ? '화살표 이동' : '표준'))}</td>
+                  </tr>`;
+                }).join('')}
               </tbody>
             </table>
           </div>
           <p class="muted-text" style="margin-top:0.65rem;font-size:0.82rem">
-            적용 규격: <strong>${stdTitle}</strong> · 현장 검사 시 가장 엄격한 등급의 최종 시료수 <strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 발취하여 모든 결점 항목을 동시 판정할 수 있습니다. 각 항목별로 개별 Ac/Re 기준을 적용합니다.
+            적용 규격: <strong>${stdTitle}</strong> · 현장 발취 수량은 <strong>${fmtInt(multi.maxSampleSize)}개</strong>입니다. ${multi.hasDifferentN ? (evalMode === 'unified' ? '각 항목별 상향된 일괄 Ac/Re 기준으로 전량 판정합니다.' : '각 항목의 지정 시료수(n)만큼만 검사하여 개별 Ac/Re 기준을 적용합니다.') : '동일 시료수에서 모든 결점 항목을 동시 판정합니다.'}
           </p>
         `;
+        outEl.querySelectorAll('[data-multi-eval]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            localState.aql.multiEvalMode = btn.dataset.multiEval;
+            run();
+          });
+        });
         masterEl.innerHTML = `
           <details class="glossary-drawer glass-card" style="margin-top:0" open>
             <summary>

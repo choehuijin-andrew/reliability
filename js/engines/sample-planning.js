@@ -525,8 +525,36 @@ export const AQLStandards = {
       };
     });
     const maxSampleSize = Math.max(...plans.map(p => p.effectiveN));
-    const fullInspectionRequired = plans.some(p => p.fullInspectionRequired);
-    const hasArrowShift = plans.some(p => Boolean(p.arrowDir));
+    const hasDifferentN = new Set(plans.map(p => p.effectiveN)).size > 1;
+    const maxPlan = plans.find(p => p.effectiveN === maxSampleSize) || plans[0];
+    const maxUsedCode = maxPlan.usedCode;
+    const enrichedPlans = plans.map(p => {
+      if (p.effectiveN >= maxSampleSize) {
+        return {
+          ...p,
+          unifiedPlan: {
+            unifiedCode: p.usedCode,
+            unifiedN: p.effectiveN,
+            unifiedAc: p.ac,
+            unifiedRe: p.re,
+            unifiedMatchesMaxN: true,
+          },
+        };
+      }
+      const u = this.getSamplingPlan(maxUsedCode, p.aql, inspectionType, lotSize, normStd);
+      return {
+        ...p,
+        unifiedPlan: {
+          unifiedCode: u.usedCode,
+          unifiedN: u.effectiveN,
+          unifiedAc: u.ac,
+          unifiedRe: u.re,
+          unifiedMatchesMaxN: u.effectiveN === maxSampleSize,
+        },
+      };
+    });
+    const fullInspectionRequired = enrichedPlans.some(p => p.fullInspectionRequired);
+    const hasArrowShift = enrichedPlans.some(p => Boolean(p.arrowDir));
     return {
       lotSize,
       level,
@@ -534,8 +562,10 @@ export const AQLStandards = {
       standard: normStd,
       code: letter,
       range,
-      plans,
+      plans: enrichedPlans,
       maxSampleSize,
+      maxUsedCode,
+      hasDifferentN,
       fullInspectionRequired,
       hasArrowShift,
     };

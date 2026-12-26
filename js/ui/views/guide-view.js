@@ -29,13 +29,14 @@ export function mountGuideView(container, ctx) {
         </div>`
       : '';
 
-    return `<article class="guide-card js-card-go" role="button" tabindex="0"
+    return `<article class="guide-card js-card-go"
         data-tab="${escHtml(s.tab)}" data-subtab="${escHtml(s.subTab || '')}">
       <div class="guide-card-top">
         <span class="guide-icon-box" aria-hidden="true">${ICON_SVGS[s.icon] || ICON_SVGS.analysis}</span>
         <span class="badge-chip">${escHtml(s.badge)}</span>
       </div>
-      <h3>${escHtml(s.title)}</h3>
+      <h3><button type="button" class="guide-card-title-btn js-card-title-go"
+        data-tab="${escHtml(s.tab)}" data-subtab="${escHtml(s.subTab || '')}">${escHtml(s.title)}</button></h3>
       <p class="muted-text">${escHtml(s.desc)}</p>
       ${subLinksHtml}
     </article>`;
@@ -77,17 +78,16 @@ export function mountGuideView(container, ctx) {
   `;
 
   container.querySelectorAll('.js-card-go').forEach(card => {
-    const go = () => ctx.navigateTo(card.dataset.tab, card.dataset.subtab || null, null);
     card.addEventListener('click', (e) => {
-      if (e.target.closest('.js-go')) return;
-      go();
+      if (e.target.closest('button, a')) return;
+      ctx.navigateTo(card.dataset.tab, card.dataset.subtab || null, null);
     });
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        if (e.target.closest('.js-go')) return;
-        e.preventDefault();
-        go();
-      }
+  });
+
+  container.querySelectorAll('.js-card-title-go').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ctx.navigateTo(btn.dataset.tab, btn.dataset.subtab || null, null);
     });
   });
 

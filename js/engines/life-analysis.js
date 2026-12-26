@@ -1038,6 +1038,89 @@ function evalDistSF(fit, t) {
   }
 }
 
+function evalDistHF(fit, t) {
+  if (!fit || t <= 0) return 0;
+  const p = fit.params;
+  switch (fit.distribution) {
+    case 'weibull':     return Weibull.hf(t, p.alpha, p.beta);
+    case 'weibull3p':   return Weibull3P.hf(t, p.alpha, p.beta, p.gamma);
+    case 'lognormal':   return Lognormal.hf(t, p.mu, p.sigma);
+    case 'normal':      return Normal.hf(t, p.mu, p.sigma);
+    case 'exponential': return Exponential.hf(t, p.lambda);
+    default:            return 0;
+  }
+}
+
+/**
+ * 경쟁 위험 활성 고장모드들의 시점 t 시스템 지표 평가
+ * R_sys(t) = ∏ R_k(t), F_sys(t) = 1 - R_sys(t), h_sys(t) = ∑ h_k(t), f_sys(t) = h_sys(t)·R_sys(t)
+ */
+export function evaluateCompetingSystemAt(modeItems, activeModeNames, t) {
+  const activeSet = new Set(activeModeNames || []);
+  const activeFits = (modeItems || []).filter(m => m.estimable && m.result && activeSet.has(m.mode));
+  if (activeFits.length === 0 || !Number.isFinite(t) || t <= 0) {
+    return { t, rSys: 1, fSys: 0, hSys: 0, fPdfSys: 0 };
+  }
+  let rSys = 1;
+  let hSys = 0;
+  for (const m of activeFits) {
+    const rk = Math.max(0, Math.min(1, evalDistSF(m.result, t)));
+    const hk = Math.max(0, evalDistHF(m.result, t));
+    rSys *= rk;
+    if (Number.isFinite(hk)) hSys += hk;
+  }
+  const fSys = Math.max(0, Math.min(1, 1 - rSys));
+  return { t, rSys, fSys, hSys, fPdfSys: hSys * rSys };
+}
+
+/**
+ * 경쟁 위험 시스템의 Bx 분위수 수명 산출 (0 < bxPercent < 100)
+ */
+export function solveCompetingSystemBx(modeItems, activeModeNames, bxPercent) {
+  if (!Number.isFinite(bxPercent) || bxPercent <= 0 || bxPercent >= 100) return null;
+  const activeSet = new Set(activeModeNames || []);
+  const activeFits = (modeItems || []).filter(m => m.estimable && m.result && activeSet.has(m.mode));
+  if (activeFits.length === 0) return null;
+  const refTimes = activeFits
+    .map(m => m.result.bxLife?.B50?.estimate ?? m.result.mttf)
+    .filter(v => Number.isFinite(v) && v > 0);
+  const tRef = refTimes.length > 0 ? Math.min(...refTimes) : 100;
+  return solveSystemBx(activeFits, bxPercent / 100, tRef);
+}
+
+/**
+ * 경쟁 위험 시스템 조건부 생존확률 R_sys(t0+Δt | t0) 및 Simpson 적분 기반 기대 잔여수명 MRL(t0)
+ */
+export function computeCompetingConditional(modeItems, activeModeNames, t0, deltaT) {
+  if (!Number.isFinite(t0) || t0 < 0) throw new Error('현재 사용 시간(t₀)은 0 이상이어야 합니다.');
+  if (!Number.isFinite(deltaT) || deltaT <= 0) throw new Error('추가 운용 시간(Δt)은 0보다 커야 합니다.');
+  const activeSet = new Set(activeModeNames || []);
+  const activeFits = (modeItems || []).filter(m => m.estimable && m.result && activeSet.has(m.mode));
+  if (activeFits.length === 0) throw new Error('활성 고장모드가 없습니다.');
+
+  const r0 = t0 === 0 ? 1 : evaluateCompetingSystemAt(modeItems, activeModeNames, t0).rSys;
+  if (r0 <= 1e-15) return { rCond: 0, fCond: 1, mrl: 0, rLower: null, rUpper: null };
+  const r1 = evaluateCompetingSystemAt(modeItems, activeModeNames, t0 + deltaT).rSys;
+  const rCond = Math.max(0, Math.min(1, r1 / r0));
+
+  const refB50 = solveCompetingSystemBx(modeItems, activeModeNames, 50) || (t0 + deltaT);
+  let tHi = Math.max(t0 + deltaT * 2, refB50 * 4);
+  for (let i = 0; i < 40; i++) {
+    if (evaluateCompetingSystemAt(modeItems, activeModeNames, tHi).rSys < 1e-6 * r0) break;
+    tHi *= 1.8;
+  }
+  const nSeg = 400; // 짝수
+  const h = (tHi - t0) / nSeg;
+  let sum = evaluateCompetingSystemAt(modeItems, activeModeNames, t0).rSys
+          + evaluateCompetingSystemAt(modeItems, activeModeNames, tHi).rSys;
+  for (let i = 1; i < nSeg; i++) {
+    const u = t0 + i * h;
+    sum += (i % 2 === 1 ? 4 : 2) * evaluateCompetingSystemAt(modeItems, activeModeNames, u).rSys;
+  }
+  const mrl = Math.max(0, ((h / 3) * sum) / r0);
+  return { rCond, fCond: 1 - rCond, mrl, rLower: null, rUpper: null };
+}
+
 function solveSystemBx(activeFits, p, tRef) {
   if (!activeFits.length) return null;
   const fn = t => {
@@ -1555,8 +1638,9 @@ export function optimizeBurnIn(analysisResult, options = {}) {
     throw new Error('번인 분석을 위해 먼저 유효한 수명 분포 적합 결과가 필요합니다.');
   }
   const { distribution, params } = analysisResult;
-  const wrapped = makeWrapper(distribution, params, analysisResult.ll ?? 0);
-  const sfFn = (t) => wrapped.sfFn(t);
+  const isCompetingSys = distribution === 'competing_system' && typeof analysisResult.sfFn === 'function';
+  const wrapped = isCompetingSys ? null : makeWrapper(distribution, params, analysisResult.ll ?? 0);
+  const sfFn = isCompetingSys ? analysisResult.sfFn : (t) => wrapped.sfFn(t);
 
   const defaultW = Math.max(10, Math.round(Number.isFinite(analysisResult.mttf) ? analysisResult.mttf * 0.5 : 1000));
   const W = options.warrantyPeriod === null || options.warrantyPeriod === undefined
@@ -1657,6 +1741,13 @@ export function optimizeBurnIn(analysisResult, options = {}) {
       eligible = true;
     } else {
       ineligibleReason = `Weibull Mixture의 두 성분(β₁=${params.beta1.toFixed(2)}, β₂=${params.beta2.toFixed(2)}) 모두 마모형이며 조기 결함 분리 효과가 없어 번인이 역효과를 냅니다.`;
+    }
+  } else if (distribution === 'competing_system') {
+    const hasDrop = minFieldPoint.fieldUnreliability < baseline.fieldUnreliability * (1 - 1e-4);
+    if (hasDrop) {
+      eligible = true;
+    } else {
+      ineligibleReason = '현재 활성 고장모드 조합에서는 번인 시 시스템 필드 고장률이 감소하지 않습니다. 초기고장형 모드가 지배적이지 않거나 마모형 모드 소모가 더 큽니다.';
     }
   } else if (distribution === 'exponential') {
     ineligibleReason = 'Exponential(지수분포)은 무기억성(고장률 일정)을 가지므로 번인 스크리닝 효과가 전혀 없습니다.';

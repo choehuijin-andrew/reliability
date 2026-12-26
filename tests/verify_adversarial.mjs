@@ -33,6 +33,9 @@ import {
   compareGroups,
   analyzeCompetingRisks,
   evaluateCompetingSystem,
+  evaluateCompetingSystemAt,
+  solveCompetingSystemBx,
+  computeCompetingConditional,
   customCalculate,
   analyzeWeibayes,
   computeConditionalReliability,
@@ -41,6 +44,7 @@ import {
 import {
   preprocessNevada,
   fitDistributions,
+  evalCDF,
   forecastWithCI,
   analyzeSeasonality,
   generateBatchHeatmap,
@@ -75,6 +79,7 @@ import {
   explainLifeAnalysis,
   explainGroupComparison,
   explainCompetingRisks,
+  explainBurnIn,
   explainWarranty,
   explainALT,
   explainDegradation,
@@ -1332,6 +1337,107 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
   ], [{ name: '온도', type: 'reciprocal_k', useVal: null }], { distribution: 'weibull' });
   check('S2-05: ALT useVal=null 시 0°C 오외삽 대신 useCondition=null',
     altNullUse.useCondition === null
+  );
+
+  // Sprint 4 회귀 테스트
+  // 1) 다중 결점 AQL hasDifferentN + unifiedPlan Ac/Re 정합성
+  const multiDiff = AQLStandards.getMultiDefectPlan(500, 'II', [
+    { name: '치명', aql: 0.1 },
+    { name: '중', aql: 0.65 },
+    { name: '경', aql: 2.5 },
+  ], 'Normal', 'iso1999');
+  check('S4-01: 다중 결점 AQL hasDifferentN 및 unifiedPlan Ac/Re 정합성',
+    multiDiff.plans.length === 3 &&
+    multiDiff.hasDifferentN === true &&
+    multiDiff.plans.every(p => p.unifiedPlan && Number.isFinite(p.unifiedPlan.unifiedAc) && p.unifiedPlan.unifiedRe > p.unifiedPlan.unifiedAc) &&
+    multiDiff.plans.some(p => p.unifiedPlan.unifiedN === multiDiff.maxSampleSize && p.unifiedPlan.unifiedAc >= p.ac),
+    JSON.stringify(multiDiff.plans.map(p => ({ name: p.name, n: p.effectiveN, ac: p.ac, u: p.unifiedPlan })))
+  );
+
+  // 2) 경쟁 위험 시스템 통합 평가 & competing_system 번인 최적화
+  const crS4 = analyzeCompetingRisks([
+    { time: 15, event: 'F', mode: '초기' }, { time: 40, event: 'F', mode: '초기' },
+    { time: 95, event: 'F', mode: '초기' }, { time: 180, event: 'F', mode: '초기' },
+    { time: 900, event: 'F', mode: '마모' }, { time: 1050, event: 'F', mode: '마모' },
+    { time: 1200, event: 'F', mode: '마모' }, { time: 1350, event: 'F', mode: '마모' },
+    { time: 1500, event: 'C' }, { time: 1500, event: 'C' },
+  ], { distribution: 'weibull', confidence: 0.9 });
+  const crAct = crS4.activeDefault;
+  const crPt = evaluateCompetingSystemAt(crS4.modes, crAct, 500);
+  const crB10 = solveCompetingSystemBx(crS4.modes, crAct, 10);
+  const crCond = computeCompetingConditional(crS4.modes, crAct, 100, 300);
+  const crBurn = optimizeBurnIn({
+    distribution: 'competing_system',
+    params: { activeModes: crAct },
+    sfFn: (t) => evaluateCompetingSystemAt(crS4.modes, crAct, t).rSys,
+    mttf: solveCompetingSystemBx(crS4.modes, crAct, 50) ?? 500,
+    confidence: 0.9,
+  }, { warrantyPeriod: 300, burnInCostPerUnitTime: 10, scrapCost: 50000, warrantyCost: 500000 });
+  check('S4-02: 경쟁 위험 evaluateCompetingSystemAt/Bx/Conditional/BurnIn 정상',
+    crPt.rSys > 0 && crPt.rSys < 1 && Math.abs((crPt.fSys + crPt.rSys) - 1) < 1e-12 &&
+    Number.isFinite(crB10) && crB10 > 0 &&
+    crCond.rCond > 0 && crCond.rCond <= 1 && Number.isFinite(crCond.mrl) && crCond.mrl > 0 &&
+    Number.isFinite(crBurn.baseline.fieldPpm) && Number.isFinite(crBurn.optimal.totalCost) &&
+    isCleanText(explainBurnIn(crBurn, '시간')),
+    `b10=${crB10}, mrl=${crCond.mrl}, eligible=${crBurn.eligible}`
+  );
+
+  // 3) Warranty Normal 2P 양수 절단 F+(0+) = 0 및 12개월 jmp_next_month 무당월반품 계절성 차단
+  const fNormTiny = evalCDF('normal', { mean: 10, std: 10 }, 1e-9);
+  const s12NoDoaSales = Array(12).fill(1000);
+  const s12NoDoaMat = Array.from({ length: 12 }, (_, i) => {
+    const row = Array(13).fill(0);
+    for (let j = i + 2; j <= 12; j++) row[j] = 5;
+    return row;
+  });
+  const sea12NoDoa = analyzeSeasonality(s12NoDoaSales, s12NoDoaMat, null, { ageMode: 'jmp_next_month' });
+  check('S4-03: Warranty Normal 2P 절단 F+(0+)≈0 및 12개월 무당월반품 계절성 차단',
+    fNormTiny >= 0 && fNormTiny < 1e-6 &&
+    sea12NoDoa.canApplySeasonality === false && sea12NoDoa.method === 'insufficient_cycle',
+    `fNormTiny=${fNormTiny}, sea=${JSON.stringify({ can: sea12NoDoa.canApplySeasonality, method: sea12NoDoa.method })}`
+  );
+
+  // 4) ADT Student-t + 시료 재샘플링 Bootstrap B10 CI
+  const adtBootData = [
+    { id: 'U1', stress: 85, time: 0, value: 0.0 }, { id: 'U1', stress: 85, time: 100, value: 1.1 }, { id: 'U1', stress: 85, time: 200, value: 2.3 },
+    { id: 'U2', stress: 85, time: 0, value: 0.1 }, { id: 'U2', stress: 85, time: 100, value: 1.4 }, { id: 'U2', stress: 85, time: 200, value: 2.7 },
+    { id: 'U3', stress: 105, time: 0, value: 0.0 }, { id: 'U3', stress: 105, time: 50, value: 1.5 }, { id: 'U3', stress: 105, time: 100, value: 3.1 },
+    { id: 'U4', stress: 105, time: 0, value: 0.1 }, { id: 'U4', stress: 105, time: 50, value: 1.9 }, { id: 'U4', stress: 105, time: 100, value: 3.6 },
+    { id: 'U5', stress: 125, time: 0, value: 0.0 }, { id: 'U5', stress: 125, time: 20, value: 1.6 }, { id: 'U5', stress: 125, time: 40, value: 3.3 },
+    { id: 'U6', stress: 125, time: 0, value: 0.1 }, { id: 'U6', stress: 125, time: 20, value: 2.1 }, { id: 'U6', stress: 125, time: 40, value: 4.1 },
+  ];
+  const adtBoot = analyzeADT(adtBootData, {
+    threshold: 10, direction: 'increasing', pathModel: 'linear',
+    stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }],
+    bootstrapSims: 120, bootstrapSeed: 42, confidence: 0.9,
+  });
+  check('S4-04: ADT Student-t + 재샘플링 Bootstrap B10 CI 유한·정렬',
+    Number.isFinite(adtBoot.bootstrapB10CI[0]) && Number.isFinite(adtBoot.bootstrapB10CI[1]) &&
+    adtBoot.bootstrapB10CI[0] > 0 && adtBoot.bootstrapB10CI[0] <= adtBoot.bootstrapB10CI[1],
+    JSON.stringify(adtBoot.bootstrapB10CI)
+  );
+
+  // 5) 파괴 열화 log1p_time 진정한 시간가속 및 √t cHat 재적합
+  const destData = [
+    { stress: 85, time: 0, value: 100 }, { stress: 85, time: 100, value: 92 }, { stress: 85, time: 200, value: 86 }, { stress: 85, time: 400, value: 78 },
+    { stress: 105, time: 0, value: 100 }, { stress: 105, time: 50, value: 91 }, { stress: 105, time: 100, value: 84 }, { stress: 105, time: 200, value: 75 },
+    { stress: 125, time: 0, value: 100 }, { stress: 125, time: 20, value: 89 }, { stress: 125, time: 40, value: 82 }, { stress: 125, time: 80, value: 73 },
+  ];
+  const destLogT = analyzeDestructiveDegradation(destData, {
+    threshold: 60, direction: 'decreasing', pathModel: 'log1p_time',
+    stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }],
+    confidence: 0.95,
+  });
+  const destSqrt = analyzeDestructiveDegradation(destData, {
+    threshold: 60, direction: 'decreasing', pathModel: 'sqrt',
+    stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }],
+    confidence: 0.95,
+  });
+  check('S4-05: 파괴 열화 log1p_time 시간가속 AF_time·B10 및 √t linearR2 재적합 정상',
+    Number.isFinite(destLogT.bxLife?.B10?.estimate) && destLogT.bxLife.B10.estimate > 0 &&
+    destLogT.scatterGroups.every(g => Number.isFinite(g.afTime) && g.afTime > 1) &&
+    Number.isFinite(destSqrt.linearR2) && destSqrt.linearR2 >= 0 && destSqrt.linearR2 <= 1,
+    `log1p_time B10=${destLogT.bxLife?.B10?.estimate}, sqrt linearR2=${destSqrt.linearR2}`
   );
 }
 

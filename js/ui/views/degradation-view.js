@@ -31,6 +31,7 @@ import {
   bindCommonInteractions,
   openPasteModal,
   showToast,
+  notifyDraftDirty,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -578,6 +579,7 @@ function renderGeneral(body, ctx) {
       },
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
+        notifyDraftDirty();
         if (changes.some(([, col]) => col === 3)) this.render();
       },
     });
@@ -1045,6 +1047,7 @@ function renderADT(body, ctx) {
         },
         afterChange(changes, source) {
           if (source === 'loadData' || !changes) return;
+          notifyDraftDirty();
           if (changes.some(([, col]) => col === exCol)) this.render();
         },
       });
@@ -1198,7 +1201,7 @@ function renderADT(body, ctx) {
               <div class="chart-container" style="height:240px"><canvas id="adt-cdf-chart"></canvas></div>
             </div>
           </div>
-          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Parametric Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)</strong>을 켜면 회귀계수 공분산 샘플링 후 각 회차의 경험적 B10(10백분위수) 분포로 모델 오차가 반영된 구간을 산출합니다.</p>
+          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Student-t 회귀계수 + 시료 재샘플링 Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)</strong>을 켜면 다변량 Student-t 회귀계수 샘플링과 시료 복원추출을 결합해 모델 오차·시료 간 분산이 함께 반영된 B10 구간을 산출합니다.</p>
         </div>
 
         <div class="seg-pane" data-pane="table">
@@ -1224,7 +1227,7 @@ function renderADT(body, ctx) {
         ${renderAuditMeta([
           `제외 체크 행: ${excludedCount}건`,
           `가속 모델: ${modelTitle} (${localState.adtPath} 경로)`,
-          `신뢰수준: ${Math.round(localState.confidence)}% (${res.bootstrapSims >= 50 ? `Bootstrap ${res.bootstrapSims}회` : '2단계 근사'})`,
+          `신뢰수준: ${Math.round(localState.confidence)}% (${res.bootstrapSims >= 50 ? `Student-t 회귀계수 + 시료 재샘플링 Bootstrap ${res.bootstrapSims}회` : '2단계 근사'})`,
         ])}
       `;
       bindConfidenceBar(resEl, 'adt-res', (num) => {
@@ -1457,7 +1460,7 @@ function renderDestructive(body, ctx) {
   const unitShort = unit === '시간' ? 'h' : unit;
   const stresses = localState.destStresses || [];
   const p = stresses.length;
-  const pathLabelMap = { linear: '선형 (t)', sqrt: '확산 (√t)', log1p: '로그 (ln(t+1))' };
+  const pathLabelMap = { linear: '선형 (t)', sqrt: '확산 (√t)', log1p: '로그 (ln(t+1))', log1p_time: '로그 시간가속 (ln(AF·t+1))' };
 
   const curStressMode = p === 0
     ? 'single'
@@ -1515,6 +1518,7 @@ function renderDestructive(body, ctx) {
                   <option value="linear"${localState.destPath === 'linear' ? ' selected' : ''}>선형 (t)</option>
                   <option value="sqrt"${localState.destPath === 'sqrt' ? ' selected' : ''}>확산 (√t)</option>
                   <option value="log1p"${localState.destPath === 'log1p' ? ' selected' : ''}>로그 (ln(t+1))</option>
+                  <option value="log1p_time"${localState.destPath === 'log1p_time' ? ' selected' : ''}>로그 시간가속 (ln(AF·t+1))</option>
                 </select>
               </div>
               <div class="form-group">
@@ -1604,6 +1608,10 @@ function renderDestructive(body, ctx) {
       stretchH: 'all',
       minSpareRows: 0,
       licenseKey: 'non-commercial-and-evaluation',
+      afterChange(changes, source) {
+        if (source === 'loadData' || !changes) return;
+        notifyDraftDirty();
+      },
     });
   };
   initGrid(localState.destRows);
@@ -1708,13 +1716,16 @@ function renderDestructive(body, ctx) {
       const activePane = localState.destPane || 'charts';
 
       const isLogN = res.responseDist === 'lognormal';
+      const isLogTimeAccel = localState.destPath === 'log1p_time';
       const phiLatex = localState.destPath === 'sqrt' ? '\\sqrt{t}' : localState.destPath === 'log1p' ? '\\ln(t+1)' : 't';
       const stressTermLatex = isSingle
         ? ''
         : `\\exp\\!\\left(${res.stressParams.map((sp, j) => `${res.gammaHat[j].toFixed(3)}\\,(x_${j + 1}-x_{\\text{use},${j + 1}})`).join(' + ')}\\right)`;
       const respLatex = isLogN ? '\\ln Y(t, S)' : 'Y(t, S)';
       const thrLatex = isLogN ? '\\ln D_f' : 'D_f';
-      const muEqLatex = stressTermLatex
+      const muEqLatex = isLogTimeAccel
+        ? `\\begin{aligned} ${respLatex} &\\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right) \\\\ \\mu(t, S) &= ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,\\ln\\!\\left(t \\cdot e^{\\eta(S)} + 1\\right) \\end{aligned}`
+        : stressTermLatex
         ? `\\begin{aligned} ${respLatex} &\\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right) \\\\ \\mu(t, S) &= ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,${phiLatex}\\,${stressTermLatex} \\end{aligned}`
         : `${respLatex} \\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right), \\quad \\mu(t, S) = ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,${phiLatex}`;
       const formulaHtml =

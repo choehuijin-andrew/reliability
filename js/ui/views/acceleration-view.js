@@ -39,6 +39,7 @@ import {
   bindCommonInteractions,
   openPasteModal,
   showToast,
+  notifyDraftDirty,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -344,8 +345,19 @@ function modelInputsHtml(m) {
     </div>`;
 
   if (m === 'arrhenius') {
+    const tuDisabled = localState.useMissionProfile ? ' disabled title="미션 프로파일 활성 — 등가 사용온도 자동 산출"' : '';
     return num('acc-ea', '활성화 에너지 (Ea)', localState.ea, '반도체 마모 0.7 eV, 부식 0.9 eV, EM 0.6 eV', 'eV', '0.05')
-      + `<div class="grid-2">${num('acc-tu', '사용 온도', localState.tUse, '실제 현장 동작 온도', '°C', '1')}${num('acc-ts', '시험 온도', localState.tStress, '가속 챔버 온도 (> 사용 온도)', '°C', '1')}</div>`;
+      + `<div class="grid-2">
+          <div style="margin-top:0.7rem">
+            ${labelWithHelp('사용 온도', localState.useMissionProfile ? '미션 프로파일 활성 — 등가 사용온도가 자동 산출됩니다.' : '실제 현장 동작 온도', 'acc-tu')}
+            <div class="input-with-unit">
+              <input type="number" id="acc-tu" value="${localState.tUse}" step="1"${tuDisabled}>
+              <span class="input-unit">°C</span>
+            </div>
+            ${localState.useMissionProfile ? '<div id="acc-tu-mp-hint" class="muted-text" style="font-size:0.71rem;margin-top:0.2rem">미션 프로파일 활성 — 자동 산출</div>' : ''}
+          </div>
+          ${num('acc-ts', '시험 온도', localState.tStress, '가속 챔버 온도 (> 사용 온도)', '°C', '1')}
+        </div>`;
   }
   if (m === 'peck') {
     return num('acc-ea', '활성화 에너지 (Ea)', localState.ea, '수분 부식 대표값 0.9 eV', 'eV', '0.05')
@@ -695,7 +707,7 @@ function renderDesign(body, ctx) {
       }
       if (body.querySelector('#acc-time')) localState.testTime = parseFloat(body.querySelector('#acc-time').value);
 
-      let af = computeAF(model, afParams);
+      let af;
       let mpRes = null;
       if (model === 'arrhenius' && localState.useMissionProfile) {
         mpRes = calcMissionProfileAF(afParams.ea, localState.missionProfile, afParams.tStress);
@@ -705,6 +717,8 @@ function renderDesign(body, ctx) {
         if (mpOut) {
           mpOut.innerHTML = `등가 단일 사용온도: <strong>${mpRes.equivUseTempC.toFixed(1)}°C</strong> · 등가 AF_eff: <strong>${af.toFixed(2)}×</strong> (비중 합계 ${mpRes.sumPct.toFixed(0)}%)`;
         }
+      } else {
+        af = computeAF(model, afParams);
       }
       const refCheck = mpRes ? { available: false, matchedInputs: false, verified: false, relError: null } : verifyReference(model, afParams, af);
       const dRes = designTest({
@@ -778,6 +792,24 @@ function renderDesign(body, ctx) {
       }
 
       const activePane = ['charts', 'fit', 'formula'].includes(localState.designPane) ? localState.designPane : 'charts';
+      const mpDamageTableHtml = mpRes ? `
+        <div style="margin-top:0.85rem">
+          <h4 class="chart-title">미션 프로파일 구간별 손상 기여도 (Miner 누적 손상 법칙)</h4>
+          <div class="table-wrapper">
+            <table class="compact-ci-table" data-export-table="mission-profile-damage.csv">
+              <thead><tr><th>구간</th><th>온도 (°C)</th><th>비중 (%)</th><th>개별 AF</th><th>손상 기여 (%)</th></tr></thead>
+              <tbody>${mpRes.items.map(it => `<tr>
+                <td><strong>${escHtml(it.label)}</strong></td>
+                <td class="nowrap-cell">${fmtNum(it.tempC, 1)}</td>
+                <td class="nowrap-cell">${fmtNum(it.weight * 100, 1)}%</td>
+                <td class="nowrap-cell">${fmtNum(it.individualAF, 2)}×</td>
+                <td class="nowrap-cell"><strong>${fmtNum(it.damageShare, 1)}%</strong></td>
+              </tr>`).join('')}</tbody>
+            </table>
+          </div>
+          <p class="muted-text" style="font-size:0.74rem;margin-top:0.35rem">등가 단일 사용온도: <strong>${mpRes.equivUseTempC.toFixed(1)}°C</strong> · 가중 등가 가속계수 AF_eff: <strong>${af.toFixed(2)}×</strong></p>
+        </div>` : '';
+
       detailArea.innerHTML = `
         ${renderInsightCard(insight, 'acc-design')}
         ${isCycleModel ? `<div class="muted-text" style="font-size:0.75rem;margin-top:0.5rem">참고: ${termHelp('AF_cycles', '열사이클 모델(Coffin-Manson, Norris-Landzberg)은 시험 시간 대신 사이클 수 기준으로 가속계수를 계산합니다.')} 적용됨</div>` : ''}
@@ -797,66 +829,80 @@ function renderDesign(body, ctx) {
               <div class="chart-container" style="height:240px"><canvas id="acc-trade-chart"></canvas></div>
             </div>
           </div>
+          ${mpDamageTableHtml}
         </div>
         <div class="seg-pane${activePane === 'fit' ? ' active' : ''}" data-pane="fit">
           ${(() => {
             if (dRes.goal === 'sample_size' && dRes.requiredSampleSize <= 0) {
               return '<div class="info-box warning">필요 시료수가 탐색 한도(100,000개)를 초과하여 현장 FIT / PPM을 산출할 수 없습니다. 시험 시간이나 가속 스트레스를 높이세요.</div>';
             }
+            const betaWarnHtml = Math.abs(localState.beta - 1) > 0.05
+              ? `<div class="info-box warning" style="margin-bottom:0.75rem"><strong>형상모수 주의 (현재 β = ${localState.beta}):</strong> JEDEC JESD85 단측 χ² 상한 FIT/PPM은 고장률 일정(지수분포 β = 1) 가정입니다. 현재 설계는 ${localState.beta > 1 ? '마모형(β &gt; 1)' : '초기고장형(β &lt; 1)'}이므로 트레이드오프(Weibull Bx) 결과와 함께 보수적으로 해석하세요.</div>`
+              : '';
             const nFit = dRes.goal === 'sample_size' ? dRes.requiredSampleSize : localState.nSample;
             const tFit = dRes.goal === 'test_time' ? dRes.requiredTestTime : localState.testTime;
+            const TIME_UNIT_HOURS = { '시간': 1, '일': 24, '월': 730 };
+            const hoursPerUnit = isCycleModel ? null : (TIME_UNIT_HOURS[effUnit] ?? null);
+            const isCalendarUnit = hoursPerUnit !== null && effUnit !== '시간';
+            const isNonTimeUnit = isCycleModel || hoursPerUnit === null;
             try {
+              const rawMission = localState.fitMissionHours || 1000;
               const fitRes = calcAcceleratedFIT({
                 af,
                 n: Math.max(1, nFit),
-                testTime: Math.max(0.01, tFit),
+                testTime: isCalendarUnit ? Math.max(0.01, tFit * hoursPerUnit) : Math.max(0.01, tFit),
                 failures: localState.allowedFailures,
                 confidence: localState.confidence / 100,
-                missionHours: localState.fitMissionHours || 1000,
+                missionHours: isCalendarUnit ? rawMission * hoursPerUnit : rawMission,
               });
-              if (isCycleModel) {
-                const fpmCycles = fitRes.lambdaUpper * 1e6;
-                const annualLine = model === 'norris_landzberg' && Number.isFinite(afParams.fUse) && afParams.fUse > 0
+              if (isNonTimeUnit) {
+                const fpmUnits = fitRes.lambdaUpper * 1e6;
+                const annualLine = isCycleModel && model === 'norris_landzberg' && Number.isFinite(afParams.fUse) && afParams.fUse > 0
                   ? (() => {
                       const cpy = 365 * afParams.fUse;
                       const annPct = (1 - Math.exp(-fitRes.lambdaUpper * cpy)) * 100;
                       return `연간(약 ${fmtInt(cpy)}사이클, f_u=${afParams.fUse} cpd 기준) 등가 상한 고장률: 약 <strong>${annPct.toFixed(3)}%</strong>`;
                     })()
-                  : `연간 환산은 1일 사용 사이클(주파수)이 포함된 Norris-Landzberg 모델에서 제공됩니다.`;
+                  : isCycleModel
+                  ? `연간 환산은 1일 사용 사이클(주파수)이 포함된 Norris-Landzberg 모델에서 제공됩니다.`
+                  : `FIT(10⁻⁹/h) 및 연간(8,760h) 환산은 시간 단위(시간/일/월)에서 제공됩니다.`;
                 return `
+                  ${betaWarnHtml}
                   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem">
-                    <span class="muted-text" style="font-size:0.8rem">열사이클 단측 χ² 상한 기준 (n=${fmtInt(fitRes.n)}, t=${fmtNum(fitRes.testTime, 1)}${effUnit}, c=${fitRes.failures}, C=${localState.confidence}%)</span>
+                    <span class="muted-text" style="font-size:0.8rem">${escHtml(effUnit)} 기준 단측 χ² 상한 (n=${fmtInt(fitRes.n)}, t=${fmtNum(fitRes.testTime, 1)}${escHtml(effUnit)}, c=${fitRes.failures}, C=${localState.confidence}%)</span>
                     <div style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem">
-                      <label for="acc-fit-hrs" style="margin:0">기준 사이클:</label>
-                      <input type="number" id="acc-fit-hrs" value="${fitRes.missionHours}" min="1" step="100" style="width:92px;height:30px">
-                      <span>사이클</span>
+                      <label for="acc-fit-hrs" style="margin:0">기준 ${escHtml(effUnit)}:</label>
+                      <input type="number" id="acc-fit-hrs" value="${rawMission}" min="1" step="100" style="width:92px;height:30px">
+                      <span>${escHtml(effUnit)}</span>
                     </div>
                   </div>
                   ${renderMetricStrip([
-                    { label: '등가 디바이스-사이클', value: `${fmtInt(fitRes.equivDeviceHours)}` },
-                    { label: '고장률 상한 (10⁶ 사이클)', value: `${fmtNum(fpmCycles, 2)}`, tone: 'accent', sub: 'failures / 10⁶ cycles' },
-                    { label: `${fmtInt(fitRes.missionHours)}사이클 PPM 상한`, value: `${fmtNum(fitRes.ppmAtMission, 1)} ppm`, tone: 'warning' },
-                    { label: '하한 MTCF (사이클)', value: `${fmtInt(fitRes.mtbfLower)}`, tone: 'success' },
+                    { label: `등가 디바이스-${effUnit}`, value: `${fmtInt(fitRes.equivDeviceHours)}` },
+                    { label: `고장률 상한 (10⁶ ${effUnit})`, value: `${fmtNum(fpmUnits, 2)}`, tone: 'accent', sub: `failures / 10⁶ ${effUnit}` },
+                    { label: `${fmtInt(rawMission)}${effUnit} PPM 상한`, value: `${fmtNum(fitRes.ppmAtMission, 1)} ppm`, tone: 'warning' },
+                    { label: `하한 ${isCycleModel ? 'MTCF' : 'MTBF'} (${effUnit})`, value: `${fmtInt(fitRes.mtbfLower)}`, tone: 'success' },
                   ])}
                   <p class="muted-text" style="font-size:0.76rem;margin-top:0.55rem">${annualLine} · χ²(${localState.confidence}%, df=${fitRes.df}) = ${fitRes.chi2Val.toFixed(4)}</p>
                 `;
               }
               return `
+                ${betaWarnHtml}
+                ${isCalendarUnit ? `<div class="info-box" style="margin-bottom:0.65rem;font-size:0.8rem">1${escHtml(effUnit)} = ${hoursPerUnit}h 기준으로 시간(h) 환산하여 FIT 및 연간(8,760h) 고장률을 계산했습니다.</div>` : ''}
                 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem">
-                  <span class="muted-text" style="font-size:0.8rem">JEDEC JESD85 단측 χ² 상한 기준 (n=${fmtInt(fitRes.n)}, t=${fmtNum(fitRes.testTime, 1)}${effUnit}, c=${fitRes.failures}, C=${localState.confidence}%)</span>
+                  <span class="muted-text" style="font-size:0.8rem">JEDEC JESD85 단측 χ² 상한 기준 (n=${fmtInt(fitRes.n)}, t=${fmtNum(tFit, 1)}${escHtml(effUnit)}${isCalendarUnit ? ` = ${fmtInt(fitRes.testTime)}h` : ''}, c=${fitRes.failures}, C=${localState.confidence}%)</span>
                   <div style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem">
-                    <label for="acc-fit-hrs" style="margin:0">기준 가동시간:</label>
-                    <input type="number" id="acc-fit-hrs" value="${fitRes.missionHours}" min="1" step="100" style="width:92px;height:30px">
+                    <label for="acc-fit-hrs" style="margin:0">기준 가동${isCalendarUnit ? '기간' : '시간'}:</label>
+                    <input type="number" id="acc-fit-hrs" value="${rawMission}" min="1" step="100" style="width:92px;height:30px">
                     <span>${escHtml(effUnit)}</span>
                   </div>
                 </div>
                 ${renderMetricStrip([
-                  { label: '등가 디바이스-시간', value: `${fmtInt(fitRes.equivDeviceHours)}` },
+                  { label: '등가 디바이스-시간', value: `${fmtInt(fitRes.equivDeviceHours)} h` },
                   { label: '고장률 상한 (FIT)', value: `${fmtNum(fitRes.fitUpper, 1)} FIT`, tone: 'accent', sub: 'failures / 10⁹ h' },
-                  { label: `${fmtInt(fitRes.missionHours)}${effUnit} PPM 상한`, value: `${fmtNum(fitRes.ppmAtMission, 1)} ppm`, tone: 'warning' },
-                  { label: '하한 MTBF', value: `${fmtInt(fitRes.mtbfLower)}`, tone: 'success' },
+                  { label: `${fmtInt(rawMission)}${effUnit} PPM 상한`, value: `${fmtNum(fitRes.ppmAtMission, 1)} ppm`, tone: 'warning' },
+                  { label: '하한 MTBF', value: `${fmtInt(fitRes.mtbfLower)} h`, sub: isCalendarUnit ? `약 ${fmtNum(fitRes.mtbfLower / hoursPerUnit, 1)}${effUnit}` : '', tone: 'success' },
                 ])}
-                <p class="muted-text" style="font-size:0.76rem;margin-top:0.55rem">연간(8,760${effUnit}) 등가 상한 고장률: 약 <strong>${fitRes.annualFailPct.toFixed(3)}%</strong> · χ²(${localState.confidence}%, df=${fitRes.df}) = ${fitRes.chi2Val.toFixed(4)}</p>
+                <p class="muted-text" style="font-size:0.76rem;margin-top:0.55rem">연간(8,760h${isCalendarUnit ? ` ≈ ${effUnit === '일' ? '365일' : '12개월'}` : ''}) 등가 상한 고장률: 약 <strong>${fitRes.annualFailPct.toFixed(3)}%</strong> · χ²(${localState.confidence}%, df=${fitRes.df}) = ${fitRes.chi2Val.toFixed(4)}</p>
               `;
             } catch (err) {
               return `<div class="muted-text">${escHtml(err.message)}</div>`;
@@ -902,6 +948,7 @@ function renderDesign(body, ctx) {
       Charts.destroyAll();
       const resetToRef = () => {
         const ref = REFERENCE_DATA[localState.model] || REFERENCE_DATA.arrhenius;
+        localState.useMissionProfile = false;
         Object.assign(localState, ref.inputs);
         if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
         if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
@@ -952,6 +999,7 @@ function renderDesign(body, ctx) {
     refBtn.addEventListener('click', () => {
       const ref = REFERENCE_DATA[localState.model];
       if (!ref) return;
+      localState.useMissionProfile = false;
       Object.assign(localState, ref.inputs);
       if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
       if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
@@ -962,16 +1010,28 @@ function renderDesign(body, ctx) {
   }
   body.querySelector('#acc-use-mp')?.addEventListener('change', (e) => {
     localState.useMissionProfile = Boolean(e.target.checked);
+    const tuIn = body.querySelector('#acc-tu');
+    if (tuIn) {
+      tuIn.disabled = localState.useMissionProfile;
+      tuIn.title = localState.useMissionProfile ? '미션 프로파일 활성 — 등가 사용온도 자동 산출' : '';
+    }
+    const hint = body.querySelector('#acc-tu-mp-hint');
+    if (hint) hint.style.display = localState.useMissionProfile ? '' : 'none';
+    else if (localState.useMissionProfile && tuIn?.parentElement) {
+      tuIn.parentElement.insertAdjacentHTML('afterend', '<div id="acc-tu-mp-hint" class="muted-text" style="font-size:0.71rem;margin-top:0.2rem">미션 프로파일 활성 — 자동 산출</div>');
+    }
     run(false);
   });
   body.querySelector('#acc-mp-add')?.addEventListener('click', () => {
     if (localState.missionProfile.length >= 6) return;
     localState.missionProfile.push({ label: `조건 ${localState.missionProfile.length + 1}`, tempC: 45, sharePct: 10 });
+    notifyDraftDirty();
     renderDesign(body, ctx);
   });
   body.querySelector('#acc-mp-del')?.addEventListener('click', () => {
     if (localState.missionProfile.length <= 1) return;
     localState.missionProfile.pop();
+    notifyDraftDirty();
     renderDesign(body, ctx);
   });
   body.querySelectorAll('.js-mp-lbl, .js-mp-t, .js-mp-w').forEach(el => {
@@ -1168,6 +1228,7 @@ function renderALTAnalysis(body, ctx) {
       },
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
+        notifyDraftDirty();
         if (changes.some(([, col]) => col === exCol)) this.render();
       },
     });

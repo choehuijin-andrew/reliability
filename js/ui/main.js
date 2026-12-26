@@ -313,6 +313,7 @@ function init() {
 
   document.addEventListener('change', scheduleAutoDraft);
   document.addEventListener('input', scheduleAutoDraft);
+  document.addEventListener('rea:dirty', scheduleAutoDraft);
   window.addEventListener('beforeunload', saveAutoDraftNow);
 
   const initial = parseHash();
