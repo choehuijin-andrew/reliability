@@ -478,7 +478,8 @@ function renderInputStep(body, shellContainer, ctx) {
       } else {
         localState.warrantyMonths = null;
       }
-      localState.confidence = parseFloat(body.querySelector('#war-conf').value) || 95;
+      const rawConf = parseFloat(body.querySelector('#war-conf').value);
+      localState.confidence = Number.isFinite(rawConf) ? Math.min(99.9, Math.max(50, rawConf)) : 95;
 
       const sales = [];
       const returnsMatrix = [];

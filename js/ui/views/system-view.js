@@ -402,6 +402,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
           confidence: localState.growthConf / 100,
         });
         if (localState.growthTermType === 'failure_terminated') {
+          localState.growthTotalTime = res.totalTime;
           const tIn = body.querySelector('#rg-total-t');
           if (tIn) tIn.value = String(res.totalTime);
         }
@@ -622,6 +623,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
     if (isGrouped) localState.growthGroupedRows = sliced;
     else localState.growthRows = sliced;
     initGrid(sliced);
+    run();
   });
   body.querySelector('#rg-csv-tpl').addEventListener('click', () => {
     if (isGrouped) {
@@ -723,7 +725,7 @@ function renderRbdSvg(res) {
   const topPad = 48;
   const botPad = 38;
   const svgH = Math.max(176, topPad + maxStackH + botPad);
-  const midY = topPad + maxStackH / 2;
+  const midY = svgH / 2;
 
   let curX = startX;
   let prevEndX = 28;
@@ -771,7 +773,7 @@ function renderRbdSvg(res) {
       const frameH = stackH + 44;
 
       const cfgTag = st.config === 'parallel' ? `병렬 1-of-${st.n}` : `${st.k}-of-${st.n} 중복`;
-      const ccfTag = st.ccfBeta > 0 ? ` · CCF ${Math.round(st.ccfBeta * 100)}%` : '';
+      const ccfTag = st.ccfBeta > 0 ? ` · CCF ${Number((st.ccfBeta * 100).toFixed(1))}%` : '';
       const unitLbl = st.name.length > 14 ? `${st.name.slice(0, 13)}…` : st.name;
 
       // 이전 스테이지 -> 좌측 분기 레일

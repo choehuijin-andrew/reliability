@@ -772,22 +772,28 @@ function renderGeneral(body, ctx) {
     localState.sampleKey = e.target.value;
     const s = GENERAL_SAMPLES[localState.sampleKey];
     if (!s) return;
+    localState.model = 'auto';
     localState.threshold = s.threshold;
     localState.direction = s.direction;
     localState.generalRows = s.rows.map(r => r.slice());
     body.querySelector('#deg-thr').value = s.threshold;
     body.querySelector('#deg-dir').value = s.direction;
+    const modEl = body.querySelector('#deg-mod');
+    if (modEl) modEl.value = 'auto';
     initGrid(localState.generalRows);
     run();
   });
   body.querySelector('#deg-load-sample').addEventListener('click', () => {
     localState.sampleKey = body.querySelector('#deg-sample-sel').value;
     const s = GENERAL_SAMPLES[localState.sampleKey];
+    localState.model = 'auto';
     localState.threshold = s.threshold;
     localState.direction = s.direction;
     localState.generalRows = s.rows.map(r => r.slice());
     body.querySelector('#deg-thr').value = s.threshold;
     body.querySelector('#deg-dir').value = s.direction;
+    const modEl = body.querySelector('#deg-mod');
+    if (modEl) modEl.value = 'auto';
     initGrid(localState.generalRows);
     run();
   });
@@ -2001,6 +2007,7 @@ function renderDestructive(body, ctx) {
   });
   body.querySelectorAll('.js-dest-sname').forEach(el => {
     el.addEventListener('change', () => {
+      flushGrid();
       const i = parseInt(el.dataset.idx, 10);
       if (localState.destStresses[i]) {
         localState.destStresses[i].name = el.value.trim() || `S${i + 1}`;

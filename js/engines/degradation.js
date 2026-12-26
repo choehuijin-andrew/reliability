@@ -1290,7 +1290,8 @@ export function analyzeDestructiveDegradation(data, {
     varM += dm * dm;
   }
   const absCorrResidMu = (varR > 1e-18 && varM > 1e-18) ? Math.abs(covRM / Math.sqrt(varR * varM)) : 0;
-  const heteroscedasticWarning = Boolean(!isLogN && ((sdRatio !== null && sdRatio >= 2.0) || absCorrResidMu >= 0.45));
+  // 소표본(df=1~2) max/min 비율 오경보(99.8%) 완화: |r|-μ 상관 >= 0.45 또는 sdRatio >= 4.0 일 때만 경고
+  const heteroscedasticWarning = Boolean(!isLogN && ((sdRatio !== null && sdRatio >= 4.0) || absCorrResidMu >= 0.45));
 
   // √t 경로 모델 불일치 감지 (선형 t 기반 R² 대비 0.025 이상 낮을 때)
   let linearR2 = null;

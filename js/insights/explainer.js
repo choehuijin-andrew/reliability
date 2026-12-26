@@ -119,7 +119,7 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     const { n, nExactBinomial, nChi2Approx, eta, pTest } = result;
     title = 'Weibull Bx 수명 보증 시료수';
     headline = n > 0
-      ? `B${bxPercent} 수명 ${fmtVal(targetBxLife, 0)}${unit}을 신뢰수준 ${Math.round(confidence * 100)}%로 보증하기 위해, ${fmtVal(testTime, 0)}${unit} 시험 시 최소 ${n.toLocaleString('ko-KR')}개(허용 고장 ${allowedFailures}개)가 필요합니다.`
+      ? `B${bxPercent} 수명 ${fmtVal(targetBxLife, 0)}${unit}을 신뢰수준 ${Number((confidence * 100).toFixed(2))}%로 보증하기 위해, ${fmtVal(testTime, 0)}${unit} 시험 시 최소 ${n.toLocaleString('ko-KR')}개(허용 고장 ${allowedFailures}개)가 필요합니다.`
       : `B${bxPercent} 수명 ${fmtVal(targetBxLife, 0)}${unit}을 ${fmtVal(testTime, 0)}${unit} 시험으로 보증하려면 필요 시료수가 탐색 한도(100,000개)를 초과합니다. 시험 시간을 늘리거나 가속 시험을 설계하세요.`;
     implications.push(
       `가정한 Weibull 분포(β=${beta})에서 목표 수명에 대응하는 특성 수명(η)은 약 ${fmtVal(eta, 0)}${unit}이며, 시험 종료 시점의 허용 가능 누적 고장확률은 ${fmtPct(pTest, 2)}입니다.`
@@ -713,10 +713,11 @@ export function explainDegradation(result, unit = '시간') {
       detail: '설정된 임계값이 열화 방향과 맞지 않거나(예: 증가/감소 반대), 포화형 모델의 점근 한계 밖에 있어 도달 시점을 산출할 수 없습니다. 임계값·열화 방향·경로 모델을 확인하세요.',
     });
   }
-  if (bestG && bestG.r2 < 0.85) {
+  const bestR2 = bestG ? (bestG.meanR2 ?? bestG.r2) : null;
+  if (bestG && bestR2 < 0.85) {
     risks.push({
       level: 'warning',
-      title: `낮은 열화 경로 적합도 (R² = ${bestG.r2.toFixed(2)})`,
+      title: `낮은 열화 경로 적합도 (평균 R² = ${bestR2.toFixed(2)})`,
       detail: '측정 잡음이 크거나 모델이 맞지 않을 수 있습니다. 다른 경로 모델(Power, Lloyd-Lipow 등)과 비교하세요.',
     });
   }
@@ -1422,7 +1423,9 @@ export function explainReliabilityGrowth(res, unit = '시간') {
     { label: '형상모수 β (성장률)', value: `${res.betaMLE.toFixed(3)} (α=${res.growthRate.toFixed(3)})` },
     { label: `달성 순간 MTBF (${confPct}% CI)`, value: `${fmtIntKR(res.achievedMTBF)}${unit}` },
     { label: '누적 MTBF (T/N)', value: `${fmtIntKR(res.cumMTBF)}${unit}` },
-    { label: 'C_M² 적합도', value: `${res.cvm.stat.toFixed(4)} (${res.cvm.passed ? '통과' : '기각'})` },
+    isGrouped
+      ? { label: `Pearson χ² 적합도 (df=${res.gof.df})`, value: `${res.gof.stat.toFixed(3)} (p=${res.gof.pValue.toFixed(4)}, ${res.gof.passed ? '통과' : '기각'})` }
+      : { label: 'C_M² 적합도', value: `${res.cvm.stat.toFixed(4)} (${res.cvm.passed ? '통과' : '기각'})` },
   ];
 
   return {

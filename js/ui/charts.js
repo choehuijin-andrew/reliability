@@ -17,8 +17,10 @@ function seriesPalette() {
 function formatTimeAxis(unit = '시간') {
   if (unit === '시간') return '시간 (h)';
   if (unit === '사이클') return '사이클';
-  if (unit === '개월') return '경과 기간 (개월)';
-  return `시간 (${unit})`;
+  if (unit === '월' || unit === '개월') return '경과 기간 (월)';
+  if (unit === '일') return '경과 일수 (일)';
+  if (unit === 'km') return '주행거리 (km)';
+  return `경과 (${unit})`;
 }
 
 function fmtNiceLogVal(real) {
@@ -1946,11 +1948,12 @@ export const Charts = {
       });
     }
 
+    const validMaxX = valid.length > 0 ? valid[valid.length - 1].tBurnIn : biResult.tMax;
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
       options: baseOptions(`등가 번인 시간 t_b (${unit === '시간' ? 'h' : unit})`, '양품 1대당 기대비용 (원)', {
-        xScale: { min: 0, max: biResult.tMax, ticks: { color: p.muted, callback: (v) => Number(v).toLocaleString('ko-KR') } },
+        xScale: { min: 0, max: Math.max(1e-6, validMaxX), ticks: { color: p.muted, callback: (v) => Number(v).toLocaleString('ko-KR') } },
         yScale: {
           beginAtZero: true,
           grace: '8%',
@@ -2229,6 +2232,7 @@ export const Charts = {
       ...growthResult.duanePoints.map(pt => pt.cumMTBF),
       ...curve.map(pt => pt.instMTBF),
       ...curve.map(pt => pt.cumMTBF),
+      ...(growthResult.projection?.targetMTBF > 0 ? [growthResult.projection.targetMTBF] : []),
     ].filter(v => Number.isFinite(v) && v > 0);
     const yMin = yValsAll.length ? Math.min(...yValsAll) : 1;
     const yMax = yValsAll.length ? Math.max(...yValsAll) : 1000;
@@ -2270,15 +2274,16 @@ export const Charts = {
     if (!growthResult?.cumCurve?.length) return;
     const p = themePalette();
     const uShort = unit === '시간' ? 'h' : unit;
+    const isGrouped = growthResult.dataMode === 'grouped';
     const datasets = [
       {
-        label: '실측 누적 고장수 N(t)',
+        label: isGrouped ? '구간 누적 고장수 N(t)' : '실측 누적 고장수 N(t)',
         data: growthResult.stepPoints.map(pt => ({ x: pt.t, y: pt.n })),
         borderColor: p.red,
         backgroundColor: p.red,
         borderWidth: 2,
-        pointRadius: 2.5,
-        stepped: 'after',
+        pointRadius: isGrouped ? 3.5 : 2.5,
+        stepped: isGrouped ? false : 'after',
         showLine: true,
         fill: false,
       },

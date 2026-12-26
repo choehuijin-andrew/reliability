@@ -220,6 +220,7 @@ function init() {
       state.unit = e.target.value;
       localStorage.setItem('rea-unit', state.unit);
       scheduleAutoDraft();
+      if (state.activeTab === 'warranty') return;
       const { subTab } = parseHash();
       navigateTo(state.activeTab, subTab || currentSubTab, null, false);
     });

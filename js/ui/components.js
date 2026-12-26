@@ -518,6 +518,8 @@ export function openPasteModal({ title, placeholder, onApply }) {
   const modal = document.createElement('div');
   modal.id = 'rea-paste-modal';
   modal.className = 'modal-backdrop';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
   modal.innerHTML = `<div class="modal-dialog">
     <div class="modal-head">
       <h3>${escHtml(title)}</h3>
@@ -533,7 +535,14 @@ export function openPasteModal({ title, placeholder, onApply }) {
   </div>`;
   document.body.appendChild(modal);
 
-  const close = () => modal.remove();
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    modal.remove();
+  };
+  document.addEventListener('keydown', onKeyDown);
   modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
   modal.querySelector('.js-apply').addEventListener('click', () => {
