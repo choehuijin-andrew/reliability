@@ -19,10 +19,11 @@ import {
   explainGroupComparison,
   explainCompetingRisks,
   explainBurnIn,
+  explainDestructiveDegradation,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
 import { optimizeBurnIn, analyze as analyzeLife } from '../js/engines/life-analysis.js';
-import { analyzeADT, analyzeGeneral } from '../js/engines/degradation.js';
+import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
 import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta } from '../js/ui/components.js';
 
@@ -41,7 +42,7 @@ function check(name, cond, detail = '') {
 
 console.log('\n[1] Insights & Advisor Unit Tests');
 check('SCENARIOS has 6 beginner cards', SCENARIOS.length === 6);
-check('GLOSSARY has 13 terms', GLOSSARY.length === 13);
+check('GLOSSARY has 14 terms', GLOSSARY.length === 14);
 
 const srIns = explainSamplePlan('success_run', { confidence: 90, reliability: 99, allowedFailures: 0, nextCN: 388 }, { n: 230 });
 check('Sample plan warns on large n > 100', srIns.risks.some(r => r.level === 'warning'));
@@ -693,6 +694,40 @@ check('Phase 1 Burn-in UI & chart wiring intact',
 const allViewFiles = fs.readdirSync('js/ui/views').filter(f => f.endsWith('.js'));
 const noCtxGetUnit = allViewFiles.every(f => !fs.readFileSync(path.join('js/ui/views', f), 'utf8').includes('ctx.getUnit'));
 check('No UI view calls undefined ctx.getUnit()', noCtxGetUnit);
+
+// Phase 2 Destructive Degradation unit & static UI checks
+const ddUnitData = [];
+for (const temp of [85, 105, 125]) {
+  const rate = 3.147e6 * Math.exp(-0.6 / (8.617333262145e-5 * (temp + 273.15)));
+  for (const t of [0, 200, 400, 600]) {
+    ddUnitData.push({ stresses: [temp], time: t, value: 120 - rate * t + 0.5 });
+    ddUnitData.push({ stresses: [temp], time: t, value: 120 - rate * t - 0.5 });
+  }
+}
+const ddUnitRes = analyzeDestructiveDegradation(ddUnitData, {
+  threshold: 70, direction: 'decreasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  pathModel: 'linear', confidence: 0.95,
+});
+const ddUnitIns = explainDestructiveDegradation(ddUnitRes, '시간');
+check('explainDestructiveDegradation formats Arrhenius B10, CI, Ea, and 1-stage MLE note',
+  ddUnitIns.headline.includes('Arrhenius') &&
+  ddUnitIns.headline.includes('B10') &&
+  !ddUnitIns.headline.includes('e+') &&
+  ddUnitIns.implications.some(l => l.includes('z-공간 Delta Method')) &&
+  ddUnitIns.risks.some(r => r.level === 'ok'),
+  ddUnitIns.headline
+);
+
+check('Phase 2 Destructive Degradation UI, chart, and state isolation wired cleanly',
+  degSrc.includes('data-sub="destructive"') &&
+  degSrc.includes("_hotTab === 'destructive'") &&
+  degSrc.includes('analyzeDestructiveDegradation') &&
+  degSrc.includes('dest-path-chart') &&
+  degSrc.includes('dest-cdf-chart') &&
+  degSrc.includes('dest-to-acc') &&
+  chartsSrc.includes('drawDestructivePaths')
+);
 
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);

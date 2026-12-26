@@ -1905,6 +1905,102 @@ export const Charts = {
       }),
     });
   },
+
+  drawDestructivePaths(canvasId, destResult, unit = '시간', { showThreshold = true, showBands = true } = {}) {
+    if (!destResult?.scatterGroups?.length) return;
+    const p = themePalette();
+    const palette = seriesPalette();
+    const datasets = [];
+    let maxT = 0;
+
+    const fmtGroupLabel = (g) => {
+      if (!destResult.stressSpecs?.length) return '관측 조건';
+      return g.rawStresses.map((v, j) => {
+        const sp = destResult.stressSpecs[j];
+        if (sp?.type === 'reciprocal_k') return `${v}°C`;
+        return `${sp?.name || `S${j + 1}`}=${v}`;
+      }).join(' / ');
+    };
+
+    destResult.scatterGroups.forEach((g, idx) => {
+      const color = palette[idx % palette.length];
+      const lbl = fmtGroupLabel(g);
+      for (const pt of g.points) if (pt.time > maxT) maxT = pt.time;
+      datasets.push({
+        label: `${lbl} 실측`,
+        data: g.points.map(pt => ({ x: pt.time, y: pt.value })),
+        borderColor: color,
+        backgroundColor: `${color}bb`,
+        pointRadius: 3.8,
+        pointStyle: 'circle',
+        showLine: false,
+      });
+      datasets.push({
+        label: `${lbl} μ(t)`,
+        data: g.curve.map(c => ({ x: c.time, y: c.mean })),
+        borderColor: color,
+        borderWidth: 2.2,
+        pointRadius: 0,
+        pointStyle: 'line',
+        showLine: true,
+        fill: false,
+      });
+      if (showBands) {
+        datasets.push({
+          label: `${lbl} +2σ`,
+          data: g.curve.map(c => ({ x: c.time, y: c.upper2s })),
+          borderColor: `${color}66`,
+          borderWidth: 1.1,
+          borderDash: [4, 3],
+          pointRadius: 0,
+          showLine: true,
+          fill: '+1',
+          backgroundColor: `${color}14`,
+        });
+        datasets.push({
+          label: `${lbl} -2σ`,
+          data: g.curve.map(c => ({ x: c.time, y: c.lower2s })),
+          borderColor: `${color}66`,
+          borderWidth: 1.1,
+          borderDash: [4, 3],
+          pointRadius: 0,
+          showLine: true,
+          fill: false,
+        });
+      }
+    });
+
+    if (showThreshold && Number.isFinite(destResult.threshold)) {
+      datasets.push({
+        label: `임계값 (${destResult.threshold})`,
+        data: [{ x: 0, y: destResult.threshold }, { x: Math.max(1, maxT * 1.05), y: destResult.threshold }],
+        borderColor: p.isBlack ? '#e2e8f0' : '#1e293b',
+        borderWidth: 2,
+        borderDash: [8, 4],
+        pointRadius: 0,
+        pointStyle: 'line',
+        showLine: true,
+        fill: false,
+      });
+    }
+
+    this.createOrUpdate(canvasId, {
+      type: 'scatter',
+      data: { datasets },
+      options: baseOptions(formatTimeAxis(unit), '측정 강도 / 열화량', {
+        plugins: {
+          legend: {
+            labels: {
+              color: p.text,
+              font: { family: "'Inter', sans-serif", size: 10.5 },
+              usePointStyle: true,
+              filter: (item) => !String(item.text || '').endsWith('+2σ') && !String(item.text || '').endsWith('-2σ'),
+            },
+          },
+        },
+      }),
+    });
+  },
 };
 
 export { normalPPF };

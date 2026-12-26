@@ -13,8 +13,8 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { tPPF } from '../core/special-math.js';
-import { solveLinear, invMatrix, cholesky } from '../core/optimizer.js';
+import { tPPF, normalCDF, normalPPF } from '../core/special-math.js';
+import { solveLinear, invMatrix, cholesky, multiStartMinimize, centralHessian } from '../core/optimizer.js';
 import { transformStressValue } from './alt-analysis.js';
 import { analyze as analyzeLife } from './life-analysis.js';
 
@@ -953,4 +953,571 @@ export function predictDegradationPath(fit, modelType, tMax, nPoints = 100, tMin
     pts.push({ time: t, value: evalPathModel(modelType, fit, t) });
   }
   return pts;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 3. 파괴 열화 (Destructive Degradation) 직접 정규 MLE 엔진
+// Ref: Meeker & Escobar (1998), Ch. 13 & 21; JMP Destructive Degradation
+//   Y(t, S) ~ N(μ(t, S), σ²)
+//   μ(t, S) = β₀ + β₁ · φ(t) · exp(Σ γ_j (x_j - x̄_j))
+//   F(t | S_use) = Φ(sign · (μ(t, S_use) - D_f) / σ)
+// ═══════════════════════════════════════════════════════════════
+function phiTransform(pathModel, t) {
+  if (pathModel === 'sqrt') return Math.sqrt(Math.max(t, 0));
+  if (pathModel === 'log1p') return Math.log1p(Math.max(t, 0));
+  return Math.max(t, 0);
+}
+
+function phiInverse(pathModel, val) {
+  if (!Number.isFinite(val)) return NaN;
+  if (pathModel === 'sqrt') return val >= 0 ? val * val : NaN;
+  if (pathModel === 'log1p') {
+    if (val < 0 || val > 700) return NaN;
+    return Math.expm1(val);
+  }
+  return val >= 0 ? val : NaN;
+}
+
+export function analyzeDestructiveDegradation(data, {
+  threshold,
+  direction = 'decreasing',
+  stressSpecs = [],
+  pathModel = 'linear',
+  confidence = 0.95,
+} = {}) {
+  if (!Number.isFinite(threshold)) {
+    throw new Error('유효한 고장 임계값(Threshold)을 입력하세요.');
+  }
+  if (!['linear', 'sqrt', 'log1p'].includes(pathModel)) {
+    throw new Error(`지원하지 않는 파괴 열화 경로 모델: ${pathModel}`);
+  }
+  if (!['increasing', 'decreasing'].includes(direction)) {
+    throw new Error(`지원하지 않는 열화 방향: ${direction}`);
+  }
+  const conf = Number(confidence);
+  if (!Number.isFinite(conf) || conf <= 0.5 || conf >= 1) {
+    throw new Error('신뢰수준은 50% 초과 100% 미만이어야 합니다.');
+  }
+
+  const effectiveSpecs = Array.isArray(stressSpecs)
+    ? stressSpecs.map(s => ({
+        name: String(s.name || '스트레스'),
+        type: s.type || 'reciprocal_k',
+        useVal: Number(s.useVal),
+      }))
+    : [];
+  const p = effectiveSpecs.length;
+  const xUse = effectiveSpecs.map(sp => transformStressValue(sp.useVal, sp.type));
+
+  const obs = [];
+  for (const d of data || []) {
+    const time = Number(d.time);
+    const value = Number(d.value);
+    if (!Number.isFinite(time) || time < 0 || !Number.isFinite(value)) continue;
+    let rawStresses = [];
+    if (p > 0) {
+      if (Array.isArray(d.stresses)) {
+        rawStresses = d.stresses.slice(0, p).map(Number);
+      } else if (p === 1) {
+        rawStresses = [Number(d.stress)];
+      } else {
+        rawStresses = [Number(d.stress), Number(d.stress2)];
+      }
+      if (rawStresses.length < p || rawStresses.some(v => !Number.isFinite(v))) continue;
+      // 스트레스 변환 검증
+      const xVals = rawStresses.map((rv, j) => transformStressValue(rv, effectiveSpecs[j].type));
+      obs.push({ time, value, rawStresses, xVals, phi: phiTransform(pathModel, time) });
+    } else {
+      obs.push({ time, value, rawStresses: [], xVals: [], phi: phiTransform(pathModel, time) });
+    }
+  }
+
+  const n = obs.length;
+  if (n < p + 4) {
+    throw new Error(`파괴 열화 분석(스트레스 ${p}요인)에는 최소 ${p + 4}개 이상의 유효 관측치가 필요합니다 (현재: ${n}개).`);
+  }
+  const uniqueTimes = new Set(obs.map(o => o.time));
+  if (uniqueTimes.size < 2) {
+    throw new Error('시간 변화 추정을 위해 최소 2개 이상의 서로 다른 시점이 필요합니다.');
+  }
+
+  // 표준화
+  const yMean = obs.reduce((s, o) => s + o.value, 0) / n;
+  const yVar = obs.reduce((s, o) => s + (o.value - yMean) ** 2, 0) / n;
+  const yStd = Math.sqrt(yVar);
+  if (yStd < 1e-12) {
+    throw new Error('모든 측정값이 동일하여 파괴 열화 모델을 적합할 수 없습니다.');
+  }
+  const phiScale = Math.max(...obs.map(o => o.phi));
+  if (phiScale < 1e-12) {
+    throw new Error('시간 변환값의 분산이 없어 분석할 수 없습니다.');
+  }
+
+  const xMeans = new Array(p).fill(0);
+  const xStds = new Array(p).fill(1);
+  if (p > 0) {
+    for (let j = 0; j < p; j++) {
+      xMeans[j] = obs.reduce((s, o) => s + o.xVals[j], 0) / n;
+      const v = obs.reduce((s, o) => s + (o.xVals[j] - xMeans[j]) ** 2, 0) / n;
+      const sd = Math.sqrt(v);
+      if (sd < 1e-10) {
+        throw new Error(`스트레스 요인 '${effectiveSpecs[j].name}'의 값이 단일 수준입니다. 2개 이상의 수준을 입력하거나 단일 조건 모드를 사용하세요.`);
+      }
+      xStds[j] = sd;
+    }
+    // 다중공선성 검사 (X^T X 가역성)
+    if (p >= 2) {
+      const m = p + 1;
+      const XtX = Array.from({ length: m }, () => new Array(m).fill(0));
+      for (const o of obs) {
+        const row = [1, ...o.xVals.map((xv, j) => (xv - xMeans[j]) / xStds[j])];
+        for (let r = 0; r < m; r++) {
+          for (let c = 0; c < m; c++) XtX[r][c] += row[r] * row[c];
+        }
+      }
+      const invTest = invMatrix(XtX);
+      if (!invTest) {
+        throw new Error('스트레스 조건 간 다중공선성(수준 조합 부족)으로 가속 계수를 분리 추정할 수 없습니다.');
+      }
+    }
+  }
+
+  const yTilde = obs.map(o => (o.value - yMean) / yStd);
+  const phiTilde = obs.map(o => o.phi / phiScale);
+  const zMat = obs.map(o => o.xVals.map((xv, j) => (xv - xMeans[j]) / xStds[j]));
+  const zUse = xUse.map((xv, j) => (xv - xMeans[j]) / xStds[j]);
+
+  // 2단계 초기값 추정
+  const sign = direction === 'increasing' ? 1 : -1;
+  const olsSimple = (xs, ys) => {
+    const m = xs.length;
+    const xm = xs.reduce((s, v) => s + v, 0) / m;
+    const ym = ys.reduce((s, v) => s + v, 0) / m;
+    let num = 0, den = 0;
+    for (let i = 0; i < m; i++) {
+      num += (xs[i] - xm) * (ys[i] - ym);
+      den += (xs[i] - xm) ** 2;
+    }
+    const b1 = den > 1e-15 ? num / den : sign * 0.5;
+    const b0 = ym - b1 * xm;
+    return { b0, b1 };
+  };
+
+  const baseOls = olsSimple(phiTilde, yTilde);
+  const resVarBase = Math.max(
+    1e-4,
+    yTilde.reduce((s, y, i) => s + (y - (baseOls.b0 + baseOls.b1 * phiTilde[i])) ** 2, 0) / n
+  );
+
+  // 스트레스 그룹핑
+  const groupMap = new Map();
+  for (let i = 0; i < n; i++) {
+    const o = obs[i];
+    const key = p === 0 ? '__single__' : o.rawStresses.join(' | ');
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        key,
+        rawStresses: o.rawStresses,
+        xVals: o.xVals,
+        zVals: zMat[i],
+        points: [],
+        phiT: [],
+        yT: [],
+      });
+    }
+    const g = groupMap.get(key);
+    g.points.push({ time: o.time, value: o.value });
+    g.phiT.push(phiTilde[i]);
+    g.yT.push(yTilde[i]);
+  }
+  const groups = Array.from(groupMap.values());
+
+  const initC = new Array(p).fill(0);
+  let initB0 = baseOls.b0;
+  let initB1 = baseOls.b1;
+  if (p > 0) {
+    // 그룹별 OLS 기울기를 이용해 초기 c 추정
+    const t0Vals = yTilde.filter((_, i) => obs[i].time === 0);
+    if (t0Vals.length >= 2) {
+      initB0 = t0Vals.reduce((s, v) => s + v, 0) / t0Vals.length;
+    }
+    const regRows = [];
+    for (const g of groups) {
+      const uniqueG = new Set(g.phiT);
+      if (uniqueG.size < 2) continue;
+      // 공통 절편 initB0 가정 기울기 우선 시도
+      let num = 0, den = 0;
+      for (let i = 0; i < g.phiT.length; i++) {
+        num += g.phiT[i] * (g.yT[i] - initB0);
+        den += g.phiT[i] * g.phiT[i];
+      }
+      const slopeG = den > 1e-12 ? num / den : 0;
+      if (Math.abs(slopeG) > 1e-6 && slopeG * sign > 0) {
+        regRows.push({ z: g.zVals, lnSlope: Math.log(Math.abs(slopeG)) });
+      }
+    }
+    if (regRows.length >= p + 1) {
+      const m = p + 1;
+      const A = Array.from({ length: m }, () => new Array(m).fill(0));
+      const b = new Array(m).fill(0);
+      for (const rr of regRows) {
+        const rv = [1, ...rr.z];
+        for (let r = 0; r < m; r++) {
+          b[r] += rv[r] * rr.lnSlope;
+          for (let c = 0; c < m; c++) A[r][c] += rv[r] * rv[c];
+        }
+      }
+      const sol = solveLinear(A, b);
+      if (sol && sol.every(Number.isFinite)) {
+        initB1 = sign * Math.exp(Math.max(-10, Math.min(10, sol[0])));
+        for (let j = 0; j < p; j++) {
+          initC[j] = Math.max(-6, Math.min(6, sol[j + 1]));
+        }
+      }
+    }
+  }
+
+  const LOG2PI = Math.log(2 * Math.PI);
+  const negLL = (theta) => {
+    const b0 = theta[0];
+    const b1 = theta[1];
+    const lnSig = theta[2];
+    if (lnSig < -14 || lnSig > 6) return 1e30;
+    const sig = Math.exp(lnSig);
+    let sse = 0;
+    for (let i = 0; i < n; i++) {
+      let eta = 0;
+      for (let j = 0; j < p; j++) eta += theta[3 + j] * zMat[i][j];
+      if (eta > 30 || eta < -30) return 1e30;
+      const mu = b0 + b1 * phiTilde[i] * Math.exp(eta);
+      const diff = yTilde[i] - mu;
+      sse += diff * diff;
+    }
+    const nll = 0.5 * n * LOG2PI + n * (lnSig + Math.log(yStd)) + sse / (2 * sig * sig);
+    return Number.isFinite(nll) ? nll : 1e30;
+  };
+
+  const guesses = p === 0
+    ? [
+        [baseOls.b0, baseOls.b1, Math.log(Math.sqrt(resVarBase))],
+        [initB0, initB1 * 0.8, Math.log(Math.sqrt(resVarBase) * 1.2)],
+      ]
+    : [
+        [initB0, initB1, Math.log(Math.max(0.05, Math.sqrt(resVarBase) * 0.5)), ...initC],
+        [initB0, initB1 * 0.8, Math.log(Math.max(0.05, Math.sqrt(resVarBase))), ...initC.map(v => v * 0.5)],
+        [baseOls.b0, baseOls.b1 || sign * 0.5, Math.log(Math.max(0.1, Math.sqrt(resVarBase))), ...new Array(p).fill(0)],
+      ];
+
+  const opt = multiStartMinimize(negLL, guesses, { maxIter: 500, nmMaxIter: 5000 + 1000 * p });
+  if (!opt || !Number.isFinite(opt.fval)) {
+    throw new Error('파괴 열화 MLE 최적화에 수렴하지 못했습니다. 데이터와 스트레스 조건을 확인하세요.');
+  }
+
+  const thetaHat = opt.x;
+  const b0Std = thetaHat[0];
+  const b1Std = thetaHat[1];
+  const lnSigStd = thetaHat[2];
+  const cHat = thetaHat.slice(3);
+
+  const beta0 = yMean + yStd * b0Std;
+  const sigma = yStd * Math.exp(lnSigStd);
+  const gammaHat = cHat.map((cj, j) => cj / xStds[j]);
+  const etaUse = cHat.reduce((s, cj, j) => s + cj * zUse[j], 0);
+  const beta1Base = (yStd * b1Std) / phiScale;
+  const beta1Use = beta1Base * Math.exp(etaUse);
+
+  // 적합도 지표 (R², RMSE, AICc, BIC)
+  let ssRes = 0;
+  let ssTot = 0;
+  for (let i = 0; i < n; i++) {
+    let eta = 0;
+    for (let j = 0; j < p; j++) eta += cHat[j] * zMat[i][j];
+    const mu = yMean + yStd * (b0Std + b1Std * phiTilde[i] * Math.exp(eta));
+    ssRes += (obs[i].value - mu) ** 2;
+    ssTot += (obs[i].value - yMean) ** 2;
+  }
+  const r2 = ssTot > 0 ? Math.max(0, 1 - ssRes / ssTot) : 0;
+  const rmse = Math.sqrt(ssRes / n);
+  const kParams = p + 3;
+  const ll = -opt.fval;
+  const aicc = n - kParams - 1 > 0
+    ? -2 * ll + 2 * kParams + (2 * kParams * (kParams + 1)) / (n - kParams - 1)
+    : Infinity;
+  const bic = -2 * ll + kParams * Math.log(n);
+
+  // 관측 Fisher Hessian 공분산 (표준화 공간)
+  const H = centralHessian(negLL, thetaHat, 1e-5);
+  const covStd = invMatrix(H);
+  const hasCov = Boolean(covStd && covStd.every((row, i) => Number.isFinite(row[i]) && row[i] >= 0));
+  const zCrit = normalPPF((1 + conf) / 2);
+
+  // 방향 일치 여부
+  const directionMismatch = (beta1Use * sign <= 0);
+
+  // 스트레스 물리 파라미터 해석
+  const timeExpFactor = pathModel === 'sqrt' ? 2 : 1;
+  let logCount = 0;
+  const totalLogCount = effectiveSpecs.filter(s => s.type === 'log').length;
+  const stressParams = effectiveSpecs.map((spec, j) => {
+    const gammaJ = gammaHat[j];
+    const seC = hasCov ? Math.sqrt(Math.max(0, covStd[3 + j][3 + j])) : null;
+    const seGamma = seC !== null ? seC / xStds[j] : null;
+    if (spec.type === 'reciprocal_k') {
+      const factor = -1000 * K_B * timeExpFactor;
+      const val = gammaJ * factor;
+      const se = seGamma !== null ? Math.abs(seGamma * factor) : null;
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: 'Ea',
+        shortLabel: 'Ea',
+        latexSymbol: 'E_a',
+        unit: 'eV',
+        coef: gammaJ,
+        value: val,
+        se,
+        lower: se !== null ? val - zCrit * se : null,
+        upper: se !== null ? val + zCrit * se : null,
+      };
+    }
+    if (spec.type === 'log') {
+      logCount++;
+      const sub = totalLogCount > 1 ? String(logCount) : '';
+      const subUnicode = totalLogCount > 1 ? (logCount === 1 ? '₁' : logCount === 2 ? '₂' : '₃') : '';
+      const val = gammaJ * timeExpFactor;
+      const se = seGamma !== null ? Math.abs(seGamma * timeExpFactor) : null;
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: `n${sub}`,
+        shortLabel: `n${subUnicode}`,
+        latexSymbol: sub ? `n_${sub}` : 'n',
+        unit: '',
+        coef: gammaJ,
+        value: val,
+        se,
+        lower: se !== null ? val - zCrit * se : null,
+        upper: se !== null ? val + zCrit * se : null,
+      };
+    }
+    if (spec.type === 'linear') {
+      const val = gammaJ * timeExpFactor;
+      const se = seGamma !== null ? Math.abs(seGamma * timeExpFactor) : null;
+      return {
+        name: spec.name,
+        type: spec.type,
+        symbol: 'B',
+        shortLabel: 'B',
+        latexSymbol: 'B',
+        unit: '',
+        coef: gammaJ,
+        value: val,
+        se,
+        lower: se !== null ? val - zCrit * se : null,
+        upper: se !== null ? val + zCrit * se : null,
+      };
+    }
+    const val = -gammaJ * timeExpFactor;
+    const se = seGamma !== null ? Math.abs(seGamma * timeExpFactor) : null;
+    return {
+      name: spec.name,
+      type: spec.type,
+      symbol: 'C',
+      shortLabel: 'C',
+      latexSymbol: 'C',
+      unit: '',
+      coef: gammaJ,
+      value: val,
+      se,
+      lower: se !== null ? val - zCrit * se : null,
+      upper: se !== null ? val + zCrit * se : null,
+    };
+  });
+
+  // 기본 모수 SE / CI (표시용)
+  const seBeta0 = hasCov ? yStd * Math.sqrt(Math.max(0, covStd[0][0])) : null;
+  const seSigma = hasCov ? sigma * Math.sqrt(Math.max(0, covStd[2][2])) : null;
+  const lnBeta1UseFn = (th) => {
+    const eta = th.slice(3).reduce((s, cj, j) => s + cj * zUse[j], 0);
+    return Math.log(Math.max(1e-30, Math.abs(th[1]))) + eta;
+  };
+  let seBeta1Use = null;
+  if (hasCov && Math.abs(beta1Use) > 1e-30) {
+    const eps = 1e-5;
+    const g = thetaHat.map((v, i) => {
+      const step = eps * Math.max(1, Math.abs(v));
+      const up = thetaHat.slice(); up[i] += step;
+      const um = thetaHat.slice(); um[i] -= step;
+      return (lnBeta1UseFn(up) - lnBeta1UseFn(um)) / (2 * step);
+    });
+    let varLn = 0;
+    for (let i = 0; i < g.length; i++) {
+      for (let j = 0; j < g.length; j++) varLn += g[i] * g[j] * covStd[i][j];
+    }
+    seBeta1Use = Math.abs(beta1Use) * Math.sqrt(Math.max(0, varLn));
+  }
+
+  // 사용조건 z-점수 및 F(t | S_use) + Delta Method CI (JMP 표준)
+  const evalZ = (th, t) => {
+    const b0 = yMean + yStd * th[0];
+    const eta = th.slice(3).reduce((s, cj, j) => s + cj * zUse[j], 0);
+    const b1u = ((yStd * th[1]) / phiScale) * Math.exp(eta);
+    const sig = yStd * Math.exp(th[2]);
+    const mu = b0 + b1u * phiTransform(pathModel, t);
+    return sign * ((mu - threshold) / sig);
+  };
+
+  const evalCDFWithCI = (t) => {
+    const zVal = evalZ(thetaHat, t);
+    const f = normalCDF(zVal);
+    if (!hasCov) return { f, lower: null, upper: null };
+    const eps = 1e-5;
+    const grad = thetaHat.map((v, i) => {
+      const step = eps * Math.max(1, Math.abs(v));
+      const up = thetaHat.slice(); up[i] += step;
+      const um = thetaHat.slice(); um[i] -= step;
+      return (evalZ(up, t) - evalZ(um, t)) / (2 * step);
+    });
+    let varZ = 0;
+    for (let i = 0; i < grad.length; i++) {
+      for (let j = 0; j < grad.length; j++) varZ += grad[i] * grad[j] * covStd[i][j];
+    }
+    const seZ = Math.sqrt(Math.max(0, varZ));
+    return {
+      f,
+      lower: normalCDF(zVal - zCrit * seZ),
+      upper: normalCDF(zVal + zCrit * seZ),
+    };
+  };
+
+  const evalQuantile = (th, q) => {
+    const zq = normalPPF(q);
+    const b0 = yMean + yStd * th[0];
+    const eta = th.slice(3).reduce((s, cj, j) => s + cj * zUse[j], 0);
+    const b1u = ((yStd * th[1]) / phiScale) * Math.exp(eta);
+    const sig = yStd * Math.exp(th[2]);
+    if (b1u * sign <= 0) return NaN;
+    const phiQ = (threshold - b0 + sign * zq * sig) / b1u;
+    if (phiQ <= 0) return 0;
+    return phiInverse(pathModel, phiQ);
+  };
+
+  const bxLife = {};
+  for (const [label, q] of [['B1', 0.01], ['B5', 0.05], ['B10', 0.10], ['B50', 0.50], ['B90', 0.90]]) {
+    const est = evalQuantile(thetaHat, q);
+    if (!Number.isFinite(est) || est <= 0) {
+      bxLife[label] = est === 0 ? { estimate: 0, lower: 0, upper: 0 } : null;
+      continue;
+    }
+    let lower = null;
+    let upper = null;
+    if (hasCov) {
+      const eps = 1e-5;
+      const lnQ = (th) => {
+        const val = evalQuantile(th, q);
+        return Number.isFinite(val) && val > 0 ? Math.log(val) : NaN;
+      };
+      const grad = thetaHat.map((v, i) => {
+        const step = eps * Math.max(1, Math.abs(v));
+        const up = thetaHat.slice(); up[i] += step;
+        const um = thetaHat.slice(); um[i] -= step;
+        return (lnQ(up) - lnQ(um)) / (2 * step);
+      });
+      if (grad.every(Number.isFinite)) {
+        let varLn = 0;
+        for (let i = 0; i < grad.length; i++) {
+          for (let j = 0; j < grad.length; j++) varLn += grad[i] * grad[j] * covStd[i][j];
+        }
+        const seLn = Math.sqrt(Math.max(0, varLn));
+        lower = est * Math.exp(-zCrit * seLn);
+        upper = est * Math.exp(zCrit * seLn);
+      }
+    }
+    bxLife[label] = { estimate: est, lower, upper };
+  }
+
+  // t=0 초기 불량 확률
+  const f0 = normalCDF(evalZ(thetaHat, 0));
+
+  // 스트레스 그룹별 곡선 & AF 계산
+  const scatterGroups = groups.map(g => {
+    const etaG = cHat.reduce((s, cj, j) => s + cj * g.zVals[j], 0);
+    const rateRatio = Math.exp(etaG - etaUse);
+    const afTime = pathModel === 'sqrt' ? rateRatio * rateRatio : rateRatio;
+    const b1G = beta1Base * Math.exp(etaG);
+    const tMaxG = Math.max(...g.points.map(pt => pt.time));
+    const curve = [];
+    for (let i = 0; i <= 50; i++) {
+      const t = (tMaxG * i) / 50;
+      const mu = beta0 + b1G * phiTransform(pathModel, t);
+      curve.push({ time: t, mean: mu, upper2s: mu + 2 * sigma, lower2s: mu - 2 * sigma });
+    }
+    return {
+      key: g.key,
+      rawStresses: g.rawStresses,
+      nObs: g.points.length,
+      rateSlope: b1G,
+      afTime,
+      points: g.points,
+      curve,
+    };
+  });
+
+  // 사용조건 F(t) 곡선 (80점, 로그 스케일용 양수 구간)
+  const b1Est = evalQuantile(thetaHat, 0.01);
+  const b50Est = evalQuantile(thetaHat, 0.50);
+  const b99Est = evalQuantile(thetaHat, 0.99);
+  const maxObsTime = Math.max(...obs.map(o => o.time));
+  let tHi = Number.isFinite(b99Est) && b99Est > 0 ? b99Est * 1.15 : (Number.isFinite(b50Est) && b50Est > 0 ? b50Est * 2 : maxObsTime);
+  let tLo = Number.isFinite(b1Est) && b1Est > 0 ? b1Est * 0.5 : tHi * 0.02;
+  if (!Number.isFinite(tHi) || tHi <= 0) tHi = Math.max(10, maxObsTime);
+  if (!Number.isFinite(tLo) || tLo <= 0 || tLo >= tHi) tLo = tHi * 0.02;
+
+  const useX = [];
+  const useCDF = [];
+  const useLower = [];
+  const useUpper = [];
+  const nCurve = 80;
+  for (let i = 0; i < nCurve; i++) {
+    const t = tLo * Math.pow(tHi / tLo, i / (nCurve - 1));
+    const res = evalCDFWithCI(t);
+    useX.push(t);
+    useCDF.push(res.f);
+    useLower.push(res.lower);
+    useUpper.push(res.upper);
+  }
+
+  const firstThermal = stressParams.find(sp => sp.type === 'reciprocal_k') || null;
+  return {
+    pathModel,
+    direction,
+    threshold,
+    confidence: conf,
+    stressSpecs: effectiveSpecs,
+    stressParams,
+    Ea: firstThermal?.value ?? null,
+    EaCI: firstThermal ? [firstThermal.lower, firstThermal.upper] : [null, null],
+    beta0,
+    beta0SE: seBeta0,
+    beta1Use,
+    beta1UseSE: seBeta1Use,
+    sigma,
+    sigmaSE: seSigma,
+    sigmaCI: seSigma !== null ? [sigma * Math.exp(-zCrit * Math.sqrt(Math.max(0, covStd[2][2]))), sigma * Math.exp(zCrit * Math.sqrt(Math.max(0, covStd[2][2])))] : [null, null],
+    gammaHat,
+    r2,
+    rmse,
+    ll,
+    aicc,
+    bic,
+    f0,
+    hasCov,
+    directionMismatch,
+    nObs: n,
+    nGroups: groups.length,
+    bxLife,
+    scatterGroups,
+    useCurve: { x: useX, cdf: useCDF, cdfLower: useLower, cdfUpper: useUpper },
+    cdf: (t) => evalCDFWithCI(Math.max(0, t)).f,
+  };
 }

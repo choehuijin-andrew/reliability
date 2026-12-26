@@ -1066,3 +1066,97 @@ export function explainBurnIn(biResult, unit = '시간') {
     reportText: formatReportSummary({ title: '번인(Burn-in) 최적화 분석 요약', metrics, headline, implications, risks }),
   };
 }
+
+// ──────────────────────────────────────────────────────────────
+// 11. 파괴 열화 (Destructive Degradation) 해설
+// ──────────────────────────────────────────────────────────────
+export function explainDestructiveDegradation(res, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const confPct = Math.round((res.confidence ?? 0.95) * 100);
+  const b10 = res.bxLife?.B10;
+  const b50 = res.bxLife?.B50;
+  const isSingle = !res.stressSpecs || res.stressSpecs.length === 0;
+  const modelTag = isSingle
+    ? '단일 조건 파괴 열화'
+    : res.stressParams.map(sp => sp.type === 'reciprocal_k' ? 'Arrhenius' : sp.type === 'log' ? 'IPL' : sp.type).join(' × ') + ' 파괴 열화';
+
+  const spSummary = res.stressParams
+    .map(sp => `${sp.shortLabel || sp.symbol} = ${sp.value.toFixed(3)}${sp.unit ? ' ' + sp.unit : ''}`)
+    .join(', ');
+
+  const headline = res.directionMismatch
+    ? `[${modelTag}] 추정된 열화 기울기 부호가 지정 방향(${res.direction === 'decreasing' ? '감소' : '증가'})과 반대입니다. 임계값·방향·데이터를 확인하세요.`
+    : b10 && Number.isFinite(b10.estimate)
+    ? `[${modelTag}] 직접 정규 MLE 적합 결과, 사용 조건 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}${b10.lower !== null ? ` (${confPct}% CI: ${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}${unit})` : ''}입니다.`
+    : `[${modelTag}] 파괴 열화 직접 MLE 적합을 완료했습니다 (R² = ${res.r2.toFixed(4)}, 잔차 σ = ${res.sigma.toFixed(3)}).`;
+
+  implications.push(
+    `초기 평균 절편 β₀ = ${res.beta0.toFixed(3)}, 사용조건 열화 기울기 β₁ = ${res.beta1Use.toExponential(3)}, 잔차 표준편차 σ = ${res.sigma.toFixed(3)} (결정계수 R² = ${res.r2.toFixed(4)}, RMSE = ${res.rmse.toFixed(3)}).`
+  );
+  if (!isSingle && spSummary) {
+    implications.push(`추정 가속 파라미터: ${spSummary}. 1단계 직접 MLE 방식이므로 가속 파라미터와 잔차 σ의 불확실성이 모두 z-공간 Delta Method를 통해 F(t) ${confPct}% 신뢰구간에 직접 반영됩니다.`);
+  } else {
+    implications.push(`단면 파괴 측정 데이터 ${res.nObs}건에 Y(t) ~ N(μ(t), σ²)를 직접 적합하여 동일 시료 반복 측정 없이도 F(t)와 ${confPct}% 신뢰구간을 정밀 추정합니다.`);
+  }
+  if (b50 && Number.isFinite(b50.estimate)) {
+    implications.push(`중앙 수명(B50)은 약 ${fmtVal(b50.estimate, 0)}${unit}이며, t=0 초기 시점 임계값 이탈 확률 F(0)은 ${(res.f0 * 100).toFixed(3)}%입니다.`);
+  }
+
+  if (res.directionMismatch) {
+    risks.push({
+      level: 'danger',
+      title: '열화 방향 불일치',
+      detail: '데이터 추세 기울기가 선택한 열화 방향과 반대입니다. 방향 옵션을 변경하거나 입력 데이터의 시간·측정값 열을 확인하세요.',
+    });
+  }
+  if (res.r2 < 0.7) {
+    risks.push({
+      level: 'warning',
+      title: `낮은 모델 적합도 (R² = ${res.r2.toFixed(3)})`,
+      detail: '잔차 산포가 크거나 비선형 경로(√t, ln(t+1))가 더 적합할 수 있습니다. 경로 모델을 바꿔 AICc를 비교하세요.',
+    });
+  }
+  if (res.f0 > 0.01) {
+    risks.push({
+      level: 'warning',
+      title: `높은 초기 불량 확률 (F(0) = ${(res.f0 * 100).toFixed(2)}%)`,
+      detail: 't=0에서 이미 임계값에 근접하거나 이탈할 확률이 1%를 초과합니다. 제조 초기 산포(σ) 및 임계값(D_f) 설정을 점검하세요.',
+    });
+  }
+  if (!res.hasCov) {
+    risks.push({
+      level: 'warning',
+      title: '공분산 행렬 추정 불가 (CI 생략)',
+      detail: 'Hessian 역행렬이 불안정하여 신뢰구간이 생략되었습니다. 스트레스 수준 또는 관측 시점을 늘려 보세요.',
+    });
+  }
+  if (res.Ea !== null && (res.Ea <= 0 || res.Ea > 2.5)) {
+    risks.push({
+      level: 'warning',
+      title: `활성화 에너지 범위 주의 (Ea = ${res.Ea.toFixed(3)} eV)`,
+      detail: '일반적 물리 범위(0.2 ~ 2.0 eV)를 벗어났습니다. 온도 단위(°C)와 측정 이상치를 확인하세요.',
+    });
+  }
+  if (!res.directionMismatch && res.r2 >= 0.85 && res.hasCov) {
+    risks.push({
+      level: 'ok',
+      title: '파괴 열화 MLE 적합 우수',
+      detail: `R² = ${res.r2.toFixed(4)} 및 공분산 행렬이 안정적으로 확보되어 사용조건 B10/F(t) 예측을 신뢰할 수 있습니다.`,
+    });
+  }
+
+  const metrics = [
+    { label: '모델', value: modelTag },
+    { label: '사용조건 B10', value: b10 && Number.isFinite(b10.estimate) ? `${fmtVal(b10.estimate, 0)}${unit}` : '—' },
+    { label: 'R² / 잔차 σ', value: `${res.r2.toFixed(4)} / ${res.sigma.toFixed(3)}` },
+    ...(!isSingle && spSummary ? [{ label: '가속 파라미터', value: spSummary }] : []),
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '파괴 열화(Destructive Degradation) 분석 요약', metrics, headline, implications, risks }),
+  };
+}

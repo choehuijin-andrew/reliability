@@ -82,6 +82,7 @@ export const SCENARIOS = [
     quickLinks: [
       { label: '일반 열화 분석', subTab: 'general' },
       { label: '가속 열화 (ADT)', subTab: 'adt' },
+      { label: '파괴 열화 (Destructive)', subTab: 'destructive' },
     ],
   },
 ];
@@ -164,5 +165,11 @@ export const GLOSSARY = [
     short: '출하 전 제품에 열·전압 부하를 인가해 초기 결함품을 사전에 걸러내는 공정',
     analogy: '욕조 곡선 앞단의 초기 고장(β < 1)만 선택적으로 제거해 필드 보증 불량률을 낮춥니다.',
     practicalTip: '마모 고장형(β ≥ 1)에 번인을 적용하면 수명만 소모하는 역효과가 나므로 반드시 수명 분석 후 적용합니다.',
+  },
+  {
+    term: '파괴 열화 (Destructive Degradation)',
+    short: '전단강도·인장력처럼 시료당 1회만 측정 가능한 파괴 시험의 단면 열화 분석',
+    analogy: '동일 시료를 반복 추적할 수 없을 때 시점·스트레스별 분포 N(μ(t,S), σ²)에 직접 MLE를 적합합니다.',
+    practicalTip: '2단계 ADT와 달리 가속 파라미터(Ea, n)와 잔차 σ 불확실성이 최종 F(t) 신뢰구간에 직접 반영됩니다.',
   },
 ];

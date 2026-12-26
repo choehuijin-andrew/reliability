@@ -5,10 +5,11 @@
 import {
   analyzeGeneral,
   analyzeADT,
+  analyzeDestructiveDegradation,
   predictDegradationPath,
 } from '../../engines/degradation.js';
 import { parseTabularText, parseNumericCell } from '../../core/parser.js';
-import { explainDegradation, explainADT } from '../../insights/explainer.js';
+import { explainDegradation, explainADT, explainDestructiveDegradation } from '../../insights/explainer.js';
 import {
   escHtml,
   fmtNum,
@@ -230,6 +231,106 @@ const ADT_PRESETS = {
   },
 };
 
+const DEST_NOISE = [0.4, -0.3, 0.2, -0.5, 0.1, -0.2, 0.3, -0.1, 0.5, -0.4, 0.0, 0.25];
+
+function makeDestSingleSample() {
+  const rows = [];
+  let idx = 0;
+  for (const t of [0, 250, 500, 750, 1000]) {
+    for (let r = 0; r < 4; r++) {
+      rows.push([t, parseFloat((100 - 0.035 * t + DEST_NOISE[idx++ % DEST_NOISE.length] * 3).toFixed(2)), false]);
+    }
+  }
+  return rows;
+}
+
+function makeDestArrheniusSample() {
+  const K_B = 8.617333262145e-5;
+  const C = 3.147e6;
+  const rows = [];
+  let idx = 0;
+  for (const temp of [85, 105, 125]) {
+    const rate = C * Math.exp(-0.60 / (K_B * (temp + 273.15)));
+    for (const t of [0, 200, 400, 600]) {
+      for (let r = 0; r < 3; r++) {
+        rows.push([temp, t, parseFloat((120 - rate * t + DEST_NOISE[idx++ % DEST_NOISE.length] * 4).toFixed(2)), false]);
+      }
+    }
+  }
+  return rows;
+}
+
+function makeDestIPLSample() {
+  const C = 9.612e-5;
+  const rows = [];
+  let idx = 0;
+  for (const v of [10, 15, 20]) {
+    const rate = C * Math.pow(v, 2.2);
+    for (const t of [0, 200, 400, 600]) {
+      for (let r = 0; r < 3; r++) {
+        rows.push([v, t, parseFloat((100 - rate * t + DEST_NOISE[idx++ % DEST_NOISE.length] * 3).toFixed(2)), false]);
+      }
+    }
+  }
+  return rows;
+}
+
+function makeDestPeckSample() {
+  const K_B = 8.617333262145e-5;
+  const C = 7.443e3;
+  const rows = [];
+  let idx = 0;
+  for (const temp of [65, 85]) {
+    for (const rh of [70, 85]) {
+      const rate = C * Math.exp(-0.70 / (K_B * (temp + 273.15))) * Math.pow(rh, 2.5);
+      for (const t of [0, 250, 500]) {
+        for (let r = 0; r < 4; r++) {
+          rows.push([temp, rh, t, parseFloat((100 - rate * t + DEST_NOISE[idx++ % DEST_NOISE.length] * 3).toFixed(2)), false]);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+const DEST_PRESETS = {
+  shear_arrhenius: {
+    label: '솔더 볼 전단강도 (Arrhenius 감소형)',
+    threshold: 70,
+    direction: 'decreasing',
+    pathModel: 'linear',
+    stresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+    makeRows: makeDestArrheniusSample,
+  },
+  adhesion_single: {
+    label: '접착제 박리강도 (단일 조건 감소형)',
+    threshold: 60,
+    direction: 'decreasing',
+    pathModel: 'linear',
+    stresses: [],
+    makeRows: makeDestSingleSample,
+  },
+  insulation_ipl: {
+    label: '절연파괴전압 (IPL 전압 감소형)',
+    threshold: 60,
+    direction: 'decreasing',
+    pathModel: 'linear',
+    stresses: [{ name: '전압(V)', type: 'log', useVal: 5 }],
+    makeRows: makeDestIPLSample,
+  },
+  bond_peck: {
+    label: '본딩 강도 (Peck 온도+습도 감소형)',
+    threshold: 60,
+    direction: 'decreasing',
+    pathModel: 'linear',
+    stresses: [
+      { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
+      { name: '습도(%RH)', type: 'log', useVal: 50 },
+    ],
+    makeRows: makeDestPeckSample,
+  },
+};
+
 const localState = {
   subTab: 'general',
   sampleKey: 'linear',
@@ -247,6 +348,16 @@ const localState = {
   adtPath: 'linear',
   adtDist: 'weibull',
   adtRows: makeADTSample(),
+  destPreset: 'shear_arrhenius',
+  destStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  destThreshold: 70,
+  destDirection: 'decreasing',
+  destPath: 'linear',
+  destConfidence: 95,
+  destShowBands: true,
+  destShowThr: true,
+  destPane: 'charts',
+  destRows: makeDestArrheniusSample(),
   confidence: 95,
 };
 
@@ -256,6 +367,7 @@ function flushGrid() {
     const data = _hot.getData().map(r => r.slice());
     if (_hotTab === 'general') localState.generalRows = data;
     else if (_hotTab === 'adt') localState.adtRows = data;
+    else if (_hotTab === 'destructive') localState.destRows = data;
   } catch {
     // 그리드 정리 중 오류 무시
   }
@@ -266,19 +378,24 @@ export function getSessionSnapshot() {
   return {
     ...localState,
     adtStresses: (localState.adtStresses || []).map(s => ({ ...s })),
+    destStresses: (localState.destStresses || []).map(s => ({ ...s })),
     generalRows: localState.generalRows.map(r => r.slice()),
     adtRows: localState.adtRows.map(r => r.slice()),
+    destRows: localState.destRows.map(r => r.slice()),
   };
 }
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { generalRows, adtRows, adtStresses, ...rest } = snap;
+  const { generalRows, adtRows, destRows, adtStresses, destStresses, ...rest } = snap;
   Object.assign(localState, rest);
   if (Array.isArray(adtStresses) && adtStresses.length > 0) {
     localState.adtStresses = adtStresses.map(s => ({ ...s }));
   } else if (Number.isFinite(Number(snap.useTemp))) {
     localState.adtStresses = [{ name: '온도(°C)', type: 'reciprocal_k', useVal: Number(snap.useTemp) }];
+  }
+  if (Array.isArray(destStresses)) {
+    localState.destStresses = destStresses.map(s => ({ ...s }));
   }
   if (Array.isArray(generalRows) && generalRows.length > 0) {
     localState.generalRows = generalRows.map(r => r.slice());
@@ -286,10 +403,13 @@ export function restoreSessionSnapshot(snap) {
   if (Array.isArray(adtRows) && adtRows.length > 0) {
     localState.adtRows = adtRows.map(r => r.slice());
   }
+  if (Array.isArray(destRows) && destRows.length > 0) {
+    localState.destRows = destRows.map(r => r.slice());
+  }
 }
 
 export function mountDegradationView(container, ctx, subTab = null) {
-  if (subTab === 'general' || subTab === 'adt') localState.subTab = subTab;
+  if (subTab === 'general' || subTab === 'adt' || subTab === 'destructive') localState.subTab = subTab;
   renderShell(container, ctx);
 }
 
@@ -308,6 +428,7 @@ function renderShell(container, ctx) {
     <div class="sub-tabs">
       <button type="button" class="sub-tab-btn${localState.subTab === 'general' ? ' active' : ''}" data-sub="general">일반 열화 분석</button>
       <button type="button" class="sub-tab-btn${localState.subTab === 'adt' ? ' active' : ''}" data-sub="adt">가속 열화 분석 (ADT)</button>
+      <button type="button" class="sub-tab-btn${localState.subTab === 'destructive' ? ' active' : ''}" data-sub="destructive">파괴 열화 (Destructive)</button>
     </div>
     <div id="deg-body"></div>
   `;
@@ -322,7 +443,8 @@ function renderShell(container, ctx) {
 
   const body = container.querySelector('#deg-body');
   if (localState.subTab === 'general') renderGeneral(body, ctx);
-  else renderADT(body, ctx);
+  else if (localState.subTab === 'adt') renderADT(body, ctx);
+  else renderDestructive(body, ctx);
 }
 
 function formatGeneralModelLatex(m) {
@@ -1289,6 +1411,507 @@ function renderADT(body, ctx) {
     });
   });
   body.querySelector('#adt-run').addEventListener('click', run);
+  bindCommonInteractions(body);
+  run();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 3. 파괴 열화 (Destructive Degradation) (#degradation/destructive)
+// ═══════════════════════════════════════════════════════════════
+function renderDestructive(body, ctx) {
+  const unit = ctx.state.unit;
+  const unitShort = unit === '시간' ? 'h' : unit;
+  const stresses = localState.destStresses || [];
+  const p = stresses.length;
+  const pathLabelMap = { linear: '선형 (t)', sqrt: '확산 (√t)', log1p: '로그 (ln(t+1))' };
+
+  const stressConfigHtml = p === 0
+    ? `<div class="muted-text" style="font-size:0.78rem;padding:0.45rem 0.6rem;border-radius:8px;background:var(--bg-tertiary);border:1px solid var(--border-color)">단일 조건 모드: 스트레스 열 없이 <code>(시간, 측정값)</code> 단면 데이터에 직접 적합합니다.</div>`
+    : `<div class="form-group" style="margin-bottom:0">
+        <div class="muted-text" style="font-size:0.76rem;margin-bottom:0.35rem">가속 스트레스 사용 조건 (S_use)</div>
+        ${stresses.map((s, idx) => `
+          <div class="form-row" style="margin-bottom:0.35rem">
+            <input type="text" class="js-dest-sname" data-idx="${idx}" value="${escHtml(s.name)}" aria-label="스트레스 이름" style="font-size:0.8rem">
+            <input type="number" class="js-dest-suse" data-idx="${idx}" value="${s.useVal}" step="any" placeholder="사용조건" aria-label="사용 조건" style="font-size:0.8rem">
+          </div>`).join('')}
+      </div>`;
+
+  body.innerHTML = `
+    <div class="grid-cols-1-2">
+      <div class="glass-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;margin-bottom:0.65rem">
+          <h3 class="section-title" style="margin:0">파괴 열화 (단면 MLE)</h3>
+          <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
+        </div>
+
+        <div class="form-group">
+          ${labelWithHelp('예제 프리셋 / 모델', '전단강도·박리강도·절연파괴 등 시료당 1회만 측정하는 파괴 시험 데이터를 선택합니다.', 'dest-preset')}
+          <select id="dest-preset">
+            ${Object.entries(DEST_PRESETS).map(([k, v]) => `<option value="${k}"${localState.destPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            ${labelWithHelp('고장 임계값 (D_f)', '열화량/강도가 도달하면 고장으로 판정하는 규격 한계선입니다.', 'dest-thr')}
+            <input type="number" id="dest-thr" value="${localState.destThreshold}" step="any">
+          </div>
+          <div class="form-group">
+            ${labelWithHelp('열화 방향', '강도 저하(전단·접착·전압)는 감소형, 저항·크랙 성장은 증가형을 선택합니다.', 'dest-dir')}
+            <select id="dest-dir">
+              <option value="decreasing"${localState.destDirection === 'decreasing' ? ' selected' : ''}>감소형 (↓)</option>
+              <option value="increasing"${localState.destDirection === 'increasing' ? ' selected' : ''}>증가형 (↑)</option>
+            </select>
+          </div>
+        </div>
+
+        <details class="accordion-details" style="margin-bottom:0.75rem" open>
+          <summary class="accordion-summary">모델 옵션 (<span id="dest-adv-sum">${escHtml(pathLabelMap[localState.destPath] || localState.destPath)} · ${localState.destConfidence}%</span>)</summary>
+          <div class="accordion-content">
+            <div class="form-row">
+              <div class="form-group">
+                ${labelWithHelp('시간 변환 φ(t)', '선형 t, 확산 법칙 √t, 초기 급변 로그 ln(t+1) 중 선택합니다.', 'dest-path')}
+                <select id="dest-path">
+                  <option value="linear"${localState.destPath === 'linear' ? ' selected' : ''}>선형 (t)</option>
+                  <option value="sqrt"${localState.destPath === 'sqrt' ? ' selected' : ''}>확산 (√t)</option>
+                  <option value="log1p"${localState.destPath === 'log1p' ? ' selected' : ''}>로그 (ln(t+1))</option>
+                </select>
+              </div>
+              <div class="form-group">
+                ${labelWithHelp('신뢰수준 (%)', 'z-공간 Delta Method 기반 F(t) 및 Bx 신뢰구간 수준입니다.', 'dest-conf')}
+                <input type="number" id="dest-conf" value="${localState.destConfidence}" min="50" max="99.9" step="0.5">
+              </div>
+            </div>
+            ${stressConfigHtml}
+          </div>
+        </details>
+
+        <div class="compact-toolbar">
+          <details class="compact-menu compact-menu-left">
+            <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
+            <div class="menu-popover">
+              <button type="button" id="dest-paste" class="menu-item">클립보드 붙여넣기</button>
+              <label class="menu-item">Excel / CSV 파일<input type="file" id="dest-file" accept=".xlsx,.xls,.csv" style="display:none"></label>
+              <button type="button" id="dest-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
+            </div>
+          </details>
+          <button type="button" id="dest-add-row" class="btn btn-secondary btn-xs">행 +</button>
+          <button type="button" id="dest-del-row" class="btn btn-secondary btn-xs">행 −</button>
+        </div>
+
+        <div id="dest-grid" style="height:260px;overflow:hidden;margin-bottom:0.75rem"></div>
+        <button type="button" id="dest-run" class="btn btn-primary" style="width:100%">파괴 열화 MLE 분석 실행</button>
+        <div id="dest-err" style="display:none;margin-top:0.65rem"></div>
+      </div>
+
+      <div id="dest-result"></div>
+    </div>
+  `;
+
+  bindExpandGridToggle(body, () => {
+    if (_hot) _hot.render();
+    Charts.resizeAll();
+  });
+
+  const initGrid = (rows) => {
+    if (_hot) { _hot.destroy(); _hot = null; }
+    _hotTab = 'destructive';
+    const curStresses = localState.destStresses || [];
+    const colHeaders = [...curStresses.map(s => s.name), `시간 (${unitShort})`, '측정값', '제외'];
+    const totalCols = curStresses.length + 3;
+    const columns = [
+      ...curStresses.map(() => ({ type: 'numeric' })),
+      { type: 'numeric' },
+      { type: 'numeric' },
+      { type: 'checkbox' },
+    ];
+    const colWidths = curStresses.length === 0
+      ? [95, 95, 48]
+      : curStresses.length === 1
+      ? [72, 72, 78, 46]
+      : [58, 58, 62, 68, 44];
+    const padded = rows.map(r => {
+      const next = r.slice(0, totalCols);
+      while (next.length < totalCols) next.push(next.length === totalCols - 1 ? false : '');
+      return next;
+    });
+    _hot = new window.Handsontable(body.querySelector('#dest-grid'), {
+      data: padded,
+      colHeaders,
+      columns,
+      colWidths,
+      rowHeaders: true,
+      width: '100%',
+      height: 260,
+      stretchH: 'all',
+      minSpareRows: 0,
+      licenseKey: 'non-commercial-and-evaluation',
+    });
+  };
+  initGrid(localState.destRows);
+
+  const resetDest = () => {
+    const pr = DEST_PRESETS[localState.destPreset] || DEST_PRESETS.shear_arrhenius;
+    localState.destStresses = pr.stresses.map(s => ({ ...s }));
+    localState.destThreshold = pr.threshold;
+    localState.destDirection = pr.direction;
+    localState.destPath = pr.pathModel;
+    localState.destRows = pr.makeRows();
+    renderDestructive(body, ctx);
+  };
+
+  const run = () => {
+    const errEl = body.querySelector('#dest-err');
+    const resEl = body.querySelector('#dest-result');
+    clearInlineError(errEl);
+    try {
+      localState.destThreshold = parseFloat(body.querySelector('#dest-thr').value);
+      localState.destDirection = body.querySelector('#dest-dir').value;
+      localState.destPath = body.querySelector('#dest-path').value;
+      const confVal = parseFloat(body.querySelector('#dest-conf').value);
+      localState.destConfidence = Number.isFinite(confVal) ? Math.min(99.9, Math.max(50, confVal)) : 95;
+      body.querySelectorAll('.js-dest-sname').forEach(el => {
+        const i = parseInt(el.dataset.idx, 10);
+        if (localState.destStresses[i]) localState.destStresses[i].name = el.value.trim() || `S${i + 1}`;
+      });
+      body.querySelectorAll('.js-dest-suse').forEach(el => {
+        const i = parseInt(el.dataset.idx, 10);
+        if (localState.destStresses[i]) localState.destStresses[i].useVal = parseFloat(el.value);
+      });
+
+      const advSum = body.querySelector('#dest-adv-sum');
+      if (advSum) advSum.textContent = `${pathLabelMap[localState.destPath] || localState.destPath} · ${localState.destConfidence}%`;
+
+      const curP = localState.destStresses.length;
+      const exCol = curP + 2;
+      const raw = _hot ? _hot.getData() : localState.destRows;
+      localState.destRows = raw.map(r => r.slice());
+      const data = [];
+      let excludedCount = 0;
+      for (const r of raw) {
+        if (!r || r[curP] === '' || r[curP] === null || r[curP] === undefined) continue;
+        if (r[exCol] === true || r[exCol] === 'true') { excludedCount++; continue; }
+        const t = parseNumericCell(r[curP]);
+        const v = parseNumericCell(r[curP + 1]);
+        if (!Number.isFinite(t) || !Number.isFinite(v)) continue;
+        const stVals = [];
+        let okS = true;
+        for (let j = 0; j < curP; j++) {
+          const sv = parseNumericCell(r[j]);
+          if (!Number.isFinite(sv)) { okS = false; break; }
+          stVals.push(sv);
+        }
+        if (!okS) continue;
+        data.push({ stresses: stVals, time: t, value: v });
+      }
+
+      const res = analyzeDestructiveDegradation(data, {
+        threshold: localState.destThreshold,
+        direction: localState.destDirection,
+        stressSpecs: localState.destStresses,
+        pathModel: localState.destPath,
+        confidence: localState.destConfidence / 100,
+      });
+      const insight = explainDestructiveDegradation(res, unit);
+      const b10 = res.bxLife?.B10;
+      const b50 = res.bxLife?.B50;
+      const confPct = Math.round(res.confidence * 100);
+      const isSingle = curP === 0;
+      const kpiCards = [
+        {
+          label: `사용조건 B10 (${confPct}% CI)`,
+          value: b10 && Number.isFinite(b10.estimate) ? `${fmtInt(b10.estimate)} ${unitShort}` : '—',
+          sub: b10 && b10.lower !== null ? fmtCI(b10.lower, b10.upper, 0) : '',
+          tone: 'accent',
+        },
+        {
+          label: '중앙 수명 (B50)',
+          value: b50 && Number.isFinite(b50.estimate) ? `${fmtInt(b50.estimate)} ${unitShort}` : '—',
+        },
+        ...res.stressParams.map(sp => ({
+          label: `${sp.name} (${sp.shortLabel || sp.symbol})`,
+          value: `${sp.value.toFixed(3)}${sp.unit ? ' ' + sp.unit : ''}`,
+          sub: sp.lower !== null ? fmtCI(sp.lower, sp.upper, 3) : '',
+          tone: 'success',
+        })),
+        { label: '잔차 표준편차 (σ)', value: res.sigma.toFixed(3) },
+        { label: '결정계수 (R²)', value: res.r2.toFixed(4) },
+      ];
+      const useSummary = isSingle
+        ? '단일 조건'
+        : res.stressSpecs.map(s => `${s.name}=${s.useVal}`).join(', ');
+      const activePane = localState.destPane || 'charts';
+
+      const phiLatex = localState.destPath === 'sqrt' ? '\\sqrt{t}' : localState.destPath === 'log1p' ? '\\ln(t+1)' : 't';
+      const stressTermLatex = isSingle
+        ? ''
+        : `\\exp\\!\\left(${res.stressParams.map((sp, j) => `${res.gammaHat[j].toFixed(3)}\\,(x_${j + 1}-\\bar{x}_${j + 1})`).join(' + ')}\\right)`;
+      const formulaHtml =
+        formulaStep('파괴 열화 정규 분포 모델 (JMP 표준)', `Y(t, S) \\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right), \\quad \\mu(t, S) = ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} |\\beta_1|\\,${phiLatex}${stressTermLatex ? '\\,' + stressTermLatex : ''}`) +
+        formulaStep('임계값 도달 고장 확률 & z-공간 Delta Method 신뢰구간', `F(t\\mid S_{\\text{use}}) = \\Phi\\!\\left(z(t)\\right), \\quad z(t) = ${localState.destDirection === 'increasing' ? '+' : '-'}\\frac{\\mu(t, S_{\\text{use}}) - D_f}{\\sigma}, \\quad \\text{CI} = \\Phi\\!\\left(z(t) \\pm z_{\\alpha/2}\\,\\text{SE}_z\\right)`);
+
+      const bxRows = [['B1', res.bxLife.B1], ['B5', res.bxLife.B5], ['B10', res.bxLife.B10], ['B50', res.bxLife.B50], ['B90', res.bxLife.B90]];
+
+      resEl.innerHTML = `
+        <div class="glass-card">
+          <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('dest-res', localState.destConfidence)}</div>
+          ${renderMetricStrip(kpiCards)}
+          ${renderInsightCard(insight, 'destructive')}
+          ${!isSingle ? `<div style="margin-top:0.65rem;display:flex;gap:0.5rem;flex-wrap:wrap"><button type="button" id="dest-to-acc" class="btn btn-secondary btn-xs">이 Ea·n으로 가속 시험 설계 →</button></div>` : ''}
+
+          <div class="seg-tabs">
+            <button type="button" class="seg-btn${activePane === 'charts' ? ' active' : ''}" data-pane="charts">파괴 열화 차트</button>
+            <button type="button" class="seg-btn${activePane === 'params' ? ' active' : ''}" data-pane="params">모수 · 분위수 · AF 표</button>
+            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
+          </div>
+
+          <div class="seg-pane${activePane === 'charts' ? ' active' : ''}" data-pane="charts">
+            <div style="margin-bottom:1rem">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
+                <h4 class="chart-title" style="margin:0">① 단면 산점도 + μ(t) ± 2σ 밴드 + 임계값 (${escHtml(String(res.threshold))})</h4>
+                <div style="display:flex;gap:0.75rem;flex-wrap:wrap;font-size:0.75rem">
+                  <label style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;margin:0;white-space:nowrap">
+                    <input type="checkbox" id="dest-show-bands"${localState.destShowBands ? ' checked' : ''} style="width:auto;margin:0">±2σ 밴드 표시
+                  </label>
+                  <label style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;margin:0;white-space:nowrap">
+                    <input type="checkbox" id="dest-show-thr"${localState.destShowThr ? ' checked' : ''} style="width:auto;margin:0">임계값선 표시
+                  </label>
+                </div>
+              </div>
+              <div class="chart-container" style="height:260px"><canvas id="dest-path-chart"></canvas></div>
+            </div>
+            <div>
+              <h4 class="chart-title">② 사용 조건 (${escHtml(useSummary)}) F(t) (${confPct}% z-공간 Delta CI)</h4>
+              <div class="chart-container" style="height:250px"><canvas id="dest-cdf-chart"></canvas></div>
+            </div>
+          </div>
+
+          <div class="seg-pane${activePane === 'params' ? ' active' : ''}" data-pane="params">
+            <h4 class="chart-title">MLE 모수 추정치</h4>
+            <div class="table-wrapper" style="margin-bottom:0.85rem">
+              <table class="compact-ci-table" data-export-table="destructive-params.csv">
+                <thead><tr><th class="nowrap-cell">모수</th><th class="nowrap-cell">추정치</th><th class="nowrap-cell">SE</th><th class="nowrap-cell">${confPct}% 신뢰구간</th></tr></thead>
+                <tbody>
+                  <tr><td class="nowrap-cell"><strong>절편 (β₀)</strong></td><td class="nowrap-cell">${res.beta0.toFixed(4)}</td><td class="nowrap-cell">${res.beta0SE !== null ? res.beta0SE.toFixed(4) : '—'}</td><td class="nowrap-cell">—</td></tr>
+                  <tr><td class="nowrap-cell"><strong>사용조건 기울기 (β₁)</strong></td><td class="nowrap-cell">${res.beta1Use.toExponential(4)}</td><td class="nowrap-cell">${res.beta1UseSE !== null ? res.beta1UseSE.toExponential(3) : '—'}</td><td class="nowrap-cell">—</td></tr>
+                  <tr><td class="nowrap-cell"><strong>잔차 표준편차 (σ)</strong></td><td class="nowrap-cell">${res.sigma.toFixed(4)}</td><td class="nowrap-cell">${res.sigmaSE !== null ? res.sigmaSE.toFixed(4) : '—'}</td><td class="nowrap-cell">${res.sigmaCI[0] !== null ? fmtCI(res.sigmaCI[0], res.sigmaCI[1], 4) : '—'}</td></tr>
+                  ${res.stressParams.map(sp => `<tr>
+                    <td class="nowrap-cell"><strong>${escHtml(sp.name)} (${escHtml(sp.shortLabel || sp.symbol)})</strong></td>
+                    <td class="nowrap-cell">${sp.value.toFixed(4)}${sp.unit ? ' ' + escHtml(sp.unit) : ''}</td>
+                    <td class="nowrap-cell">${sp.se !== null ? sp.se.toFixed(4) : '—'}</td>
+                    <td class="nowrap-cell">${sp.lower !== null ? fmtCI(sp.lower, sp.upper, 4) : '—'}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+            <h4 class="chart-title">사용 조건 수명 분위수 (Bx Life)</h4>
+            <div class="table-wrapper" style="margin-bottom:${!isSingle ? '0.85rem' : '0'}">
+              <table class="compact-ci-table" data-export-table="destructive-bx.csv">
+                <thead><tr><th class="nowrap-cell">분위수</th><th class="nowrap-cell">추정 수명 (${escHtml(unitShort)})</th><th class="nowrap-cell">${confPct}% 신뢰구간</th></tr></thead>
+                <tbody>
+                  ${bxRows.map(([lbl, bx]) => `<tr>
+                    <td class="nowrap-cell"><strong>${lbl}</strong></td>
+                    <td class="nowrap-cell">${bx && Number.isFinite(bx.estimate) ? fmtNum(bx.estimate, 1) : '—'}</td>
+                    <td class="nowrap-cell">${bx && bx.lower !== null ? fmtCI(bx.lower, bx.upper, 1) : '—'}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${!isSingle ? `
+              <h4 class="chart-title">스트레스 조건별 가속계수 (AF_time)</h4>
+              <div class="table-wrapper">
+                <table class="compact-ci-table" data-export-table="destructive-af.csv">
+                  <thead><tr><th class="nowrap-cell">조건</th><th class="nowrap-cell">관측수</th><th class="nowrap-cell">기울기 (β₁)</th><th class="nowrap-cell">AF_time</th></tr></thead>
+                  <tbody>${res.scatterGroups.map(g => `<tr>
+                    <td class="nowrap-cell">${escHtml(g.rawStresses.map((v, j) => res.stressSpecs[j]?.type === 'reciprocal_k' ? `${v}°C` : `${res.stressSpecs[j]?.name}=${v}`).join(' / '))}</td>
+                    <td class="nowrap-cell">${g.nObs}</td>
+                    <td class="nowrap-cell">${g.rateSlope.toExponential(3)}</td>
+                    <td class="nowrap-cell">${fmtNum(g.afTime, 2)}×</td>
+                  </tr>`).join('')}</tbody>
+                </table>
+              </div>` : ''}
+          </div>
+
+          <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
+            <div class="formula-section">${formulaHtml}</div>
+            <p class="muted-text" style="font-size:0.75rem;margin-top:0.55rem">
+              참고: 파괴 열화 직접 MLE는 반복 측정 없는 단면 데이터에서 가속 계수(Ea/n)와 잔차 산포(σ)를 동시 추정하므로, JMP Destructive Degradation과 동일하게 z-공간 Delta Method 신뢰구간이 항상 (0%, 100%) 내부에 위치합니다.
+            </p>
+          </div>
+
+          ${renderAuditMeta([
+            `관측치: ${res.nObs}건 (${res.nGroups}개 조건) · 제외 체크: ${excludedCount}건`,
+            `경로 모델: ${localState.destPath} · AICc: ${Number.isFinite(res.aicc) ? res.aicc.toFixed(2) : '—'}`,
+            `CI: ${confPct}% z-공간 Delta Method (관측 Fisher Hessian)`,
+          ])}
+        </div>
+      `;
+
+      bindConfidenceBar(resEl, 'dest-res', (num) => {
+        localState.destConfidence = num;
+        const cIn = body.querySelector('#dest-conf');
+        if (cIn) cIn.value = String(num);
+        run();
+      });
+      bindCommonInteractions(resEl);
+      initSegmentTabs(resEl, (paneId) => {
+        localState.destPane = paneId;
+        if (paneId === 'charts') Charts.resizeAll();
+        if (paneId === 'formula') renderKaTeX(resEl);
+      });
+      if (activePane === 'formula') renderKaTeX(resEl);
+
+      resEl.querySelector('#dest-to-acc')?.addEventListener('click', () => {
+        const thermal = res.stressParams.find(s => s.type === 'reciprocal_k');
+        const power = res.stressParams.find(s => s.type === 'log');
+        const payload = {
+          model: 'arrhenius',
+          ea: thermal?.value,
+          nPower: power?.value,
+          nPeck: power?.value,
+          useTemp: thermal ? res.stressSpecs[res.stressParams.indexOf(thermal)]?.useVal : undefined,
+          targetLife: b10?.estimate,
+        };
+        if (thermal && power) {
+          const isRH = /습도|rh|humid/i.test(power.name);
+          payload.model = isRH ? 'peck' : 'arrhenius_power';
+          const pVal = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
+          if (isRH) payload.useRH = pVal;
+          else payload.useVolt = pVal;
+        } else if (power) {
+          payload.model = 'inverse_power';
+          payload.useVolt = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
+        }
+        ctx.navigateTo('acceleration', 'design', { fromADT: payload });
+      });
+
+      const redrawPaths = () => Charts.drawDestructivePaths('dest-path-chart', res, unit, {
+        showThreshold: localState.destShowThr,
+        showBands: localState.destShowBands,
+      });
+      redrawPaths();
+      resEl.querySelector('#dest-show-bands')?.addEventListener('change', (ev) => {
+        localState.destShowBands = Boolean(ev.target.checked);
+        redrawPaths();
+      });
+      resEl.querySelector('#dest-show-thr')?.addEventListener('change', (ev) => {
+        localState.destShowThr = Boolean(ev.target.checked);
+        redrawPaths();
+      });
+
+      if (res.useCurve?.x?.length) {
+        Charts.drawLifeCurve('dest-cdf-chart', {
+          x: res.useCurve.x,
+          y: res.useCurve.cdf,
+          lower: res.useCurve.cdfLower,
+          upper: res.useCurve.cdfUpper,
+          label: `F(t | S_use) (${confPct}% CI)`,
+          color: Charts.getAccentColor(),
+          unit,
+          yAsPercent: true,
+          yTitle: 'F(t) (%)',
+          showB10Line: true,
+          clipTailByCdf: true,
+          cdf: res.useCurve.cdf,
+        });
+      }
+    } catch (e) {
+      Charts.destroyAll();
+      if (resEl) {
+        resEl.innerHTML = `
+          <div class="ana-empty-guide">
+            <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+            <h3 class="section-title" style="margin:0.5rem 0 0.35rem">파괴 열화 분석을 완료할 수 없습니다</h3>
+            <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.86rem">${escHtml(e.message)} 좌측 데이터를 수정하거나 기본 샘플로 초기화해 주세요.</p>
+            <button type="button" id="dest-err-reset" class="btn btn-secondary btn-sm">기본 샘플로 초기화</button>
+          </div>`;
+        resEl.querySelector('#dest-err-reset')?.addEventListener('click', resetDest);
+      }
+      renderInlineError(errEl, e.message, { resetLabel: '기본 샘플로 초기화', onReset: resetDest });
+    }
+  };
+
+  body.querySelector('#dest-preset').addEventListener('change', (e) => {
+    localState.destPreset = e.target.value;
+    const pr = DEST_PRESETS[localState.destPreset] || DEST_PRESETS.shear_arrhenius;
+    localState.destStresses = pr.stresses.map(s => ({ ...s }));
+    localState.destThreshold = pr.threshold;
+    localState.destDirection = pr.direction;
+    localState.destPath = pr.pathModel;
+    localState.destRows = pr.makeRows();
+    renderDestructive(body, ctx);
+  });
+  body.querySelector('#dest-add-row').addEventListener('click', () => {
+    if (!_hot) return;
+    const totalCols = localState.destStresses.length + 3;
+    const blank = Array(totalCols).fill('');
+    blank[totalCols - 1] = false;
+    localState.destRows = [..._hot.getData(), blank];
+    initGrid(localState.destRows);
+  });
+  body.querySelector('#dest-del-row').addEventListener('click', () => {
+    if (!_hot || _hot.countRows() <= 1) return;
+    localState.destRows = _hot.getData().slice(0, -1);
+    initGrid(localState.destRows);
+  });
+  body.querySelector('#dest-csv-tpl').addEventListener('click', () => {
+    const pr = DEST_PRESETS[localState.destPreset] || DEST_PRESETS.shear_arrhenius;
+    const headers = [...pr.stresses.map(s => s.name), `시간(${unitShort})`, '측정값'];
+    downloadCSV('rea-destructive-template.csv', headers, pr.makeRows().map(r => r.slice(0, -1)));
+    showToast('파괴 열화 CSV 샘플 양식을 다운로드했습니다.');
+  });
+  body.querySelector('#dest-paste').addEventListener('click', () => {
+    const curP = localState.destStresses.length;
+    openPasteModal({
+      title: '파괴 열화 단면 데이터 붙여넣기',
+      placeholder: curP === 0 ? '0\t100\n250\t91.2\n500\t82.5' : curP === 1 ? '85\t0\t120\n85\t200\t112' : '65\t70\t0\t100\n65\t70\t250\t93',
+      onApply: (text) => {
+        const parsed = parseTabularText(text);
+        if (parsed.rows.length > 0 && _hot) {
+          const totalCols = curP + 3;
+          const copy = parsed.rows.map(r => {
+            const next = r.slice();
+            while (next.length < totalCols) next.push(next.length === totalCols - 1 ? false : '');
+            return next;
+          });
+          localState.destRows = copy.map(r => r.slice());
+          initGrid(copy);
+          showToast(`${parsed.rows.length}개 행을 불러와 분석했습니다.`);
+          run();
+        }
+      },
+    });
+  });
+  body.querySelector('#dest-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || typeof window.XLSX === 'undefined' || !_hot) { e.target.value = ''; return; }
+    const wb = window.XLSX.read(await file.arrayBuffer());
+    const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+    const needCols = localState.destStresses.length + 2;
+    const dataOnly = rows.filter(r => r.length >= needCols && Number.isFinite(parseNumericCell(r[0])));
+    if (dataOnly.length > 0) {
+      const totalCols = localState.destStresses.length + 3;
+      const copy = dataOnly.map(r => {
+        const next = r.slice();
+        while (next.length < totalCols) next.push(next.length === totalCols - 1 ? false : '');
+        return next;
+      });
+      localState.destRows = copy.map(r => r.slice());
+      initGrid(copy);
+      showToast(`${file.name}에서 ${dataOnly.length}개 행을 불러와 분석했습니다.`);
+      run();
+    }
+    e.target.value = '';
+  });
+  ['#dest-path', '#dest-dir', '#dest-conf'].forEach(sel => {
+    body.querySelector(sel)?.addEventListener('change', run);
+  });
+  ['#dest-thr', '#dest-conf'].forEach(sel => {
+    body.querySelector(sel)?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); run(); }
+    });
+  });
+  body.querySelector('#dest-run').addEventListener('click', run);
   bindCommonInteractions(body);
   run();
 }

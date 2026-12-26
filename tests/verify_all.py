@@ -1103,6 +1103,77 @@ def main():
     check("Burn-in guardrail blocks Weibull wearout (beta>=1) and Exponential",
           bi["wearout"]["eligible"] is False and bi["exponential"]["eligible"] is False)
 
+    # ── Group 11: Phase 2 (v3.0) Destructive Degradation vs SciPy ──
+    print("\n[11] Phase 2 (v3.0) Destructive Degradation Cross-Verification")
+    dd = js["destructive"]
+
+    # 11.1 Single condition linear MLE vs OLS/MLE
+    ds = dd["single"]
+    ts = np.array([d["time"] for d in ds["data"]], dtype=float)
+    ys = np.array([d["value"] for d in ds["data"]], dtype=float)
+    slope_py, intercept_py = np.polyfit(ts, ys, 1)
+    sig_py = float(np.sqrt(np.mean((ys - (intercept_py + slope_py * ts)) ** 2)))
+    ll_py = float(np.sum(stats.norm.logpdf(ys, loc=intercept_py + slope_py * ts, scale=sig_py)))
+    b10_py = (60.0 - intercept_py - stats.norm.ppf(0.10) * sig_py) / slope_py
+    f1000_py = float(stats.norm.cdf((60.0 - (intercept_py + slope_py * 1000.0)) / sig_py))
+    check("Destructive single-condition MLE matches numpy/scipy OLS+MLE",
+          rel_err(ds["beta0"], intercept_py) < 1e-4 and
+          rel_err(ds["beta1"], slope_py) < 1e-4 and
+          rel_err(ds["sigma"], sig_py) < 1e-3 and
+          rel_err(ds["ll"], ll_py) < 1e-4 and
+          rel_err(ds["b10"]["estimate"], b10_py) < 1e-3 and
+          abs(ds["cdf1000"] - f1000_py) < 1e-4,
+          f"js=({ds['beta0']:.3f},{ds['beta1']:.5f},{ds['sigma']:.3f},{ds['b10']['estimate']:.1f}), py=({intercept_py:.3f},{slope_py:.5f},{sig_py:.3f},{b10_py:.1f})")
+
+    # 11.2 Arrhenius destructive MLE vs scipy.optimize.minimize
+    da = dd["arrhenius"]
+    t_a = np.array([d["time"] for d in da["data"]], dtype=float)
+    y_a = np.array([d["value"] for d in da["data"]], dtype=float)
+    x_a = np.array([1000.0 / (d["stresses"][0] + 273.15) for d in da["data"]], dtype=float)
+    xm_a = float(np.mean(x_a))
+    def nll_dd_arr(p):
+        b0, b1, lnsig, gam = p
+        mu = b0 - math.exp(b1) * t_a * np.exp(gam * (x_a - xm_a))
+        sig = math.exp(lnsig)
+        return -float(np.sum(stats.norm.logpdf(y_a, loc=mu, scale=sig)))
+    res_da = minimize(nll_dd_arr, [120.0, math.log(0.03), math.log(1.5), -6.9], method="BFGS")
+    py_ea = -res_da.x[3] * 1000.0 * K_B
+    py_sig = math.exp(res_da.x[2])
+    py_ll = -res_da.fun
+    check("Destructive Arrhenius MLE matches scipy (Ea ≈ 0.60, σ, LL)",
+          rel_err(da["ea"], py_ea) < 1e-2 and
+          rel_err(da["sigma"], py_sig) < 1e-2 and
+          rel_err(da["ll"], py_ll) < 1e-3 and
+          da["eaCI"][0] is not None and da["eaCI"][0] < da["ea"] < da["eaCI"][1],
+          f"js=(Ea={da['ea']:.4f}, sig={da['sigma']:.3f}, ll={da['ll']:.2f}), py=(Ea={py_ea:.4f}, sig={py_sig:.3f}, ll={py_ll:.2f})")
+
+    # 11.3 Peck destructive MLE (2-factor) vs scipy
+    dp = dd["peck"]
+    t_p = np.array([d["time"] for d in dp["data"]], dtype=float)
+    y_p = np.array([d["value"] for d in dp["data"]], dtype=float)
+    x1_p = np.array([1000.0 / (d["stresses"][0] + 273.15) for d in dp["data"]], dtype=float)
+    x2_p = np.array([math.log(d["stresses"][1]) for d in dp["data"]], dtype=float)
+    xm1_p, xm2_p = float(np.mean(x1_p)), float(np.mean(x2_p))
+    def nll_dd_peck(p):
+        b0, b1, lnsig, g1, g2 = p
+        mu = b0 - math.exp(b1) * t_p * np.exp(g1 * (x1_p - xm1_p) + g2 * (x2_p - xm2_p))
+        sig = math.exp(lnsig)
+        return -float(np.sum(stats.norm.logpdf(y_p, loc=mu, scale=sig)))
+    res_dp = minimize(nll_dd_peck, [100.0, math.log(0.03), math.log(1.0), -8.0, 2.5], method="BFGS")
+    py_pk_ea = -res_dp.x[3] * 1000.0 * K_B
+    py_pk_n = res_dp.x[4]
+    check("Destructive Peck 2-factor MLE matches scipy (Ea ≈ 0.70, n ≈ 2.50)",
+          rel_err(dp["ea"], py_pk_ea) < 1e-2 and
+          rel_err(dp["n"], py_pk_n) < 1e-2 and
+          rel_err(dp["ll"], -res_dp.fun) < 1e-3,
+          f"js=(Ea={dp['ea']:.4f}, n={dp['n']:.4f}), py=(Ea={py_pk_ea:.4f}, n={py_pk_n:.4f})")
+
+    # 11.4 Arrhenius sqrt (Fick) time-equivalent Ea recovery
+    dq = dd["arrSqrt"]
+    check("Destructive Arrhenius sqrt recovers time-equivalent Ea ≈ 0.60 (2× factor)",
+          abs(dq["ea"] - 0.60) < 0.03 and dq["r2"] > 0.98 and dq["b10"]["estimate"] > 0,
+          f"arrSqrt={dq}")
+
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
     print(f"==========================================")

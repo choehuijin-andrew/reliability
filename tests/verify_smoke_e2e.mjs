@@ -31,7 +31,7 @@ import {
   forecastWithCI,
   analyzeSeasonality,
 } from '../js/engines/warranty.js';
-import { analyzeGeneral, analyzeADT } from '../js/engines/degradation.js';
+import { analyzeGeneral, analyzeADT, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
 import {
   explainSamplePlan,
   explainAccelerationDesign,
@@ -43,6 +43,7 @@ import {
   explainDegradation,
   explainADT,
   explainBurnIn,
+  explainDestructiveDegradation,
 } from '../js/insights/explainer.js';
 import { computeReliabilityRates } from '../js/ui/components.js';
 
@@ -351,6 +352,31 @@ runScenario('BI-Infant-And-Mixture', () => {
     biInf.eligible && biInf.optimal.tBurnIn > 0 && noBadTokens(insInf) &&
     biMix.eligible && biMix.optimal.tBurnIn > 0 && noBadTokens(insMix)
   );
+});
+
+// ── Phase 2 (v3.0) Destructive Degradation E2E ──
+runScenario('DD-Single-Arrhenius-IPL-Peck', () => {
+  const noise = [0.4, -0.3, 0.2, -0.5, 0.1, -0.2];
+  const K_B = 8.617333262145e-5;
+  const sData = [0, 250, 500, 750].flatMap((t, i) => [0, 1].map(k => ({ time: t, value: 100 - 0.04 * t + noise[(i * 2 + k) % 6] * 2 })));
+  const rS = analyzeDestructiveDegradation(sData, { threshold: 60, direction: 'decreasing', stressSpecs: [] });
+  const aData = [85, 105, 125].flatMap((temp) => {
+    const rate = 3.147e6 * Math.exp(-0.6 / (K_B * (temp + 273.15)));
+    return [0, 200, 400, 600].flatMap((t, i) => [0, 1].map(k => ({ stresses: [temp], time: t, value: 120 - rate * t + noise[(i * 2 + k) % 6] * 2 })));
+  });
+  const rA = analyzeDestructiveDegradation(aData, { threshold: 70, direction: 'decreasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }] });
+  const iData = [10, 15, 20].flatMap((v) => {
+    const rate = 9.612e-5 * Math.pow(v, 2.2);
+    return [0, 200, 400, 600].flatMap((t, i) => [0, 1].map(k => ({ stresses: [v], time: t, value: 100 - rate * t + noise[(i * 2 + k) % 6] * 2 })));
+  });
+  const rI = analyzeDestructiveDegradation(iData, { threshold: 60, direction: 'decreasing', stressSpecs: [{ name: '전압', type: 'log', useVal: 5 }] });
+  const pData = [65, 85].flatMap((temp) => [70, 85].flatMap((rh) => {
+    const rate = 7.443e3 * Math.exp(-0.7 / (K_B * (temp + 273.15))) * Math.pow(rh, 2.5);
+    return [0, 250, 500].flatMap((t, i) => [0, 1].map(k => ({ stresses: [temp, rh], time: t, value: 100 - rate * t + noise[(i * 2 + k) % 6] * 2 })));
+  }));
+  const rP = analyzeDestructiveDegradation(pData, { threshold: 60, direction: 'decreasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 30 }, { name: '습도', type: 'log', useVal: 50 }] });
+  const allClean = [rS, rA, rI, rP].every(res => res.bxLife?.B10?.estimate > 0 && noBadTokens(explainDestructiveDegradation(res, '시간')));
+  ok('DD-Single-Arrhenius-IPL-Peck: all 4 modes valid & clean', allClean);
 });
 
 console.log('\n==========================================');

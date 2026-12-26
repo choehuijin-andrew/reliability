@@ -48,6 +48,7 @@ import {
 import {
   analyzeGeneral,
   analyzeADT,
+  analyzeDestructiveDegradation,
 } from '../js/engines/degradation.js';
 import {
   parseRawTabularLines,
@@ -1029,6 +1030,52 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
   const wearMix = { distribution: 'weibull_mixture', params: { p: 0.5, alpha1: 1000, beta1: 3.0, alpha2: 1200, beta2: 4.0 }, mttf: 1000, ll: 0 };
   const biWearMix = optimizeBurnIn(wearMix, { warrantyPeriod: 300, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000 });
   check('BI06: 두 성분 모두 마모형 Mixture 번인 차단', !biWearMix.eligible);
+}
+
+// 11차 검증: Phase 2 (v3.0) 파괴 열화 적대적 경계 테스트
+{
+  checkThrows('DD01: 표본 부족 거부', () => analyzeDestructiveDegradation(
+    [{ time: 0, value: 100 }, { time: 100, value: 90 }],
+    { threshold: 60, direction: 'decreasing', stressSpecs: [] }
+  ));
+  checkThrows('DD02: 단일 시점 거부', () => analyzeDestructiveDegradation(
+    [{ time: 100, value: 90 }, { time: 100, value: 92 }, { time: 100, value: 88 }, { time: 100, value: 91 }],
+    { threshold: 60, direction: 'decreasing', stressSpecs: [] }
+  ));
+  checkThrows('DD03: 단일 수준 스트레스 거부', () => analyzeDestructiveDegradation(
+    [
+      { stresses: [85], time: 0, value: 100 }, { stresses: [85], time: 100, value: 90 },
+      { stresses: [85], time: 200, value: 80 }, { stresses: [85], time: 300, value: 70 },
+      { stresses: [85], time: 400, value: 60 },
+    ],
+    { threshold: 50, direction: 'decreasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 55 }] }
+  ));
+  checkThrows('DD04: 다중공선성(완전 상관) 스트레스 거부', () => analyzeDestructiveDegradation(
+    [
+      { stresses: [65, 65], time: 0, value: 100 }, { stresses: [65, 65], time: 200, value: 90 },
+      { stresses: [85, 85], time: 0, value: 100 }, { stresses: [85, 85], time: 200, value: 80 },
+      { stresses: [105, 105], time: 0, value: 100 }, { stresses: [105, 105], time: 200, value: 65 },
+    ],
+    { threshold: 50, direction: 'decreasing', stressSpecs: [{ name: 'S1', type: 'linear', useVal: 40 }, { name: 'S2', type: 'linear', useVal: 40 }] }
+  ));
+  const rev = analyzeDestructiveDegradation(
+    [
+      { time: 0, value: 10 }, { time: 0, value: 11 },
+      { time: 100, value: 20 }, { time: 100, value: 21 },
+      { time: 200, value: 30 }, { time: 200, value: 31 },
+    ],
+    { threshold: 5, direction: 'decreasing', stressSpecs: [] }
+  );
+  check('DD05: 열화 방향 역전 감지 (directionMismatch=true)', rev.directionMismatch === true);
+  const f0High = analyzeDestructiveDegradation(
+    [
+      { time: 0, value: 50 }, { time: 0, value: 52 },
+      { time: 100, value: 40 }, { time: 100, value: 42 },
+      { time: 200, value: 30 }, { time: 200, value: 32 },
+    ],
+    { threshold: 50, direction: 'decreasing', stressSpecs: [] }
+  );
+  check('DD06: t=0 임계값 근접 시 높은 F(0) 정확 산출 & CI ∈ (0,1)', Math.abs(f0High.f0 - 0.158655) < 0.005 && f0High.useCurve.cdfLower.every(v => v > 0 && v < 1) && f0High.useCurve.cdfUpper.every(v => v > 0 && v < 1));
 }
 
 // ══════════════════════════════════════════════════════════════

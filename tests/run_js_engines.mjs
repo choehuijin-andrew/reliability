@@ -788,4 +788,91 @@ out.burnIn = {
   exponential: { eligible: biExpRes.eligible, reason: biExpRes.ineligibleReason },
 };
 
+// 11. Phase 2 (v3.0) Destructive Degradation cross-verification cases
+const ddNoise = [0.4, -0.3, 0.2, -0.5, 0.1, -0.2, 0.3, -0.1, 0.5, -0.4, 0.0, 0.25];
+const ddSingle = [];
+let ddIdx = 0;
+for (const t of [0, 250, 500, 750, 1000]) {
+  for (let r = 0; r < 4; r++) {
+    ddSingle.push({ time: t, value: parseFloat((100 - 0.035 * t + ddNoise[ddIdx++ % ddNoise.length] * 3).toFixed(2)) });
+  }
+}
+const ddSingleRes = DEG.analyzeDestructiveDegradation(ddSingle, {
+  threshold: 60, direction: 'decreasing', stressSpecs: [], pathModel: 'linear', confidence: 0.95,
+});
+
+const ddArr = [];
+ddIdx = 0;
+for (const temp of [85, 105, 125]) {
+  const rate = 3.147e6 * Math.exp(-0.60 / (8.617333262145e-5 * (temp + 273.15)));
+  for (const t of [0, 200, 400, 600]) {
+    for (let r = 0; r < 3; r++) {
+      ddArr.push({ stresses: [temp], time: t, value: parseFloat((120 - rate * t + ddNoise[ddIdx++ % ddNoise.length] * 4).toFixed(2)) });
+    }
+  }
+}
+const ddArrRes = DEG.analyzeDestructiveDegradation(ddArr, {
+  threshold: 70, direction: 'decreasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  pathModel: 'linear', confidence: 0.95,
+});
+
+const ddPeck = [];
+ddIdx = 0;
+for (const temp of [65, 85]) {
+  for (const rh of [70, 85]) {
+    const rate = 7.443e3 * Math.exp(-0.70 / (8.617333262145e-5 * (temp + 273.15))) * Math.pow(rh, 2.5);
+    for (const t of [0, 250, 500]) {
+      for (let r = 0; r < 4; r++) {
+        ddPeck.push({ stresses: [temp, rh], time: t, value: parseFloat((100 - rate * t + ddNoise[ddIdx++ % ddNoise.length] * 3).toFixed(2)) });
+      }
+    }
+  }
+}
+const ddPeckRes = DEG.analyzeDestructiveDegradation(ddPeck, {
+  threshold: 60, direction: 'decreasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '습도(%RH)', type: 'log', useVal: 50 }],
+  pathModel: 'linear', confidence: 0.95,
+});
+
+const ddSqrt = [];
+ddIdx = 0;
+for (const temp of [85, 105, 125]) {
+  const rate = 8.962e3 * Math.sqrt(Math.exp(-0.60 / (8.617333262145e-5 * (temp + 273.15))));
+  for (const t of [0, 100, 300, 600]) {
+    for (let r = 0; r < 3; r++) {
+      ddSqrt.push({ stresses: [temp], time: t, value: parseFloat((100 - rate * Math.sqrt(t) + ddNoise[ddIdx++ % ddNoise.length] * 3).toFixed(2)) });
+    }
+  }
+}
+const ddSqrtRes = DEG.analyzeDestructiveDegradation(ddSqrt, {
+  threshold: 60, direction: 'decreasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  pathModel: 'sqrt', confidence: 0.95,
+});
+
+out.destructive = {
+  single: {
+    data: ddSingle,
+    beta0: ddSingleRes.beta0, beta1: ddSingleRes.beta1Use, sigma: ddSingleRes.sigma,
+    r2: ddSingleRes.r2, b10: ddSingleRes.bxLife.B10, b50: ddSingleRes.bxLife.B50,
+    cdf1000: ddSingleRes.cdf(1000),
+    ll: ddSingleRes.ll,
+  },
+  arrhenius: {
+    data: ddArr,
+    beta0: ddArrRes.beta0, beta1Use: ddArrRes.beta1Use, sigma: ddArrRes.sigma,
+    ea: ddArrRes.Ea, eaCI: ddArrRes.EaCI, r2: ddArrRes.r2, b10: ddArrRes.bxLife.B10, ll: ddArrRes.ll,
+  },
+  peck: {
+    data: ddPeck,
+    ea: ddPeckRes.stressParams[0].value, n: ddPeckRes.stressParams[1].value,
+    sigma: ddPeckRes.sigma, r2: ddPeckRes.r2, b10: ddPeckRes.bxLife.B10, ll: ddPeckRes.ll,
+  },
+  arrSqrt: {
+    data: ddSqrt,
+    ea: ddSqrtRes.Ea, sigma: ddSqrtRes.sigma, r2: ddSqrtRes.r2, b10: ddSqrtRes.bxLife.B10,
+  },
+};
+
 console.log(JSON.stringify(out));
