@@ -3,8 +3,11 @@
  * REA v2.0 (Pure ES Module, Zero DOM dependency)
  */
 
-const FAIL_TERMS = new Set(['f', 'failed', 'fail', 'failure', 'f.', '고장', '실패', '1', 'event']);
-const CENSOR_TERMS = new Set(['c', 'censored', 'cens', 'c.', 's', 'suspended', 'susp', '중단', '중지', '관측중단', '생존', '0']);
+const FAIL_TERMS = new Set(['f', 'failed', 'fail', 'failure', 'f.', '고장', '실패', '불량', 'ng', '1', 'event']);
+const CENSOR_TERMS = new Set([
+  'c', 'censored', 'cens', 'c.', 's', 'suspended', 'susp', '중단', '중지', '관측중단', '우측중단',
+  '생존', '정상', '미고장', '양품', '서스펜드', 'pass', 'ok', 'alive', 'survived', 'right', 'rc', 'r', '0',
+]);
 
 /**
  * 이벤트 셀 값을 표준 코드('F' | 'C')로 정규화 (숫자 0/1 포함)
@@ -77,15 +80,31 @@ export function parseRawTabularLines(text) {
     .filter(l => l.trim().length > 0);
   if (lines.length === 0) return { headers: null, rawRows: [] };
 
-  const delimiters = ['\t', ',', ';', ' '];
-  let bestDelim = '\t';
-  let maxCols = 0;
-  for (const delim of delimiters) {
-    const sampleLine = delim === ' ' ? lines[0].trim() : lines[0];
-    const cols = splitDelimitedLine(sampleLine, delim).length;
-    if (cols > maxCols) {
-      maxCols = cols;
-      bestDelim = delim;
+  // 구분자 우선순위: 구조적 구분자(\t > , > ;)가 2열 이상 일관되게 분리되면 공백(' ')으로 덮어쓰지 않음
+  const sampleLines = lines.slice(0, Math.min(5, lines.length));
+  let bestDelim = null;
+  if (sampleLines.some(l => l.includes('\t'))) {
+    bestDelim = '\t';
+  } else {
+    const scoreDelim = (delim) => {
+      const counts = sampleLines.map(l => {
+        const line = delim === ','
+          ? l.replace(/(?<=\d),(?=\d{3}(?!\d))/g, '') // 따옴표 밖 천단위 콤마만 무시해 평가
+          : (delim === ' ' ? l.trim() : l);
+        return splitDelimitedLine(line, delim).length;
+      });
+      const maxC = Math.max(...counts);
+      const minC = Math.min(...counts);
+      return { maxC, minC, consistent: minC === maxC };
+    };
+    const commaInfo = scoreDelim(',');
+    const semiInfo = scoreDelim(';');
+    if (commaInfo.maxC >= 2 && (commaInfo.consistent || semiInfo.maxC < 2)) {
+      bestDelim = ',';
+    } else if (semiInfo.maxC >= 2) {
+      bestDelim = ';';
+    } else {
+      bestDelim = ' ';
     }
   }
 
@@ -96,7 +115,13 @@ export function parseRawTabularLines(text) {
   for (const cell of nonEmptyCells) {
     if (Number.isNaN(parseNumericCell(cell))) nonNumeric++;
   }
-  const hasHeader = nonEmptyCells.length > 0 && nonNumeric / nonEmptyCells.length > 0.5;
+  const col0Num = first[0] !== '' && !Number.isNaN(parseNumericCell(first[0]));
+  const col0Date = first[0] !== '' && parseDateValue(first[0]) !== null;
+  const col1Lower = String(first[1] ?? '').trim().toLowerCase();
+  const col1Event = FAIL_TERMS.has(col1Lower) || CENSOR_TERMS.has(col1Lower);
+  const looksLikeDataRow = (col0Num && (col1Event || (first.length >= 2 && !Number.isNaN(parseNumericCell(first[1])))))
+    || (col0Date && first.length >= 2 && (col1Event || parseDateValue(first[1]) !== null || !Number.isNaN(parseNumericCell(first[1]))));
+  const hasHeader = !looksLikeDataRow && nonEmptyCells.length > 0 && nonNumeric / nonEmptyCells.length > 0.5;
   return {
     headers: hasHeader ? first : null,
     rawRows: hasHeader ? tokenized.slice(1) : tokenized,
@@ -172,13 +197,18 @@ export function parseDateValue(val) {
     return parseDateValue(Number(s));
   }
 
-  const mFull = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/);
+  const mKor = s.match(/^(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  const mFull = mKor || s.match(/^(\d{4})[-/.]\s*(\d{1,2})[-/.]\s*(\d{1,2})\.?(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?.*)?$/);
   if (mFull) {
     const year = Number(mFull[1]);
     const month = Number(mFull[2]);
     const day = Number(mFull[3]);
+    const hh = mFull[4] !== undefined ? Number(mFull[4]) : 0;
+    const mm = mFull[5] !== undefined ? Number(mFull[5]) : 0;
+    const ss = mFull[6] !== undefined ? Number(mFull[6]) : 0;
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    const ms = Date.UTC(year, month - 1, day);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+    const ms = Date.UTC(year, month - 1, day, hh, mm, ss);
     const check = new Date(ms);
     if (check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) {
       return null;
@@ -186,7 +216,7 @@ export function parseDateValue(val) {
     return { year, month, day, ms, ym: `${year}-${String(month).padStart(2, '0')}` };
   }
 
-  const mYM = s.match(/^(\d{4})[-/.](\d{1,2})$/);
+  const mYM = s.match(/^(\d{4})[-/.]\s*(\d{1,2})\.?$/);
   if (mYM) {
     const year = Number(mYM[1]);
     const month = Number(mYM[2]);

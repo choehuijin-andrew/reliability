@@ -272,11 +272,44 @@ function toOptParams(distName, params) {
   return null;
 }
 
+function getNormalScale(params) {
+  const s = Math.max(Math.abs(params?.mu || 0), Math.abs(params?.sigma || 0));
+  return (s > 1e4 || (s > 0 && s < 1e-2)) ? s : 1;
+}
+
+function scaleObs(obs, s) {
+  if (s === 1) return obs;
+  return obs.map(o => ({
+    ...o,
+    start: o.start / s,
+    end: Number.isFinite(o.end) ? o.end / s : o.end,
+  }));
+}
+
 /**
  * Fisher 정보행렬(중앙차분 Hessian 역행렬) 기반 Wald 신뢰구간
  * Ref: Meeker & Escobar (1998), Section 8.3
  */
 export function computeFisherCI(obs, distName, params, confidence = 0.9) {
+  if (distName === 'normal') {
+    const s = getNormalScale(params);
+    if (s !== 1) {
+      const sub = computeFisherCI(scaleObs(obs, s), 'normal', { mu: params.mu / s, sigma: params.sigma / s }, confidence);
+      if (!sub) return null;
+      sub.muSE *= s;
+      sub.sigmaSE *= s;
+      sub.muLower *= s;
+      sub.muUpper *= s;
+      sub.sigmaLower *= s;
+      sub.sigmaUpper *= s;
+      sub.covMatrix = [
+        [sub.covMatrix[0][0] * s * s, sub.covMatrix[0][1] * s],
+        [sub.covMatrix[1][0] * s, sub.covMatrix[1][1]],
+      ];
+      sub.stdErrorsOpt = [sub.stdErrorsOpt[0] * s, sub.stdErrorsOpt[1]];
+      return sub;
+    }
+  }
   const dist = DISTRIBUTIONS[distName];
   if (!dist || !dist.negLL) return null;
   const optParams = toOptParams(distName, params);
@@ -536,7 +569,7 @@ function goldenMin1D(f, a, b, tol = 1e-8, maxIter = 100) {
  * 소표본·고중단 극단 신뢰수준에서 방해모수 최적점이 초기 범위 밖에 있어도 잘리지 않도록 탐색 구간을 확장한다.
  */
 function adaptiveMin1D(fn, center, initStep = 0.5, tol = 1e-8, maxIter = 100) {
-  const maxAbs = 1e8;
+  const maxAbs = Math.max(1e8, Math.abs(center) * 1e4 + Math.abs(initStep) * 1e4);
   const safeEval = (x) => {
     if (!Number.isFinite(x) || Math.abs(x) > maxAbs) return 1e30;
     const v = fn(x);
@@ -603,6 +636,23 @@ function adaptiveMin1D(fn, center, initStep = 0.5, tol = 1e-8, maxIter = 100) {
  * Ref: Meeker & Escobar (1998), Section 7.7
  */
 export function computeProfileLRCI(obs, distName, params, llMax, confidence = 0.9, covMatrix = null) {
+  if (distName === 'normal') {
+    const s = getNormalScale(params);
+    if (s !== 1) {
+      let nExact = 0;
+      for (const o of obs) if (o.type === 'exact') nExact += o.count;
+      const covS = covMatrix ? [[covMatrix[0][0] / (s * s), covMatrix[0][1] / s], [covMatrix[1][0] / s, covMatrix[1][1]]] : null;
+      const sub = computeProfileLRCI(scaleObs(obs, s), 'normal', { mu: params.mu / s, sigma: params.sigma / s }, llMax + nExact * Math.log(s), confidence, covS);
+      if (!sub) return null;
+      return {
+        ...sub,
+        muLower: sub.muLower !== null ? sub.muLower * s : null,
+        muUpper: sub.muUpper !== null ? sub.muUpper * s : null,
+        sigmaLower: sub.sigmaLower !== null ? sub.sigmaLower * s : null,
+        sigmaUpper: sub.sigmaUpper !== null ? sub.sigmaUpper * s : null,
+      };
+    }
+  }
   const dist = DISTRIBUTIONS[distName];
   if (!dist || !dist.negLL) return null;
   const optHat = toOptParams(distName, params);
@@ -688,6 +738,22 @@ export function computeProfileLRCI(obs, distName, params, llMax, confidence = 0.
  * Ref: Meeker & Escobar (1998), Section 8.5 & JMP Life Distribution Statistical Details
  */
 export function computeProfileLRBxCI(obs, distName, params, llMax, fraction, confidence = 0.95, covMatrix = null) {
+  if (distName === 'normal') {
+    const s = getNormalScale(params);
+    if (s !== 1) {
+      let nExact = 0;
+      for (const o of obs) if (o.type === 'exact') nExact += o.count;
+      const covS = covMatrix ? [[covMatrix[0][0] / (s * s), covMatrix[0][1] / s], [covMatrix[1][0] / s, covMatrix[1][1]]] : null;
+      const sub = computeProfileLRBxCI(scaleObs(obs, s), 'normal', { mu: params.mu / s, sigma: params.sigma / s }, llMax + nExact * Math.log(s), fraction, confidence, covS);
+      if (!sub) return null;
+      return {
+        ...sub,
+        estimate: sub.estimate * s,
+        lower: sub.lower !== null ? sub.lower * s : null,
+        upper: sub.upper !== null ? sub.upper * s : null,
+      };
+    }
+  }
   if (!['weibull', 'lognormal', 'normal', 'exponential'].includes(distName)) return null;
   if (fraction <= 0 || fraction >= 1) return null;
 

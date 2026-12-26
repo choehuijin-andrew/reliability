@@ -406,7 +406,7 @@ export const Normal = {
   },
   negLL(obs) {
     return (x) => {
-      if (x[1] > 20 || x[1] < -15) return 1e30;
+      if (x[1] > 40 || x[1] < -30) return 1e30;
       const mu = x[0];
       const sigma = Math.exp(x[1]);
       const ll = Normal.logLikelihood(obs, mu, sigma);

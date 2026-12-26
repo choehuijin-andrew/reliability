@@ -61,6 +61,9 @@ import {
 } from '../js/engines/reliability-growth.js';
 import {
   parseRawTabularLines,
+  parseTabularText,
+  parseDateValue,
+  normalizeEventCode,
   parseNumericCell,
   normalizeNevadaPasteRows,
   buildNevadaFromDates,
@@ -1185,6 +1188,122 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
     { time: 600, value: 40 }, { time: 600, value: 39 },
   ], { threshold: 20, direction: 'decreasing', pathModel: 'sqrt', stressSpecs: [] });
   check('DD12: 선형 데이터에 √t 적용 시 pathMismatchWarning 감지', ddSqrtBad.pathMismatchWarning === true && ddSqrtBad.linearR2 > ddSqrtBad.r2);
+}
+
+// 14차 검증: Sprint 1 (P0 12건 + 파서 P1 2건) 회귀 테스트
+{
+  // P0-01: betaUncertain 실제 작동 검증 (소표본 β̂ < 1, CI 상한 >= 1)
+  const infSmall = analyze([
+    { time: 10, event: 'F' }, { time: 50, event: 'F' },
+    { time: 250, event: 'F' }, { time: 900, event: 'F' },
+    { time: 1000, event: 'C', count: 6 },
+  ], { distribution: 'weibull', confidence: 0.95, ciMethod: 'likelihood' });
+  const biUnc = optimizeBurnIn(infSmall, { warrantyPeriod: 1000, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000 });
+  check('S1-01: optimizeBurnIn betaCI & betaUncertain 실제 추출/판정',
+    Array.isArray(biUnc.betaCI) && biUnc.betaCI.length === 2 && biUnc.betaCI[1] >= 1.0 && biUnc.betaUncertain === true,
+    JSON.stringify({ beta: infSmall.params.beta, betaCI: biUnc.betaCI, betaUncertain: biUnc.betaUncertain })
+  );
+
+  // P0-04: JMP 마지막 코호트 당월 반품(DOA) 시 생존 대수 보존
+  const doaPrep = preprocessNevada(
+    [10000, 10000, 10000],
+    [[10000, null, 5, 8], [10000, null, null, 6], [10000, null, null, 8]],
+    24,
+    { ageMode: 'jmp_next_month' }
+  );
+  const doaObsSum = doaPrep.observations.reduce((s, o) => s + o.count, 0);
+  check('S1-04: JMP 마지막 코호트 당월 DOA 시 생존 대수 전량 보존(30,000)',
+    doaObsSum === 30000, `obsSum=${doaObsSum}`
+  );
+
+  // P0-06: Weibull Bx Type-II n >= c + 1
+  const wbxBig = calculateWeibullBxSampleSize({
+    beta: 2, targetBxLife: 20000, bxPercent: 10, testTime: 150000, confidence: 0.9, allowedFailures: 2, testType: 'type2_chi2',
+  });
+  check('S1-06: Weibull Bx Type-II n >= c+1 하한 & 근사 경고',
+    wbxBig.n >= 3 && wbxBig.chi2ApproxWarning === true, JSON.stringify(wbxBig)
+  );
+
+  // P0-07: 가속설계 sample_size exp 언더플로 방어 및 targetLife <= 0 거부
+  const accUnder = designTest({
+    af: 77.65, beta: 2.0, targetLife: 1000, bxPercent: 10, confidence: 0.9, testTime: 1200, allowedFailures: 0, goal: 'sample_size',
+  });
+  check('S1-07a: 가속설계 sample_size 언더플로 시 n = c+1 안전 반환',
+    accUnder.requiredSampleSize === 1, JSON.stringify(accUnder)
+  );
+  checkThrows('S1-07b: 가속설계 targetLife <= 0 거부', () => designTest({
+    af: 10, beta: 2.0, targetLife: -5000, goal: 'test_time',
+  }));
+
+  // P0-08: 대형 스케일(1e8~1e9) Normal MLE & Profile LR 안정성
+  const bigNorm = analyze([
+    { time: 2e8, event: 'F' }, { time: 5e8, event: 'F' }, { time: 9e8, event: 'F' },
+    { time: 1.2e9, event: 'F' }, { time: 1.8e9, event: 'F' }, { time: 1.8e9, event: 'C', count: 3 },
+  ], { distribution: 'normal', confidence: 0.95, ciMethod: 'likelihood' });
+  check('S1-08: 대형 스케일(1e9) Normal σ > 4.85e8 정상 추정 & Profile LR CI 유한',
+    bigNorm.params.sigma > 5e8 &&
+    Number.isFinite(bigNorm.profileLRCI?.sigmaLower) &&
+    Number.isFinite(bigNorm.profileLRCI?.sigmaUpper) &&
+    Number.isFinite(bigNorm.bxLife?.B10?.lower) &&
+    bigNorm.bxLife.B10.lower < bigNorm.bxLife.B10.estimate,
+    JSON.stringify({ mu: bigNorm.params.mu, sigma: bigNorm.params.sigma, lr: bigNorm.profileLRCI, b10: bigNorm.bxLife?.B10 })
+  );
+
+  // P0-09: 3그룹 Omnibus LRT (A≈B, C 우수)
+  const g3Omni = compareGroups({
+    A: [{ time: 100, event: 'F' }, { time: 140, event: 'F' }, { time: 180, event: 'F' }, { time: 220, event: 'F' }, { time: 260, event: 'F' }],
+    B: [{ time: 105, event: 'F' }, { time: 145, event: 'F' }, { time: 185, event: 'F' }, { time: 225, event: 'F' }, { time: 265, event: 'F' }],
+    C: [{ time: 1000, event: 'F' }, { time: 1400, event: 'F' }, { time: 1800, event: 'F' }, { time: 2200, event: 'F' }, { time: 2600, event: 'F' }],
+  }, { distribution: 'weibull', confidence: 0.95 });
+  check('S1-09: 3그룹 Omnibus LRT 유의 & Holm 보정 p-value 존재',
+    Boolean(g3Omni.overallLrt?.significant) && g3Omni.significantPairCount >= 2 &&
+    g3Omni.pairwise.every(pw => Number.isFinite(pw.lrt?.pAdjusted)),
+    JSON.stringify({ overall: g3Omni.overallLrt, sigCnt: g3Omni.significantPairCount })
+  );
+
+  // P0-12: Grouped Crow-AMSAA 공백구간 χ² 포함 & 좁은 구간 정확도 & 경계 해 거부
+  const grpGap = analyzeGroupedReliabilityGrowth([
+    { start: 1000, end: 2000, failures: 5 },
+    { start: 2000, end: 3000, failures: 5 },
+    { start: 3000, end: 4000, failures: 5 },
+  ], { confidence: 0.90 });
+  const sumExpGap = grpGap.intervals.reduce((s, x) => s + x.expected, 0);
+  check('S1-12a: Grouped Crow-AMSAA 첫 구간 start>0 공백 보완(∑E = N)',
+    grpGap.intervals.length === 4 && Math.abs(sumExpGap - 15) < 1e-6 && grpGap.gof.df === 2,
+    JSON.stringify({ nInt: grpGap.intervals.length, sumExpGap, df: grpGap.gof.df })
+  );
+  const grpNarrow = analyzeGroupedReliabilityGrowth([
+    { start: 0, end: 1, failures: 500 },
+    { start: 99999, end: 100000, failures: 1 },
+    { start: 100000, end: 100001, failures: 0 },
+  ], { confidence: 0.90 });
+  check('S1-12b: Grouped Crow-AMSAA 좁은 구간 극단 성장 β ≈ 1.74e-4 정확 수렴',
+    grpNarrow.betaMLE > 1.5e-4 && grpNarrow.betaMLE < 2.0e-4,
+    JSON.stringify({ beta: grpNarrow.betaMLE, ci: grpNarrow.betaCI })
+  );
+  checkThrows('S1-12c: Grouped Crow-AMSAA 첫 구간 단일 집중 경계 해 거부', () => analyzeGroupedReliabilityGrowth([
+    { start: 0, end: 500, failures: 10 },
+    { start: 500, end: 1000, failures: 0 },
+    { start: 1000, end: 1500, failures: 0 },
+  ]));
+
+  // P1-12/13: parser.js 구분자/한글 중단/한국식 날짜
+  const pCommaTsv = parseTabularText('1,200,000\t정상\n2,500,000\t고장');
+  check('S1-P1a: 천단위 콤마 TSV & 한글 중단(정상) 정확 파싱',
+    pCommaTsv.rows.length === 2 && pCommaTsv.rows[0][0] === 1200000 && normalizeEventCode(pCommaTsv.rows[0][1]) === 'C',
+    JSON.stringify(pCommaTsv)
+  );
+  const pKorDate = parseDateValue('2024년 1월 15일');
+  const pDotDate = parseDateValue('2024. 01. 15.');
+  const pTimeDate = parseDateValue('2024-01-10 12:00');
+  const pZeroDate = parseDateValue('2024-01-10 00:00');
+  check('S1-P1b: 한국식 날짜 & 시각 포함 밀리초 정밀 파싱',
+    pKorDate?.ym === '2024-01' && pDotDate?.day === 15 &&
+    (pTimeDate.ms - pZeroDate.ms) === 12 * 3600 * 1000
+  );
+  check('S1-P1c: 영문 Pass/OK/미고장 중단 분류',
+    normalizeEventCode('Pass') === 'C' && normalizeEventCode('OK') === 'C' && normalizeEventCode('미고장') === 'C'
+  );
 }
 
 // ══════════════════════════════════════════════════════════════

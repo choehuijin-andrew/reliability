@@ -839,6 +839,12 @@ function getExcludeColIdx(mode, useGroups) {
   return useGroups ? 4 : 3;
 }
 
+function parseCountCell(val) {
+  if (val === '' || val === null || val === undefined) return 1;
+  const n = parseNumericCell(val);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 function toObservationRows(gridRows, mode, useGroups) {
   const groups = {};
   const single = [];
@@ -857,28 +863,31 @@ function toObservationRows(gridRows, mode, useGroups) {
     if (mode === 'interval') {
       const start = parseNumericCell(r[0]);
       const endRaw = r[1];
-      const count = parseNumericCell(r[2]) || 1;
-      if (!Number.isFinite(start) || start < 0 || count <= 0) continue;
-      if (endRaw === '*' || endRaw === '' || endRaw === null || endRaw === undefined) {
+      const count = parseCountCell(r[2]);
+      if (!Number.isFinite(start) || start < 0 || !Number.isFinite(count) || count <= 0) continue;
+      const endTrim = String(endRaw ?? '').trim();
+      if (endTrim === '*' || endTrim === '') {
         obs = { type: 'right', start, end: Infinity, count };
       } else {
         const end = parseNumericCell(endRaw);
-        if (Number.isFinite(end) && end > start) {
+        if (Number.isFinite(end) && end === start && start > 0) {
+          obs = { type: 'exact', start, end: start, count };
+        } else if (Number.isFinite(end) && end > start) {
           obs = { type: start === 0 ? 'left' : 'interval', start, end, count };
         }
       }
     } else if (mode === 'competing') {
       const time = parseNumericCell(r[0]);
       const event = normalizeEventCode(r[1]);
-      const count = parseNumericCell(r[2]) || 1;
+      const count = parseCountCell(r[2]);
       const modeName = String(r[3] ?? '').trim();
-      if (!Number.isFinite(time) || time <= 0 || count <= 0) continue;
+      if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(count) || count <= 0) continue;
       obs = { time, event, count, mode: event === 'F' ? (modeName || '미지정') : '' };
     } else {
       const time = parseNumericCell(r[0]);
       const event = normalizeEventCode(r[1]);
-      const count = parseNumericCell(r[2]) || 1;
-      if (!Number.isFinite(time) || time <= 0 || count <= 0) continue;
+      const count = parseCountCell(r[2]);
+      if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(count) || count <= 0) continue;
       obs = { time, event, count };
     }
     if (!obs) continue;
@@ -1315,12 +1324,20 @@ function renderInputTab(body, shellContainer, ctx) {
       const gr = localState.groupResult;
       const insight = explainGroupComparison(gr, unit);
       const ov = gr.contourOverlap;
-      const lrt = gr.lrt;
+      const lrt = (gr.groups.length >= 3 && gr.overallLrt) ? gr.overallLrt : gr.lrt;
       const rCI = gr.b10RatioCI;
       const pair = gr.pairwise?.[0];
-      const badge = (lrt?.significant || ov === false)
+      const isOmnibus = gr.groups.length >= 3 && Boolean(gr.overallLrt);
+      const hasSig = isOmnibus
+        ? Boolean(gr.overallLrt.significant)
+        : !gr.sameDistribution
+        ? (gr.significantPairCount > 0)
+        : Boolean(lrt?.significant || ov === false);
+      const badge = hasSig
         ? '<span class="ab-badge ab-diff">통계적 유의차 있음</span>'
-        : '<span class="ab-badge ab-same">신뢰영역 중첩 / 미확정</span>';
+        : (!gr.sameDistribution
+          ? '<span class="ab-badge ab-same">개별 분포 비교 (LRT 미적용)</span>'
+          : '<span class="ab-badge ab-same">신뢰영역 중첩 / 미확정</span>');
 
       const grDistLabel = gr.sameDistribution ? (DIST_LABELS[gr.distribution] || gr.distribution) : '그룹별 개별 분포';
       sumEl.innerHTML = `
@@ -1332,9 +1349,11 @@ function renderInputTab(body, shellContainer, ctx) {
           </div>
         </div>
         ${renderMetricStrip([
-          { label: '우도비 검정 (LRT p)', value: lrt ? (lrt.pValue < 0.0001 ? '< 0.0001' : lrt.pValue.toFixed(4)) : '—', tone: lrt?.significant ? 'success' : 'warning', sub: lrt ? `D=${lrt.stat.toFixed(2)}, df=${lrt.df}` : '' },
-          { label: pair ? `B10 배수 (${pair.groupB}/${pair.groupA})` : 'B10 개선 배수', value: pair?.b10Ratio ? `${pair.b10Ratio.toFixed(2)}배` : '—', tone: 'accent', sub: rCI ? `${Math.round(gr.confidence * 100)}% CI: ${rCI[0].toFixed(2)}~${rCI[1].toFixed(2)}` : '' },
-          { label: 'Contour 겹침', value: ov === false ? '분리됨' : ov === true ? '겹침' : '—' },
+          { label: isOmnibus ? '전체 Omnibus LRT p' : '우도비 검정 (LRT p)', value: lrt ? (lrt.pValue < 0.0001 ? '< 0.0001' : lrt.pValue.toFixed(4)) : '—', tone: lrt?.significant ? 'success' : 'warning', sub: lrt ? `D=${lrt.stat.toFixed(2)}, df=${lrt.df}` : '' },
+          isOmnibus
+            ? { label: '유의한 쌍 (Holm 보정)', value: `${gr.significantPairCount ?? 0} / ${gr.pairwise.length}쌍`, tone: 'accent', sub: `${gr.groups.length}개 그룹 전체 비교` }
+            : { label: pair ? `B10 배수 (${pair.groupB}/${pair.groupA})` : 'B10 개선 배수', value: pair?.b10Ratio ? `${pair.b10Ratio.toFixed(2)}배` : '—', tone: 'accent', sub: rCI ? `${Math.round(gr.confidence * 100)}% CI: ${rCI[0].toFixed(2)}~${rCI[1].toFixed(2)}` : '' },
+          { label: 'Contour 겹침', value: isOmnibus ? (gr.significantPairCount > 0 ? '일부 분리' : '중첩') : (ov === false ? '분리됨' : ov === true ? '겹침' : '—') },
         ])}
         ${renderInsightCard(insight, 'ab-compare')}
         <div class="seg-tabs">
@@ -1362,17 +1381,21 @@ function renderInputTab(body, shellContainer, ctx) {
           <h4 class="chart-title" style="margin-top:0.4rem">전체 쌍별 비교 (${gr.pairwise.length}쌍)</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table data-export-table="ab-pairwise.csv">
-              <thead><tr><th>비교 쌍</th><th>LRT (D)</th><th>p-value</th><th>B10 배수 (${Math.round(gr.confidence * 100)}% CI)</th><th>판정</th></tr></thead>
+              <thead><tr><th>비교 쌍</th><th>LRT (D)</th><th>p-value</th><th>Holm 보정 p</th><th>B10 배수 (${Math.round(gr.confidence * 100)}% CI)</th><th>판정</th></tr></thead>
               <tbody>${gr.pairwise.map(pw => {
                 const pTxt = pw.lrt ? (pw.lrt.pValue < 0.0001 ? '< 0.0001' : pw.lrt.pValue.toFixed(4)) : '—';
+                const paTxt = pw.lrt && Number.isFinite(pw.lrt.pAdjusted)
+                  ? (pw.lrt.pAdjusted < 0.0001 ? '< 0.0001' : pw.lrt.pAdjusted.toFixed(4))
+                  : '—';
                 const ratioTxt = pw.b10Ratio
                   ? `${pw.b10Ratio.toFixed(2)}배${pw.b10RatioCI ? ` ${fmtCI(pw.b10RatioCI[0], pw.b10RatioCI[1], 2)}` : ''}`
                   : '—';
-                const verdict = (pw.lrt?.significant || pw.contourOverlap === false) ? '유의차' : '중첩';
+                const verdict = ((pw.lrt?.significantAdjusted ?? pw.lrt?.significant) || pw.contourOverlap === false || (!pw.lrt && pw.ratioSignificant)) ? '유의차' : '중첩';
                 return `<tr>
                   <td class="nowrap-cell"><strong>${escHtml(pw.groupA)} vs ${escHtml(pw.groupB)}</strong></td>
                   <td class="nowrap-cell">${pw.lrt ? pw.lrt.stat.toFixed(2) : '—'}</td>
                   <td class="nowrap-cell">${pTxt}</td>
+                  <td class="nowrap-cell">${paTxt}</td>
                   <td class="nowrap-cell">${ratioTxt}</td>
                   <td class="nowrap-cell">${verdict}</td>
                 </tr>`;
@@ -1636,13 +1659,16 @@ function renderInputTab(body, shellContainer, ctx) {
 
       localState.weibayesResult = null;
       if (localState.dataMode === 'competing') {
+        const prevActive = new Set(localState.activeModes || []);
         localState.competingResult = analyzeCompetingRisks(single, {
           distribution: localState.selectedDist === 'auto' ? 'weibull' : localState.selectedDist,
           confidence: localState.confidence / 100,
           ciMethod: localState.ciMethod,
           ciSided: localState.ciSided,
         });
-        localState.activeModes = localState.competingResult.activeDefault.slice();
+        const validDefaults = localState.competingResult.activeDefault;
+        const kept = validDefaults.filter(m => prevActive.has(m));
+        localState.activeModes = kept.length > 0 ? kept : validDefaults.slice();
         localState.groupResult = null;
         localState.result = localState.competingResult.modes.find(m => m.estimable)?.result || null;
       } else if (localState.useGroups) {
@@ -2786,13 +2812,17 @@ function renderBurnInTab(body, shellContainer, ctx) {
         return `<span class="goal-badge goal-warn">목표 PPM 미달 (최소 도달 ${fmtPpm(tr.minAchievablePpm)})</span>`;
       })();
 
+      const allowSwitchMix = !localState.useGroups && localState.dataMode !== 'competing' && (r.dataSummary?.nFailures ?? 0) >= 5 && r.distribution !== 'weibull_mixture';
+      const competingSingleWarn = localState.dataMode === 'competing'
+        ? `<div class="info-box warning" style="margin-bottom:0.75rem"><div><strong>단일 고장모드 기준 분석</strong> — 경쟁 위험 모드에서는 현재 선택된 단일 고장모드만 번인 평가합니다. 타 마모형 고장모드의 수명 소모는 반영되지 않으므로 결과 해석에 주의하세요.</div></div>`
+        : '';
       const ineligibleBanner = !bi.eligible ? `
         <div class="info-box warning" style="margin-bottom:0.85rem">
           <div>
             <strong>번인(Burn-in) 비권장 — 역효과 / 무효 구간</strong>
             <p style="margin:0.3rem 0 0.55rem;font-size:0.83rem">${escHtml(bi.ineligibleReason)}</p>
             <div style="display:flex;gap:0.45rem;flex-wrap:wrap">
-              ${r.distribution !== 'weibull_mixture' ? `<button type="button" id="bi-switch-mix" class="btn btn-secondary btn-xs">현재 데이터를 Weibull Mixture로 적합</button>` : ''}
+              ${allowSwitchMix ? `<button type="button" id="bi-switch-mix" class="btn btn-secondary btn-xs">현재 데이터를 Weibull Mixture로 적합</button>` : ''}
               <button type="button" id="bi-try-infant" class="btn btn-secondary btn-xs">초기 결함형(β&lt;1) 예제 체험</button>
             </div>
           </div>
@@ -2813,7 +2843,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
 
       resEl.innerHTML = `
         <div class="glass-card">
-          ${ineligibleBanner}${betaUncertainBanner}
+          ${competingSingleWarn}${ineligibleBanner}${betaUncertainBanner}
           ${renderMetricStrip([
             {
               label: bi.eligible ? '최적 번인 시간 (등가 t_b*)' : '권장 번인 시간',

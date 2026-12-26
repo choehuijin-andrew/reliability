@@ -200,6 +200,7 @@ export function designTest({
 }) {
   assertPositive(af, '가속 계수(AF)');
   assertPositive(beta, '형상모수(β)');
+  if (goal !== 'life') assertPositive(targetLife, '목표 수명');
   const bxFrac = bxPercent / 100;
   if (bxFrac <= 0 || bxFrac >= 1) throw new Error('Bx(%)는 0과 100 사이여야 합니다.');
   if (confidence <= 0 || confidence >= 1) throw new Error('신뢰수준(C) 값은 0% 초과 100% 미만이어야 합니다.');
@@ -244,8 +245,16 @@ export function designTest({
   if (goal === 'sample_size') {
     assertPositive(testTime, '시험 시간');
     const eqUseTime = testTime * af;
-    const relAtTest = Math.exp(-Math.pow(eqUseTime / etaUseReq, beta));
-    const nReq = calculateBinomialSampleSize(confidence, relAtTest, allowedFailures);
+    const cumHaz = Math.pow(eqUseTime / etaUseReq, beta);
+    const relAtTest = Math.exp(-cumHaz);
+    let nReq;
+    if (relAtTest <= Number.EPSILON) {
+      nReq = allowedFailures + 1;
+    } else if (relAtTest >= 1 - 1e-15) {
+      nReq = -1;
+    } else {
+      nReq = calculateBinomialSampleSize(confidence, relAtTest, allowedFailures);
+    }
     return {
       goal,
       af,

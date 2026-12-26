@@ -270,6 +270,33 @@ export function fitDistribution(distName, obs) {
     return makeWrapper(distName, { alpha: best.alpha, beta: best.beta, gamma: best.gamma }, best.ll);
   }
 
+  if (distName === 'normal') {
+    const { failures, censored } = extractRepresentativeTimes(obs);
+    const pool = failures.length > 0 ? failures : censored;
+    const wSum = pool.reduce((s, it) => s + (it.count || 1), 0);
+    const wMean = wSum > 0 ? pool.reduce((s, it) => s + it.t * (it.count || 1), 0) / wSum : 1;
+    const refMean = Math.max(1e-12, Math.abs(wMean));
+    const needsScale = refMean > 1e4 || refMean < 1e-2;
+    if (needsScale) {
+      const scaledObs = obs.map(o => ({
+        ...o,
+        start: o.start / refMean,
+        end: Number.isFinite(o.end) ? o.end / refMean : o.end,
+      }));
+      let nExact = 0;
+      for (const o of obs) if (o.type === 'exact') nExact += o.count;
+      const distN = DISTRIBUTIONS.normal;
+      const scGuesses = getInitialParams('normal', scaledObs);
+      const resN = multiStartMinimize(distN.negLL(scaledObs), scGuesses, { maxIter: 400, nmMaxIter: 5000 });
+      if (!resN) return null;
+      const mu = resN.x[0] * refMean;
+      const sigma = Math.exp(resN.x[1]) * refMean;
+      const ll = -resN.fval - nExact * Math.log(refMean);
+      if (!Number.isFinite(ll)) return null;
+      return makeWrapper('normal', { mu, sigma }, ll);
+    }
+  }
+
   const dist = DISTRIBUTIONS[distName];
   if (!dist) return null;
   const guesses = getInitialParams(distName, obs);
@@ -922,6 +949,52 @@ export function compareGroups(groupRowsMap, options = {}) {
       });
     }
   }
+  // Holm-Bonferroni 다중비교 보정 p-value
+  const lrtPairs = pairwise.filter(pw => pw.lrt && Number.isFinite(pw.lrt.pValue));
+  if (lrtPairs.length > 0) {
+    const sorted = [...lrtPairs].sort((a, b) => a.lrt.pValue - b.lrt.pValue);
+    let runningMax = 0;
+    for (let idx = 0; idx < sorted.length; idx++) {
+      const adj = Math.min(1, sorted[idx].lrt.pValue * (sorted.length - idx));
+      runningMax = Math.max(runningMax, adj);
+      sorted[idx].lrt.pAdjusted = runningMax;
+      sorted[idx].lrt.significantAdjusted = runningMax < (1 - confidence);
+    }
+  }
+
+  // K그룹 전체 동질성 Omnibus LRT (H0: 모든 그룹 동일 모수 vs H1: 각 그룹 개별 모수)
+  let overallLrt = null;
+  if (sameDistribution && groups.length >= 2) {
+    try {
+      const sharedDist = uniqueDists[0];
+      const allRows = groups.flatMap(g => g.rows);
+      const pooledAll = analyze(allRows, {
+        distribution: sharedDist,
+        confidence,
+        ciMethod,
+        includeMixture: false,
+        computeProfileLR: false,
+        generatePlots: false,
+      });
+      const llPooledAll = pooledAll.ll;
+      const llSepAll = groups.reduce((s, g) => s + g.result.ll, 0);
+      if (Number.isFinite(llPooledAll) && Number.isFinite(llSepAll)) {
+        const stat = Math.max(0, 2 * (llSepAll - llPooledAll));
+        const pPerGroup = sharedDist === 'exponential' ? 1 : 2;
+        const df = (groups.length - 1) * pPerGroup;
+        const pValue = Math.max(0, Math.min(1, 1 - chi2CDF(stat, df)));
+        overallLrt = { stat, df, pValue, significant: pValue < (1 - confidence), llPooled: llPooledAll, llSeparate: llSepAll };
+      }
+    } catch {
+      overallLrt = null;
+    }
+  }
+  const significantPairCount = pairwise.filter(pw =>
+    (pw.lrt ? (pw.lrt.significantAdjusted ?? pw.lrt.significant) : false) ||
+    pw.contourOverlap === false ||
+    (pw.lrt === null && pw.ratioSignificant === true)
+  ).length;
+
   if (pairwise.length > 0) {
     contourOverlap = pairwise[0].contourOverlap;
     lrt = pairwise[0].lrt;
@@ -933,6 +1006,8 @@ export function compareGroups(groupRowsMap, options = {}) {
     distribution: sameDistribution ? uniqueDists[0] : 'mixed',
     sameDistribution,
     groupDistributions,
+    overallLrt,
+    significantPairCount,
     confidence,
     ciMethod,
     ciSided,
@@ -1009,9 +1084,14 @@ export function evaluateCompetingSystem(modeItems, activeModeNames, tGrid = null
   let grid = tGrid;
   if (!grid || grid.length === 0) {
     const maxCandidates = activeFits
-      .map(m => m.result.bxLife?.B90?.estimate ?? m.result.bxLife?.B50?.estimate ?? m.result.mttf)
+      .map(m => {
+        const b95 = solveSystemBx([m], 0.95, tRef);
+        const xs = m.result.plotData?.x;
+        const xMax = Array.isArray(xs) && xs.length > 0 ? xs[xs.length - 1] : null;
+        return b95 ?? xMax ?? (m.result.bxLife?.B50?.estimate ? m.result.bxLife.B50.estimate * 2 : m.result.mttf);
+      })
       .filter(v => Number.isFinite(v) && v > 0);
-    const tMax = maxCandidates.length > 0 ? Math.max(...maxCandidates) * 1.1 : (b50 ? b50 * 2.5 : tRef * 3);
+    const tMax = maxCandidates.length > 0 ? Math.max(...maxCandidates) * 1.05 : (b50 ? b50 * 2.5 : tRef * 3);
     const nPts = 120;
     const tMin = Math.max(tMax / 1000, (b1 && b1 > 0) ? b1 * 0.25 : tMax / 500);
     grid = [];
@@ -1720,12 +1800,14 @@ export function optimizeBurnIn(analysisResult, options = {}) {
   const ppmReduction = baseline.fieldPpm - optimal.fieldPpm;
 
   // β 신뢰구간 불확실성 점검 (점추정 < 1 이지만 CI 상한 ≥ 1.0 인 경우)
-  const rawBetaCI = analysisResult.profileLRCI?.params?.beta ?? analysisResult.fisherCI?.beta ?? null;
+  // 주의: computeProfileLRCI / computeFisherCI 는 평탄 키(betaLower, betaUpper)를 반환함
+  const lr = analysisResult.profileLRCI;
+  const fi = analysisResult.fisherCI;
   let betaCI = null;
-  if (Array.isArray(rawBetaCI) && rawBetaCI.length === 2 && rawBetaCI.every(Number.isFinite)) {
-    betaCI = [rawBetaCI[0], rawBetaCI[1]];
-  } else if (rawBetaCI && Number.isFinite(rawBetaCI.lower) && Number.isFinite(rawBetaCI.upper)) {
-    betaCI = [rawBetaCI.lower, rawBetaCI.upper];
+  if (lr && Number.isFinite(lr.betaLower) && Number.isFinite(lr.betaUpper)) {
+    betaCI = [lr.betaLower, lr.betaUpper];
+  } else if (fi && Number.isFinite(fi.betaLower) && Number.isFinite(fi.betaUpper)) {
+    betaCI = [fi.betaLower, fi.betaUpper];
   }
   const betaUncertain = Boolean(
     distribution === 'weibull' &&

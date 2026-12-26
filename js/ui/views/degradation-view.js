@@ -1654,16 +1654,21 @@ function renderDestructive(body, ctx) {
       const b50 = res.bxLife?.B50;
       const confPct = Math.round(res.confidence * 100);
       const isSingle = curP === 0;
+      const fmtLifeCompact = (v) => {
+        if (!Number.isFinite(v)) return '—';
+        if (Math.abs(v) >= 1e9) return v.toExponential(2);
+        return fmtInt(v);
+      };
       const kpiCards = [
         {
           label: `사용조건 B10 (${confPct}% CI)`,
-          value: b10 && Number.isFinite(b10.estimate) ? `${fmtInt(b10.estimate)} ${unitShort}` : '—',
-          sub: b10 && b10.lower !== null ? fmtCI(b10.lower, b10.upper, 0) : '',
+          value: b10 && Number.isFinite(b10.estimate) ? `${fmtLifeCompact(b10.estimate)} ${unitShort}` : '—',
+          sub: b10 && b10.lower !== null ? (Math.abs(b10.upper) >= 1e9 ? `[${b10.lower.toExponential(2)} ~ ${b10.upper.toExponential(2)}]` : fmtCI(b10.lower, b10.upper, 0)) : '',
           tone: 'accent',
         },
         {
           label: '중앙 수명 (B50)',
-          value: b50 && Number.isFinite(b50.estimate) ? `${fmtInt(b50.estimate)} ${unitShort}` : '—',
+          value: b50 && Number.isFinite(b50.estimate) ? `${fmtLifeCompact(b50.estimate)} ${unitShort}` : '—',
         },
         ...res.stressParams.map(sp => ({
           label: `${sp.name} (${sp.shortLabel || sp.symbol})`,
@@ -1763,10 +1768,11 @@ function renderDestructive(body, ctx) {
               </table>
             </div>
             ${!isSingle ? `
-              <h4 class="chart-title">스트레스 조건별 가속계수 (AF_time)</h4>
+              <h4 class="chart-title">${localState.destPath === 'log1p' ? '스트레스 조건별 기울기 배율 (비시간가속)' : '스트레스 조건별 가속계수 (AF_time)'}</h4>
+              ${localState.destPath === 'log1p' ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.25rem 0 0.4rem">※ 로그(<code>ln(t+1)</code>) 경로는 로그 진폭 가속 모델이므로 아래 배율은 시간 가속계수(<code>AF_time</code>)가 아닌 <strong>기울기 배율</strong>입니다.</p>` : ''}
               <div class="table-wrapper">
                 <table class="compact-ci-table" data-export-table="destructive-af.csv">
-                  <thead><tr><th class="nowrap-cell">조건</th><th class="nowrap-cell">관측수</th><th class="nowrap-cell">기울기 (β₁)</th><th class="nowrap-cell">AF_time</th></tr></thead>
+                  <thead><tr><th class="nowrap-cell">조건</th><th class="nowrap-cell">관측수</th><th class="nowrap-cell">기울기 (β₁)</th><th class="nowrap-cell">${localState.destPath === 'log1p' ? '기울기 배율' : 'AF_time'}</th></tr></thead>
                   <tbody>${res.scatterGroups.map(g => `<tr>
                     <td class="nowrap-cell">${escHtml(g.rawStresses.map((v, j) => res.stressSpecs[j]?.type === 'reciprocal_k' ? `${v}°C` : `${res.stressSpecs[j]?.name}=${v}`).join(' / '))}</td>
                     <td class="nowrap-cell">${g.nObs}</td>

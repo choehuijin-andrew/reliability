@@ -138,7 +138,8 @@ export function calculateWeibullBxSampleSize({
 
   const df = 2 * (allowedFailures + 1);
   const chi2Val = chi2PPF(confidence, df);
-  const nChi2Approx = Math.ceil(chi2Val / (2 * cumHazard));
+  const nChi2Approx = Math.max(allowedFailures + 1, Math.ceil(chi2Val / (2 * cumHazard)));
+  const chi2ApproxWarning = testType === 'type2_chi2' && cumHazard > 0.2;
 
   let nExactBinomial;
   if (pTest >= 1 - 1e-15) {
@@ -155,6 +156,7 @@ export function calculateWeibullBxSampleSize({
     n,
     nExactBinomial,
     nChi2Approx,
+    chi2ApproxWarning,
     eta,
     pTest,
     reliabilityAtTest,

@@ -132,6 +132,13 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     if (beta > 1.5) {
       implications.push(`형상모수 β=${beta}가 높아 시험 시간을 조금만 늘려도 필요 시료수가 크게 줄어듭니다. 아래 트레이드오프 차트를 확인하세요.`);
     }
+    if (result.chi2ApproxWarning) {
+      risks.push({
+        level: 'warning',
+        title: `Type-II χ² 근사 오차 주의 (누적위험도 ${result.cumHazard.toFixed(2)} > 0.2)`,
+        detail: '시험 시간이 길어 고장 확률이 높아진 구간에서는 χ² 근사가 실제 필요 시료수와 괴리가 커집니다. Type-I Exact Binomial 기준을 권장합니다.',
+      });
+    }
     risks.push({
       level: beta < 1 ? 'warning' : 'info',
       title: testType === 'type1_binomial' ? 'Type-I 정밀 계산 적용' : 'Type-II χ² 근사 적용',
@@ -846,18 +853,52 @@ export function explainADT(result, unit = '시간') {
 export function explainGroupComparison(compResult, unit = '시간') {
   const risks = [];
   const implications = [];
+  const nGroups = compResult.groups.length;
   const pair = compResult.pairwise?.[0];
+  const overall = compResult.overallLrt;
   const C = Math.round((compResult.confidence ?? 0.95) * 100);
-  const dName = DIST_NAMES[compResult.distribution] || compResult.distribution;
+  const dName = compResult.sameDistribution
+    ? (DIST_NAMES[compResult.distribution] || compResult.distribution)
+    : '개별 선택 분포';
 
-  let headline = `${compResult.groups.length}개 그룹을 동일 분포(${dName})로 비교했습니다.`;
-  if (pair) {
+  let headline = `${nGroups}개 그룹을 ${compResult.sameDistribution ? `동일 분포(${dName})` : '개별 분포'}로 비교했습니다.`;
+  if (nGroups >= 3 && overall) {
+    const pTxt = overall.pValue < 0.0001 ? '< 0.0001' : overall.pValue.toFixed(4);
+    const sigCnt = compResult.significantPairCount ?? 0;
+    const totPairs = compResult.pairwise?.length ?? 0;
+    if (overall.significant) {
+      headline = `${nGroups}개 그룹 전체 비교(Omnibus LRT) 결과 유의한 수명 차이가 있습니다 (D = ${overall.stat.toFixed(2)}, df = ${overall.df}, p = ${pTxt}, 유의 쌍 ${sigCnt}/${totPairs}).`;
+      risks.push({
+        level: 'ok',
+        title: `전체 그룹 유의차 확인 (${sigCnt}/${totPairs}쌍 유의)`,
+        detail: `신뢰수준 ${C}%에서 적어도 한 쌍 이상의 수명 분포가 다릅니다. 쌍별 Holm 보정 p-value와 B10 배수 CI를 확인하세요.`,
+      });
+    } else {
+      headline = `${nGroups}개 그룹 전체 비교(Omnibus LRT)에서 통계적 유의차를 단정하기 어렵습니다 (D = ${overall.stat.toFixed(2)}, df = ${overall.df}, p = ${pTxt}).`;
+      risks.push({
+        level: 'warning',
+        title: '전체 그룹 신뢰영역 중첩 / 유의차 미확정',
+        detail: '시료 수가 적어 우연에 의한 차이일 수 있습니다. 추가 시험 시료를 확보하거나 설계 개선 여부를 함께 검토하세요.',
+      });
+    }
+    implications.push(`전체 Omnibus LRT: D = ${overall.stat.toFixed(3)}, df = ${overall.df}, p = ${pTxt} (${overall.significant ? '전체 동질성 가설 기각' : '기각 불가'}).`);
+  } else if (nGroups >= 3 && !compResult.sameDistribution) {
+    const sigCnt = compResult.significantPairCount ?? 0;
+    const totPairs = compResult.pairwise?.length ?? 0;
+    headline = `${nGroups}개 그룹 개별 분포 비교 완료: B10 배수 CI 기준 유의한 쌍 ${sigCnt}/${totPairs}개입니다.`;
+    risks.push({
+      level: sigCnt > 0 ? 'ok' : 'info',
+      title: '개별 분포 비교 (LRT/Contour 미적용)',
+      detail: '그룹별 분포가 서로 달라 동일 모수 가설의 LRT와 Contour 겹침 검정은 적용되지 않으며, B10 배수 CI로 유의성을 비교했습니다.',
+    });
+  } else if (pair) {
     const ratioTxt = pair.b10Ratio ? `${pair.b10Ratio.toFixed(2)}배` : '—';
     const lrt = pair.lrt || compResult.lrt;
     const pTxt = lrt ? `, 우도비 검정 p = ${lrt.pValue < 0.001 ? '< 0.001' : lrt.pValue.toFixed(4)}` : '';
     const rCI = pair.b10RatioCI || compResult.b10RatioCI;
     const rCITxt = rCI ? ` (${C}% CI: ${rCI[0].toFixed(2)}~${rCI[1].toFixed(2)}배)` : '';
-    if ((lrt && lrt.significant) || pair.contourOverlap === false) {
+    const isSig = Boolean((lrt && lrt.significant) || pair.contourOverlap === false || (!lrt && pair.ratioSignificant));
+    if (isSig) {
       headline = `두 그룹(${pair.groupA} vs ${pair.groupB}) 간 통계적으로 유의미한 수명 차이가 있습니다 (B10 비율: ${ratioTxt}${rCITxt}${pTxt}).`;
       risks.push({
         level: 'ok',

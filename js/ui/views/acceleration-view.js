@@ -1221,24 +1221,32 @@ function renderALTAnalysis(body, ctx) {
         if (!groupsMap.has(key)) groupsMap.set(key, { stressValues: sVals, failures: [], censored: [], intervals: [] });
         const grp = groupsMap.get(key);
 
+        const parseAltCount = (cell) => {
+          if (cell === '' || cell === null || cell === undefined) return 1;
+          const n = parseNumericCell(cell);
+          return Number.isFinite(n) ? Math.round(n) : NaN;
+        };
         if (isInt) {
           const start = parseNumericCell(row[p]);
           const endRaw = row[p + 1];
-          const cnt = Math.max(1, Math.round(parseNumericCell(row[p + 2])) || 1);
-          if (!Number.isFinite(start) || start < 0) continue;
-          if (endRaw === '*' || endRaw === '' || endRaw === null || endRaw === undefined) {
+          const cnt = parseAltCount(row[p + 2]);
+          if (!Number.isFinite(start) || start < 0 || !Number.isFinite(cnt) || cnt <= 0) continue;
+          const endTrim = String(endRaw ?? '').trim();
+          if (endTrim === '*' || endTrim === '') {
             for (let k = 0; k < cnt; k++) if (start > 0) grp.censored.push(start);
           } else {
             const end = parseNumericCell(endRaw);
-            if (Number.isFinite(end) && end > start) {
+            if (Number.isFinite(end) && end === start && start > 0) {
+              for (let k = 0; k < cnt; k++) grp.failures.push(start);
+            } else if (Number.isFinite(end) && end > start) {
               grp.intervals.push({ start, end, count: cnt });
             }
           }
         } else {
           const t = parseNumericCell(row[p]);
           const ev = normalizeEventCode(row[p + 1]);
-          const cnt = Math.max(1, Math.round(parseNumericCell(row[p + 2])) || 1);
-          if (!Number.isFinite(t) || t <= 0) continue;
+          const cnt = parseAltCount(row[p + 2]);
+          if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(cnt) || cnt <= 0) continue;
           for (let k = 0; k < cnt; k++) {
             if (ev === 'C') grp.censored.push(t);
             else grp.failures.push(t);

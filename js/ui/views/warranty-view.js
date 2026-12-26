@@ -285,8 +285,8 @@ function renderInputStep(body, shellContainer, ctx) {
         licenseKey: 'non-commercial-and-evaluation',
         type: 'numeric',
         cells(row, col) {
-          const disabledCutoff = localState.ageMode === 'jmp_next_month' ? row + 1 : row;
-          if (col >= 1 && col <= disabledCutoff) {
+          // 출하 이전 월(col <= row)만 잠그고, jmp_next_month의 당월 대각셀(col === row + 1)은 DOA 입력 허용
+          if (col >= 1 && col <= row) {
             return { readOnly: true, className: 'nevada-disabled-cell' };
           }
           return {};
@@ -498,8 +498,10 @@ function renderInputStep(body, shellContainer, ctx) {
         returnsMatrix.push(raw[i].map((v, colIdx) => {
           if (colIdx === 0) return sVal;
           if (colIdx - 1 < i) return null;
+          // 빈 후행 열('')은 null로 유지해 maxJ 과대 확장 및 B10 폭증 방지
+          if (v === '' || v === null || v === undefined) return null;
           const n = parseNumericCell(v);
-          return Number.isFinite(n) && n > 0 ? n : 0;
+          return Number.isFinite(n) && n >= 0 ? n : null;
         }));
       }
 
@@ -763,29 +765,41 @@ function renderForecastStep(body) {
     localState.futureSameMonth = Boolean(body.querySelector('#fc-future-same')?.checked);
     localState.seed = body.querySelector('#fc-seed').value.trim();
     const newConf = parseFloat(body.querySelector('#fc-conf')?.value);
-    if (Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9 && Math.abs(newConf - localState.confidence) > 1e-6) {
-      localState.confidence = newConf;
-      const refitted = fitDistributions(prep, localState.confidence / 100);
+    const wmChanged = (prep.fittedWarrantyMonths ?? null) !== (localState.warrantyMonths ?? null);
+    const confChanged = Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9 && Math.abs(newConf - localState.confidence) > 1e-6;
+    if (confChanged) localState.confidence = newConf;
+    if ((wmChanged || confChanged) && localState.sales && localState.returnsMatrix) {
+      // 보증기간 변경 시 절단된 cohorts.age 재전처리 + 분포 재적합으로 과거 기간 이중 예측 차단
+      const newPrep = wmChanged
+        ? preprocessNevada(localState.sales, localState.returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode })
+        : prep;
+      const refitted = fitDistributions(newPrep, localState.confidence / 100);
+      localState.preprocessed = newPrep;
       localState.fits = refitted;
       const hit = refitted.find(f => f.name === fit.name);
       if (hit) localState.selectedFit = hit;
+      else localState.selectedFit = refitted[0];
+      if (wmChanged) {
+        localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
+      }
     }
+    const activePrep = localState.preprocessed || prep;
     const activeFit = localState.selectedFit || fit;
     const seedVal = localState.seed === '' ? null : parseInt(localState.seed, 10);
     const activeSeason = (localState.applySeasonality && localState.seasonality?.canApplySeasonality)
       ? localState.seasonality.seasonalIndices
       : null;
-    const futureStartNextMonth = (prep.ageMode === 'jmp_next_month') && !localState.futureSameMonth;
+    const futureStartNextMonth = (activePrep.ageMode === 'jmp_next_month') && !localState.futureSameMonth;
 
     const futureArr = Array(localState.forecastMonths).fill(localState.futureMonthly);
-    const fc = forecastWithCI(activeFit, prep.summary.totalCensored, futureArr, localState.forecastMonths, localState.unitCost, {
+    const fc = forecastWithCI(activeFit, activePrep.summary.totalCensored, futureArr, localState.forecastMonths, localState.unitCost, {
       confidence: localState.confidence / 100,
       intervalType: localState.intervalType,
       usePoissonApprox: localState.usePoissonApprox,
       warrantyMonths: localState.warrantyMonths,
-      cohortsData: prep.cohorts,
+      cohortsData: activePrep.cohorts,
       seasonalIndices: activeSeason,
-      lastCalendarCol: prep.maxJ,
+      lastCalendarCol: activePrep.maxJ,
       futureStartNextMonth,
       startYearMonth: localState.startYearMonth || null,
       nSims: localState.nSims,
@@ -795,19 +809,19 @@ function renderForecastStep(body) {
     const sens = analyzeWarrantySensitivity(
       activeFit.name,
       activeFit.params,
-      prep.summary.totalCensored,
+      activePrep.summary.totalCensored,
       futureArr,
       localState.forecastMonths,
       localState.unitCost,
       null,
-      prep.cohorts,
+      activePrep.cohorts,
       [6, 12, 18, 24, 36, 48],
       activeSeason,
-      prep.maxJ,
+      activePrep.maxJ,
       futureStartNextMonth,
       localState.startYearMonth || null
     );
-    const insight = explainWarranty(prep, activeFit, fc, localState.seasonality, localState.heatmap);
+    const insight = explainWarranty(activePrep, activeFit, fc, localState.seasonality, localState.heatmap);
 
     const activeF = localState.intervalType === 'plugin' ? fc.totalFailures_Plugin
       : localState.intervalType === 'expected_ci' ? fc.totalFailures_CI : fc.totalFailures_PI;

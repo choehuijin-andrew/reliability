@@ -319,40 +319,39 @@ export function analyzeGroupedReliabilityGrowth(rawIntervals, {
     throw new Error('유효한 고장 건수가 없습니다.');
   }
 
-  // 무차원 시간 u = t / T ∈ [0, 1] 스케일로 오버플로 완전 차단
-  // 프로파일 로그우도: ℓ_p(b) = Σ n_j ln(u_j^b - u_{j-1}^b) + const
-  // 정확 도함수: g(b) = Σ n_j * (u_j^b ln u_j - u_{j-1}^b ln u_{j-1}) / (u_j^b - u_{j-1}^b)
-  // 특히 첫 구간(u_0 = 0)의 도함수는 d/db[b ln u_1] = ln u_1 (단조감소 g(b)!)
-  const uPowLn = (u, b) => (u <= 0 ? 0 : Math.pow(u, b) * Math.log(u));
+  // 무차원 시간 u = t / T ∈ [0, 1] & x = b * ln(u1 / u0) 치환으로 오버플로/언더플로 완전 차단
+  // 정확 도함수: g(b) = Σ n_j * [ln(u1) + r / (e^{b r} - 1)] (단, u0=0이면 ln(u1), x→0+이면 1/b + 0.5*(ln u0 + ln u1))
   const intervalScoreTerm = (t0, t1, b) => {
     const u1 = t1 / T;
     if (t0 <= 0) return Math.log(u1);
     const u0 = t0 / T;
-    const p1 = Math.pow(u1, b);
-    const p0 = Math.pow(u0, b);
-    const denom = p1 - p0;
-    if (denom <= 1e-300) return 0.5 * (Math.log(u0) + Math.log(u1));
-    if (Math.abs(1 - p0 / p1) < 1e-8) return 0.5 * (Math.log(u0) + Math.log(u1));
-    return (uPowLn(u1, b) - uPowLn(u0, b)) / denom;
+    const r = Math.log(u1 / u0);
+    const x = b * r;
+    if (x < 1e-7) return 1 / b + 0.5 * (Math.log(u0) + Math.log(u1));
+    if (x > 700) return Math.log(u1);
+    return Math.log(u1) + r / Math.expm1(x);
   };
 
-  // g(b)는 오목 로그우도의 도함수이므로 b에 대해 단조 감소 (b→0+: +∞, b→∞: -∞ 부근)
+  // g(b)는 오목 로그우도의 도함수이므로 b에 대해 단조 감소
   const scoreBeta = (b) => {
     let s = 0;
-    for (const iv of parsed) {
+    for (const iv of intervals) {
       if (iv.failures <= 0) continue;
       s += iv.failures * intervalScoreTerm(iv.start, iv.end, b);
     }
     return s;
   };
 
-  let lo = 0.02;
-  let hi = 5.0;
-  let iterB = 0;
-  while (scoreBeta(lo) < 0 && lo > 1e-5 && iterB < 30) { lo *= 0.5; iterB++; }
-  iterB = 0;
-  while (scoreBeta(hi) > 0 && hi < 50 && iterB < 30) { hi *= 2.0; iterB++; }
-  for (let i = 0; i < 85; i++) {
+  const loBound = 1e-5;
+  const hiBound = 80;
+  const sLo = scoreBeta(loBound);
+  const sHi = scoreBeta(hiBound);
+  if (!Number.isFinite(sLo) || !Number.isFinite(sHi) || sLo <= 0 || sHi >= 0) {
+    throw new Error('고장이 단일 경계 구간(첫 구간 또는 마지막 구간)에 집중되어 유한한 성장률(β) MLE를 추정할 수 없습니다.');
+  }
+  let lo = loBound;
+  let hi = hiBound;
+  for (let i = 0; i < 90; i++) {
     const mid = 0.5 * (lo + hi);
     if (scoreBeta(mid) > 0) lo = mid;
     else hi = mid;
@@ -362,21 +361,21 @@ export function analyzeGroupedReliabilityGrowth(rawIntervals, {
   const betaUnbiased = betaMLE; // Grouped MLE는 점근 불편
   const growthRate = 1 - betaMLE;
 
-  // 프로파일 로그우도 기반 관측 Fisher 정보 I(β̂) = -ℓ_p''(β̂)
-  const profileLL = (b) => {
-    let ll = N * Math.log(N) - N;
-    for (const iv of parsed) {
-      if (iv.failures <= 0) continue;
-      const u1 = iv.end / T;
-      const u0 = iv.start <= 0 ? 0 : iv.start / T;
-      const pj = Math.pow(u1, b) - (u0 <= 0 ? 0 : Math.pow(u0, b));
-      ll += iv.failures * Math.log(Math.max(1e-300, pj));
+  // 닫힌 해석식 관측 Fisher 정보: I(β̂) = Σ_{start>0} n_j * r_j² * e^{-x_j} / (1 - e^{-x_j})²
+  let infoBeta = 0;
+  for (const iv of intervals) {
+    if (iv.failures <= 0 || iv.start <= 0) continue;
+    const r = Math.log(iv.end / iv.start);
+    const x = betaMLE * r;
+    if (x < 1e-6) {
+      infoBeta += iv.failures / (betaMLE * betaMLE);
+    } else if (x < 700) {
+      const emx = Math.exp(-x);
+      const oneMinus = -Math.expm1(-x);
+      infoBeta += iv.failures * (r * r * emx) / (oneMinus * oneMinus);
     }
-    return ll;
-  };
-  const h = Math.max(1e-5, betaMLE * 1e-4);
-  const d2 = (profileLL(betaMLE + h) - 2 * profileLL(betaMLE) + profileLL(betaMLE - h)) / (h * h);
-  const infoBeta = Math.max(1e-9, -d2);
+  }
+  infoBeta = Math.max(1e-9, infoBeta);
   const seLnBeta = 1 / (betaMLE * Math.sqrt(infoBeta));
 
   const alpha = 1 - conf;
@@ -403,29 +402,38 @@ export function analyzeGroupedReliabilityGrowth(rawIntervals, {
     : 'growing';
   const statisticallySignificantGrowth = betaCI[1] < 1.0;
 
-  // Pearson χ² 적합도 검정 (IEC 61164 §6.3)
+  // Pearson χ² 적합도 검정 (IEC 61164 §6.3) — 공백 0건 자동 보완된 완전 분할 intervals 기준
   let chi2Stat = 0;
   let lowExpectedWarning = false;
-  const enrichedIntervals = parsed.map(iv => {
-    const expN = lambdaMLE * (Math.pow(iv.end, betaMLE) - (iv.start <= 0 ? 0 : Math.pow(iv.start, betaMLE)));
+  const enrichedIntervals = intervals.map(iv => {
+    const u1 = iv.end / T;
+    const u0 = iv.start <= 0 ? 0 : iv.start / T;
+    let pInt;
+    if (u0 <= 0) {
+      pInt = Math.pow(u1, betaMLE);
+    } else {
+      const x = betaMLE * Math.log(u1 / u0);
+      pInt = x > 700 ? Math.pow(u1, betaMLE) : Math.pow(u1, betaMLE) * (-Math.expm1(-x));
+    }
+    const expN = N * pInt;
     if (expN < 1.0) lowExpectedWarning = true;
     const contrib = expN > 1e-12 ? ((iv.failures - expN) ** 2) / expN : 0;
     chi2Stat += contrib;
     return { ...iv, expected: expN, chi2Contrib: contrib };
   });
-  const df = Math.max(1, K - 2);
+  const df = Math.max(1, intervals.length - 2);
   const chi2Crit05 = chi2PPF(0.95, df);
   const chi2PVal = Math.max(0, Math.min(1, 1 - chi2CDF(chi2Stat, df)));
   const chi2Passed = chi2Stat <= chi2Crit05;
 
-  // Duane 비교점 (누적 종료 시점 & 누적 고장수)
+  // Duane 비교점 (누적 종료 시점 & 누적 고장수) — 공백 구간 포함
   let cumF = 0;
   const duanePoints = [];
   const stepPoints = [{ t: 0, n: 0 }];
-  for (const iv of parsed) {
+  for (const iv of intervals) {
     cumF += iv.failures;
     stepPoints.push({ t: iv.end, n: cumF });
-    if (cumF > 0) {
+    if (cumF > 0 && !iv.syntheticGap) {
       duanePoints.push({ t: iv.end, n: cumF, cumMTBF: iv.end / cumF });
     }
   }

@@ -1554,13 +1554,16 @@ export function analyzeDestructiveDegradation(data, {
     };
   });
 
-  // 사용조건 F(t) 곡선 (80점, 로그 스케일용 양수 구간)
+  // 사용조건 F(t) 곡선 (80점, 로그 스케일용 양수 구간 — log1p 극단 외삽 폭주 방지)
   const b1Est = evalQuantile(thetaHat, 0.01);
   const b50Est = evalQuantile(thetaHat, 0.50);
   const b99Est = evalQuantile(thetaHat, 0.99);
   const maxObsTime = Math.max(...obs.map(o => o.time));
-  let tHi = Number.isFinite(b99Est) && b99Est > 0 ? b99Est * 1.15 : (Number.isFinite(b50Est) && b50Est > 0 ? b50Est * 2 : maxObsTime);
-  let tLo = Number.isFinite(b1Est) && b1Est > 0 ? b1Est * 0.5 : tHi * 0.02;
+  const reasonableHi = (v) => Number.isFinite(v) && v > 0 && v <= Math.max(1e12, maxObsTime * 1e6);
+  let tHi = reasonableHi(b99Est)
+    ? b99Est * 1.15
+    : (reasonableHi(b50Est) ? b50Est * 2 : Math.max(10, maxObsTime * 10));
+  let tLo = reasonableHi(b1Est) && b1Est < tHi ? b1Est * 0.5 : tHi * 0.02;
   if (!Number.isFinite(tHi) || tHi <= 0) tHi = Math.max(10, maxObsTime);
   if (!Number.isFinite(tLo) || tLo <= 0 || tLo >= tHi) tLo = tHi * 0.02;
 

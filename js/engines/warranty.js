@@ -193,15 +193,17 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
     const returns = returnsMatrix[i] || [];
     totalUnits += sales;
 
-    let maxObs = ageMode === 'jmp_next_month'
+    const actualAge = ageMode === 'jmp_next_month'
       ? Math.max(0, maxJ - 1 - i)
       : Math.max(0, maxJ - i);
+    let maxObs = actualAge;
     if (warrantyMonths && warrantyMonths > 0) {
       maxObs = Math.min(maxObs, warrantyMonths);
     }
     if (maxObs > globalMaxService) globalMaxService = maxObs;
 
     let cohortFailures = 0;
+    let hasSameMonthReturn = false;
     const startCol = ageMode === 'jmp_next_month' ? i + 1 : i + 1;
     for (let j = startCol; j <= maxJ; j++) {
       const count = Number(returns[j]) || 0;
@@ -214,6 +216,7 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
           if (!warrantyMonths || 0.5 <= warrantyMonths) {
             addObs('left', 0, 0.5, count);
             cohortFailures += count;
+            hasSameMonthReturn = true;
           }
           continue;
         }
@@ -236,6 +239,9 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
     const survived = Math.max(0, sales - cohortFailures);
     if (maxObs > 0 && survived > 0) {
       addObs('right', maxObs, Infinity, survived);
+    } else if (maxObs === 0 && hasSameMonthReturn && survived > 0) {
+      // JMP 표준 마지막 코호트 당월 반품(DOA) 시 생존분도 (0.5, ∞) 우측중단으로 반영
+      addObs('right', 0.5, Infinity, survived);
     }
 
     cohorts.push({
@@ -244,6 +250,7 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
       failures: cohortFailures,
       survived,
       age: maxObs,
+      actualAge,
     });
 
     totalFailures += cohortFailures;
@@ -282,6 +289,7 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
     empiricalCDF,
     maxJ,
     ageMode,
+    fittedWarrantyMonths: warrantyMonths ?? null,
     summary: {
       totalUnits,
       totalFailures,

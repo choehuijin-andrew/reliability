@@ -133,7 +133,9 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     for (const iv of (g.intervals || [])) {
       const start = Number(iv.start);
       const end = Number(iv.end);
-      const cnt = Math.max(1, Math.round(Number(iv.count) || 1));
+      const rawCnt = iv.count;
+      const cnt = (rawCnt === undefined || rawCnt === null || rawCnt === '') ? 1 : Math.round(Number(rawCnt));
+      if (!Number.isFinite(cnt) || cnt <= 0) continue;
       if (!Number.isFinite(start) || start < 0) continue;
       if (!Number.isFinite(end) || end === Infinity) {
         if (start > 0) {
@@ -141,7 +143,13 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
         }
         continue;
       }
-      if (end <= start) continue;
+      if (end < start) continue;
+      if (end === start) {
+        if (start > 0) {
+          for (let k = 0; k < cnt; k++) failures.push(start);
+        }
+        continue;
+      }
       if (start === 0) {
         for (let k = 0; k < cnt; k++) lefts.push(end);
       } else {
