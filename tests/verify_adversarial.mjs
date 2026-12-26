@@ -1110,6 +1110,8 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
   check('RG05: 고장 중단 시 T=t_N 자동 설정 및 불편추정량 (N-2)/N', rgFail.totalTime === 900 && Math.abs(rgFail.betaUnbiased - rgFail.betaMLE * 0.5) < 1e-12);
   const rgMet = analyzeReliabilityGrowth([50, 200, 600, 1500, 3200], { terminationType: 'time_terminated', totalTime: 4000, targetMTBF: 500 });
   check('RG06: 이미 목표 MTBF 달성 시 already_met 반환', rgMet.projection?.status === 'already_met' && rgMet.projection.additionalTime === 0);
+  const rgTiny = analyzeReliabilityGrowth([100, 210, 330, 460, 600, 750, 910], { terminationType: 'time_terminated', totalTime: 1080, targetMTBF: 5000 });
+  check('RG07: β≈0.98 미세 성장 시 T_goal 폭주 차단 (unrealistic)', rgTiny.projection?.status === 'unrealistic');
 }
 
 // ══════════════════════════════════════════════════════════════

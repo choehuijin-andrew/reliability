@@ -337,6 +337,7 @@ function resetCalcTimeState() {
   localState.calcTimeRows = null;
   localState.condT0 = null;
   localState.condDeltaT = null;
+  localState.burnInWarranty = null;
 }
 
 function syncInputType(typeKey, groupFmt = localState.groupFormat) {
@@ -483,7 +484,7 @@ function findPairMetrics(gr, refName, targetName) {
   return null;
 }
 
-function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx' } = {}) {
+function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBar = true } = {}) {
   const gctx = getGroupContext();
   const hasMixture = !(localState.useGroups || localState.dataMode === 'competing')
     && r.comparison?.some(c => c.dist === 'weibull_mixture');
@@ -501,7 +502,7 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx' } = {}) {
     : `${activeModeObj ? `[고장모드: ${activeModeObj.mode} 단독] ` : (gctx.isMulti ? `[${gctx.activeSingle.name}] ` : '')}${formatParamSummary(r)}`;
 
   const grpDistOptions = ['auto', 'weibull', 'lognormal', 'normal', 'exponential'];
-  const groupBarHtml = gctx.isMulti ? `
+  const groupBarHtml = (showGroupBar && gctx.isMulti) ? `
     <div class="context-group-bar">
       <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap">
         <button type="button" id="ctx-grp-all" class="btn btn-secondary btn-xs">전체 선택</button>
@@ -2666,7 +2667,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
   const fmtPpm = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')} ppm` : '—');
 
   body.innerHTML = `
-    ${renderContextBarHtml(r, { idPrefix: 'bi' })}
+    ${renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false })}
     <div class="grid-cols-1-2">
       <div class="glass-card">
         <h3 class="section-title">번인(Burn-in) 공정 · 비용 설정</h3>
@@ -2931,7 +2932,10 @@ function renderBurnInTab(body, shellContainer, ctx) {
   body.querySelector('#bi-preset-infant').addEventListener('click', () => loadPresetAndRun('infant', 'weibull', 2000));
   body.querySelector('#bi-preset-mix').addEventListener('click', () => loadPresetAndRun('mixture', 'weibull_mixture', 300));
   ['#bi-warranty', '#bi-af', '#bi-cost-hr', '#bi-cost-fix', '#bi-scrap', '#bi-war-cost', '#bi-target-ppm', '#bi-max-t'].forEach(sel => {
-    body.querySelector(sel)?.addEventListener('keydown', (e) => {
+    const el = body.querySelector(sel);
+    if (!el) return;
+    el.addEventListener('change', runBurnIn);
+    el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); runBurnIn(); }
     });
   });

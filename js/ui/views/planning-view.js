@@ -26,6 +26,7 @@ import {
   clearInlineError,
   bindCommonInteractions,
   renderKaTeX,
+  showToast,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -121,16 +122,22 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   }
   if (payload?.fromGrowth && Number.isFinite(payload.fromGrowth.mtbf) && payload.fromGrowth.mtbf > 0) {
     const lambda = 1 / payload.fromGrowth.mtbf;
-    // 읽기 편한 단위 자동 선택 (1,000시간당 % 우선)
-    const pct1kh = lambda * 1000 * 100;
-    if (pct1kh >= 0.05 && pct1kh <= 500) {
-      localState.ltfr.unit = 'pct1kh';
-      localState.ltfr.fr = Number(pct1kh.toPrecision(3));
+    const curUnit = ctx.state?.unit || '시간';
+    if (curUnit === '시간') {
+      const pct1kh = lambda * 1000 * 100;
+      if (pct1kh >= 0.05 && pct1kh <= 500) {
+        localState.ltfr.unit = 'pct1kh';
+        localState.ltfr.fr = Number(pct1kh.toPrecision(3));
+      } else {
+        localState.ltfr.unit = 'FIT';
+        localState.ltfr.fr = Math.max(1, Math.round(lambda * 1e9));
+      }
     } else {
-      localState.ltfr.unit = 'FIT';
-      localState.ltfr.fr = Math.max(1, Math.round(lambda * 1e9));
+      localState.ltfr.unit = 'perHour';
+      localState.ltfr.fr = Number(lambda.toPrecision(4));
     }
     localState.subTab = 'ltfr';
+    setTimeout(() => showToast(`Crow-AMSAA 달성 MTBF(${Math.round(payload.fromGrowth.mtbf).toLocaleString('ko-KR')}${curUnit === '시간' ? 'h' : curUnit})를 LTFR 목표 고장률에 반영했습니다.`), 80);
   }
   renderShell(container, ctx);
 }

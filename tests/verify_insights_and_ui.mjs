@@ -689,7 +689,7 @@ check('Phase 1 Burn-in UI & chart wiring intact',
   anaViewSrc.includes('optimizeBurnIn') &&
   anaViewSrc.includes('bi-tradeoff-chart') &&
   anaViewSrc.includes('bi-cost-chart') &&
-  anaViewSrc.includes("renderContextBarHtml(r, { idPrefix: 'bi' })") &&
+  anaViewSrc.includes("renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false })") &&
   !anaViewSrc.includes('renderContextBar(') &&
   chartsSrc.includes('drawBurnInTradeoff') &&
   chartsSrc.includes('drawBurnInCost')
@@ -749,7 +749,7 @@ check('explainSystemRBD reports R_sys, B10, bottleneck, and comma formatting',
 );
 check('Phase 3 System RBD tab, handoffs, charts, and CSS wired cleanly',
   indexHtml.includes('data-tab="system"') &&
-  indexHtml.includes('css/main.css?v=14') &&
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
   mainSrc.includes('system-view.js') &&
   mainSrc.includes('system:') &&
   sysViewSrc.includes('analyzeSystemRBD') &&
@@ -787,6 +787,23 @@ check('Phase 4 Crow-AMSAA UI, charts, LTFR handoff, and v3.0 version wired clean
   fs.readFileSync('js/ui/views/planning-view.js', 'utf8').includes('fromGrowth') &&
   indexHtml.includes('version-pill">v3.0<') &&
   mainSrc.includes("version: '3.0'")
+);
+
+check('v3.0 QA 10-item fixes: burnInWarranty reset, showGroupBar, dest stress mode/KaTeX/handoff, RBD count/k-clamp/move, RG unrealistic/2col paste, LTFR toast, hex8 swap',
+  anaViewSrc.includes('localState.burnInWarranty = null;') &&
+  anaViewSrc.includes('showGroupBar = true') &&
+  anaViewSrc.includes("showGroupBar: false") &&
+  degSrc.includes('dest-stress-mode') &&
+  degSrc.includes('x_{\\\\text{use},') &&
+  degSrc.includes('js-dest-suse') &&
+  degSrc.includes("localState.destPath === 'log1p'") &&
+  sysViewSrc.includes('rbd-stage-count') &&
+  sysViewSrc.includes('js-rbd-move') &&
+  sysViewSrc.includes("status === 'unrealistic'") &&
+  sysViewSrc.includes('2열(누적 고장 시점)을 자동 인식') &&
+  fs.readFileSync('js/ui/views/planning-view.js', 'utf8').includes("localState.ltfr.unit = 'perHour'") &&
+  chartsSrc.includes('/^#[0-9a-f]{8}$/') &&
+  cssSrc.includes('max-height: 460px;')
 );
 
 console.log('\n==========================================');

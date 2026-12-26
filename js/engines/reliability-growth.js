@@ -184,15 +184,23 @@ export function analyzeReliabilityGrowth(rawFailureTimes, {
       };
     } else {
       const tGoal = T * Math.pow(mGoal / achievedMTBF, 1 / (1 - betaMLE));
-      const addTime = tGoal - T;
-      const expAddF = lambdaMLE * (Math.pow(tGoal, betaMLE) - Math.pow(T, betaMLE));
-      projection = {
-        status: 'projected',
-        targetMTBF: mGoal,
-        tGoal,
-        additionalTime: addTime,
-        expectedAdditionalFailures: expAddF,
-      };
+      if (!Number.isFinite(tGoal) || tGoal > T * 1e6 || tGoal > 1e12) {
+        projection = {
+          status: 'unrealistic',
+          targetMTBF: mGoal,
+          tGoal: Number.isFinite(tGoal) ? tGoal : Infinity,
+        };
+      } else {
+        const addTime = tGoal - T;
+        const expAddF = lambdaMLE * (Math.pow(tGoal, betaMLE) - Math.pow(T, betaMLE));
+        projection = {
+          status: 'projected',
+          targetMTBF: mGoal,
+          tGoal,
+          additionalTime: addTime,
+          expectedAdditionalFailures: expAddF,
+        };
+      }
     }
   }
 

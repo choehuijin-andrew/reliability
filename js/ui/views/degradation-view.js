@@ -1435,6 +1435,12 @@ function renderDestructive(body, ctx) {
   const p = stresses.length;
   const pathLabelMap = { linear: '선형 (t)', sqrt: '확산 (√t)', log1p: '로그 (ln(t+1))' };
 
+  const curStressMode = p === 0
+    ? 'single'
+    : p === 1
+    ? (stresses[0].type === 'log' ? 'ipl' : 'arrhenius')
+    : 'peck';
+
   const stressConfigHtml = p === 0
     ? `<div class="muted-text" style="font-size:0.78rem;padding:0.45rem 0.6rem;border-radius:8px;background:var(--bg-tertiary);border:1px solid var(--border-color)">단일 조건 모드: 스트레스 열 없이 <code>(시간, 측정값)</code> 단면 데이터에 직접 적합합니다.</div>`
     : `<div class="form-group" style="margin-bottom:0">
@@ -1491,6 +1497,15 @@ function renderDestructive(body, ctx) {
                 ${labelWithHelp('신뢰수준 (%)', 'z-공간 Delta Method 기반 F(t) 및 Bx 신뢰구간 수준입니다.', 'dest-conf')}
                 <input type="number" id="dest-conf" value="${localState.destConfidence}" min="50" max="99.9" step="0.5">
               </div>
+            </div>
+            <div class="form-group" style="margin-bottom:0.55rem">
+              ${labelWithHelp('스트레스 구성 모드', '단일 조건(시간만) 또는 가속 모델(Arrhenius/IPL/Peck)로 입력 열을 전환합니다.', 'dest-stress-mode')}
+              <select id="dest-stress-mode">
+                <option value="single"${curStressMode === 'single' ? ' selected' : ''}>단일 조건 (시간만)</option>
+                <option value="arrhenius"${curStressMode === 'arrhenius' ? ' selected' : ''}>온도 단독 (Arrhenius)</option>
+                <option value="ipl"${curStressMode === 'ipl' ? ' selected' : ''}>전압/하중 단독 (IPL)</option>
+                <option value="peck"${curStressMode === 'peck' ? ' selected' : ''}>온도 + 습도 (Peck)</option>
+              </select>
             </div>
             ${stressConfigHtml}
           </div>
@@ -1655,9 +1670,9 @@ function renderDestructive(body, ctx) {
       const phiLatex = localState.destPath === 'sqrt' ? '\\sqrt{t}' : localState.destPath === 'log1p' ? '\\ln(t+1)' : 't';
       const stressTermLatex = isSingle
         ? ''
-        : `\\exp\\!\\left(${res.stressParams.map((sp, j) => `${res.gammaHat[j].toFixed(3)}\\,(x_${j + 1}-\\bar{x}_${j + 1})`).join(' + ')}\\right)`;
+        : `\\exp\\!\\left(${res.stressParams.map((sp, j) => `${res.gammaHat[j].toFixed(3)}\\,(x_${j + 1}-x_{\\text{use},${j + 1}})`).join(' + ')}\\right)`;
       const formulaHtml =
-        formulaStep('파괴 열화 정규 분포 모델 (JMP 표준)', `Y(t, S) \\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right), \\quad \\mu(t, S) = ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} |\\beta_1|\\,${phiLatex}${stressTermLatex ? '\\,' + stressTermLatex : ''}`) +
+        formulaStep('파괴 열화 정규 분포 모델 (JMP 표준)', `Y(t, S) \\sim N\\!\\left(\\mu(t, S),\\, \\sigma^2\\right), \\quad \\mu(t, S) = ${res.beta0.toFixed(3)} ${res.beta1Use >= 0 ? '+' : '-'} ${Math.abs(res.beta1Use).toExponential(3)}\\,${phiLatex}${stressTermLatex ? '\\,' + stressTermLatex : ''}`) +
         formulaStep('임계값 도달 고장 확률 & z-공간 Delta Method 신뢰구간', `F(t\\mid S_{\\text{use}}) = \\Phi\\!\\left(z(t)\\right), \\quad z(t) = ${localState.destDirection === 'increasing' ? '+' : '-'}\\frac{\\mu(t, S_{\\text{use}}) - D_f}{\\sigma}, \\quad \\text{CI} = \\Phi\\!\\left(z(t) \\pm z_{\\alpha/2}\\,\\text{SE}_z\\right)`);
 
       const bxRows = [['B1', res.bxLife.B1], ['B5', res.bxLife.B5], ['B10', res.bxLife.B10], ['B50', res.bxLife.B50], ['B90', res.bxLife.B90]];
@@ -1692,7 +1707,9 @@ function renderDestructive(body, ctx) {
             </div>
             <div>
               <h4 class="chart-title">② 사용 조건 (${escHtml(useSummary)}) F(t) (${confPct}% z-공간 Delta CI)</h4>
-              <div class="chart-container" style="height:250px"><canvas id="dest-cdf-chart"></canvas></div>
+              ${res.directionMismatch
+                ? `<div class="info-box warning" style="margin-top:0.4rem">추정 기울기가 지정 방향(${localState.destDirection === 'decreasing' ? '감소' : '증가'})과 반대이므로 사용조건 F(t) 곡선을 표시하지 않습니다. 열화 방향 또는 데이터를 확인하세요.</div>`
+                : `<div class="chart-container" style="height:250px"><canvas id="dest-cdf-chart"></canvas></div>`}
             </div>
           </div>
 
@@ -1772,23 +1789,33 @@ function renderDestructive(body, ctx) {
       if (activePane === 'formula') renderKaTeX(resEl);
 
       resEl.querySelector('#dest-to-acc')?.addEventListener('click', () => {
+        if (localState.destPath === 'log1p') {
+          showToast('로그(ln(t+1)) 경로는 가속 시험 설계(시간 등가 모델)와 직접 연계되지 않습니다.');
+          return;
+        }
         const thermal = res.stressParams.find(s => s.type === 'reciprocal_k');
         const power = res.stressParams.find(s => s.type === 'log');
+        const validEa = thermal && Number.isFinite(thermal.value) && thermal.value > 0;
+        const validN = power && Number.isFinite(power.value) && power.value > 0;
+        if (!validEa && !validN) {
+          showToast('추정된 가속 파라미터(Ea/n)가 0 이하이므로 가속 시험 설계에 적용할 수 없습니다.');
+          return;
+        }
         const payload = {
           model: 'arrhenius',
-          ea: thermal?.value,
-          nPower: power?.value,
-          nPeck: power?.value,
-          useTemp: thermal ? res.stressSpecs[res.stressParams.indexOf(thermal)]?.useVal : undefined,
+          ea: validEa ? thermal.value : undefined,
+          nPower: validN ? power.value : undefined,
+          nPeck: validN ? power.value : undefined,
+          useTemp: validEa ? res.stressSpecs[res.stressParams.indexOf(thermal)]?.useVal : undefined,
           targetLife: b10?.estimate,
         };
-        if (thermal && power) {
+        if (validEa && validN) {
           const isRH = /습도|rh|humid/i.test(power.name);
           payload.model = isRH ? 'peck' : 'arrhenius_power';
           const pVal = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
           if (isRH) payload.useRH = pVal;
           else payload.useVolt = pVal;
-        } else if (power) {
+        } else if (validN) {
           payload.model = 'inverse_power';
           payload.useVolt = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
         }
@@ -1809,7 +1836,7 @@ function renderDestructive(body, ctx) {
         redrawPaths();
       });
 
-      if (res.useCurve?.x?.length) {
+      if (!res.directionMismatch && res.useCurve?.x?.length) {
         Charts.drawLifeCurve('dest-cdf-chart', {
           x: res.useCurve.x,
           y: res.useCurve.cdf,
@@ -1912,6 +1939,40 @@ function renderDestructive(body, ctx) {
       run();
     }
     e.target.value = '';
+  });
+  body.querySelector('#dest-stress-mode')?.addEventListener('change', (e) => {
+    const mode = e.target.value;
+    const modeMap = {
+      single: 'adhesion_single',
+      arrhenius: 'shear_arrhenius',
+      ipl: 'insulation_ipl',
+      peck: 'bond_peck',
+    };
+    const prKey = modeMap[mode] || 'shear_arrhenius';
+    const pr = DEST_PRESETS[prKey];
+    localState.destPreset = prKey;
+    localState.destStresses = pr.stresses.map(s => ({ ...s }));
+    localState.destThreshold = pr.threshold;
+    localState.destDirection = pr.direction;
+    localState.destPath = pr.pathModel;
+    localState.destRows = pr.makeRows();
+    renderDestructive(body, ctx);
+  });
+  body.querySelectorAll('.js-dest-sname').forEach(el => {
+    el.addEventListener('change', () => {
+      const i = parseInt(el.dataset.idx, 10);
+      if (localState.destStresses[i]) {
+        localState.destStresses[i].name = el.value.trim() || `S${i + 1}`;
+        initGrid(localState.destRows);
+        run();
+      }
+    });
+  });
+  body.querySelectorAll('.js-dest-suse').forEach(el => {
+    el.addEventListener('change', run);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); run(); }
+    });
   });
   ['#dest-path', '#dest-dir', '#dest-conf'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('change', run);

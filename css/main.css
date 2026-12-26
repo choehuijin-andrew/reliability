@@ -1356,7 +1356,15 @@ select {
   background: var(--bg-tertiary);
 }
 .rbd-svg-wrap svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
-.rbd-block-list { display: flex; flex-direction: column; gap: 0.55rem; margin-bottom: 0.75rem; }
+.rbd-block-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
 .rbd-block-card {
   border: 1px solid var(--border-color);
   border-radius: 10px;

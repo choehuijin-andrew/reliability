@@ -365,6 +365,8 @@ function renderGrowthTab(body, shellContainer, ctx) {
         ? '목표 달성 완료'
         : res.projection.status === 'projected'
         ? `목표 T_goal ≈ ${fmtInt(res.projection.tGoal)}${unitShort}`
+        : res.projection.status === 'unrealistic'
+        ? '현실적 도달 불가 (100만 배 초과)'
         : 'β≥1 도달 불가';
 
       const formulaHtml =
@@ -497,7 +499,18 @@ function renderGrowthTab(body, shellContainer, ctx) {
   body.querySelector('#rg-term').addEventListener('change', (e) => {
     localState.growthTermType = e.target.value;
     const tIn = body.querySelector('#rg-total-t');
-    if (tIn) tIn.disabled = localState.growthTermType === 'failure_terminated';
+    if (tIn) {
+      tIn.disabled = localState.growthTermType === 'failure_terminated';
+      if (localState.growthTermType === 'time_terminated') {
+        const raw = _growthHot ? _growthHot.getData() : localState.growthRows;
+        const maxT = Math.max(0, ...raw.map(r => parseNumericCell(r?.[0])).filter(v => Number.isFinite(v) && v > 0));
+        const curT = parseFloat(tIn.value);
+        if (maxT > 0 && (!Number.isFinite(curT) || curT < maxT)) {
+          tIn.value = String(maxT);
+          localState.growthTotalTime = maxT;
+        }
+      }
+    }
     run();
   });
   body.querySelector('#rg-add-row').addEventListener('click', () => {
@@ -517,14 +530,25 @@ function renderGrowthTab(body, shellContainer, ctx) {
   body.querySelector('#rg-paste').addEventListener('click', () => {
     openPasteModal({
       title: '누적 고장 시점 붙여넣기',
-      placeholder: '120\n290\n510\n820',
+      placeholder: '120\n290\n510\n820 (또는 순번\\t시간 2열)',
       onApply: (text) => {
         const parsed = parseTabularText(text);
         if (parsed.rows.length > 0 && _growthHot) {
-          const copy = parsed.rows.map(r => [r[0]]);
+          let useCol = 0;
+          const twoColRows = parsed.rows.filter(r => r.length >= 2 && Number.isFinite(parseNumericCell(r[1])) && parseNumericCell(r[1]) > 0);
+          if (twoColRows.length >= Math.max(2, parsed.rows.length * 0.8)) {
+            const col0Seq = twoColRows.every((r, idx) => {
+              const v0 = parseNumericCell(r[0]);
+              return !Number.isFinite(v0) || (Number.isInteger(v0) && Math.abs(v0 - (idx + 1)) <= 1);
+            });
+            if (col0Seq) useCol = 1;
+          }
+          const copy = parsed.rows.map(r => [r[useCol] ?? r[0]]);
           localState.growthRows = copy;
           initGrid(copy);
-          showToast(`${copy.length}개 행을 불러와 분석했습니다.`);
+          showToast(useCol === 1
+            ? `2열(누적 고장 시점)을 자동 인식해 ${copy.length}개 행을 불러왔습니다.`
+            : `${copy.length}개 행을 불러와 분석했습니다.`);
           run();
         }
       },
@@ -705,6 +729,8 @@ function renderRbdTab(body, shellContainer, ctx) {
     return `<div class="rbd-block-card${idx === bnIdx ? ' is-bottleneck' : ''}" data-bidx="${idx}">
       <div class="rbd-block-head">
         <input type="text" class="js-rbd-f" data-idx="${idx}" data-field="name" value="${escHtml(st.name)}" aria-label="블록 이름">
+        <button type="button" class="btn btn-secondary btn-xs js-rbd-move" data-idx="${idx}" data-dir="-1" title="위로 이동"${idx === 0 ? ' disabled' : ''}>↑</button>
+        <button type="button" class="btn btn-secondary btn-xs js-rbd-move" data-idx="${idx}" data-dir="1" title="아래로 이동"${idx === localState.stages.length - 1 ? ' disabled' : ''}>↓</button>
         <button type="button" class="btn btn-secondary btn-xs js-rbd-del" data-idx="${idx}"${localState.stages.length <= 1 ? ' disabled' : ''}>삭제</button>
       </div>
       <div class="rbd-block-grid">
@@ -760,7 +786,7 @@ function renderRbdTab(body, shellContainer, ctx) {
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;margin:0.65rem 0 0.45rem">
-          <strong style="font-size:0.84rem">직렬 스테이지 목록 (${localState.stages.length}개)</strong>
+          <strong id="rbd-stage-count" style="font-size:0.84rem">직렬 스테이지 목록 (${localState.stages.length}개)</strong>
           <button type="button" id="rbd-add-block" class="btn btn-secondary btn-xs">+ 블록 추가</button>
         </div>
         <div id="rbd-blocks" class="rbd-block-list"></div>
@@ -792,9 +818,34 @@ function renderRbdTab(body, shellContainer, ctx) {
             else { localState.stages[i].n = Math.max(3, localState.stages[i].n || 3); localState.stages[i].k = Math.min(localState.stages[i].n, Math.max(2, localState.stages[i].k || 2)); }
           }
           paintBlocks();
+        } else if (f === 'n') {
+          const nVal = Math.max(2, Math.min(20, Math.round(parseFloat(el.value)) || 2));
+          localState.stages[i].n = nVal;
+          if (localState.stages[i].config === 'k_of_n') {
+            localState.stages[i].k = Math.min(nVal, Math.max(1, localState.stages[i].k || 1));
+          }
+          paintBlocks();
         } else {
           localState.stages[i][f] = parseFloat(el.value);
         }
+        run();
+      });
+      if (el.tagName === 'INPUT' && el.type === 'number') {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); el.dispatchEvent(new Event('change')); }
+        });
+      }
+    });
+    blocksWrap.querySelectorAll('.js-rbd-move').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const i = parseInt(btn.dataset.idx, 10);
+        const dir = parseInt(btn.dataset.dir, 10);
+        const j = i + dir;
+        if (j < 0 || j >= localState.stages.length) return;
+        const tmp = localState.stages[i];
+        localState.stages[i] = localState.stages[j];
+        localState.stages[j] = tmp;
+        paintBlocks();
         run();
       });
     });
@@ -810,6 +861,8 @@ function renderRbdTab(body, shellContainer, ctx) {
 
   let lastBottleneckIdx = -1;
   const paintBlocks = () => {
+    const cntEl = body.querySelector('#rbd-stage-count');
+    if (cntEl) cntEl.textContent = `직렬 스테이지 목록 (${localState.stages.length}개)`;
     blocksWrap.innerHTML = localState.stages.map((st, idx) => renderBlockEditor(st, idx, lastBottleneckIdx)).join('');
     bindBlockInputs();
   };

@@ -188,6 +188,14 @@ export const Charts = {
       if (lower === (p.isBlack ? '#1e293b' : '#e2e8f0')) return p.isBlack ? '#e2e8f0' : '#1e293b';
       const idx = prevPalette.indexOf(lower);
       if (idx !== -1) return nextPalette[idx];
+      // 8자리 hex+alpha (#rrggbbaa) 앞 6자리 스왑 지원
+      if (/^#[0-9a-f]{8}$/.test(lower)) {
+        const base6 = lower.slice(0, 7);
+        const alpha2 = lower.slice(7);
+        const ai = prevPalette.indexOf(base6);
+        if (ai !== -1) return `${nextPalette[ai]}${alpha2}`;
+        if (base6 === prevAccent) return `${p.accent}${alpha2}`;
+      }
       return val;
     };
 

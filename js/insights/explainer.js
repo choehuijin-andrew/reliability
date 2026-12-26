@@ -1264,6 +1264,8 @@ export function explainReliabilityGrowth(res, unit = '시간') {
       implications.push(`목표 MTBF(${fmtIntKR(pr.targetMTBF)}${unit})는 현재 누적 시간(${fmtIntKR(res.totalTime)}${unit})에서 이미 달성했습니다.`);
     } else if (pr.status === 'projected') {
       implications.push(`목표 MTBF(${fmtIntKR(pr.targetMTBF)}${unit}) 도달 예상 누적 시간은 약 ${fmtIntKR(pr.tGoal)}${unit}(추가 +${fmtIntKR(pr.additionalTime)}${unit}, 예상 추가 고장 약 ${pr.expectedAdditionalFailures.toFixed(1)}건)입니다.`);
+    } else if (pr.status === 'unrealistic') {
+      implications.push(`현재 성장률(β = ${res.betaMLE.toFixed(3)})이 너무 완만하여 목표 MTBF(${fmtIntKR(pr.targetMTBF)}${unit}) 도달에 현재 누적 시간의 100만 배 이상이 필요합니다. 단순 연장 대신 설계 개선(FRACAS)이 필요합니다.`);
     } else {
       implications.push(`β ≥ 1 상태에서는 시험을 계속 연장해도 목표 MTBF(${fmtIntKR(pr.targetMTBF)}${unit})에 도달할 수 없습니다. 근본 원인 제거(설계 변경)가 선행되어야 합니다.`);
     }
@@ -1292,6 +1294,13 @@ export function explainReliabilityGrowth(res, unit = '시간') {
       level: 'info',
       title: '표본 부족으로 유의 성장 미확정',
       detail: `β 점추정은 1 미만이지만 ${confPct}% 상한(${res.betaCI[1].toFixed(3)})이 1을 포함합니다. 고장 이력이 더 누적되면 재평가하세요.`,
+    });
+  }
+  if (res.projection?.status === 'unrealistic') {
+    risks.push({
+      level: 'warning',
+      title: '목표 MTBF 현실적 도달 불가',
+      detail: `성장률(α = ${res.growthRate.toFixed(3)})이 매우 낮아 목표 MTBF 도달 예상 시간이 비현실적으로 큽니다. 고장 메커니즘 근본 개선으로 β를 낮추세요.`,
     });
   }
   if (!res.cvm.passed) {
