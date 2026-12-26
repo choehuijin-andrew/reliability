@@ -597,7 +597,33 @@ check('v2.4.2 polish: one-sided LCB gateHint branch, weibull3p beta badge, eager
   accViewSrc.includes('sp.latexSymbol || sp.symbol') &&
   fs.readFileSync('js/ui/main.js', 'utf8').includes("version: '2.4'") &&
   indexHtml.includes('version-pill">v2.4<') &&
-  indexHtml.includes('css/main.css?v=12')
+  indexHtml.includes('css/main.css?v=13')
+);
+
+const chartsSrc = fs.readFileSync('js/ui/charts.js', 'utf8');
+check('v2.4.3 UX & chart readability: resetDeg model/dropdown sync, ADT bootstrap footnote, ALT palette/extrapolation, ref lines, tick anti-overlap, number formats',
+  degSrc.includes("localState.model = 'auto';") &&
+  degSrc.includes("if (sel) sel.value = 'linear';") &&
+  degSrc.includes("if (modSel) modSel.value = 'auto';") &&
+  degSrc.includes('Parametric Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)') &&
+  !degSrc.includes('Parametric Bootstrap (300회)') &&
+  degSrc.includes("clipTailByCdf: true, cdf: pd.cdf, showB10Line: true") &&
+  chartsSrc.includes('altLinePalette') &&
+  chartsSrc.includes('사용 조건 외삽') &&
+  chartsSrc.includes('selectNonOverlappingProbTicks') &&
+  chartsSrc.includes('β = 1 (우발/마모 경계)') &&
+  chartsSrc.includes('B10 기준 (F=10%)') &&
+  chartsSrc.includes('현재 시험 조건') &&
+  chartsSrc.includes("usePointStyle: true") &&
+  chartsSrc.includes('autoZoomY') &&
+  chartsSrc.includes('xMin = null') &&
+  chartsSrc.includes("p.isBlack ? '#e2e8f0' : '#1e293b'") &&
+  accViewSrc.includes('fmtNum(nlDays, 1)') &&
+  accViewSrc.includes('currentPoint:') &&
+  warViewSrc.includes('fc-y-zoom') &&
+  warViewSrc.includes('warXMin') &&
+  warViewSrc.includes('▲ ${rt.rate.toFixed(2)}%') &&
+  cssSrc.includes('outline: 2px solid var(--danger)')
 );
 
 const tieIns = explainLifeAnalysis({

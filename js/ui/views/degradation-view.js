@@ -594,7 +594,7 @@ function renderGeneral(body, ctx) {
       Charts.drawDegradationPaths('deg-chart', res.units, localState.threshold, maxT, predictDegradationPath, unit);
       if (res.lifetimeDist?.plotData) {
         const pd = res.lifetimeDist.plotData;
-        Charts.drawLifeCurve('deg-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: 'F(t) 추정 불신뢰도', color: '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)' });
+        Charts.drawLifeCurve('deg-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: 'F(t) 추정 불신뢰도', color: '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)', clipTailByCdf: true, cdf: pd.cdf, showB10Line: true });
       }
       resEl.querySelectorAll('.js-deg-model').forEach(tr => {
         tr.addEventListener('click', () => {
@@ -608,9 +608,14 @@ function renderGeneral(body, ctx) {
       const resetDeg = () => {
         const s = GENERAL_SAMPLES.linear;
         localState.sampleKey = 'linear';
+        localState.model = 'auto';
         localState.threshold = s.threshold;
         localState.direction = s.direction;
         localState.generalRows = s.rows.map(r => r.slice());
+        const sel = body.querySelector('#deg-sample-sel');
+        if (sel) sel.value = 'linear';
+        const modSel = body.querySelector('#deg-mod');
+        if (modSel) modSel.value = 'auto';
         body.querySelector('#deg-thr').value = s.threshold;
         body.querySelector('#deg-dir').value = s.direction;
         initGrid(localState.generalRows);
@@ -1063,7 +1068,7 @@ function renderADT(body, ctx) {
               <div class="chart-container" style="height:240px"><canvas id="adt-cdf-chart"></canvas></div>
             </div>
           </div>
-          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Parametric Bootstrap (300회)</strong>을 켜면 회귀계수 공분산 샘플링 후 각 회차의 경험적 B10(10백분위수) 분포로 모델 오차가 반영된 구간을 산출합니다.</p>
+          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Parametric Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)</strong>을 켜면 회귀계수 공분산 샘플링 후 각 회차의 경험적 B10(10백분위수) 분포로 모델 오차가 반영된 구간을 산출합니다.</p>
         </div>
 
         <div class="seg-pane" data-pane="table">
@@ -1137,7 +1142,7 @@ function renderADT(body, ctx) {
       Charts.drawADTArrhenius('adt-arr-chart', res);
       if (res.distributionFit?.plotData) {
         const pd = res.distributionFit.plotData;
-        Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.confidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)' });
+        Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.confidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)', showB10Line: true, clipTailByCdf: true, cdf: pd.cdf });
       }
     } catch (e) {
       Charts.destroyAll();

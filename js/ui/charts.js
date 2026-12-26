@@ -47,6 +47,34 @@ function buildNiceLogTicks(minLog, maxLog) {
   return ticks;
 }
 
+function selectNonOverlappingProbTicks(tickObjs, minV, maxV) {
+  const inRange = tickObjs.filter(t => t.value >= minV - 0.3 && t.value <= maxV + 0.3);
+  if (inRange.length <= 2) return inRange;
+  const span = Math.max(0.5, maxV - minV);
+  const minGap = span * 0.078;
+  const priorityOrder = ['10%', '63.2%', '50%', '1%', '90%', '99%', '25%', '80%', '5%', '95%'];
+  const rank = (lbl) => {
+    const idx = priorityOrder.indexOf(lbl);
+    return idx === -1 ? 99 : idx;
+  };
+  const chosen = [];
+  const sortedByPrio = [...inRange].sort((a, b) => rank(a.label) - rank(b.label));
+  for (const cand of sortedByPrio) {
+    if (chosen.every(c => Math.abs(c.value - cand.value) >= minGap)) {
+      chosen.push(cand);
+    }
+  }
+  chosen.sort((a, b) => a.value - b.value);
+  return chosen.length >= 2 ? chosen : inRange;
+}
+
+function altLinePalette(isBlack) {
+  // 빨강(고장점), 주황(중단 중점), 초록(사용조건 마커)와 겹치지 않는 전용 팔레트
+  return isBlack
+    ? ['#38bdf8', '#c084fc', '#2dd4bf', '#f472b6', '#818cf8', '#60a5fa']
+    : ['#1e3a8a', '#7c3aed', '#0284c7', '#be185d', '#4338ca', '#0f766e'];
+}
+
 function computeTailMaxX(plotDatas = []) {
   let maxEff = 0;
   for (const pd of plotDatas) {
@@ -157,6 +185,7 @@ export const Charts = {
       const lower = val.toLowerCase();
       if (lower === prevAccent) return p.accent;
       if (lower === prevAccentBg.toLowerCase()) return p.accentBg;
+      if (lower === (p.isBlack ? '#1e293b' : '#e2e8f0')) return p.isBlack ? '#e2e8f0' : '#1e293b';
       const idx = prevPalette.indexOf(lower);
       if (idx !== -1) return nextPalette[idx];
       return val;
@@ -257,6 +286,7 @@ export const Charts = {
 
   drawOCCurve(canvasId, data, n, c, targetP = null, targetBeta = null) {
     const p = themePalette();
+    const maxP = data.length > 0 ? Number((data[data.length - 1].p * 100).toFixed(4)) : undefined;
     const datasets = [{
       label: `OC 곡선 (n=${n}, c=${c})`,
       data: data.map(d => ({ x: d.p * 100, y: d.pa * 100 })),
@@ -265,6 +295,7 @@ export const Charts = {
       fill: true,
       tension: 0.25,
       pointRadius: 0,
+      pointStyle: 'line',
       borderWidth: 2.2,
     }];
     if (targetP !== null && targetBeta !== null) {
@@ -274,6 +305,7 @@ export const Charts = {
         borderColor: p.red,
         backgroundColor: p.red,
         pointRadius: 6,
+        pointStyle: 'circle',
         showLine: false,
       });
     }
@@ -281,7 +313,9 @@ export const Charts = {
       type: 'line',
       data: { datasets },
       options: baseOptions('로트 불량률 (%)', '합격 확률 Pa (%)', {
+        xScale: { min: 0, ...(Number.isFinite(maxP) && maxP > 0 ? { max: maxP } : {}) },
         yScale: { min: 0, max: 100 },
+        plugins: { legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } } },
       }),
     });
   },
@@ -296,6 +330,7 @@ export const Charts = {
       fill: false,
       tension: 0.25,
       pointRadius: 0,
+      pointStyle: 'line',
       borderWidth: 2.4,
     }];
     if (highlightPoint) {
@@ -305,37 +340,54 @@ export const Charts = {
         borderColor: p.red,
         backgroundColor: p.red,
         pointRadius: 7,
+        pointStyle: 'circle',
         showLine: false,
       });
     }
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
-      options: baseOptions(xLabel, yLabel, { yScale: { min: 0, grace: '12%' } }),
+      options: baseOptions(xLabel, yLabel, {
+        yScale: { min: 0, grace: '12%' },
+        plugins: { legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } } },
+      }),
     });
   },
 
-  drawAFvsStress(canvasId, data, xLabel) {
+  drawAFvsStress(canvasId, data, xLabel, { currentPoint = null } = {}) {
     const p = themePalette();
+    const datasets = [{
+      label: '가속계수 (AF)',
+      data: data.map(d => ({ x: d.stress, y: d.af })),
+      borderColor: p.amber,
+      backgroundColor: `${p.amber}22`,
+      fill: true,
+      tension: 0.25,
+      pointRadius: 2.5,
+      pointStyle: 'line',
+      borderWidth: 2.2,
+    }];
+    if (currentPoint && Number.isFinite(currentPoint.x) && Number.isFinite(currentPoint.y)) {
+      datasets.push({
+        label: '현재 시험 조건',
+        data: [{ x: currentPoint.x, y: currentPoint.y }],
+        borderColor: p.red,
+        backgroundColor: p.red,
+        pointRadius: 6.5,
+        pointStyle: 'circle',
+        showLine: false,
+      });
+    }
     this.createOrUpdate(canvasId, {
       type: 'line',
-      data: {
-        datasets: [{
-          label: '가속계수 (AF)',
-          data: data.map(d => ({ x: d.stress, y: d.af })),
-          borderColor: p.amber,
-          backgroundColor: `${p.amber}22`,
-          fill: true,
-          tension: 0.25,
-          pointRadius: 2.5,
-          borderWidth: 2.2,
-        }],
-      },
-      options: baseOptions(xLabel, '가속계수 AF (×)'),
+      data: { datasets },
+      options: baseOptions(xLabel, '가속계수 AF (×)', {
+        plugins: { legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } } },
+      }),
     });
   },
 
-  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, kmStep = null, verticalMarker = null, yMaxAuto = false, clipTailByCdf = false, cdf = null, showB10Line = false, targetB10 = null }) {
+  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, kmStep = null, verticalMarker = null, yMaxAuto = false, clipTailByCdf = false, cdf = null, showB10Line = false, targetB10 = null, xMin = null }) {
     const p = themePalette();
     const scaleY = yAsPercent ? 100 : 1;
     const xMaxCap = clipTailByCdf && Array.isArray(cdf) ? computeTailMaxX([{ x, cdf }]) : null;
@@ -420,9 +472,10 @@ export const Charts = {
       const b10Y = yTitle.includes('R(t)') ? 90 : 10;
       const xVals = pts(y).map(pt => pt.x);
       if (xVals.length >= 2) {
+        const startX = (Number.isFinite(xMin) && xMin > 0) ? Math.max(xVals[0], xMin) : xVals[0];
         datasets.push({
           label: yTitle.includes('R(t)') ? 'B10 기준 (R=90%)' : 'B10 기준 (F=10%)',
-          data: [{ x: xVals[0], y: b10Y }, { x: xVals[xVals.length - 1], y: b10Y }],
+          data: [{ x: startX, y: b10Y }, { x: xVals[xVals.length - 1], y: b10Y }],
           borderColor: `${p.muted}99`,
           borderWidth: 1.2,
           borderDash: [5, 5],
@@ -483,11 +536,14 @@ export const Charts = {
       yScaleCfg = { min: 0, max: Math.min(100, Math.max(1, maxVal * 1.25)) };
     }
 
+    const xScaleCfg = { type: 'logarithmic' };
+    if (Number.isFinite(xMin) && xMin > 0) xScaleCfg.min = xMin;
+
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
       options: baseOptions(formatTimeAxis(unit), yTitle || label, {
-        xScale: { type: 'logarithmic' },
+        xScale: xScaleCfg,
         yScale: yScaleCfg,
       }),
     });
@@ -540,13 +596,12 @@ export const Charts = {
         },
         yScale: {
           afterBuildTicks: (axis) => {
-            const minV = axis.min;
-            const maxV = axis.max;
-            const filtered = tickObjs.filter(t => t.value >= minV - 0.3 && t.value <= maxV + 0.3);
+            const filtered = selectNonOverlappingProbTicks(tickObjs, axis.min, axis.max);
             if (filtered.length >= 2) axis.ticks = filtered.map(t => ({ value: t.value }));
           },
           ticks: {
             color: p.muted,
+            autoSkip: false,
             callback: (val) => {
               const hit = tickObjs.find(t => Math.abs(t.value - val) < 0.03);
               return hit ? hit.label : val.toFixed(1);
@@ -796,15 +851,28 @@ export const Charts = {
   },
 
   drawMultiGroupContour(canvasId, groupItems) {
+    const p = themePalette();
     const palette = seriesPalette();
     const datasets = [];
     let labelX = '척도 모수 (η)';
     let labelY = '형상 모수 (β)';
+    let xMin = Infinity;
+    let xMax = -Infinity;
     groupItems.forEach((g, idx) => {
       const cd = g.result.contourData;
       if (!cd) return;
       labelX = cd.labelX;
       labelY = cd.labelY;
+      for (const pt of cd.contourPoints || []) {
+        if (Number.isFinite(pt.x)) {
+          if (pt.x < xMin) xMin = pt.x;
+          if (pt.x > xMax) xMax = pt.x;
+        }
+      }
+      if (Number.isFinite(cd.mleX)) {
+        if (cd.mleX < xMin) xMin = cd.mleX;
+        if (cd.mleX > xMax) xMax = cd.mleX;
+      }
       const color = palette[(g.colorIndex ?? idx) % palette.length];
       datasets.push({
         label: `그룹 ${g.name} (${Math.round(cd.confidence * 100)}%)`,
@@ -826,6 +894,19 @@ export const Charts = {
         showLine: false,
       });
     });
+    if (String(labelY || '').includes('β') && Number.isFinite(xMin) && Number.isFinite(xMax)) {
+      const pad = Math.max((xMax - xMin) * 0.05, Math.abs(xMax) * 0.02, 1e-6);
+      datasets.push({
+        label: 'β = 1 (우발/마모 경계)',
+        data: [{ x: xMin - pad, y: 1 }, { x: xMax + pad, y: 1 }],
+        borderColor: p.amber,
+        borderWidth: 1.5,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
     this.createOrUpdate(canvasId, {
       type: 'scatter',
       data: { datasets },
@@ -839,31 +920,48 @@ export const Charts = {
     const stroke = color || p.accent;
     const fill = color ? `${color}22` : p.accentBg;
     const star = color || p.red;
+    const datasets = [
+      {
+        label: groupName ? `그룹 ${groupName} (${Math.round(contourData.confidence * 100)}%)` : `${Math.round(contourData.confidence * 100)}% 공동 신뢰영역`,
+        data: contourData.contourPoints,
+        borderColor: stroke,
+        backgroundColor: fill,
+        showLine: true,
+        fill: true,
+        pointRadius: 0,
+        borderWidth: 2.2,
+      },
+      {
+        label: groupName ? `${groupName} MLE` : `MLE 추정치`,
+        data: [{ x: contourData.mleX, y: contourData.mleY }],
+        borderColor: star,
+        backgroundColor: star,
+        pointRadius: 6.5,
+        pointStyle: 'star',
+        showLine: false,
+      },
+    ];
+    if (String(contourData.labelY || '').includes('β')) {
+      const xs = [...(contourData.contourPoints || []).map(pt => pt.x), contourData.mleX].filter(Number.isFinite);
+      if (xs.length > 0) {
+        const xMin = Math.min(...xs);
+        const xMax = Math.max(...xs);
+        const pad = Math.max((xMax - xMin) * 0.05, Math.abs(xMax) * 0.02, 1e-6);
+        datasets.push({
+          label: 'β = 1 (우발/마모 경계)',
+          data: [{ x: xMin - pad, y: 1 }, { x: xMax + pad, y: 1 }],
+          borderColor: p.amber,
+          borderWidth: 1.5,
+          borderDash: [6, 4],
+          pointRadius: 0,
+          showLine: true,
+          fill: false,
+        });
+      }
+    }
     this.createOrUpdate(canvasId, {
       type: 'scatter',
-      data: {
-        datasets: [
-          {
-            label: groupName ? `그룹 ${groupName} (${Math.round(contourData.confidence * 100)}%)` : `${Math.round(contourData.confidence * 100)}% 공동 신뢰영역`,
-            data: contourData.contourPoints,
-            borderColor: stroke,
-            backgroundColor: fill,
-            showLine: true,
-            fill: true,
-            pointRadius: 0,
-            borderWidth: 2.2,
-          },
-          {
-            label: groupName ? `${groupName} MLE` : `MLE 추정치`,
-            data: [{ x: contourData.mleX, y: contourData.mleY }],
-            borderColor: star,
-            backgroundColor: star,
-            pointRadius: 6.5,
-            pointStyle: 'star',
-            showLine: false,
-          },
-        ],
-      },
+      data: { datasets },
       options: baseOptions(contourData.labelX, contourData.labelY),
     });
   },
@@ -923,9 +1021,15 @@ export const Charts = {
         showLine: false,
       });
     }
+    const transformWithSpec = (spec, val) => {
+      if (spec.type === 'reciprocal_k') return 1000 / (val + 273.15);
+      if (spec.type === 'log') return Math.log(val);
+      if (spec.type === 'reciprocal') return 1 / val;
+      return val;
+    };
     const groupAFs = altResult.useCondition?.groupAFs || [];
     if (altResult.stressSpecs.length >= 2 && groupAFs.length >= 2) {
-      const palette = seriesPalette();
+      const palette = altLinePalette(p.isBlack);
       const bySec = new Map();
       for (const g of groupAFs) {
         const key = g.rawStresses.slice(1).join(' / ');
@@ -960,9 +1064,47 @@ export const Charts = {
       });
     }
     if (altResult.useCondition) {
+      const xUse = transform(altResult.useCondition.useValues[0]);
+      const yUse = altResult.useCondition.locationLog;
+      if (altResult.stressSpecs.length === 1 && linePts.length >= 2) {
+        const nearest = Math.abs(linePts[0].x - xUse) <= Math.abs(linePts[linePts.length - 1].x - xUse)
+          ? linePts[0]
+          : linePts[linePts.length - 1];
+        datasets.push({
+          label: '사용 조건 외삽',
+          data: [nearest, { x: xUse, y: yUse }],
+          borderColor: p.green,
+          borderWidth: 1.8,
+          borderDash: [6, 4],
+          pointRadius: 0,
+          showLine: true,
+          fill: false,
+        });
+      } else if (altResult.stressSpecs.length >= 2 && Number.isFinite(altResult.a0) && Array.isArray(altResult.aCoefs)) {
+        const testXs = linePts.map(pt => pt.x);
+        const secContrib = altResult.stressSpecs.slice(1).reduce((sum, sp, i) => {
+          const uv = altResult.useCondition.useValues[i + 1];
+          return sum + altResult.aCoefs[i + 1] * transformWithSpec(sp, uv);
+        }, 0);
+        const xNodes = [...new Set([Math.min(...testXs), Math.max(...testXs), xUse])].sort((a, b) => a - b);
+        const extrapPts = xNodes.map(xv => ({
+          x: xv,
+          y: altResult.a0 + altResult.aCoefs[0] * xv + secContrib,
+        }));
+        datasets.push({
+          label: '사용 조건 외삽선',
+          data: extrapPts,
+          borderColor: p.green,
+          borderWidth: 1.8,
+          borderDash: [6, 4],
+          pointRadius: 0,
+          showLine: true,
+          fill: false,
+        });
+      }
       datasets.push({
         label: `사용 조건 (${altResult.useCondition.useValues[0]})`,
-        data: [{ x: transform(altResult.useCondition.useValues[0]), y: altResult.useCondition.locationLog }],
+        data: [{ x: xUse, y: yUse }],
         borderColor: p.green,
         backgroundColor: p.green,
         pointRadius: 7,
@@ -978,7 +1120,7 @@ export const Charts = {
     });
   },
 
-  drawWarrantyForecast(canvasId, monthly, mode = 'failures', intervalType = 'prediction') {
+  drawWarrantyForecast(canvasId, monthly, mode = 'failures', intervalType = 'prediction', { autoZoomY = false } = {}) {
     const p = themePalette();
     const keyMap = {
       failures: { v: 'failures', ci: 'failures_CI', pi: 'failures_PI', pg: 'failures_Plugin', title: '월별 예상 고장 (건)' },
@@ -1049,7 +1191,7 @@ export const Charts = {
       data: { labels, datasets },
       options: baseOptions('예측 월', cfg.title, {
         xScale: { type: 'category' },
-        yScale: { beginAtZero: true },
+        yScale: autoZoomY ? { beginAtZero: false, grace: '10%' } : { beginAtZero: true },
       }),
     });
   },
@@ -1122,12 +1264,13 @@ export const Charts = {
         });
       }
     });
+    const p = themePalette();
     datasets.push({
       label: `임계값 (${threshold})`,
       data: [{ x: 0, y: threshold }, { x: tMax, y: threshold }],
-      borderColor: CONSTANTS.CHART_COLORS.failure,
+      borderColor: p.isBlack ? '#e2e8f0' : '#1e293b',
       borderWidth: 2,
-      borderDash: [6, 4],
+      borderDash: [8, 4],
       pointRadius: 0,
       showLine: true,
       fill: false,
@@ -1367,6 +1510,18 @@ export const Charts = {
         fill: false,
       });
     }
+    if (tArr.length >= 2) {
+      datasets.push({
+        label: 'B10 기준 (F=10%)',
+        data: [{ x: tArr[0], y: 10 }, { x: tArr[tArr.length - 1], y: 10 }],
+        borderColor: `${p.muted}99`,
+        borderWidth: 1.3,
+        borderDash: [5, 5],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
@@ -1529,11 +1684,12 @@ export const Charts = {
           },
           yScale: {
             afterBuildTicks: (axis) => {
-              const filtered = tickObjs.filter(t => t.value >= axis.min - 0.3 && t.value <= axis.max + 0.3);
+              const filtered = selectNonOverlappingProbTicks(tickObjs, axis.min, axis.max);
               if (filtered.length >= 2) axis.ticks = filtered.map(t => ({ value: t.value }));
             },
             ticks: {
               color: p.muted,
+              autoSkip: false,
               callback: (val) => {
                 const hit = tickObjs.find(t => Math.abs(t.value - val) < 0.03);
                 return hit ? hit.label : val.toFixed(1);

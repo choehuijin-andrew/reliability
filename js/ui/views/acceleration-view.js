@@ -736,8 +736,11 @@ function renderDesign(body, ctx) {
       const kpiValue = dRes.goal === 'test_time' ? `${fmtNum(dRes.requiredTestTime, 1)} ${effUnit}`
         : dRes.goal === 'sample_size' ? (dRes.requiredSampleSize > 0 ? `${fmtInt(dRes.requiredSampleSize)} 개` : '100,000개 초과')
         : `${fmtInt(dRes.certifiedBxLife)} ${effUnit}`;
-      const nlDaysSub = (model === 'norris_landzberg' && dRes.goal === 'test_time' && afParams.fStress > 0)
-        ? `약 ${(dRes.requiredTestTime / afParams.fStress).toFixed(1)}일 (f=${afParams.fStress} cpd 기준)`
+      const nlDays = (model === 'norris_landzberg' && dRes.goal === 'test_time' && afParams.fStress > 0)
+        ? (dRes.requiredTestTime / afParams.fStress)
+        : null;
+      const nlDaysSub = nlDays !== null
+        ? `약 ${fmtNum(nlDays, 1)}일${nlDays >= 730 ? ` (${fmtNum(nlDays / 365, 1)}년)` : ''} (f=${afParams.fStress} cpd 기준)`
         : '';
 
       const advSum = body.querySelector('#acc-adv-sum');
@@ -876,7 +879,13 @@ function renderDesign(body, ctx) {
         : (model === 'coffin_manson' || model === 'norris_landzberg') ? '온도폭 ΔT (°C)'
         : model === 'inverse_power' ? '전압/하중 스트레스'
         : '시험 온도 (°C)';
-      Charts.drawAFvsStress('acc-af-chart', afCurve, afXLabel);
+      const curAfStress = model === 'peck' ? afParams.rhStress
+        : (model === 'coffin_manson' || model === 'norris_landzberg') ? afParams.dtStress
+        : model === 'inverse_power' ? afParams.vStress
+        : afParams.tStress;
+      Charts.drawAFvsStress('acc-af-chart', afCurve, afXLabel, {
+        currentPoint: Number.isFinite(curAfStress) && Number.isFinite(af) ? { x: curAfStress, y: af } : null,
+      });
       Charts.drawTradeoff('acc-trade-chart', tradeoff, {
         xLabel: '시료 수 (n)',
         yLabel: isCycleModel ? '필요 시험 사이클' : `필요 시험 시간 (${effUnit})`,

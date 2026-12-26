@@ -98,6 +98,7 @@ const localState = {
   usePoissonApprox: false,
   applySeasonality: false,
   cdfAutoZoom: true,
+  fcAutoZoom: false,
   nSims: 2000,
   futureSameMonth: false,
   startYearMonth: '',
@@ -635,13 +636,15 @@ function renderFittedStep(body, shellContainer, ctx) {
   bindCommonInteractions(body);
   const pd = fit.analysisResult?.plotData;
   const empPts = (prep.empiricalCDF || []).map(pt => ({ x: pt.age, y: pt.f }));
+  const firstEmpAge = empPts.length > 0 ? Math.min(...empPts.map(pt => pt.x).filter(v => Number.isFinite(v) && v > 0)) : NaN;
+  const warXMin = Number.isFinite(firstEmpAge) && firstEmpAge >= 1 ? firstEmpAge * 0.8 : null;
   const vMarker = localState.warrantyMonths ? { x: localState.warrantyMonths, label: `보증 기간 (${localState.warrantyMonths}개월)` } : null;
   const drawWarCdf = () => {
     if (!pd) return;
     Charts.drawLifeCurve('war-cdf', {
       x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper,
       label: 'F(t) 누적 고장률', color: '#ef4444', unit: '개월', yAsPercent: true, yTitle: 'F(t) (%)',
-      empiricalPoints: empPts, verticalMarker: vMarker, yMaxAuto: localState.cdfAutoZoom,
+      empiricalPoints: empPts, verticalMarker: vMarker, yMaxAuto: localState.cdfAutoZoom, xMin: warXMin,
     });
   };
   drawWarCdf();
@@ -821,7 +824,7 @@ function renderForecastStep(body) {
           const intensity = Math.min(1, rt.rate / hmMaxRate);
           const alpha = (0.06 + intensity * 0.44).toFixed(2);
           const bgStyle = rt.anomaly ? '' : ` style="background:rgba(239,68,68,${alpha})"`;
-          return `<td class="${rt.anomaly ? 'hm-anomaly' : ''}"${bgStyle} title="${rt.anomaly ? '이상 배치 (평균+2σ 초과)' : ''}">${rt.rate.toFixed(2)}%</td>`;
+          return `<td class="${rt.anomaly ? 'hm-anomaly' : ''}"${bgStyle} title="${rt.anomaly ? '이상 배치 (평균+2σ 초과)' : ''}">${rt.anomaly ? `▲ ${rt.rate.toFixed(2)}%` : `${rt.rate.toFixed(2)}%`}</td>`;
         }).join('')
       }</tr>`).join('')
     }</tbody></table></div>` : '';
@@ -856,12 +859,18 @@ function renderForecastStep(body) {
         <div class="seg-pane active" data-pane="trend">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem">
             <h4 class="chart-title" style="margin:0">예측 추이 (${bandName === 'PI' ? termHelp('PI', 'Prediction Interval: 모수 추정 불확실성과 미래 우발 변동을 모두 반영한 실제 발생 범위입니다.') : bandName === 'Plug-in' ? termHelp('Plug-in', '분포 모수를 고정한 상태에서 미래 고장수의 우발 변동만 반영한 구간입니다.') : termHelp('CI', 'Expected CI: 모수 추정 불확실성만 반영한 기대값 범위입니다.')} / 기대값 ${termHelp('CI', '모수 추정 불확실성만 반영한 기대 고장수 범위입니다.')})</h4>
-            <select id="fc-mode" style="width:auto">
-              <option value="failures"${localState.chartMode === 'failures' ? ' selected' : ''}>월별 고장 건수</option>
-              <option value="cost"${localState.chartMode === 'cost' ? ' selected' : ''}>월별 비용</option>
-              <option value="cumFailures"${localState.chartMode === 'cumFailures' ? ' selected' : ''}>누적 고장 건수</option>
-              <option value="cumCost"${localState.chartMode === 'cumCost' ? ' selected' : ''}>누적 비용</option>
-            </select>
+            <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap">
+              <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.75rem;cursor:pointer;margin:0;white-space:nowrap">
+                <input type="checkbox" id="fc-y-zoom"${localState.fcAutoZoom ? ' checked' : ''} style="width:auto">
+                Y축 자동 확대
+              </label>
+              <select id="fc-mode" style="width:auto">
+                <option value="failures"${localState.chartMode === 'failures' ? ' selected' : ''}>월별 고장 건수</option>
+                <option value="cost"${localState.chartMode === 'cost' ? ' selected' : ''}>월별 비용</option>
+                <option value="cumFailures"${localState.chartMode === 'cumFailures' ? ' selected' : ''}>누적 고장 건수</option>
+                <option value="cumCost"${localState.chartMode === 'cumCost' ? ' selected' : ''}>누적 비용</option>
+              </select>
+            </div>
           </div>
           <div class="chart-container" style="height:290px"><canvas id="war-fc-chart"></canvas></div>
           <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
@@ -923,7 +932,7 @@ function renderForecastStep(body) {
         </div>
 
         <div class="seg-pane" data-pane="heatmap">
-          <h4 class="chart-title">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · 빨간 강조: 평균+2σ 이상치)</h4>
+          <h4 class="chart-title">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · ▲ 빨간 테두리: 평균+2σ 이상치)</h4>
           ${hmHtml}
         </div>
         ${renderAuditMeta([
@@ -939,11 +948,15 @@ function renderForecastStep(body) {
     initSegmentTabs(outEl, (paneId) => {
       if (paneId === 'trend' || paneId === 'season') Charts.resizeAll();
     });
-    Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType);
+    Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType, { autoZoomY: localState.fcAutoZoom });
     if (localState.seasonality) Charts.drawSeasonality('war-season-chart', localState.seasonality);
     outEl.querySelector('#fc-mode').addEventListener('change', (e) => {
       localState.chartMode = e.target.value;
-      Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType);
+      Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType, { autoZoomY: localState.fcAutoZoom });
+    });
+    outEl.querySelector('#fc-y-zoom')?.addEventListener('change', (e) => {
+      localState.fcAutoZoom = Boolean(e.target.checked);
+      Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType, { autoZoomY: localState.fcAutoZoom });
     });
   };
 
