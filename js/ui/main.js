@@ -35,6 +35,12 @@ import {
   getSessionSnapshot as getDegradationSnap,
   restoreSessionSnapshot as restoreDegradationSnap,
 } from './views/degradation-view.js';
+import {
+  mountSystemView,
+  unmountSystemView,
+  getSessionSnapshot as getSystemSnap,
+  restoreSessionSnapshot as restoreSystemSnap,
+} from './views/system-view.js';
 
 const VIEWS = {
   guide: { mount: mountGuideView, unmount: unmountGuideView },
@@ -67,6 +73,12 @@ const VIEWS = {
     unmount: unmountDegradationView,
     getSnap: getDegradationSnap,
     restoreSnap: restoreDegradationSnap,
+  },
+  system: {
+    mount: mountSystemView,
+    unmount: unmountSystemView,
+    getSnap: getSystemSnap,
+    restoreSnap: restoreSystemSnap,
   },
 };
 

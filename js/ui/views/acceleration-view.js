@@ -1322,7 +1322,8 @@ function renderALTAnalysis(body, ctx) {
         <div class="seg-pane" data-pane="formula">
           <div class="formula-section">${formulaHtml}</div>
         </div>
-        <div style="margin-top:0.85rem;display:flex;justify-content:flex-end">
+        <div style="margin-top:0.85rem;display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap">
+          <button type="button" id="alt-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>
           <button type="button" id="alt-apply-design" class="btn btn-secondary btn-sm">
             추정 파라미터를 가속 시험 설계에 적용 →
           </button>
@@ -1343,6 +1344,20 @@ function renderALTAnalysis(body, ctx) {
       });
       Charts.drawALTPlot('alt-plot-chart', result, unit);
 
+      resEl.querySelector('#alt-to-rbd')?.addEventListener('click', () => {
+        const block = {
+          name: `ALT (${modelTitle})`,
+          distribution: result.distribution,
+        };
+        if (result.distribution === 'weibull') {
+          block.eta = result.useCondition?.etaOrMedian;
+          block.beta = result.beta;
+        } else {
+          block.mu = result.useCondition?.locationLog;
+          block.sigma = result.sigma;
+        }
+        ctx.navigateTo('system', 'rbd', { addBlock: block });
+      });
       resEl.querySelector('#alt-apply-design').addEventListener('click', () => {
         const thermal = result.stressParameters.find(s => s.type === 'reciprocal_k');
         const power = result.stressParameters.find(s => s.type === 'log');

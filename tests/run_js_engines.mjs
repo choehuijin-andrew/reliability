@@ -10,6 +10,7 @@ import * as LA from '../js/engines/life-analysis.js';
 import * as ALT from '../js/engines/alt-analysis.js';
 import * as W from '../js/engines/warranty.js';
 import * as DEG from '../js/engines/degradation.js';
+import * as RBD from '../js/engines/system-rbd.js';
 import { computeModifiedAD, computeKaplanMeier, computeMedianRanks } from '../js/core/inference.js';
 import { normalizeObservations, Weibull, computeAICc } from '../js/core/distributions.js';
 import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife, buildNevadaFromDates, normalizeNevadaPasteRows } from '../js/core/parser.js';
@@ -873,6 +874,37 @@ out.destructive = {
     data: ddSqrt,
     ea: ddSqrtRes.Ea, sigma: ddSqrtRes.sigma, r2: ddSqrtRes.r2, b10: ddSqrtRes.bxLife.B10,
   },
+};
+
+// 12. Phase 3 (v3.0) System RBD & Allocation cross-verification cases
+const rbdStages = [
+  { name: 'MCU', distribution: 'weibull', config: 'series', n: 1, k: 1, eta: 90000, beta: 1.8, weight: 1 },
+  { name: 'Cap', distribution: 'weibull', config: 'parallel', n: 2, k: 1, eta: 42000, beta: 2.2, weight: 1 },
+  { name: 'Fan', distribution: 'weibull', config: 'k_of_n', n: 3, k: 2, eta: 36000, beta: 2.5, weight: 1 },
+  { name: 'PSU', distribution: 'exponential', config: 'parallel', n: 2, k: 1, mttf: 50000, weight: 2 },
+  { name: 'Seal', distribution: 'lognormal', config: 'series', n: 1, k: 1, mu: 10.8, sigma: 0.5, weight: 1 },
+];
+const rbdArinc = RBD.analyzeSystemRBD(rbdStages, { missionTime: 10000, targetSysR: 0.90, allocationMethod: 'arinc' });
+const rbdWeighted = RBD.analyzeSystemRBD(rbdStages, { missionTime: 10000, targetSysR: 0.90, allocationMethod: 'weighted' });
+out.systemRbd = {
+  missionTime: 10000,
+  targetSysR: 0.90,
+  rSysMission: rbdArinc.rSysMission,
+  b10: rbdArinc.bxLife.B10,
+  mttf: rbdArinc.mttf,
+  bottleneckName: rbdArinc.bottleneckStage.name,
+  arincStages: rbdArinc.stages.map(s => ({
+    name: s.name,
+    rUnit: s.rUnitMission,
+    rStage: s.rStageMission,
+    ibStage: s.birnbaumStage,
+    ibUnit: s.birnbaumUnit,
+    icrStage: s.criticalityStage,
+    targetStageR: s.targetStageR,
+    targetUnitR: s.targetUnitR,
+    targetUnitB10: s.targetUnitB10,
+  })),
+  weightedTargetProd: rbdWeighted.stages.reduce((p, s) => p * s.targetStageR, 1),
 };
 
 console.log(JSON.stringify(out));

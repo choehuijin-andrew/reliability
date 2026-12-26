@@ -13,6 +13,7 @@ import sys
 import numpy as np
 from scipy import stats
 from scipy.optimize import minimize, minimize_scalar
+from scipy.integrate import quad
 from scipy.special import gamma as sp_gamma
 import reliability.Fitters as RF
 import reliability.ALT_fitters as RAF
@@ -1173,6 +1174,53 @@ def main():
     check("Destructive Arrhenius sqrt recovers time-equivalent Ea ≈ 0.60 (2× factor)",
           abs(dq["ea"] - 0.60) < 0.03 and dq["r2"] > 0.98 and dq["b10"]["estimate"] > 0,
           f"arrSqrt={dq}")
+
+    # ── Group 12: Phase 3 (v3.0) System RBD & Allocation vs SciPy ──
+    print("\n[12] Phase 3 (v3.0) System RBD & Goal Allocation Cross-Verification")
+    rb = js["systemRbd"]
+    tM = rb["missionTime"]
+    def py_rbd_r(t):
+        if t <= 0:
+            return 1.0
+        r_mcu = math.exp(-((t / 90000.0) ** 1.8))
+        r_cap_u = math.exp(-((t / 42000.0) ** 2.2))
+        r_cap = 1.0 - (1.0 - r_cap_u) ** 2
+        r_fan_u = math.exp(-((t / 36000.0) ** 2.5))
+        r_fan = 3.0 * (r_fan_u ** 2) * (1.0 - r_fan_u) + (r_fan_u ** 3)
+        r_psu_u = math.exp(-t / 50000.0)
+        r_psu = 1.0 - (1.0 - r_psu_u) ** 2
+        r_seal = float(stats.norm.sf((math.log(t) - 10.8) / 0.5))
+        return r_mcu * r_cap * r_fan * r_psu * r_seal
+
+    py_rsys = py_rbd_r(tM)
+    py_mttf, _ = quad(py_rbd_r, 0.0, 1e7, limit=200)
+    r_at_b10 = py_rbd_r(rb["b10"])
+    check("System RBD R_sys(t_M), B10, and MTTF match scipy.integrate.quad",
+          abs(rb["rSysMission"] - py_rsys) < 1e-10 and
+          abs(r_at_b10 - 0.90) < 1e-6 and
+          rel_err(rb["mttf"], py_mttf) < 1e-3,
+          f"rSys=({rb['rSysMission']:.6f},{py_rsys:.6f}), r@B10={r_at_b10:.6f}, mttf=({rb['mttf']:.1f},{py_mttf:.1f})")
+
+    # Check 2-of-3 Fan Birnbaum unit derivative = 6 * r * (1 - r)
+    fan_s = next(s for s in rb["arincStages"] if s["name"] == "Fan")
+    py_fan_deriv = 6.0 * fan_s["rUnit"] * (1.0 - fan_s["rUnit"])
+    py_fan_ib_unit = fan_s["ibStage"] * py_fan_deriv
+    target_prod = 1.0
+    for s in rb["arincStages"]:
+        target_prod *= s["targetStageR"]
+    check("System RBD Birnbaum 2-of-3 derivative & allocation product identity",
+          abs(fan_s["ibUnit"] - py_fan_ib_unit) < 1e-9 and
+          abs(target_prod - rb["targetSysR"]) < 1e-9 and
+          abs(rb["weightedTargetProd"] - rb["targetSysR"]) < 1e-9,
+          f"fanIb=({fan_s['ibUnit']:.6f},{py_fan_ib_unit:.6f}), prod={target_prod:.9f}")
+
+    # Check target unit B10 back-check for MCU (Weibull)
+    mcu_s = next(s for s in rb["arincStages"] if s["name"] == "MCU")
+    py_mcu_eta = tM / ((-math.log(mcu_s["targetUnitR"])) ** (1.0 / 1.8))
+    py_mcu_b10 = py_mcu_eta * ((-math.log(0.9)) ** (1.0 / 1.8))
+    check("System RBD ARINC target unit B10 back-solves exactly for Weibull",
+          rel_err(mcu_s["targetUnitB10"], py_mcu_b10) < 1e-6,
+          f"js={mcu_s['targetUnitB10']:.2f}, py={py_mcu_b10:.2f}")
 
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")

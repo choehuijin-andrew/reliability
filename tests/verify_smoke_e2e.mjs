@@ -32,6 +32,7 @@ import {
   analyzeSeasonality,
 } from '../js/engines/warranty.js';
 import { analyzeGeneral, analyzeADT, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
+import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import {
   explainSamplePlan,
   explainAccelerationDesign,
@@ -44,6 +45,7 @@ import {
   explainADT,
   explainBurnIn,
   explainDestructiveDegradation,
+  explainSystemRBD,
 } from '../js/insights/explainer.js';
 import { computeReliabilityRates } from '../js/ui/components.js';
 
@@ -377,6 +379,21 @@ runScenario('DD-Single-Arrhenius-IPL-Peck', () => {
   const rP = analyzeDestructiveDegradation(pData, { threshold: 60, direction: 'decreasing', stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 30 }, { name: '습도', type: 'log', useVal: 50 }] });
   const allClean = [rS, rA, rI, rP].every(res => res.bxLife?.B10?.estimate > 0 && noBadTokens(explainDestructiveDegradation(res, '시간')));
   ok('DD-Single-Arrhenius-IPL-Peck: all 4 modes valid & clean', allClean);
+});
+
+// ── Phase 3 (v3.0) System RBD E2E ──
+runScenario('RBD-Mixed-And-Allocation', () => {
+  const res = analyzeSystemRBD([
+    { name: 'MCU', distribution: 'weibull', config: 'series', eta: 90000, beta: 1.8 },
+    { name: 'Cap', distribution: 'weibull', config: 'parallel', n: 2, eta: 42000, beta: 2.2 },
+    { name: 'Fan', distribution: 'weibull', config: 'k_of_n', n: 3, k: 2, eta: 36000, beta: 2.5 },
+    { name: 'PSU', distribution: 'exponential', config: 'parallel', n: 2, mttf: 50000 },
+    { name: 'Seal', distribution: 'lognormal', config: 'series', mu: 10.8, sigma: 0.5 },
+  ], { missionTime: 10000, targetSysR: 0.90, allocationMethod: 'arinc' });
+  const ins = explainSystemRBD(res, '시간');
+  ok('RBD-Mixed-And-Allocation: valid R_sys, B10, MTTF, bottleneck & clean insight',
+    res.rSysMission > 0 && res.rSysMission < 1 && res.bxLife.B10 > 0 && res.mttf > 0 && noBadTokens(ins)
+  );
 });
 
 console.log('\n==========================================');

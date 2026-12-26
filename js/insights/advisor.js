@@ -85,6 +85,19 @@ export const SCENARIOS = [
       { label: '파괴 열화 (Destructive)', subTab: 'destructive' },
     ],
   },
+  {
+    id: 'system_rbd',
+    icon: 'system',
+    title: '시스템 블록도(RBD) 신뢰도·목표 배분 및 성장 분석',
+    desc: '직렬·병렬·k-out-of-n 시스템의 R(t)·B10·병목(Birnbaum 중요도)을 계산하고 부품 목표 수명을 배분합니다.',
+    tab: 'system',
+    subTab: 'rbd',
+    badge: '시스템 · 성장',
+    quickLinks: [
+      { label: '시스템 RBD · 목표 배분', subTab: 'rbd' },
+      { label: '신뢰성 성장 (Crow-AMSAA)', subTab: 'growth' },
+    ],
+  },
 ];
 
 export const GLOSSARY = [
@@ -171,5 +184,11 @@ export const GLOSSARY = [
     short: '전단강도·인장력처럼 시료당 1회만 측정 가능한 파괴 시험의 단면 열화 분석',
     analogy: '동일 시료를 반복 추적할 수 없을 때 시점·스트레스별 분포 N(μ(t,S), σ²)에 직접 MLE를 적합합니다.',
     practicalTip: '2단계 ADT와 달리 가속 파라미터(Ea, n)와 잔차 σ 불확실성이 최종 F(t) 신뢰구간에 직접 반영됩니다.',
+  },
+  {
+    term: 'RBD & Birnbaum 중요도',
+    short: '직렬·병렬·k-out-of-n 신뢰성 블록도 및 각 부품이 시스템 신뢰도에 미치는 민감도',
+    analogy: 'Birnbaum 중요도(I_B)는 부품 1% 개선 시 시스템 개선폭이고, Criticality(I_CR)는 실제 고장 기여 비중입니다.',
+    practicalTip: 'I_CR이 가장 높은 병목 블록부터 설계 개선 또는 이중화(병렬/k-of-n)를 적용하면 효율이 극대화됩니다.',
   },
 ];

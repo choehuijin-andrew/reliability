@@ -20,10 +20,12 @@ import {
   explainCompetingRisks,
   explainBurnIn,
   explainDestructiveDegradation,
+  explainSystemRBD,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
 import { optimizeBurnIn, analyze as analyzeLife } from '../js/engines/life-analysis.js';
 import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
+import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
 import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta } from '../js/ui/components.js';
 
@@ -41,8 +43,8 @@ function check(name, cond, detail = '') {
 }
 
 console.log('\n[1] Insights & Advisor Unit Tests');
-check('SCENARIOS has 6 beginner cards', SCENARIOS.length === 6);
-check('GLOSSARY has 14 terms', GLOSSARY.length === 14);
+check('SCENARIOS has 7 cards', SCENARIOS.length === 7);
+check('GLOSSARY has 15 terms', GLOSSARY.length === 15);
 
 const srIns = explainSamplePlan('success_run', { confidence: 90, reliability: 99, allowedFailures: 0, nextCN: 388 }, { n: 230 });
 check('Sample plan warns on large n > 100', srIns.risks.some(r => r.level === 'warning'));
@@ -600,7 +602,7 @@ check('v2.4.2 polish: one-sided LCB gateHint branch, weibull3p beta badge, eager
   accViewSrc.includes('sp.latexSymbol || sp.symbol') &&
   fs.readFileSync('js/ui/main.js', 'utf8').includes("version: '2.4'") &&
   indexHtml.includes('version-pill">v2.4<') &&
-  indexHtml.includes('css/main.css?v=13')
+  /css\/main\.css\?v=\d+/.test(indexHtml)
 );
 
 const chartsSrc = fs.readFileSync('js/ui/charts.js', 'utf8');
@@ -727,6 +729,36 @@ check('Phase 2 Destructive Degradation UI, chart, and state isolation wired clea
   degSrc.includes('dest-cdf-chart') &&
   degSrc.includes('dest-to-acc') &&
   chartsSrc.includes('drawDestructivePaths')
+);
+
+// Phase 3 System RBD unit & static UI wiring checks
+const rbdUnitRes = analyzeSystemRBD([
+  { name: 'MCU', distribution: 'weibull', config: 'series', eta: 90000, beta: 1.8 },
+  { name: 'Fan', distribution: 'weibull', config: 'k_of_n', n: 3, k: 2, eta: 36000, beta: 2.5 },
+], { missionTime: 10000, targetSysR: 0.90, allocationMethod: 'arinc' });
+const rbdUnitIns = explainSystemRBD(rbdUnitRes, '시간');
+const sysViewSrc = fs.readFileSync('js/ui/views/system-view.js', 'utf8');
+const mainSrc = fs.readFileSync('js/ui/main.js', 'utf8');
+check('explainSystemRBD reports R_sys, B10, bottleneck, and comma formatting',
+  rbdUnitIns.headline.includes('시스템 신뢰도') &&
+  rbdUnitIns.headline.includes('B10') &&
+  rbdUnitIns.implications.some(l => l.includes('Birnbaum')),
+  rbdUnitIns.headline
+);
+check('Phase 3 System RBD tab, handoffs, charts, and CSS wired cleanly',
+  indexHtml.includes('data-tab="system"') &&
+  indexHtml.includes('css/main.css?v=14') &&
+  mainSrc.includes('system-view.js') &&
+  mainSrc.includes('system:') &&
+  sysViewSrc.includes('analyzeSystemRBD') &&
+  sysViewSrc.includes('ctx.state.unit') &&
+  sysViewSrc.includes('renderRbdSvg') &&
+  chartsSrc.includes('drawRbdCurves') &&
+  chartsSrc.includes('drawRbdImportance') &&
+  anaViewSrc.includes('ana-to-rbd') &&
+  accViewSrc.includes('alt-to-rbd') &&
+  degSrc.includes('adt-to-rbd') &&
+  cssSrc.includes('.rbd-svg-wrap')
 );
 
 console.log('\n==========================================');

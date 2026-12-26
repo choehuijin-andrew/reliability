@@ -2001,6 +2001,105 @@ export const Charts = {
       }),
     });
   },
+
+  drawRbdCurves(canvasId, rbdResult, unit = '시간') {
+    if (!rbdResult?.curve?.t?.length) return;
+    const p = themePalette();
+    const palette = seriesPalette();
+    const tArr = rbdResult.curve.t;
+    const datasets = [
+      {
+        label: '시스템 전체 R_sys(t)',
+        data: tArr.map((t, i) => ({ x: t, y: rbdResult.curve.rSys[i] * 100 })),
+        borderColor: p.accent,
+        backgroundColor: p.accentBg,
+        borderWidth: 2.8,
+        pointRadius: 0,
+        pointStyle: 'line',
+        fill: false,
+      },
+    ];
+    rbdResult.stages.forEach((st, idx) => {
+      const color = palette[(idx + 1) % palette.length];
+      datasets.push({
+        label: st.name,
+        data: tArr.map((t, i) => ({ x: t, y: rbdResult.curve.rStages[idx][i] * 100 })),
+        borderColor: color,
+        borderWidth: 1.6,
+        borderDash: [5, 4],
+        pointRadius: 0,
+        pointStyle: 'line',
+        fill: false,
+      });
+    });
+    const tMax = tArr[tArr.length - 1];
+    datasets.push({
+      label: `목표 R_sys* (${(rbdResult.targetSysR * 100).toFixed(1)}%)`,
+      data: [{ x: 0, y: rbdResult.targetSysR * 100 }, { x: tMax, y: rbdResult.targetSysR * 100 }],
+      borderColor: p.green,
+      borderWidth: 1.5,
+      borderDash: [6, 4],
+      pointRadius: 0,
+      pointStyle: 'line',
+      fill: false,
+    });
+    datasets.push({
+      label: `임무시간 t_M (${Math.round(rbdResult.missionTime).toLocaleString('ko-KR')})`,
+      data: [{ x: rbdResult.missionTime, y: 0 }, { x: rbdResult.missionTime, y: 100 }],
+      borderColor: p.amber,
+      borderWidth: 1.5,
+      borderDash: [4, 4],
+      pointRadius: 0,
+      pointStyle: 'line',
+      fill: false,
+    });
+
+    this.createOrUpdate(canvasId, {
+      type: 'line',
+      data: { datasets },
+      options: baseOptions(formatTimeAxis(unit), '신뢰도 R(t) (%)', {
+        xScale: { min: 0, max: tMax, ticks: { color: p.muted, callback: (v) => Number(v).toLocaleString('ko-KR') } },
+        yScale: { min: 0, max: 100 },
+        plugins: {
+          legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } },
+        },
+      }),
+    });
+  },
+
+  drawRbdImportance(canvasId, rbdResult) {
+    if (!rbdResult?.stages?.length) return;
+    const p = themePalette();
+    const labels = rbdResult.stages.map(s => s.name);
+    this.createOrUpdate(canvasId, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: 'Criticality 중요도 I_CR (%)',
+            data: rbdResult.stages.map(s => Number((s.criticalityStage * 100).toFixed(2))),
+            backgroundColor: rbdResult.stages.map(s => s.isBottleneck ? `${p.red}cc` : `${p.accent}aa`),
+            borderRadius: 4,
+          },
+          {
+            label: 'Birnbaum 중요도 I_B (%)',
+            data: rbdResult.stages.map(s => Number((s.birnbaumStage * 100).toFixed(2))),
+            backgroundColor: `${p.amber}99`,
+            borderRadius: 4,
+          },
+        ],
+      },
+      options: baseOptions('중요도 (%)', '', {
+        root: { indexAxis: 'y' },
+        xScale: { type: 'linear', min: 0, max: 100 },
+        yScale: { type: 'category' },
+        plugins: {
+          legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } } },
+        },
+      }),
+    });
+  },
 };
 
 export { normalPPF };

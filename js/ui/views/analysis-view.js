@@ -1544,6 +1544,7 @@ function renderInputTab(body, shellContainer, ctx) {
         <button type="button" id="ana-go-calc" class="btn btn-secondary btn-sm" style="flex:1">Bx · 잔여수명 계산기 →</button>
         ${(r.distribution === 'weibull' || r.distribution === 'weibull3p') ? `<button type="button" id="ana-to-wbx" class="btn btn-secondary btn-sm" style="flex:1">추정 β로 Bx 계획 →</button>` : ''}
         ${((r.distribution === 'weibull' && r.params?.beta < 1) || r.distribution === 'weibull_mixture') ? `<button type="button" id="ana-go-burnin" class="btn btn-secondary btn-sm" style="flex:1">번인 최적 시간 계산 →</button>` : ''}
+        ${['weibull', 'exponential', 'lognormal'].includes(r.distribution) ? `<button type="button" id="ana-to-rbd" class="btn btn-secondary btn-sm" style="flex:1">RBD 블록 추가 →</button>` : ''}
       </div>
       ${auditHtml}
     `;
@@ -1594,6 +1595,14 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.subTab = 'burnin';
       if (ctx.syncSubTab) ctx.syncSubTab('analysis', localState.subTab);
       renderShell(shellContainer, ctx);
+    });
+    sumEl.querySelector('#ana-to-rbd')?.addEventListener('click', () => {
+      const p = r.params || {};
+      const block = { name: `수명분석 (${DIST_LABELS_SHORT[r.distribution] || r.distribution})`, distribution: r.distribution };
+      if (r.distribution === 'weibull') { block.eta = p.alpha; block.beta = p.beta; }
+      else if (r.distribution === 'exponential') { block.mttf = r.mttf; }
+      else if (r.distribution === 'lognormal') { block.mu = p.mu; block.sigma = p.sigma; }
+      ctx.navigateTo('system', 'rbd', { addBlock: block });
     });
   };
 

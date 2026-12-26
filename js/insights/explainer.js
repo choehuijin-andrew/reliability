@@ -1160,3 +1160,73 @@ export function explainDestructiveDegradation(res, unit = '시간') {
     reportText: formatReportSummary({ title: '파괴 열화(Destructive Degradation) 분석 요약', metrics, headline, implications, risks }),
   };
 }
+
+// ──────────────────────────────────────────────────────────────
+// 12. 시스템 RBD & 목표 수명 배분 해설
+// ──────────────────────────────────────────────────────────────
+export function explainSystemRBD(res, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const fmtIntKR = (v) => (Number.isFinite(v) ? Math.round(v).toLocaleString('ko-KR') : '—');
+  const bn = res.bottleneckStage;
+  const cfgLabel = (s) => s.config === 'series' ? '단일 직렬' : s.config === 'parallel' ? `병렬 (1-of-${s.n})` : `${s.k}-of-${s.n} 중복`;
+
+  const headline = res.meetsTarget
+    ? `임무 시간 ${fmtIntKR(res.missionTime)}${unit}에서 시스템 신뢰도 R = ${(res.rSysMission * 100).toFixed(2)}%로 목표(${(res.targetSysR * 100).toFixed(1)}%)를 충족합니다 (시스템 B10 ≈ ${fmtIntKR(res.bxLife.B10)}${unit}).`
+    : `임무 시간 ${fmtIntKR(res.missionTime)}${unit}에서 시스템 신뢰도 R = ${(res.rSysMission * 100).toFixed(2)}%로 목표(${(res.targetSysR * 100).toFixed(1)}%)에 미달합니다. 최우선 병목은 '${bn.name}'입니다.`;
+
+  implications.push(
+    `시스템 기대 수명(MTTF)은 약 ${fmtIntKR(res.mttf)}${unit}, 임무 시간 내 예상 고장률은 약 ${fmtIntKR(res.ppmMission)} ppm(B1=${fmtIntKR(res.bxLife.B1)}${unit}, B50=${fmtIntKR(res.bxLife.B50)}${unit})입니다.`
+  );
+  implications.push(
+    `최우선 병목 스테이지 '${bn.name}'(${cfgLabel(bn)}): 스테이지 신뢰도 ${(bn.rStageMission * 100).toFixed(2)}%, Birnbaum 중요도 I_B = ${bn.birnbaumStage.toFixed(3)}, Criticality 중요도 I_CR = ${(bn.criticalityStage * 100).toFixed(1)}%.`
+  );
+  const weakList = res.stages.filter(s => s.needsImprovement);
+  if (weakList.length > 0) {
+    implications.push(
+      `목표 배분 미달 블록 ${weakList.length}개: ${weakList.map(s => `'${s.name}' (현재 ${fmtIntKR(s.currentUnitB10)} → 목표 B10 ${fmtIntKR(s.targetUnitB10)}${unit})`).join(', ')}.`
+    );
+  } else {
+    implications.push(`모든 스테이지가 배분 목표 신뢰도(${res.allocationMethod === 'arinc' ? 'ARINC 일반화 누적위험도' : res.allocationMethod === 'weighted' ? '가중치' : '균등'} 배분)를 상회합니다.`);
+  }
+
+  if (!res.meetsTarget) {
+    risks.push({
+      level: 'danger',
+      title: `목표 시스템 신뢰도 미달 (${(res.rSysMission * 100).toFixed(2)}% < ${(res.targetSysR * 100).toFixed(1)}%)`,
+      detail: `'${bn.name}' 블록의 수명을 높이거나 병렬/k-out-of-n 이중화 구조를 적용하면 가장 큰 개선 효과를 얻습니다.`,
+    });
+  } else {
+    risks.push({
+      level: 'ok',
+      title: '시스템 목표 신뢰도 충족',
+      detail: `목표 대비 +${((res.rSysMission - res.targetSysR) * 100).toFixed(2)}%p의 여유가 확보되었습니다.`,
+    });
+  }
+  if (bn.criticalityStage > 0.5 && res.stages.length >= 2) {
+    risks.push({
+      level: 'warning',
+      title: `단일 병목 고장 집중 ('${bn.name}' 비중 ${(bn.criticalityStage * 100).toFixed(0)}%)`,
+      detail: '전체 시스템 고장 위험의 절반 이상이 한 블록에서 발생합니다. 설계 개선 및 부품 신뢰성 검증(Weibull Bx)을 이 블록에 집중하세요.',
+    });
+  }
+  risks.push({
+    level: 'info',
+    title: '블록 간 통계적 독립 가정',
+    detail: 'RBD 계산은 각 부품·스테이지가 서로 독립적으로 고장난다고 가정합니다. 공통원인고장(CCF: 전원·온도 동시 노출)은 별도 검토가 필요합니다.',
+  });
+
+  const metrics = [
+    { label: `시스템 R(${fmtIntKR(res.missionTime)}${unit})`, value: `${(res.rSysMission * 100).toFixed(2)}%` },
+    { label: '목표 신뢰도', value: `${(res.targetSysR * 100).toFixed(1)}%` },
+    { label: '시스템 B10', value: `${fmtIntKR(res.bxLife.B10)}${unit}` },
+    { label: '최우선 병목', value: `${bn.name} (I_CR ${(bn.criticalityStage * 100).toFixed(1)}%)` },
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '시스템 RBD · 목표 수명 배분 요약', metrics, headline, implications, risks }),
+  };
+}

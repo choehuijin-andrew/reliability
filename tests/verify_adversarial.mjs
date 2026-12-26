@@ -51,6 +51,11 @@ import {
   analyzeDestructiveDegradation,
 } from '../js/engines/degradation.js';
 import {
+  analyzeSystemRBD,
+  evalStageReliability,
+  invertStageReliability,
+} from '../js/engines/system-rbd.js';
+import {
   parseRawTabularLines,
   parseNumericCell,
   normalizeNevadaPasteRows,
@@ -1076,6 +1081,20 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
     { threshold: 50, direction: 'decreasing', stressSpecs: [] }
   );
   check('DD06: t=0 임계값 근접 시 높은 F(0) 정확 산출 & CI ∈ (0,1)', Math.abs(f0High.f0 - 0.158655) < 0.005 && f0High.useCurve.cdfLower.every(v => v > 0 && v < 1) && f0High.useCurve.cdfUpper.every(v => v > 0 && v < 1));
+}
+
+// 12차 검증: Phase 3 (v3.0) 시스템 RBD 적대적 경계 테스트
+{
+  checkThrows('RBD01: 빈 스테이지 배열 거부', () => analyzeSystemRBD([], { missionTime: 1000 }));
+  checkThrows('RBD02: k > n 구조 거부', () => analyzeSystemRBD([{ name: 'X', distribution: 'weibull', config: 'k_of_n', n: 3, k: 4, eta: 10000, beta: 2 }], { missionTime: 1000 }));
+  checkThrows('RBD03: 음수 η 거부', () => analyzeSystemRBD([{ name: 'X', distribution: 'weibull', config: 'series', eta: -10, beta: 2 }], { missionTime: 1000 }));
+  checkThrows('RBD04: 목표 R* >= 1 거부', () => analyzeSystemRBD([{ name: 'X', distribution: 'exponential', config: 'series', mttf: 10000 }], { missionTime: 1000, targetSysR: 1.0 }));
+  const r1of1 = analyzeSystemRBD([{ name: 'S', distribution: 'exponential', config: 'k_of_n', n: 1, k: 1, mttf: 10000 }], { missionTime: 1000, targetSysR: 0.9 });
+  const rSer = analyzeSystemRBD([{ name: 'S', distribution: 'exponential', config: 'series', mttf: 10000 }], { missionTime: 1000, targetSysR: 0.9 });
+  check('RBD05: 1-of-1 === series 동치성', Math.abs(r1of1.rSysMission - rSer.rSysMission) < 1e-12 && Math.abs(r1of1.mttf - rSer.mttf) < 1e-6);
+  const invR = invertStageReliability('k_of_n', 0.99, 10, 7);
+  const fwdR = evalStageReliability('k_of_n', invR, 10, 7);
+  check('RBD06: 대용량 7-of-10 이분법 역산 왕복 정밀도', Math.abs(fwdR - 0.99) < 1e-8);
 }
 
 // ══════════════════════════════════════════════════════════════

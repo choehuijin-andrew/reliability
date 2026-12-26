@@ -1209,6 +1209,7 @@ function renderADT(body, ctx) {
           <div class="formula-section">${adtFormula}</div>
         </div>
         <div style="margin-top:0.85rem;display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap">
+          <button type="button" id="adt-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>
           <button type="button" id="adt-to-analysis" class="btn btn-secondary btn-sm">추정 수명을 수명 분석으로 보내기 →</button>
           <button type="button" id="adt-to-acc" class="btn btn-secondary btn-sm">추정 파라미터로 가속 시험 설계 →</button>
         </div>
@@ -1228,6 +1229,15 @@ function renderADT(body, ctx) {
       initSegmentTabs(resEl, (paneId) => {
         if (paneId === 'charts') Charts.resizeAll();
         if (paneId === 'table') renderKaTeX(resEl);
+      });
+      resEl.querySelector('#adt-to-rbd')?.addEventListener('click', () => {
+        const df = res.distributionFit;
+        const p = df?.params || {};
+        const block = { name: `ADT (${modelTitle})`, distribution: df?.distribution || 'weibull' };
+        if (block.distribution === 'weibull') { block.eta = p.alpha; block.beta = p.beta; }
+        else if (block.distribution === 'lognormal') { block.mu = p.mu; block.sigma = p.sigma; }
+        else if (block.distribution === 'exponential') { block.mttf = df?.mttf; }
+        ctx.navigateTo('system', 'rbd', { addBlock: block });
       });
       resEl.querySelector('#adt-to-analysis')?.addEventListener('click', () => {
         const lifeRows = res.pseudoLifetimes.map(t => [Number(t.toFixed(2)), 'F', 1, false]);
