@@ -2597,7 +2597,7 @@ function renderCalculatorTab(body, ctx) {
 // 5. 번인(Burn-in) 최적 시간 산출 (#analysis/burnin)
 // ═══════════════════════════════════════════════════════════════
 function renderBurnInTab(body, shellContainer, ctx) {
-  const unit = ctx.getUnit();
+  const unit = ctx.state.unit;
   const unitShort = unit === '시간' ? 'h' : unit;
   const r = getActiveResult();
 
@@ -2657,7 +2657,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
   const fmtPpm = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')} ppm` : '—');
 
   body.innerHTML = `
-    ${renderContextBar(r, 'bi', { showGroupBar: false })}
+    ${renderContextBarHtml(r, { idPrefix: 'bi' })}
     <div class="grid-cols-1-2">
       <div class="glass-card">
         <h3 class="section-title">번인(Burn-in) 공정 · 비용 설정</h3>

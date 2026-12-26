@@ -684,9 +684,15 @@ check('Phase 1 Burn-in UI & chart wiring intact',
   anaViewSrc.includes('optimizeBurnIn') &&
   anaViewSrc.includes('bi-tradeoff-chart') &&
   anaViewSrc.includes('bi-cost-chart') &&
+  anaViewSrc.includes("renderContextBarHtml(r, { idPrefix: 'bi' })") &&
+  !anaViewSrc.includes('renderContextBar(') &&
   chartsSrc.includes('drawBurnInTradeoff') &&
   chartsSrc.includes('drawBurnInCost')
 );
+
+const allViewFiles = fs.readdirSync('js/ui/views').filter(f => f.endsWith('.js'));
+const noCtxGetUnit = allViewFiles.every(f => !fs.readFileSync(path.join('js/ui/views', f), 'utf8').includes('ctx.getUnit'));
+check('No UI view calls undefined ctx.getUnit()', noCtxGetUnit);
 
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
