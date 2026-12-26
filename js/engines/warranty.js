@@ -1014,20 +1014,23 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
   }
 
   for (let ageIdx = 0; ageIdx < maxServiceAge; ageIdx++) {
-    const active = heatmapData
+    const activeCells = heatmapData
       .map(c => c.rates[ageIdx])
-      .filter(r => r.isActive && r.rate !== null)
-      .map(r => r.rate);
-    if (active.length >= 3) {
-      const mean = active.reduce((s, v) => s + v, 0) / active.length;
-      const std = Math.sqrt(active.reduce((s, v) => s + (v - mean) ** 2, 0) / active.length);
-      const threshold = mean + 2 * std;
-      if (std > 0) {
-        for (const c of heatmapData) {
-          const r = c.rates[ageIdx];
-          if (r.isActive && r.rate !== null && r.rate > threshold && r.rate > 0.05) {
-            r.anomaly = true;
+      .filter(r => r.isActive && r.rate !== null);
+    if (activeCells.length >= 3) {
+      // Leave-One-Out 평균/표준편차 기반 이상치 탐지 (Samuelson 부등식 n<=5 탐지 불가 해소)
+      for (let idx = 0; idx < activeCells.length; idx++) {
+        const target = activeCells[idx];
+        const others = activeCells.filter((_, j) => j !== idx).map(r => r.rate);
+        const meanO = others.reduce((s, v) => s + v, 0) / others.length;
+        const stdO = Math.sqrt(others.reduce((s, v) => s + (v - meanO) ** 2, 0) / others.length);
+        const minRef = Math.max(meanO * 2.5, 0.005); // 50ppm 이상이고 타 배치 평균 대비 2.5배 이상
+        if (stdO > 0) {
+          if (target.rate > meanO + 3 * stdO && target.rate >= minRef && target.failures >= 3) {
+            target.anomaly = true;
           }
+        } else if (target.rate > meanO + 0.005 && target.rate >= minRef && target.failures >= 3) {
+          target.anomaly = true;
         }
       }
     }

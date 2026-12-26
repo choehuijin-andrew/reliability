@@ -2725,3 +2725,88 @@ code {
   font-size: 0.71rem;
   color: var(--text-muted);
 }
+
+/* ═══ Black 테마 네이티브 컨트롤 & Handsontable 편집기 보강 ═══ */
+body[data-theme="black"] {
+  color-scheme: dark;
+}
+
+input[type="month"] {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+}
+
+body[data-theme="black"] .handsontableInput,
+body[data-theme="black"] .handsontableInputHolder textarea {
+  background: var(--bg-secondary) !important;
+  color: var(--text-primary) !important;
+  box-shadow: 0 0 0 2px var(--accent-color) inset !important;
+}
+
+body[data-theme="black"] .htContextMenu table tbody tr td,
+body[data-theme="black"] .htDropdownMenu table tbody tr td {
+  background: var(--bg-secondary) !important;
+  color: var(--text-primary) !important;
+}
+
+body[data-theme="black"] .htContextMenu table tbody tr td.current,
+body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
+  background: var(--bg-hover) !important;
+}
+
+/* ═══ 인쇄 / PDF 보고서 출력 (@media print) ═══ */
+@media print {
+  :root,
+  body,
+  body[data-theme="black"],
+  body[data-theme="white"] {
+    --bg-primary: #ffffff !important;
+    --bg-secondary: #ffffff !important;
+    --bg-tertiary: #f8fafc !important;
+    --text-primary: #0f172a !important;
+    --text-secondary: #334155 !important;
+    --text-muted: #475569 !important;
+    --border-color: #cbd5e1 !important;
+    --accent-color: #1e3a8a !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .topbar,
+  .sub-tabs,
+  .seg-tabs,
+  .toolbar-compact,
+  .compact-toolbar,
+  .chart-toolbar,
+  .table-export-bar,
+  .btn,
+  .header-menu,
+  .toast-container,
+  .js-expand-grid {
+    display: none !important;
+  }
+
+  .grid-cols-1-2 {
+    grid-template-columns: 1fr !important;
+  }
+
+  .glass-card,
+  .insight-card,
+  .chart-container,
+  table,
+  .rbd-svg-wrap {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    box-shadow: none !important;
+  }
+
+  .table-wrapper {
+    overflow: visible !important;
+  }
+}

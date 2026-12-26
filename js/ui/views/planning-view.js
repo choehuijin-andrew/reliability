@@ -107,7 +107,7 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   }
   if (payload?.ltpdFromAql) {
     localState.lastAqlLink = payload.ltpdFromAql;
-    localState.ltpd.p = parseFloat(payload.ltpdFromAql.ltpdPct.toFixed(2));
+    localState.ltpd.p = Number(payload.ltpdFromAql.ltpdPct.toPrecision(4));
     localState.ltpd.beta = 10;
     localState.ltpd.c = payload.ltpdFromAql.c;
     localState.subTab = 'ltpd';
@@ -115,6 +115,7 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   if (payload?.fromLife) {
     const f = payload.fromLife;
     if (Number.isFinite(f.beta) && f.beta > 0) localState.wbx.beta = parseFloat(f.beta.toFixed(2));
+    if (Number.isFinite(f.bxPercent) && f.bxPercent > 0 && f.bxPercent < 100) localState.wbx.bx = f.bxPercent;
     if (Number.isFinite(f.targetLife) && f.targetLife > 0) {
       localState.wbx.life = f.targetLife >= 10 ? Math.round(f.targetLife) : Number(f.targetLife.toPrecision(3));
     }

@@ -21,6 +21,7 @@ import {
   solveLinear,
   matMul,
   matTranspose,
+  cholesky,
 } from '../core/optimizer.js';
 import { Weibull, Lognormal } from '../core/distributions.js';
 
@@ -325,10 +326,16 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
   const covStd = invMatrix(Hstd);
 
   // Jacobian J = ∂(lnShape, a0, a1, ..., ap) / ∂(lnShape, c0, c1, ..., cp)
+  // Cholesky 양정치 검증 통과 시에만 공분산/신뢰구간 허용 (가짜 0폭 CI/NaN 방지)
+  const validCovStd = Boolean(
+    covStd &&
+    covStd.every((row, i) => Number.isFinite(row[i]) && row[i] >= 0) &&
+    cholesky(covStd)
+  );
   let covOrig = null;
   let stdErrStd = new Array(dim).fill(null);
   let stdErrOrig = new Array(dim).fill(null);
-  if (covStd && covStd.every((row, i) => Number.isFinite(row[i]) && row[i] >= 0)) {
+  if (validCovStd) {
     stdErrStd = covStd.map((row, i) => Math.sqrt(Math.max(0, row[i])));
     const J = Array.from({ length: dim }, () => new Array(dim).fill(0));
     J[0][0] = 1; // lnShape
@@ -435,8 +442,8 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     }
   }
 
-  // 사용 조건(useVal) 수명 예측 및 Delta Method CI
-  const hasUseVals = stressSpecs.every(s => Number.isFinite(Number(s.useVal)));
+  // 사용 조건(useVal) 수명 예측 및 Delta Method CI (null/'' → 0 오인 방지)
+  const hasUseVals = stressSpecs.every(s => s.useVal !== null && s.useVal !== '' && s.useVal !== undefined && Number.isFinite(Number(s.useVal)));
   let useCondition = null;
   if (hasUseVals) {
     const xUse = stressSpecs.map(s => transformStressValue(s.useVal, s.type));
@@ -447,12 +454,12 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     // Gradient of locUse wrt [lnShape, c0, c1, ..., cp]
     const gradLoc = [0, 1, ...zUse];
     const calcVar = (gVec) => {
-      if (!covStd) return null;
+      if (!validCovStd) return null;
       let v = 0;
       for (let i = 0; i < dim; i++) {
         for (let k = 0; k < dim; k++) v += gVec[i] * gVec[k] * covStd[i][k];
       }
-      return Math.max(0, v);
+      return Number.isFinite(v) ? Math.max(0, v) : null;
     };
 
     const varLoc = calcVar(gradLoc);

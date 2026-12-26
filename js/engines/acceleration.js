@@ -109,6 +109,9 @@ export function calcEyring(ea, tUse, tStress, b = 0, sUse = 0, sStress = 0) {
   if (b !== 0 && sStress !== sUse) {
     af *= Math.exp(b * (sStress - sUse));
   }
+  if (!Number.isFinite(af) || af <= 1) {
+    throw new Error(`Eyring 가속계수(AF = ${Number.isFinite(af) ? af.toFixed(3) : '—'})가 1 이하(감속)입니다. 시험 온도 또는 비열 스트레스를 높이세요.`);
+  }
   return af;
 }
 
@@ -133,7 +136,11 @@ export function calcNorrisLandzberg(
   const afFreq = Math.pow(fUse / fStress, nFreq);
   const afDt = Math.pow(dtStress / dtUse, m);
   const afT = Math.exp((ea / K_B) * (1 / tuMaxK - 1 / tsMaxK));
-  return afFreq * afDt * afT;
+  const af = afFreq * afDt * afT;
+  if (!Number.isFinite(af) || af <= 1) {
+    throw new Error(`Norris-Landzberg 가속계수(AF = ${Number.isFinite(af) ? af.toFixed(3) : '—'})가 1 이하(감속)입니다. 주파수 대비 시험 ΔT 또는 Tmax를 높이세요.`);
+  }
+  return af;
 }
 
 /**

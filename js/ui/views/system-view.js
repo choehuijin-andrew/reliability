@@ -176,24 +176,29 @@ export function restoreSessionSnapshot(snap) {
 export function mountSystemView(container, ctx, subTab = null, payload = null) {
   if (subTab && SUB_TABS.some(t => t.id === subTab)) localState.subTab = subTab;
   if (payload?.addBlock && typeof payload.addBlock === 'object') {
-    const nb = payload.addBlock;
-    const id = `b-${localState.nextId++}`;
-    localState.stages.push({
-      id,
-      name: String(nb.name || '연계 부품'),
-      distribution: ['weibull', 'exponential', 'lognormal'].includes(nb.distribution) ? nb.distribution : 'weibull',
-      config: 'series',
-      n: 1,
-      k: 1,
-      eta: Number(nb.eta) > 0 ? Number(nb.eta) : 50000,
-      beta: Number(nb.beta) > 0 ? Number(nb.beta) : 2.0,
-      mttf: Number(nb.mttf) > 0 ? Number(nb.mttf) : 100000,
-      mu: Number.isFinite(Number(nb.mu)) ? Number(nb.mu) : 10.5,
-      sigma: Number(nb.sigma) > 0 ? Number(nb.sigma) : 0.5,
-      weight: 1,
-    });
-    localState.subTab = 'rbd';
-    setTimeout(() => showToast(`'${nb.name || '연계 부품'}' 블록을 RBD 시스템에 추가했습니다.`), 80);
+    if (localState.stages.length >= 12) {
+      setTimeout(() => showToast('RBD는 최대 12개 스테이지까지 추가할 수 있습니다.'), 80);
+    } else {
+      const nb = payload.addBlock;
+      const dist = ['weibull', 'exponential', 'lognormal'].includes(nb.distribution) ? nb.distribution : 'weibull';
+      const id = `b-${localState.nextId++}`;
+      localState.stages.push({
+        id,
+        name: String(nb.name || '연계 부품'),
+        distribution: dist,
+        config: 'series',
+        n: 1,
+        k: 1,
+        eta: Number(nb.eta) > 0 ? Number(nb.eta) : 50000,
+        beta: Number(nb.beta) > 0 ? Number(nb.beta) : 2.0,
+        mttf: Number(nb.mttf) > 0 ? Number(nb.mttf) : 100000,
+        mu: (nb.mu !== null && nb.mu !== '' && nb.mu !== undefined && Number.isFinite(Number(nb.mu))) ? Number(nb.mu) : 10.5,
+        sigma: Number(nb.sigma) > 0 ? Number(nb.sigma) : 0.5,
+        weight: 1,
+      });
+      localState.subTab = 'rbd';
+      setTimeout(() => showToast(`'${nb.name || '연계 부품'}' 블록을 RBD 시스템에 추가했습니다.`), 80);
+    }
   }
   renderShell(container, ctx);
 }
@@ -1144,6 +1149,7 @@ function renderRbdTab(body, shellContainer, ctx) {
             fromLife: {
               beta: st.distribution === 'weibull' ? st.beta : 1.0,
               targetLife: st.targetUnitB10,
+              bxPercent: 10,
             },
           });
         });

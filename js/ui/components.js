@@ -37,7 +37,7 @@ export function fmtCI(lo, hi, digits = 1, unit = '') {
 export function helpTooltip(text) {
   return `<span class="tooltip-container" tabindex="0">
     <button class="help-btn" type="button" aria-label="도움말">?</button>
-    <div class="tooltip-popup">${text}</div>
+    <div class="tooltip-popup">${escHtml(text)}</div>
   </span>`;
 }
 
@@ -45,7 +45,7 @@ export function labelWithHelp(labelText, helpText, forId = '') {
   return `<div class="label-row">
     <span class="tooltip-container" tabindex="0">
       <label class="label-help-trigger"${forId ? ` for="${escHtml(forId)}"` : ''}>${escHtml(labelText)}</label>
-      <div class="tooltip-popup">${helpText}</div>
+      <div class="tooltip-popup">${escHtml(helpText)}</div>
     </span>
   </div>`;
 }
@@ -95,17 +95,40 @@ export function downloadCSV(filename, headers = [], rows = []) {
  */
 export function tableToMatrix(tableEl) {
   if (!tableEl) return [];
-  const rows = [];
+  const rawRows = [];
   tableEl.querySelectorAll('tr').forEach(tr => {
     const cells = [];
+    let allActionBtns = [];
     tr.querySelectorAll('th, td').forEach(cell => {
+      const hasInput = cell.querySelector('input, select');
+      const hasBtn = Boolean(cell.querySelector('button:not(.help-btn)'));
       const clone = cell.cloneNode(true);
       clone.querySelectorAll('.tooltip-popup, .help-btn').forEach(n => n.remove());
-      cells.push((clone.textContent || '').replace(/\s+/g, ' ').trim());
+      if (hasInput) {
+        const inputs = cell.querySelectorAll('input, select');
+        const cInputs = clone.querySelectorAll('input, select');
+        inputs.forEach((orig, idx) => {
+          const val = orig.type === 'checkbox' ? (orig.checked ? 'Y' : 'N') : String(orig.value ?? '');
+          const txtNode = document.createTextNode(val);
+          cInputs[idx]?.replaceWith(txtNode);
+        });
+      }
+      const txt = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+      cells.push(txt);
+      allActionBtns.push(hasBtn && !hasInput);
     });
-    if (cells.length > 0) rows.push(cells);
+    if (cells.length > 0) rawRows.push({ cells, allActionBtns });
   });
-  return rows;
+  if (rawRows.length === 0) return [];
+  const colCount = Math.max(...rawRows.map(r => r.cells.length));
+  const dropCols = new Set();
+  for (let c = 0; c < colCount; c++) {
+    const bodyRows = rawRows.slice(1);
+    if (bodyRows.length > 0 && bodyRows.every(r => r.allActionBtns[c])) {
+      dropCols.add(c);
+    }
+  }
+  return rawRows.map(r => r.cells.filter((_, c) => !dropCols.has(c)));
 }
 
 export function exportTableCSV(tableEl, filename = 'rea-table.csv') {
@@ -290,10 +313,17 @@ export function initSegmentTabs(root, onActivate = null) {
 }
 
 export function sanitizeLatexSci(latex) {
-  return String(latex ?? '').replace(/(^|[^a-zA-Z_\\])(\d+(?:\.\d+)?)[eE]([+-]?)0*(\d+)/g, (_, prefix, mant, sign, exp) => {
-    const cleanSign = sign === '-' ? '-' : '';
-    return `${prefix}${mant} \\times 10^{${cleanSign}${parseInt(exp, 10)}}`;
-  });
+  const s = String(latex ?? '');
+  // \text{...} 블록 내부 영숫자 코드(예: 20E5)는 치환하지 않음
+  return s.split(/(\\text\{[^}]*\})/g).map((seg, idx) => {
+    if (idx % 2 === 1) return seg;
+    return seg.replace(/(^|[^a-zA-Z_\\])(\d+(?:\.\d+)?)[eE]([+-])0*(\d+)/g, (_, prefix, mant, sign, exp) => {
+      const expNum = parseInt(exp, 10);
+      if (expNum === 0) return `${prefix}${mant}`;
+      const cleanSign = sign === '-' ? '-' : '';
+      return `${prefix}${mant} \\times 10^{${cleanSign}${expNum}}`;
+    });
+  }).join('');
 }
 
 export function formulaStep(label, latex) {

@@ -1304,6 +1304,35 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
   check('S1-P1c: 영문 Pass/OK/미고장 중단 분류',
     normalizeEventCode('Pass') === 'C' && normalizeEventCode('OK') === 'C' && normalizeEventCode('미고장') === 'C'
   );
+
+  // Sprint 2 회귀 테스트
+  checkThrows('S2-01: Eyring 감속(AF ≤ 1) 거부', () => computeAF('eyring', { ea: 0.7, tUse: 55, tStress: 55, b: 1.2, sUse: 2, sStress: 1 }));
+  checkThrows('S2-02: Norris-Landzberg 감속(AF ≤ 1) 거부', () => computeAF('norris_landzberg', { m: 1.9, fUse: 1, fStress: 24, dtUse: 20, dtStress: 20, tMaxUse: 50, tMaxStress: 50, ea: 0.123, nFreq: 0.33 }));
+
+  const hm5 = generateBatchHeatmap(
+    [10000, 10000, 10000, 10000, 10000],
+    [[10000, 0, 1000], [10000, null, 0, 1], [10000, null, null, 0, 1], [10000, null, null, null, 0, 1], [10000, null, null, null, null, 0, 1]],
+    { ageMode: 'jmp_next_month' }
+  );
+  check('S2-03: Warranty Leave-One-Out 히트맵 소표본(n=5) 10% 이상 배치 탐지',
+    hm5.heatmapData[0].rates[0].anomaly === true
+  );
+
+  const rbdBigTm = analyzeSystemRBD([
+    { name: 'W', distribution: 'weibull', config: 'series', eta: 5, beta: 2 },
+  ], { missionTime: 1e8, targetSysR: 0.9 });
+  check('S2-04: RBD MTTF 적분 tM ≫ B50에서도 이론값(4.431) 1% 이내 정확',
+    Math.abs(rbdBigTm.mttf - 5 * 0.886226925) < 0.05,
+    `mttf=${rbdBigTm.mttf}`
+  );
+
+  const altNullUse = fitALT([
+    { stressValues: [85], failures: [100, 140, 180, 220], censored: [] },
+    { stressValues: [125], failures: [20, 30, 40, 50], censored: [] },
+  ], [{ name: '온도', type: 'reciprocal_k', useVal: null }], { distribution: 'weibull' });
+  check('S2-05: ALT useVal=null 시 0°C 오외삽 대신 useCondition=null',
+    altNullUse.useCondition === null
+  );
 }
 
 // ══════════════════════════════════════════════════════════════

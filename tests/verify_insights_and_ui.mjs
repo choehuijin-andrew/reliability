@@ -908,6 +908,18 @@ check('v3.0.1 static polish checks (_hasUserChanges, formula overflow-x, adaptiv
   fs.readFileSync('package.json', 'utf8').includes('"test":')
 );
 
+// v3.0.2 Sprint 2 checks
+check('sanitizeLatexSci avoids 10^{-0} and protects \\text{...} blocks',
+  sanitizeLatexSci('1.23e-00 + \\text{SAE 20E5} + 3.4e-02') === '1.23 + \\text{SAE 20E5} + 3.4 \\times 10^{-2}'
+);
+check('Sprint 2 static checks (@media print, tableToMatrix input extraction, ALT fit tab retention, arrhenius_sqrt title)',
+  cssSrc.includes('@media print') &&
+  cssSrc.includes('color-scheme: dark') &&
+  compSrc.includes("cell.querySelector('input, select')") &&
+  accViewSrc.includes("['charts', 'fit', 'formula'].includes(localState.designPane)") &&
+  degSrc.includes("arrhenius_sqrt: 'Arrhenius (√t)'")
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

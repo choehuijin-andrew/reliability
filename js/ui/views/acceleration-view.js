@@ -212,7 +212,7 @@ const formatHandoffLife = (v) => (v >= 10 ? Math.round(v) : Number(v.toPrecision
 function ensureValidStressBounds() {
   const adjusted = [];
   const usesTemp = ['arrhenius', 'peck', 'eyring', 'arrhenius_power'].includes(localState.model);
-  const usesVolt = ['inverse_power', 'eyring', 'arrhenius_power'].includes(localState.model);
+  const usesVolt = ['inverse_power', 'arrhenius_power'].includes(localState.model);
   const usesRH = localState.model === 'peck';
   if (usesTemp && Number.isFinite(localState.tUse) && (!Number.isFinite(localState.tStress) || localState.tStress <= localState.tUse)) {
     localState.tStress = Math.round(localState.tUse + 60);
@@ -223,11 +223,15 @@ function ensureValidStressBounds() {
     adjusted.push(`시험 전압 ${localState.vStress}`);
   }
   if (usesRH && Number.isFinite(localState.rhUse)) {
-    if (localState.rhUse >= 99) {
+    if (localState.rhUse <= 0) {
+      localState.rhUse = 60;
+      localState.rhStress = 85;
+      adjusted.push('사용/시험 습도 60→85%RH');
+    } else if (localState.rhUse >= 99) {
       localState.rhUse = 85;
       localState.rhStress = 95;
       adjusted.push('사용/시험 습도 85→95%RH');
-    } else if (!Number.isFinite(localState.rhStress) || localState.rhStress <= localState.rhUse) {
+    } else if (!Number.isFinite(localState.rhStress) || localState.rhStress <= localState.rhUse || localState.rhStress > 100) {
       localState.rhStress = Math.min(99, Math.max(localState.rhUse + 10, 85));
       adjusted.push(`시험 습도 ${localState.rhStress}%RH`);
     }
@@ -773,7 +777,7 @@ function renderDesign(body, ctx) {
         if (lbl) lbl.textContent = String(localState.nSample);
       }
 
-      const activePane = localState.designPane === 'formula' ? 'formula' : 'charts';
+      const activePane = ['charts', 'fit', 'formula'].includes(localState.designPane) ? localState.designPane : 'charts';
       detailArea.innerHTML = `
         ${renderInsightCard(insight, 'acc-design')}
         ${isCycleModel ? `<div class="muted-text" style="font-size:0.75rem;margin-top:0.5rem">참고: ${termHelp('AF_cycles', '열사이클 모델(Coffin-Manson, Norris-Landzberg)은 시험 시간 대신 사이클 수 기준으로 가속계수를 계산합니다.')} 적용됨</div>` : ''}
@@ -1356,22 +1360,43 @@ function renderALTAnalysis(body, ctx) {
       Charts.drawALTPlot('alt-plot-chart', result, unit);
 
       resEl.querySelector('#alt-to-rbd')?.addEventListener('click', () => {
+        if (!result.useCondition) {
+          showToast('사용 조건(S_use) 값이 유효하지 않아 RBD 블록을 추가할 수 없습니다.');
+          return;
+        }
         const block = {
           name: `ALT (${modelTitle})`,
           distribution: result.distribution,
         };
         if (result.distribution === 'weibull') {
-          block.eta = result.useCondition?.etaOrMedian;
+          if (!Number.isFinite(result.useCondition.etaOrMedian) || result.useCondition.etaOrMedian <= 0) {
+            showToast('추정된 사용 조건 η 값이 유효하지 않아 RBD에 추가할 수 없습니다.');
+            return;
+          }
+          block.eta = result.useCondition.etaOrMedian;
           block.beta = result.beta;
         } else {
-          block.mu = result.useCondition?.locationLog;
+          if (!Number.isFinite(result.useCondition.locationLog)) {
+            showToast('추정된 사용 조건 μ 값이 유효하지 않아 RBD에 추가할 수 없습니다.');
+            return;
+          }
+          block.mu = result.useCondition.locationLog;
           block.sigma = result.sigma;
         }
         ctx.navigateTo('system', 'rbd', { addBlock: block });
       });
       resEl.querySelector('#alt-apply-design').addEventListener('click', () => {
+        localState.useMissionProfile = false;
+        localState.bxPercent = 10;
         const thermal = result.stressParameters.find(s => s.type === 'reciprocal_k');
         const power = result.stressParameters.find(s => s.type === 'log');
+        const skipped = [];
+        if (result.stressParameters.filter(s => s.type === 'log').length > 1) {
+          skipped.push('3번째 요인');
+        }
+        if (result.distribution !== 'weibull') {
+          skipped.push('Lognormal 분포(기존 β 유지)');
+        }
         if (thermal && Number.isFinite(thermal.value) && thermal.value > 0) {
           localState.ea = parseFloat(thermal.value.toFixed(4));
           const tIdx = result.stressParameters.indexOf(thermal);
@@ -1401,9 +1426,12 @@ function renderALTAnalysis(body, ctx) {
           localState.model = 'arrhenius';
         }
         const adjusted = ensureValidStressBounds();
-        showToast(adjusted.length > 0
-          ? `추정 파라미터 적용 (시험 조건 자동 보정: ${adjusted.join(', ')})`
-          : '추정 파라미터와 사용 조건을 가속 시험 설계에 적용했습니다.');
+        const notes = [];
+        if (adjusted.length > 0) notes.push(`시험 조건 보정: ${adjusted.join(', ')}`);
+        if (skipped.length > 0) notes.push(`참고: ${skipped.join(', ')} 제외`);
+        showToast(notes.length > 0
+          ? `추정 파라미터 적용 (B10 기준 · ${notes.join(' / ')})`
+          : '추정 파라미터와 사용 조건을 가속 시험 설계(B10 기준)에 적용했습니다.');
         localState.subTab = 'design';
         if (ctx.syncSubTab) ctx.syncSubTab('acceleration', localState.subTab);
         renderShell(body.parentElement, ctx);

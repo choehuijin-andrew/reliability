@@ -867,6 +867,7 @@ function renderADT(body, ctx) {
   const isCustomGLL = localState.adtPreset === 'gll';
   const modelTitleMap = {
     arrhenius: 'Arrhenius',
+    arrhenius_sqrt: 'Arrhenius (√t)',
     ipl: 'IPL',
     peck: 'Peck',
     arrhenius_power: '복합 (온도+전압)',
@@ -1233,36 +1234,50 @@ function renderADT(body, ctx) {
       });
       resEl.querySelector('#adt-to-rbd')?.addEventListener('click', () => {
         const df = res.distributionFit;
-        const p = df?.params || {};
-        const block = { name: `ADT (${modelTitle})`, distribution: df?.distribution || 'weibull' };
+        if (!df) {
+          showToast('추정된 수명 분포가 없어 RBD 블록을 추가할 수 없습니다.');
+          return;
+        }
+        const p = df.params || {};
+        const block = { name: `ADT (${modelTitle})`, distribution: df.distribution || 'weibull' };
         if (block.distribution === 'weibull') { block.eta = p.alpha; block.beta = p.beta; }
         else if (block.distribution === 'lognormal') { block.mu = p.mu; block.sigma = p.sigma; }
-        else if (block.distribution === 'exponential') { block.mttf = df?.mttf; }
+        else if (block.distribution === 'exponential') { block.mttf = df.mttf; }
         ctx.navigateTo('system', 'rbd', { addBlock: block });
       });
       resEl.querySelector('#adt-to-analysis')?.addEventListener('click', () => {
+        if (!res.pseudoLifetimes || res.pseudoLifetimes.length < 2) {
+          showToast('추정 수명이 2건 미만이어서 수명 분석으로 보낼 수 없습니다.');
+          return;
+        }
         const lifeRows = res.pseudoLifetimes.map(t => [Number(t.toFixed(2)), 'F', 1, false]);
         ctx.navigateTo('analysis', 'input', { fromDegradation: { rows: lifeRows, sourceLabel: 'ADT 가속열화 분석' } });
       });
       resEl.querySelector('#adt-to-acc')?.addEventListener('click', () => {
         const thermal = res.stressParams.find(s => s.type === 'reciprocal_k');
         const power = res.stressParams.find(s => s.type === 'log');
+        const validEa = thermal && Number.isFinite(thermal.value) && thermal.value > 0;
+        const validN = power && Number.isFinite(power.value) && power.value > 0;
+        if (!validEa && !validN) {
+          showToast('양수의 가속 파라미터(Ea/n)가 없어 가속 시험 설계에 적용할 수 없습니다.');
+          return;
+        }
         const payload = {
           model: 'arrhenius',
-          ea: thermal?.value,
-          nPower: power?.value,
-          nPeck: power?.value,
+          ea: validEa ? thermal.value : undefined,
+          nPower: validN ? power.value : undefined,
+          nPeck: validN ? power.value : undefined,
           beta: res.distributionFit?.params?.beta,
-          useTemp: thermal ? res.stressSpecs[res.stressParams.indexOf(thermal)]?.useVal : undefined,
+          useTemp: validEa ? res.stressSpecs[res.stressParams.indexOf(thermal)]?.useVal : undefined,
           targetLife: b10?.estimate,
         };
-        if (thermal && power) {
+        if (validEa && validN) {
           const isRH = /습도|rh|humid/i.test(power.name);
           payload.model = isRH ? 'peck' : 'arrhenius_power';
           const pVal = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
           if (isRH) payload.useRH = pVal;
           else payload.useVolt = pVal;
-        } else if (power) {
+        } else if (validN) {
           payload.model = 'inverse_power';
           payload.useVolt = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
         }
@@ -1349,9 +1364,11 @@ function renderADT(body, ctx) {
 
   body.querySelector('#adt-sample').addEventListener('click', () => {
     const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
+    localState.adtStresses = pr.stresses.map(s => ({ ...s }));
+    localState.adtThreshold = pr.threshold;
+    localState.adtPath = pr.pathModel || 'linear';
     localState.adtRows = pr.makeRows();
-    initGrid(localState.adtRows);
-    run();
+    renderADT(body, ctx);
   });
   body.querySelector('#adt-add-row').addEventListener('click', () => {
     if (!_hot) return;

@@ -251,13 +251,20 @@ export function analyzeSystemRBD(rawStages, {
     B50: solveSysQuantile(0.50),
   };
 
-  // 시스템 MTTF = ∫_0^∞ R_sys(t) dt (로그 치환 Simpson 적분)
-  const scaleL = Math.max(bxLife.B50, tM, 1);
-  const delta = Math.max(scaleL * 1e-7, 1e-10);
+  // 시스템 MTTF = ∫_0^∞ R_sys(t) dt (로그 치환 Simpson 적분 — tM 독립 + 동적 꼬리 확장)
+  const bRef = Math.max(bxLife.B50 || 0, 1e-6);
+  const bLo = (bxLife.B1 && bxLife.B1 > 0) ? bxLife.B1 : bRef * 0.05;
+  const delta = Math.max(Math.min(bLo, bRef) * 1e-6, 1e-12);
+  let tTail = Math.max(bRef * 1e4, bLo * 10);
+  let tailIter = 0;
+  while (evalSysR(tTail) > 1e-10 && tTail < bRef * 1e14 && tailIter < 40) {
+    tTail *= 10;
+    tailIter++;
+  }
   const area0 = delta; // R_sys ≈ 1 near 0
   const vMin = Math.log(delta);
-  const vMax = Math.log(scaleL * 1e6);
-  const nSeg = 400;
+  const vMax = Math.log(tTail);
+  const nSeg = 800;
   const h = (vMax - vMin) / nSeg;
   let simpson = 0;
   for (let i = 0; i <= nSeg; i++) {
