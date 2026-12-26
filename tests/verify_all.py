@@ -12,7 +12,7 @@ import subprocess
 import sys
 import numpy as np
 from scipy import stats
-from scipy.optimize import minimize
+from scipy.optimize import minimize, minimize_scalar
 from scipy.special import gamma as sp_gamma
 import reliability.Fitters as RF
 import reliability.ALT_fitters as RAF
@@ -1058,6 +1058,50 @@ def main():
     check("Automotive Mission Profile (-40°C..105°C -> 125°C) returns finite valid AF & Teq",
           isc["autoMP"]["af"] > 10.0 and 25.0 < isc["autoMP"]["equivC"] < 105.0,
           f"autoMP={isc['autoMP']}")
+
+    # ── Group 10: Phase 1 (v3.0) Burn-in Optimization vs SciPy ──
+    print("\n[10] Phase 1 (v3.0) Burn-in Optimization Cross-Verification")
+    bi = js["burnIn"]
+    bi_inf = bi["infant"]
+    alpha_i, beta_i = bi_inf["params"]["alpha"], bi_inf["params"]["beta"]
+    def py_bi_cost_weib(tb):
+        r0 = math.exp(-((tb / alpha_i) ** beta_i))
+        r1 = math.exp(-(((tb + 2000.0) / alpha_i) ** beta_i))
+        fw = 1.0 - r1 / r0
+        ch = tb / 10.0
+        return (50.0 * ch + 50000.0 * (1.0 - r0)) / r0 + 500000.0 * fw
+    opt_i = minimize_scalar(py_bi_cost_weib, bounds=(1.0, bi_inf["tMax"]), method="bounded")
+    check("Burn-in Weibull (beta<1, AF=10) matches scipy optimal t_b* & cost",
+          bi_inf["eligible"] is True and bi_inf["economicallyBeneficial"] is True and
+          rel_err(bi_inf["optimalT"], opt_i.x) < 1e-2 and
+          rel_err(bi_inf["optimalCost"], opt_i.fun) < 1e-3 and
+          rel_err(bi_inf["chamberT"], bi_inf["optimalT"] / 10.0) < 1e-9,
+          f"js_t={bi_inf['optimalT']:.2f}, py_t={opt_i.x:.2f}, js_c={bi_inf['optimalCost']:.2f}, py_c={opt_i.fun:.2f}")
+    check("Burn-in target PPM (200,000 ppm) matches conditional survival inverse",
+          bi_inf["targetPpmStatus"] == "achievable" and bi_inf["targetPpmT"] is not None and
+          abs((1.0 - math.exp(-(((bi_inf["targetPpmT"] + 2000.0) / alpha_i) ** beta_i)) /
+               math.exp(-((bi_inf["targetPpmT"] / alpha_i) ** beta_i))) * 1e6 - 200000.0) < 10.0,
+          f"target={bi_inf['targetPpmStatus']}, t={bi_inf['targetPpmT']}")
+
+    bi_mix = bi["mixture"]
+    mp = bi_mix["params"]
+    def py_mix_sf(t):
+        return mp["p"] * math.exp(-((t / mp["alpha1"]) ** mp["beta1"])) + (1 - mp["p"]) * math.exp(-((t / mp["alpha2"]) ** mp["beta2"]))
+    def py_bi_cost_mix(tb):
+        r0 = py_mix_sf(tb)
+        r1 = py_mix_sf(tb + 300.0)
+        fw = 1.0 - r1 / r0
+        return (100.0 * tb + 50000.0 * (1.0 - r0)) / r0 + 500000.0 * fw
+    opt_m = minimize_scalar(py_bi_cost_mix, bounds=(1.0, bi_mix["tMax"]), method="bounded")
+    check("Burn-in Weibull Mixture matches scipy optimal t_b* & cuts PPM sharply",
+          bi_mix["eligible"] is True and bi_mix["economicallyBeneficial"] is True and
+          rel_err(bi_mix["optimalT"], opt_m.x) < 1e-2 and
+          rel_err(bi_mix["optimalCost"], opt_m.fun) < 1e-3 and
+          bi_mix["optimalPpm"] < bi_mix["baselinePpm"] * 0.3,
+          f"js_t={bi_mix['optimalT']:.2f}, py_t={opt_m.x:.2f}, ppm={bi_mix['baselinePpm']:.0f}->{bi_mix['optimalPpm']:.0f}")
+
+    check("Burn-in guardrail blocks Weibull wearout (beta>=1) and Exponential",
+          bi["wearout"]["eligible"] is False and bi["exponential"]["eligible"] is False)
 
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")

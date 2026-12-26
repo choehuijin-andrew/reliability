@@ -12,9 +12,10 @@ import {
   evaluateCompetingSystem,
   analyzeWeibayes,
   computeConditionalReliability,
+  optimizeBurnIn,
 } from '../../engines/life-analysis.js';
 import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js';
-import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks } from '../../insights/explainer.js';
+import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks, explainBurnIn } from '../../insights/explainer.js';
 import {
   escHtml,
   fmtNum,
@@ -178,6 +179,17 @@ const SAMPLES = {
       [480, 'F', 2], [560, 'F', 4], [640, 'F', 6], [710, 'F', 5], [780, 'F', 4], [850, 'F', 3], [940, 'F', 2],
     ],
   },
+  infant: {
+    label: '초기 결함형 (Weibull β < 1 · 번인 대상)',
+    inputType: 'standard',
+    mode: 'standard',
+    useGroups: false,
+    rows: [
+      [5, 'F', 1], [15, 'F', 1], [35, 'F', 1], [70, 'F', 1], [130, 'F', 1],
+      [220, 'F', 1], [360, 'F', 1], [580, 'F', 1], [900, 'F', 1], [1350, 'F', 1],
+      [2000, 'C', 20],
+    ],
+  },
   ab_compare: {
     label: 'A/B 설계 비교 (기존 vs 개선)',
     inputType: 'group',
@@ -287,6 +299,15 @@ const localState = {
   calcTimeMetric: 'F',
   condT0: null,
   condDeltaT: null,
+  burnInWarranty: null,
+  burnInAF: 1,
+  burnInFixedCost: 0,
+  burnInCostPerHr: 50,
+  burnInScrapCost: 50000,
+  burnInWarrantyCost: 500000,
+  burnInTargetPpm: '',
+  burnInMaxTime: '',
+  burnInPane: 'tradeoff',
   isDirty: false,
   rowsByType: {
     standard: createEmptyRows('standard'),
@@ -745,6 +766,7 @@ const SUB_TABS = [
   { id: 'charts', label: '2. 신뢰성 곡선 & 확률지' },
   { id: 'advanced', label: '3. 고급 추론 (JMP CI · Contour)' },
   { id: 'calculator', label: '4. Bx · 신뢰도 계산기' },
+  { id: 'burnin', label: '5. 번인(Burn-in) 최적화' },
 ];
 
 export function mountAnalysisView(container, ctx, subTab = null, payload = null) {
@@ -795,6 +817,7 @@ function renderShell(container, ctx) {
   if (localState.subTab === 'input') renderInputTab(body, container, ctx);
   else if (localState.subTab === 'charts') renderChartsTab(body, ctx);
   else if (localState.subTab === 'advanced') renderAdvancedTab(body, ctx);
+  else if (localState.subTab === 'burnin') renderBurnInTab(body, container, ctx);
   else renderCalculatorTab(body, ctx);
 }
 
@@ -1520,6 +1543,7 @@ function renderInputTab(body, shellContainer, ctx) {
         <button type="button" id="ana-go-adv" class="btn btn-secondary btn-sm" style="flex:1">JMP CI · Contour →</button>
         <button type="button" id="ana-go-calc" class="btn btn-secondary btn-sm" style="flex:1">Bx · 잔여수명 계산기 →</button>
         ${(r.distribution === 'weibull' || r.distribution === 'weibull3p') ? `<button type="button" id="ana-to-wbx" class="btn btn-secondary btn-sm" style="flex:1">추정 β로 Bx 계획 →</button>` : ''}
+        ${((r.distribution === 'weibull' && r.params?.beta < 1) || r.distribution === 'weibull_mixture') ? `<button type="button" id="ana-go-burnin" class="btn btn-secondary btn-sm" style="flex:1">번인 최적 시간 계산 →</button>` : ''}
       </div>
       ${auditHtml}
     `;
@@ -1564,6 +1588,12 @@ function renderInputTab(body, shellContainer, ctx) {
           targetLife: b10?.estimate,
         },
       });
+    });
+    sumEl.querySelector('#ana-go-burnin')?.addEventListener('click', () => {
+      flushGrid();
+      localState.subTab = 'burnin';
+      if (ctx.syncSubTab) ctx.syncSubTab('analysis', localState.subTab);
+      renderShell(shellContainer, ctx);
     });
   };
 
@@ -2561,4 +2591,341 @@ function renderCalculatorTab(body, ctx) {
     });
   });
   bindCommonInteractions(body);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 5. 번인(Burn-in) 최적 시간 산출 (#analysis/burnin)
+// ═══════════════════════════════════════════════════════════════
+function renderBurnInTab(body, shellContainer, ctx) {
+  const unit = ctx.getUnit();
+  const unitShort = unit === '시간' ? 'h' : unit;
+  const r = getActiveResult();
+
+  const loadPresetAndRun = (sampleKey, distChoice, defaultW) => {
+    const s = SAMPLES[sampleKey];
+    if (!s) return;
+    syncInputType('standard');
+    localState.sampleKey = sampleKey;
+    localState.selectedDist = distChoice;
+    localState.burnInWarranty = defaultW;
+    const copied = s.rows.map(row => row.slice());
+    localState.rowsByType.standard = copied;
+    localState.rawRows = copied;
+    try {
+      recomputeFromState();
+      localState.subTab = 'burnin';
+      if (ctx.syncSubTab) ctx.syncSubTab('analysis', 'burnin');
+      renderShell(shellContainer, ctx);
+    } catch (e) {
+      showToast(`예제 분석 오류: ${e.message}`);
+    }
+  };
+
+  if (!r) {
+    body.innerHTML = `
+      <div class="glass-card empty-state" style="padding:2rem 1.5rem">
+        <div class="ana-empty-badge" style="margin:0 auto 0.65rem">번인 최적화</div>
+        <h3 class="section-title" style="margin:0 0 0.45rem">먼저 수명 분포 적합 결과가 필요합니다</h3>
+        <p class="muted-text" style="margin:0 0 1rem;font-size:0.86rem">
+          "1. 데이터 입력 &amp; 요약"에서 데이터를 분석하거나, 아래 초기 결함 예제를 바로 불러와 번인 최적 시간을 확인할 수 있습니다.
+        </p>
+        <div style="display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap">
+          <button type="button" id="bi-go-input" class="btn btn-primary btn-sm">1. 데이터 입력으로 이동</button>
+          <button type="button" id="bi-load-infant" class="btn btn-secondary btn-sm">초기 결함형 (β&lt;1) 예제</button>
+          <button type="button" id="bi-load-mixture" class="btn btn-secondary btn-sm">이중 고장 모드 (Mixture) 예제</button>
+        </div>
+      </div>`;
+    body.querySelector('#bi-go-input')?.addEventListener('click', () => {
+      localState.subTab = 'input';
+      if (ctx.syncSubTab) ctx.syncSubTab('analysis', 'input');
+      renderShell(shellContainer, ctx);
+    });
+    body.querySelector('#bi-load-infant')?.addEventListener('click', () => loadPresetAndRun('infant', 'weibull', 2000));
+    body.querySelector('#bi-load-mixture')?.addEventListener('click', () => loadPresetAndRun('mixture', 'weibull_mixture', 300));
+    return;
+  }
+
+  const defaultW = (Number.isFinite(localState.burnInWarranty) && localState.burnInWarranty > 0)
+    ? localState.burnInWarranty
+    : (r.distribution === 'weibull_mixture'
+      ? Math.max(50, Math.round(r.params.alpha2 * 0.4))
+      : Math.max(100, Math.round(Math.min(Number.isFinite(r.mttf) ? r.mttf * 0.5 : 1000, 5000))));
+  localState.burnInWarranty = defaultW;
+
+  const fmtIntKR = (v) => (Number.isFinite(v) ? Math.round(v).toLocaleString('ko-KR') : '—');
+  const fmtCost = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')}원` : '—');
+  const fmtPpm = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')} ppm` : '—');
+
+  body.innerHTML = `
+    ${renderContextBar(r, 'bi', { showGroupBar: false })}
+    <div class="grid-cols-1-2">
+      <div class="glass-card">
+        <h3 class="section-title">번인(Burn-in) 공정 · 비용 설정</h3>
+        <div class="form-group">
+          ${labelWithHelp(`보증 기간 W (${unitShort})`, '번인 후 필드에 출하된 제품이 생존해야 하는 목표 보증 기간입니다.', 'bi-warranty')}
+          <div class="input-with-unit"><input type="number" id="bi-warranty" value="${defaultW}" min="1" step="any"><span class="unit-tag">${escHtml(unitShort)}</span></div>
+        </div>
+        <div class="form-group">
+          ${labelWithHelp('번인 가속계수 (AF)', '고온·고전압 가속 번인 시 등가 사용시간 / 실제 챔버 가동시간 배수입니다. 상온 번인은 1을 입력하세요.', 'bi-af')}
+          <div class="input-with-unit"><input type="number" id="bi-af" value="${localState.burnInAF}" min="1" step="any"><span class="unit-tag">×</span></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            ${labelWithHelp(`가동 단가 (원/${unitShort})`, '실제 챔버 가동 1단위시간당 1대 비용(전력·감가·인건비).', 'bi-cost-hr')}
+            <input type="number" id="bi-cost-hr" value="${localState.burnInCostPerHr}" min="0" step="any">
+          </div>
+          <div class="form-group">
+            ${labelWithHelp('투입 고정비 (원/대)', '번인 적용 시(t_b > 0) 발생하는 대당 지그/물류/검사 고정비.', 'bi-cost-fix')}
+            <input type="number" id="bi-cost-fix" value="${localState.burnInFixedCost}" min="0" step="any">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            ${labelWithHelp('공장 폐기 비용 (원/대)', '번인 중 탈락한 불량품 1대당 제조원가·폐기 손실.', 'bi-scrap')}
+            <input type="number" id="bi-scrap" value="${localState.burnInScrapCost}" min="0" step="any">
+          </div>
+          <div class="form-group">
+            ${labelWithHelp('필드 보증 비용 (원/건)', '보증 기간 내 필드 고장 1건당 교체·출장·클레임 총비용.', 'bi-war-cost')}
+            <input type="number" id="bi-war-cost" value="${localState.burnInWarrantyCost}" min="0" step="any">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            ${labelWithHelp('목표 보증 불량률 (PPM, 선택)', '입력 시 비용 최적점과 별도로 해당 PPM을 만족하는 최소 번인 시간을 역산합니다.', 'bi-target-ppm')}
+            <input type="number" id="bi-target-ppm" value="${escHtml(String(localState.burnInTargetPpm ?? ''))}" min="1" max="999999" placeholder="선택 (예: 50000)">
+          </div>
+          <div class="form-group">
+            ${labelWithHelp(`탐색 상한 (${unitShort}, 선택)`, '비워두면 분포 특성에 맞춰 자동 설정합니다.', 'bi-max-t')}
+            <input type="number" id="bi-max-t" value="${escHtml(String(localState.burnInMaxTime ?? ''))}" min="1" placeholder="자동">
+          </div>
+        </div>
+        <button type="button" id="bi-run" class="btn btn-primary" style="width:100%">최적 번인 시간 계산</button>
+        <div id="bi-err" style="display:none;margin-top:0.65rem"></div>
+        <div style="display:flex;gap:0.4rem;margin-top:0.65rem;flex-wrap:wrap">
+          <button type="button" id="bi-preset-infant" class="btn btn-secondary btn-xs" style="flex:1">β&lt;1 예제</button>
+          <button type="button" id="bi-preset-mix" class="btn btn-secondary btn-xs" style="flex:1">Mixture 예제</button>
+        </div>
+      </div>
+
+      <div id="bi-result"></div>
+    </div>
+  `;
+
+  const resetInputs = () => {
+    localState.burnInWarranty = r.distribution === 'weibull_mixture' ? Math.max(50, Math.round(r.params.alpha2 * 0.4)) : 2000;
+    localState.burnInAF = 1;
+    localState.burnInFixedCost = 0;
+    localState.burnInCostPerHr = 50;
+    localState.burnInScrapCost = 50000;
+    localState.burnInWarrantyCost = 500000;
+    localState.burnInTargetPpm = '';
+    localState.burnInMaxTime = '';
+    renderBurnInTab(body, shellContainer, ctx);
+  };
+
+  const runBurnIn = () => {
+    const errEl = body.querySelector('#bi-err');
+    const resEl = body.querySelector('#bi-result');
+    clearInlineError(errEl);
+    try {
+      const wVal = parseFloat(body.querySelector('#bi-warranty').value);
+      const afVal = parseFloat(body.querySelector('#bi-af').value);
+      const cHr = parseFloat(body.querySelector('#bi-cost-hr').value);
+      const cFix = parseFloat(body.querySelector('#bi-cost-fix').value);
+      const cScr = parseFloat(body.querySelector('#bi-scrap').value);
+      const cWar = parseFloat(body.querySelector('#bi-war-cost').value);
+      const tPpmRaw = body.querySelector('#bi-target-ppm').value.trim();
+      const maxTRaw = body.querySelector('#bi-max-t').value.trim();
+
+      localState.burnInWarranty = wVal;
+      localState.burnInAF = afVal;
+      localState.burnInCostPerHr = cHr;
+      localState.burnInFixedCost = cFix;
+      localState.burnInScrapCost = cScr;
+      localState.burnInWarrantyCost = cWar;
+      localState.burnInTargetPpm = tPpmRaw;
+      localState.burnInMaxTime = maxTRaw;
+
+      const bi = optimizeBurnIn(r, {
+        warrantyPeriod: wVal,
+        afBurnIn: afVal,
+        fixedCost: cFix,
+        burnInCostPerUnitTime: cHr,
+        scrapCost: cScr,
+        warrantyCost: cWar,
+        targetFieldPpm: tPpmRaw === '' ? null : Number(tPpmRaw),
+        maxBurnInTime: maxTRaw === '' ? null : Number(maxTRaw),
+      });
+      const insight = explainBurnIn(bi, unit);
+      const opt = bi.optimal;
+      const base = bi.baseline;
+
+      const ppmBadge = (() => {
+        if (!bi.targetPpmResult) return '';
+        const tr = bi.targetPpmResult;
+        if (tr.status === 'already_met') return `<span class="goal-badge goal-pass">목표 PPM 충족 (번인 불필요)</span>`;
+        if (tr.status === 'achievable') return `<span class="goal-badge goal-pass">목표 PPM 달성 가능: 등가 ${fmtIntKR(tr.tBurnIn)}${escHtml(unitShort)}</span>`;
+        if (tr.status === 'ineligible') return `<span class="goal-badge goal-fail">번인 비적합 (역효과 구간)</span>`;
+        return `<span class="goal-badge goal-warn">목표 PPM 미달 (최소 도달 ${fmtPpm(tr.minAchievablePpm)})</span>`;
+      })();
+
+      const ineligibleBanner = !bi.eligible ? `
+        <div class="info-box warning" style="margin-bottom:0.85rem">
+          <div>
+            <strong>번인(Burn-in) 비권장 — 역효과 / 무효 구간</strong>
+            <p style="margin:0.3rem 0 0.55rem;font-size:0.83rem">${escHtml(bi.ineligibleReason)}</p>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap">
+              ${r.distribution !== 'weibull_mixture' ? `<button type="button" id="bi-switch-mix" class="btn btn-secondary btn-xs">현재 데이터를 Weibull Mixture로 적합</button>` : ''}
+              <button type="button" id="bi-try-infant" class="btn btn-secondary btn-xs">초기 결함형(β&lt;1) 예제 체험</button>
+            </div>
+          </div>
+        </div>` : '';
+
+      const activePane = localState.burnInPane || 'tradeoff';
+      const formulaHtml =
+        formulaStep('조건부 보증 불신뢰도 (번인 생존 조건)', `F_W(t_b) = 1 - \\frac{R(t_b + W)}{R(t_b)}, \\quad \\text{PPM} = F_W(t_b) \\times 10^6`) +
+        formulaStep('수율 손실 반영 출하 양품 1대당 기대총비용 (Jensen & Petersen / Mi)', `C(t_b) = \\frac{c_0 \\cdot \\mathbb{I}(t_b>0) + c_b \\cdot (t_b / AF) + c_s \\cdot F(t_b)}{R(t_b)} + c_w \\cdot F_W(t_b)`);
+
+      resEl.innerHTML = `
+        <div class="glass-card">
+          ${ineligibleBanner}
+          ${renderMetricStrip([
+            {
+              label: bi.eligible ? '최적 번인 시간 (등가 t_b*)' : '권장 번인 시간',
+              value: bi.eligible ? `${fmtIntKR(opt.tBurnIn)}${escHtml(unitShort)}` : `0${escHtml(unitShort)} (미적용)`,
+              sub: bi.eligible && bi.inputs.afBurnIn > 1 ? `챔버 ${fmtNum(opt.chamberTime, 1)}${unitShort} (AF=${bi.inputs.afBurnIn}×)` : '',
+              tone: bi.eligible && bi.economicallyBeneficial ? 'accent' : undefined,
+            },
+            {
+              label: '필드 보증 불량률',
+              value: fmtPpm(opt.fieldPpm),
+              sub: `기준 ${fmtPpm(base.fieldPpm)}`,
+              tone: bi.eligible && bi.savings.ppmReduction > 0 ? 'success' : 'warning',
+            },
+            {
+              label: '공장 스크리닝 폐기율',
+              value: `${opt.scrapPct.toFixed(2)}%`,
+              sub: `출하 수율 ${(opt.survival * 100).toFixed(2)}%`,
+              tone: opt.scrapPct > 15 ? 'danger' : undefined,
+            },
+            {
+              label: '양품당 기대비용',
+              value: fmtCost(opt.totalCost),
+              sub: bi.economicallyBeneficial ? `-${fmtCost(bi.savings.costPerUnit)} (-${bi.savings.costPct.toFixed(1)}%)` : `기준 ${fmtCost(base.totalCost)}`,
+              tone: bi.economicallyBeneficial ? 'success' : undefined,
+            },
+          ])}
+          ${ppmBadge ? `<div style="margin:-0.3rem 0 0.65rem">${ppmBadge}</div>` : ''}
+          ${renderInsightCard(insight, 'burnin')}
+
+          <div class="seg-tabs">
+            <button type="button" class="seg-btn${activePane === 'tradeoff' ? ' active' : ''}" data-pane="tradeoff">PPM · 폐기율 차트</button>
+            <button type="button" class="seg-btn${activePane === 'cost' ? ' active' : ''}" data-pane="cost">비용 최적화 곡선</button>
+            <button type="button" class="seg-btn${activePane === 'table' ? ' active' : ''}" data-pane="table">시나리오 비교 표</button>
+            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
+          </div>
+
+          <div class="seg-pane${activePane === 'tradeoff' ? ' active' : ''}" data-pane="tradeoff">
+            <h4 class="chart-title">등가 번인 시간(t_b) vs 필드 보증 PPM · 공장 폐기율(%)</h4>
+            <div class="chart-container" style="height:290px"><canvas id="bi-tradeoff-chart"></canvas></div>
+          </div>
+
+          <div class="seg-pane${activePane === 'cost' ? ' active' : ''}" data-pane="cost">
+            <h4 class="chart-title">등가 번인 시간(t_b) vs 양품 1대당 기대비용 C(t_b)</h4>
+            <div class="chart-container" style="height:290px"><canvas id="bi-cost-chart"></canvas></div>
+          </div>
+
+          <div class="seg-pane${activePane === 'table' ? ' active' : ''}" data-pane="table">
+            <div class="table-wrapper">
+              <table class="compact-ci-table" data-export-table="burnin-scenarios.csv">
+                <thead>
+                  <tr>
+                    <th class="nowrap-cell">구분</th>
+                    <th class="nowrap-cell">등가 t_b (${escHtml(unitShort)})</th>
+                    <th class="nowrap-cell">챔버 시간</th>
+                    <th class="nowrap-cell">폐기율 (%)</th>
+                    <th class="nowrap-cell">필드 PPM</th>
+                    <th class="nowrap-cell">공장 비용</th>
+                    <th class="nowrap-cell">보증 비용</th>
+                    <th class="nowrap-cell">총 기대비용</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${bi.scenarios.map(sc => `<tr${sc.tag.includes('최적') ? ' class="row-selected"' : ''}>
+                    <td class="nowrap-cell"><strong>${escHtml(sc.tag)}</strong></td>
+                    <td class="nowrap-cell">${fmtNum(sc.tBurnIn, 1)}</td>
+                    <td class="nowrap-cell">${fmtNum(sc.chamberTime, 1)}</td>
+                    <td class="nowrap-cell">${sc.scrapPct.toFixed(2)}%</td>
+                    <td class="nowrap-cell">${fmtIntKR(sc.fieldPpm)}</td>
+                    <td class="nowrap-cell">${Number.isFinite(sc.factoryCostPerGood) ? fmtIntKR(sc.factoryCostPerGood) : '발산'}</td>
+                    <td class="nowrap-cell">${fmtIntKR(sc.fieldCostPerGood)}</td>
+                    <td class="nowrap-cell"><strong>${Number.isFinite(sc.totalCost) ? fmtIntKR(sc.totalCost) : '발산'}</strong></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
+            <div class="formula-section">${formulaHtml}</div>
+            <p class="muted-text" style="font-size:0.76rem;margin-top:0.55rem">
+              참고: 폐기율이 <code>F(t_b)</code>일 때 양품 1대 출하를 위해 평균 <code>1 / R(t_b)</code>대가 번인에 투입됩니다. 비용 함수는 이 수율 손실 계수를 분모에 반영한 신뢰성 공학 표준식입니다.
+            </p>
+          </div>
+
+          ${renderAuditMeta([
+            `적합 분포: ${DIST_LABELS[r.distribution] || r.distribution}`,
+            `보증 기간: ${fmtIntKR(bi.inputs.warrantyPeriod)}${unitShort} · AF=${bi.inputs.afBurnIn}×`,
+            `탐색 범위: 0 ~ ${fmtIntKR(bi.tMax)}${unitShort} (200점 + Golden Section 정밀화)`,
+          ])}
+        </div>
+      `;
+
+      bindCommonInteractions(resEl);
+      initSegmentTabs(resEl, (paneId) => {
+        localState.burnInPane = paneId;
+        if (paneId === 'tradeoff' || paneId === 'cost') Charts.resizeAll();
+        if (paneId === 'formula') renderKaTeX(resEl);
+      });
+      if (activePane === 'formula') renderKaTeX(resEl);
+      Charts.drawBurnInTradeoff('bi-tradeoff-chart', bi, unit);
+      Charts.drawBurnInCost('bi-cost-chart', bi, unit);
+
+      resEl.querySelector('#bi-switch-mix')?.addEventListener('click', () => {
+        localState.selectedDist = 'weibull_mixture';
+        try {
+          recomputeFromState();
+          renderBurnInTab(body, shellContainer, ctx);
+        } catch (err) {
+          showToast(`Mixture 적합 오류: ${err.message}`);
+        }
+      });
+      resEl.querySelector('#bi-try-infant')?.addEventListener('click', () => loadPresetAndRun('infant', 'weibull', 2000));
+    } catch (e) {
+      Charts.destroyAll();
+      if (resEl) {
+        resEl.innerHTML = `
+          <div class="ana-empty-guide">
+            <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
+            <h3 class="section-title" style="margin:0.5rem 0 0.35rem">번인 최적화를 완료할 수 없습니다</h3>
+            <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.86rem">${escHtml(e.message)}</p>
+            <button type="button" id="bi-err-reset" class="btn btn-secondary btn-sm">기본 설정으로 초기화</button>
+          </div>`;
+        resEl.querySelector('#bi-err-reset')?.addEventListener('click', resetInputs);
+      }
+      renderInlineError(errEl, e.message, { resetLabel: '기본 설정으로 초기화', onReset: resetInputs });
+    }
+  };
+
+  bindContextBar(body, 'bi', () => renderBurnInTab(body, shellContainer, ctx));
+  body.querySelector('#bi-run').addEventListener('click', runBurnIn);
+  body.querySelector('#bi-preset-infant').addEventListener('click', () => loadPresetAndRun('infant', 'weibull', 2000));
+  body.querySelector('#bi-preset-mix').addEventListener('click', () => loadPresetAndRun('mixture', 'weibull_mixture', 300));
+  ['#bi-warranty', '#bi-af', '#bi-cost-hr', '#bi-cost-fix', '#bi-scrap', '#bi-war-cost', '#bi-target-ppm', '#bi-max-t'].forEach(sel => {
+    body.querySelector(sel)?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runBurnIn(); }
+    });
+  });
+  bindCommonInteractions(body);
+  runBurnIn();
 }

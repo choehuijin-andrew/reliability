@@ -36,6 +36,7 @@ import {
   customCalculate,
   analyzeWeibayes,
   computeConditionalReliability,
+  optimizeBurnIn,
 } from '../js/engines/life-analysis.js';
 import {
   preprocessNevada,
@@ -1014,6 +1015,20 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
     Array.isArray(gr1.b10RatioCI) && gr1.b10RatioCI[0] > 0 && gr1.b10RatioCI[1] > gr1.b10RatioCI[0],
     JSON.stringify({ probClean, minY: Math.min(...r3p.probPlot.yLine), cLo0mrl: cLo0.mrl, mttf: rLo.mttf, b10RatioCI: gr1.b10RatioCI })
   );
+}
+
+// 10차 검증: Phase 1 (v3.0) Burn-in 적대적 경계 테스트
+{
+  const infantStub = { distribution: 'weibull', params: { alpha: 10000, beta: 0.45 }, mttf: 25000, ll: 0 };
+  checkThrows('BI01: 보증기간 W <= 0 거부', () => optimizeBurnIn(infantStub, { warrantyPeriod: 0 }));
+  checkThrows('BI02: 가속계수 AF < 1 거부', () => optimizeBurnIn(infantStub, { warrantyPeriod: 1000, afBurnIn: 0.5 }));
+  checkThrows('BI03: 음수 폐기 비용 거부', () => optimizeBurnIn(infantStub, { warrantyPeriod: 1000, scrapCost: -100 }));
+  checkThrows('BI04: 목표 PPM >= 1,000,000 거부', () => optimizeBurnIn(infantStub, { warrantyPeriod: 1000, targetFieldPpm: 1000000 }));
+  const biZeroWar = optimizeBurnIn(infantStub, { warrantyPeriod: 1000, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 0 });
+  check('BI05: 보증비용 0원 시 번인 비경제적 판정 (t_b*=0)', biZeroWar.eligible && !biZeroWar.economicallyBeneficial && biZeroWar.optimal.tBurnIn === 0);
+  const wearMix = { distribution: 'weibull_mixture', params: { p: 0.5, alpha1: 1000, beta1: 3.0, alpha2: 1200, beta2: 4.0 }, mttf: 1000, ll: 0 };
+  const biWearMix = optimizeBurnIn(wearMix, { warrantyPeriod: 300, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000 });
+  check('BI06: 두 성분 모두 마모형 Mixture 번인 차단', !biWearMix.eligible);
 }
 
 // ══════════════════════════════════════════════════════════════

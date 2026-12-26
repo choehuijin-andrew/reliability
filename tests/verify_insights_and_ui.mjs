@@ -18,8 +18,10 @@ import {
   explainADT,
   explainGroupComparison,
   explainCompetingRisks,
+  explainBurnIn,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
+import { optimizeBurnIn, analyze as analyzeLife } from '../js/engines/life-analysis.js';
 import { analyzeADT, analyzeGeneral } from '../js/engines/degradation.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
 import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta } from '../js/ui/components.js';
@@ -39,7 +41,7 @@ function check(name, cond, detail = '') {
 
 console.log('\n[1] Insights & Advisor Unit Tests');
 check('SCENARIOS has 6 beginner cards', SCENARIOS.length === 6);
-check('GLOSSARY has 12 terms', GLOSSARY.length === 12);
+check('GLOSSARY has 13 terms', GLOSSARY.length === 13);
 
 const srIns = explainSamplePlan('success_run', { confidence: 90, reliability: 99, allowedFailures: 0, nextCN: 388 }, { n: 230 });
 check('Sample plan warns on large n > 100', srIns.risks.some(r => r.level === 'warning'));
@@ -647,6 +649,44 @@ const allViewsUseParseNumericCell = [
   'js/ui/views/degradation-view.js',
 ].every(f => fs.readFileSync(f, 'utf8').includes('parseNumericCell'));
 check('All 4 grid views use comma-safe parseNumericCell', allViewsUseParseNumericCell);
+
+// Phase 1 Burn-in unit & static UI checks
+const biInfantFit = analyzeLife([
+  { time: 5, event: 'F', count: 1 }, { time: 15, event: 'F', count: 1 }, { time: 35, event: 'F', count: 1 },
+  { time: 70, event: 'F', count: 1 }, { time: 130, event: 'F', count: 1 }, { time: 220, event: 'F', count: 1 },
+  { time: 360, event: 'F', count: 1 }, { time: 580, event: 'F', count: 1 }, { time: 900, event: 'F', count: 1 },
+  { time: 1350, event: 'F', count: 1 }, { time: 2000, event: 'C', count: 20 },
+], { distribution: 'weibull' });
+const biOk = optimizeBurnIn(biInfantFit, { warrantyPeriod: 2000, afBurnIn: 10, fixedCost: 0, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000, targetFieldPpm: 200000 });
+const biOkIns = explainBurnIn(biOk, '시간');
+check('explainBurnIn eligible case shows optimal time, AF chamber time, target PPM, and comma format',
+  biOk.eligible && biOk.economicallyBeneficial &&
+  biOkIns.headline.includes('챔버') &&
+  !biOkIns.headline.includes('e+') &&
+  biOkIns.implications.some(l => l.includes('목표 보증 불량률')),
+  biOkIns.headline
+);
+
+const biWearFit = analyzeLife([
+  { time: 120, event: 'F', count: 1 }, { time: 185, event: 'F', count: 1 }, { time: 240, event: 'F', count: 1 },
+  { time: 310, event: 'F', count: 1 }, { time: 385, event: 'F', count: 1 }, { time: 460, event: 'F', count: 1 },
+  { time: 540, event: 'F', count: 1 }, { time: 650, event: 'F', count: 1 },
+], { distribution: 'weibull' });
+const biWear = optimizeBurnIn(biWearFit, { warrantyPeriod: 200, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000 });
+const biWearIns = explainBurnIn(biWear, '시간');
+check('explainBurnIn wearout guardrail blocks burn-in with danger risk',
+  !biWear.eligible && biWearIns.risks.some(r => r.level === 'danger' && r.title.includes('역효과'))
+);
+
+check('Phase 1 Burn-in UI & chart wiring intact',
+  anaViewSrc.includes("{ id: 'burnin', label: '5. 번인(Burn-in) 최적화' }") &&
+  anaViewSrc.includes('ana-go-burnin') &&
+  anaViewSrc.includes('optimizeBurnIn') &&
+  anaViewSrc.includes('bi-tradeoff-chart') &&
+  anaViewSrc.includes('bi-cost-chart') &&
+  chartsSrc.includes('drawBurnInTradeoff') &&
+  chartsSrc.includes('drawBurnInCost')
+);
 
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);

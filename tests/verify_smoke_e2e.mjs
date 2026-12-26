@@ -23,6 +23,7 @@ import {
   analyzeCompetingRisks,
   customCalculate,
   analyzeWeibayes,
+  optimizeBurnIn,
 } from '../js/engines/life-analysis.js';
 import {
   preprocessNevada,
@@ -41,6 +42,7 @@ import {
   explainWarranty,
   explainDegradation,
   explainADT,
+  explainBurnIn,
 } from '../js/insights/explainer.js';
 import { computeReliabilityRates } from '../js/ui/components.js';
 
@@ -324,6 +326,30 @@ runScenario('ALT-useCondition-cdf-and-gll3-symbols', () => {
     rW.stressParameters[1].shortLabel === 'n₁' && rW.stressParameters[1].latexSymbol === 'n_1' &&
     rW.stressParameters[2].shortLabel === 'n₂' && rW.stressParameters[2].latexSymbol === 'n_2',
     JSON.stringify({ sp: rW.stressParameters.map(s => s.shortLabel), rateW, rateLN })
+  );
+});
+
+// ── Phase 1 (v3.0) Burn-in Optimization E2E ──
+runScenario('BI-Infant-And-Mixture', () => {
+  const inf = analyzeLife([
+    { time: 5, event: 'F', count: 1 }, { time: 15, event: 'F', count: 1 }, { time: 35, event: 'F', count: 1 },
+    { time: 70, event: 'F', count: 1 }, { time: 130, event: 'F', count: 1 }, { time: 220, event: 'F', count: 1 },
+    { time: 360, event: 'F', count: 1 }, { time: 580, event: 'F', count: 1 }, { time: 900, event: 'F', count: 1 },
+    { time: 1350, event: 'F', count: 1 }, { time: 2000, event: 'C', count: 20 },
+  ], { distribution: 'weibull' });
+  const biInf = optimizeBurnIn(inf, { warrantyPeriod: 2000, afBurnIn: 5, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000, targetFieldPpm: 200000 });
+  const insInf = explainBurnIn(biInf, '시간');
+  const mix = analyzeLife([
+    { time: 12, event: 'F', count: 2 }, { time: 28, event: 'F', count: 3 }, { time: 45, event: 'F', count: 4 },
+    { time: 75, event: 'F', count: 3 }, { time: 110, event: 'F', count: 2 },
+    { time: 480, event: 'F', count: 2 }, { time: 560, event: 'F', count: 4 }, { time: 640, event: 'F', count: 6 },
+    { time: 710, event: 'F', count: 5 }, { time: 780, event: 'F', count: 4 }, { time: 850, event: 'F', count: 3 }, { time: 940, event: 'F', count: 2 },
+  ], { distribution: 'weibull_mixture' });
+  const biMix = optimizeBurnIn(mix, { warrantyPeriod: 300, burnInCostPerUnitTime: 100, scrapCost: 50000, warrantyCost: 500000 });
+  const insMix = explainBurnIn(biMix, '시간');
+  ok('BI-Infant-And-Mixture: full chain valid & clean',
+    biInf.eligible && biInf.optimal.tBurnIn > 0 && noBadTokens(insInf) &&
+    biMix.eligible && biMix.optimal.tBurnIn > 0 && noBadTokens(insMix)
   );
 });
 

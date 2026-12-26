@@ -56,6 +56,7 @@ export const SCENARIOS = [
     badge: '신뢰성 수명 분석',
     quickLinks: [
       { label: '고장·중단 데이터 입력', subTab: 'input' },
+      { label: '번인(Burn-in) 최적화', subTab: 'burnin' },
     ],
   },
   {
@@ -157,5 +158,11 @@ export const GLOSSARY = [
     short: '우도비(Likelihood Ratio) 통계량 기반으로 산출한 정밀 신뢰구간',
     analogy: '대칭 정규 근사(Wald)와 달리 비대칭 우도 곡면의 형태를 그대로 반영합니다.',
     practicalTip: '고장 건수가 15건 이하인 소표본 분석에서는 Wald보다 Profile LR 신뢰구간을 우선 적용합니다.',
+  },
+  {
+    term: '번인 (Burn-in) 스크리닝',
+    short: '출하 전 제품에 열·전압 부하를 인가해 초기 결함품을 사전에 걸러내는 공정',
+    analogy: '욕조 곡선 앞단의 초기 고장(β < 1)만 선택적으로 제거해 필드 보증 불량률을 낮춥니다.',
+    practicalTip: '마모 고장형(β ≥ 1)에 번인을 적용하면 수명만 소모하는 역효과가 나므로 반드시 수명 분석 후 적용합니다.',
   },
 ];

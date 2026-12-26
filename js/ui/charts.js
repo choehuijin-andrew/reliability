@@ -1716,6 +1716,195 @@ export const Charts = {
       ),
     });
   },
+  drawBurnInTradeoff(canvasId, biResult, unit = '시간') {
+    if (!biResult?.curve?.length) return;
+    const p = themePalette();
+    const curve = biResult.curve;
+    const ppmPts = curve.map(pt => ({ x: pt.tBurnIn, y: pt.fieldPpm }));
+    const scrapPts = curve.map(pt => ({ x: pt.tBurnIn, y: pt.scrapPct }));
+    const maxPpm = Math.max(1, ...ppmPts.map(d => d.y));
+
+    const datasets = [
+      {
+        label: '필드 보증 불량률 (PPM)',
+        data: ppmPts,
+        borderColor: p.accent,
+        backgroundColor: p.accentBg,
+        borderWidth: 2.4,
+        pointRadius: 0,
+        pointStyle: 'line',
+        yAxisID: 'y',
+        fill: false,
+      },
+      {
+        label: '공장 폐기율 (%)',
+        data: scrapPts,
+        borderColor: p.red,
+        backgroundColor: p.red,
+        borderWidth: 2.0,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        pointStyle: 'line',
+        yAxisID: 'y1',
+        fill: false,
+      },
+    ];
+
+    const targetPpm = biResult.inputs?.targetFieldPpm;
+    if (Number.isFinite(targetPpm) && targetPpm > 0) {
+      datasets.push({
+        label: `목표 불량률 (${Math.round(targetPpm).toLocaleString('ko-KR')} ppm)`,
+        data: [{ x: 0, y: targetPpm }, { x: biResult.tMax, y: targetPpm }],
+        borderColor: p.amber,
+        borderWidth: 1.5,
+        borderDash: [5, 5],
+        pointRadius: 0,
+        pointStyle: 'line',
+        yAxisID: 'y',
+        fill: false,
+      });
+    }
+
+    if (biResult.eligible && biResult.optimal.tBurnIn > 0) {
+      const opt = biResult.optimal;
+      datasets.push({
+        label: `최적 번인 t_b* (${Math.round(opt.tBurnIn).toLocaleString('ko-KR')})`,
+        data: [{ x: opt.tBurnIn, y: 0 }, { x: opt.tBurnIn, y: maxPpm * 1.05 }],
+        borderColor: p.green,
+        borderWidth: 1.6,
+        borderDash: [4, 4],
+        pointRadius: 0,
+        pointStyle: 'line',
+        yAxisID: 'y',
+        fill: false,
+      });
+      datasets.push({
+        label: '최적점 PPM',
+        data: [{ x: opt.tBurnIn, y: opt.fieldPpm }],
+        borderColor: p.green,
+        backgroundColor: p.green,
+        pointRadius: 7,
+        pointStyle: 'circle',
+        showLine: false,
+        yAxisID: 'y',
+      });
+    }
+
+    this.createOrUpdate(canvasId, {
+      type: 'line',
+      data: { datasets },
+      options: baseOptions(`등가 번인 시간 t_b (${unit === '시간' ? 'h' : unit})`, '필드 보증 불량률 (PPM)', {
+        xScale: { min: 0, max: biResult.tMax },
+        yScale: {
+          min: 0,
+          grace: '8%',
+          ticks: {
+            color: p.muted,
+            callback: (v) => Math.round(v).toLocaleString('ko-KR'),
+          },
+        },
+        plugins: {
+          legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } },
+        },
+        root: {
+          scales: {
+            x: {
+              type: 'linear',
+              min: 0,
+              max: biResult.tMax,
+              title: { display: true, text: `등가 번인 시간 t_b (${unit === '시간' ? 'h' : unit})`, color: p.muted },
+              ticks: { color: p.muted, callback: (v) => Number(v).toLocaleString('ko-KR') },
+              grid: { color: p.grid },
+            },
+            y: {
+              position: 'left',
+              min: 0,
+              grace: '8%',
+              title: { display: true, text: '필드 보증 불량률 (PPM)', color: p.muted },
+              ticks: { color: p.muted, callback: (v) => Math.round(v).toLocaleString('ko-KR') },
+              grid: { color: p.grid },
+            },
+            y1: {
+              position: 'right',
+              min: 0,
+              grace: '8%',
+              title: { display: true, text: '공장 폐기율 (%)', color: p.muted },
+              ticks: { color: p.muted, callback: (v) => `${Number(v).toFixed(1)}%` },
+              grid: { drawOnChartArea: false },
+            },
+          },
+        },
+      }),
+    });
+  },
+
+  drawBurnInCost(canvasId, biResult, unit = '시간') {
+    if (!biResult?.curve?.length) return;
+    const p = themePalette();
+    const valid = biResult.curve.filter(pt => Number.isFinite(pt.totalCost) && pt.survival >= 0.05);
+    if (valid.length === 0) return;
+
+    const datasets = [
+      {
+        label: '총 기대비용 C(t_b)',
+        data: valid.map(pt => ({ x: pt.tBurnIn, y: pt.totalCost })),
+        borderColor: p.accent,
+        backgroundColor: p.accentBg,
+        borderWidth: 2.5,
+        pointRadius: 0,
+        pointStyle: 'line',
+        fill: false,
+      },
+      {
+        label: '필드 보증 비용',
+        data: valid.map(pt => ({ x: pt.tBurnIn, y: pt.fieldCostPerGood })),
+        borderColor: p.amber,
+        borderWidth: 1.8,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        pointStyle: 'line',
+        fill: false,
+      },
+      {
+        label: '공장 번인·폐기 비용',
+        data: valid.map(pt => ({ x: pt.tBurnIn, y: pt.factoryCostPerGood })),
+        borderColor: p.purple,
+        borderWidth: 1.8,
+        borderDash: [4, 4],
+        pointRadius: 0,
+        pointStyle: 'line',
+        fill: false,
+      },
+    ];
+
+    if (biResult.eligible && biResult.optimal.tBurnIn > 0) {
+      datasets.push({
+        label: `최적 비용 t_b* (${Math.round(biResult.optimal.tBurnIn).toLocaleString('ko-KR')})`,
+        data: [{ x: biResult.optimal.tBurnIn, y: biResult.optimal.totalCost }],
+        borderColor: p.red,
+        backgroundColor: p.red,
+        pointRadius: 7,
+        pointStyle: 'circle',
+        showLine: false,
+      });
+    }
+
+    this.createOrUpdate(canvasId, {
+      type: 'line',
+      data: { datasets },
+      options: baseOptions(`등가 번인 시간 t_b (${unit === '시간' ? 'h' : unit})`, '양품 1대당 기대비용 (원)', {
+        xScale: { min: 0, max: biResult.tMax, ticks: { color: p.muted, callback: (v) => Number(v).toLocaleString('ko-KR') } },
+        yScale: {
+          beginAtZero: true,
+          grace: '8%',
+          ticks: { color: p.muted, callback: (v) => Math.round(v).toLocaleString('ko-KR') },
+        },
+        plugins: {
+          legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } },
+        },
+      }),
+    });
+  },
 };
 
 export { normalPPF };

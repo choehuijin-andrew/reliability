@@ -953,3 +953,116 @@ export function explainCompetingRisks(crResult, unit = '시간') {
     reportText: formatReportSummary({ title: '경쟁 위험(Competing Risks) 분석 요약', metrics, headline, implications, risks }),
   };
 }
+
+// ──────────────────────────────────────────────────────────────
+// 10. 번인(Burn-in) 최적화 해설
+// ──────────────────────────────────────────────────────────────
+export function explainBurnIn(biResult, unit = '시간') {
+  const risks = [];
+  const implications = [];
+  const dName = DIST_NAMES[biResult.distribution] || biResult.distribution;
+  const W = biResult.inputs.warrantyPeriod;
+  const af = biResult.inputs.afBurnIn;
+  const fmtIntKR = (v) => (Number.isFinite(v) ? Math.round(v).toLocaleString('ko-KR') : '—');
+  const fmtCost = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')}원` : '—');
+  const fmtPpm = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')} ppm` : '—');
+
+  if (!biResult.eligible) {
+    const headline = `[${dName}] 현재 분포에서는 번인(Burn-in) 스크리닝이 권장되지 않습니다.`;
+    implications.push(biResult.ineligibleReason || '초기 결함 감소 구간이 존재하지 않습니다.');
+    implications.push(`번인 미적용(t_b = 0) 기준 보증 기간(${fmtIntKR(W)}${unit}) 불량률은 약 ${fmtPpm(biResult.baseline.fieldPpm)}이며, 시간 경과에 따라 고장률이 유지되거나 상승합니다.`);
+    implications.push('초기 결함과 마모 고장이 섞여 있을 가능성이 있다면 Weibull Mixture(이중 고장 모드) 적합을 검토하세요.');
+    risks.push({
+      level: biResult.distribution === 'exponential' ? 'warning' : 'danger',
+      title: '번인 역효과 / 무효 구간',
+      detail: biResult.ineligibleReason || '번인은 β < 1 초기고장형 또는 초기 결함군이 분리된 혼합분포에서만 유효합니다.',
+    });
+    const metrics = [
+      { label: '적합 분포', value: dName },
+      { label: '판정', value: '번인 비권장' },
+      { label: `기준 보증 불량률 (${fmtIntKR(W)}${unit})`, value: fmtPpm(biResult.baseline.fieldPpm) },
+    ];
+    return {
+      headline,
+      implications,
+      risks,
+      reportText: formatReportSummary({ title: '번인(Burn-in) 최적화 분석 요약', metrics, headline, implications, risks }),
+    };
+  }
+
+  const opt = biResult.optimal;
+  const base = biResult.baseline;
+  const sav = biResult.savings;
+  const headline = biResult.economicallyBeneficial
+    ? `최적 번인 시간은 등가 ${fmtIntKR(opt.tBurnIn)}${unit}${af > 1 ? ` (챔버 ${fmtVal(opt.chamberTime, 1)}${unit}, AF=${af}×)` : ''}이며, 필드 보증 불량률을 ${sav.ppmReductionPct.toFixed(1)}% 낮추고 양품 1대당 약 ${fmtCost(sav.costPerUnit)}을 절감합니다.`
+    : `비용 기준으로는 번인 미적용(t_b = 0)이 가장 유리합니다. 현재 비용 조건에서 번인·폐기 비용이 필드 보증 비용 절감액을 초과합니다.`;
+
+  implications.push(
+    `번인 미적용 대비 필드 불량률(W=${fmtIntKR(W)}${unit}): ${fmtPpm(base.fieldPpm)} → ${fmtPpm(opt.fieldPpm)} (공장 스크리닝 폐기율 ${opt.scrapPct.toFixed(2)}%, 출하 수율 ${(opt.survival * 100).toFixed(2)}%).`
+  );
+  if (af > 1) {
+    implications.push(`가속 번인(AF = ${af}×) 적용 시 등가 사용시간 ${fmtIntKR(opt.tBurnIn)}${unit}을 실제 챔버 가동시간 약 ${fmtVal(opt.chamberTime, 1)}${unit}으로 단축할 수 있습니다.`);
+  }
+  if (biResult.targetPpmResult) {
+    const tr = biResult.targetPpmResult;
+    if (tr.status === 'already_met') {
+      implications.push(`목표 보증 불량률(${fmtPpm(tr.targetPpm)})은 번인 없이도 이미 충족됩니다.`);
+    } else if (tr.status === 'achievable') {
+      implications.push(`목표 보증 불량률(${fmtPpm(tr.targetPpm)}) 달성을 위한 최소 번인 시간은 등가 ${fmtIntKR(tr.tBurnIn)}${unit}${af > 1 ? ` (챔버 ${fmtVal(tr.chamberTime, 1)}${unit})` : ''}이며 예상 폐기율은 ${tr.point.scrapPct.toFixed(2)}%입니다.`);
+    } else {
+      implications.push(`탐색 구간 내 최소 도달 불량률은 ${fmtPpm(tr.minAchievablePpm)}(t_b=${fmtIntKR(tr.tAtMinPpm)}${unit})로, 목표 ${fmtPpm(tr.targetPpm)}은 번인만으로 달성하기 어렵습니다.`);
+    }
+  }
+  if (biResult.distribution === 'weibull_mixture') {
+    implications.push(`Weibull Mixture(이중 고장 모드)는 과도한 번인 시 주 모집단 마모 구간(α₂=${fmtVal(biResult.params.alpha2, 0)}${unit})에 진입하므로 상한을 엄격히 관리해야 합니다.`);
+  }
+
+  if (!biResult.economicallyBeneficial) {
+    risks.push({
+      level: 'info',
+      title: '비용상 번인 비경제적',
+      detail: '공장 번인 단가·폐기 원가 대비 필드 보증 비용이 낮습니다. 단, 안전·브랜드 리스크가 크다면 목표 PPM 기준으로 번인 시간을 별도 검토하세요.',
+    });
+  } else {
+    risks.push({
+      level: 'ok',
+      title: '번인 비용 절감 효과 확인',
+      detail: `양품 1대당 총 기대비용이 ${fmtCost(base.totalCost)} → ${fmtCost(opt.totalCost)}(-${sav.costPct.toFixed(1)}%)로 개선됩니다.`,
+    });
+  }
+  if (opt.scrapPct > 15) {
+    risks.push({
+      level: 'warning',
+      title: `높은 공장 폐기율 (${opt.scrapPct.toFixed(1)}%)`,
+      detail: '스크리닝 폐기 손실이 큽니다. 번인 시간 단축과 함께 공정 원인 제거(수율 개선)를 병행해야 합니다.',
+    });
+  }
+  if (af > 100) {
+    risks.push({
+      level: 'warning',
+      title: `과도한 가속계수 (AF=${af}×)`,
+      detail: '100배 초과 가속 번인은 정상 품목에 손상을 주거나 현장과 다른 고장모드를 유발할 수 있습니다.',
+    });
+  }
+  if (biResult.targetPpmResult?.status === 'unachievable') {
+    risks.push({
+      level: 'warning',
+      title: '목표 보증 PPM 번인 단독 미달',
+      detail: '탐색 범위에서 목표 불량률에 도달하지 못했습니다. 설계/소재 개선 또는 탐색 상한 확대를 검토하세요.',
+    });
+  }
+
+  const metrics = [
+    { label: '적합 분포', value: dName },
+    { label: '최적 번인 시간 (t_b*)', value: `${fmtIntKR(opt.tBurnIn)}${unit}${af > 1 ? ` (챔버 ${fmtVal(opt.chamberTime, 1)}${unit})` : ''}` },
+    { label: '필드 보증 불량률', value: `${fmtPpm(base.fieldPpm)} → ${fmtPpm(opt.fieldPpm)}` },
+    { label: '양품당 기대비용', value: `${fmtCost(base.totalCost)} → ${fmtCost(opt.totalCost)}` },
+  ];
+
+  return {
+    headline,
+    implications,
+    risks,
+    reportText: formatReportSummary({ title: '번인(Burn-in) 최적화 분석 요약', metrics, headline, implications, risks }),
+  };
+}

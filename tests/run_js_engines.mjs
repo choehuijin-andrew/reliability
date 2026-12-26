@@ -727,4 +727,65 @@ out.phase12 = {
   },
 };
 
+// 10. Phase 1 (v3.0) Burn-in Optimization cross-verification cases
+const biInfantObs = [
+  { time: 5, event: 'F', count: 1 }, { time: 15, event: 'F', count: 1 }, { time: 35, event: 'F', count: 1 },
+  { time: 70, event: 'F', count: 1 }, { time: 130, event: 'F', count: 1 }, { time: 220, event: 'F', count: 1 },
+  { time: 360, event: 'F', count: 1 }, { time: 580, event: 'F', count: 1 }, { time: 900, event: 'F', count: 1 },
+  { time: 1350, event: 'F', count: 1 }, { time: 2000, event: 'C', count: 20 },
+];
+const biInfantFit = LA.analyze(biInfantObs, { distribution: 'weibull', computeProfileLR: false, generatePlots: false });
+const biInfantRes = LA.optimizeBurnIn(biInfantFit, {
+  warrantyPeriod: 2000, afBurnIn: 10, fixedCost: 0,
+  burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000, targetFieldPpm: 200000,
+});
+const biMixObs = [
+  { time: 12, event: 'F', count: 2 }, { time: 28, event: 'F', count: 3 }, { time: 45, event: 'F', count: 4 },
+  { time: 75, event: 'F', count: 3 }, { time: 110, event: 'F', count: 2 },
+  { time: 480, event: 'F', count: 2 }, { time: 560, event: 'F', count: 4 }, { time: 640, event: 'F', count: 6 },
+  { time: 710, event: 'F', count: 5 }, { time: 780, event: 'F', count: 4 }, { time: 850, event: 'F', count: 3 }, { time: 940, event: 'F', count: 2 },
+];
+const biMixFit = LA.analyze(biMixObs, { distribution: 'weibull_mixture', computeProfileLR: false, generatePlots: false });
+const biMixRes = LA.optimizeBurnIn(biMixFit, {
+  warrantyPeriod: 300, afBurnIn: 1, fixedCost: 0,
+  burnInCostPerUnitTime: 100, scrapCost: 50000, warrantyCost: 500000,
+});
+const biWearRes = LA.optimizeBurnIn(
+  { distribution: 'weibull', params: { alpha: 1000, beta: 2.5 }, mttf: 887, ll: 0 },
+  { warrantyPeriod: 300, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000 }
+);
+const biExpRes = LA.optimizeBurnIn(
+  { distribution: 'exponential', params: { lambda: 0.001 }, mttf: 1000, ll: 0 },
+  { warrantyPeriod: 300, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000 }
+);
+out.burnIn = {
+  infant: {
+    params: biInfantFit.params,
+    eligible: biInfantRes.eligible,
+    economicallyBeneficial: biInfantRes.economicallyBeneficial,
+    optimalT: biInfantRes.optimal.tBurnIn,
+    chamberT: biInfantRes.optimal.chamberTime,
+    optimalCost: biInfantRes.optimal.totalCost,
+    optimalPpm: biInfantRes.optimal.fieldPpm,
+    optimalScrap: biInfantRes.optimal.scrapRate,
+    baselineCost: biInfantRes.baseline.totalCost,
+    baselinePpm: biInfantRes.baseline.fieldPpm,
+    targetPpmStatus: biInfantRes.targetPpmResult?.status ?? null,
+    targetPpmT: biInfantRes.targetPpmResult?.tBurnIn ?? null,
+    tMax: biInfantRes.tMax,
+  },
+  mixture: {
+    params: biMixFit.params,
+    eligible: biMixRes.eligible,
+    economicallyBeneficial: biMixRes.economicallyBeneficial,
+    optimalT: biMixRes.optimal.tBurnIn,
+    optimalCost: biMixRes.optimal.totalCost,
+    optimalPpm: biMixRes.optimal.fieldPpm,
+    baselinePpm: biMixRes.baseline.fieldPpm,
+    tMax: biMixRes.tMax,
+  },
+  wearout: { eligible: biWearRes.eligible, reason: biWearRes.ineligibleReason },
+  exponential: { eligible: biExpRes.eligible, reason: biExpRes.ineligibleReason },
+};
+
 console.log(JSON.stringify(out));

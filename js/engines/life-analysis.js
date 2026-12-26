@@ -1395,4 +1395,360 @@ export function computeConditionalReliability(analysisResult, t0, deltaT, option
   };
 }
 
+// ═══════════════════════════════════════════════════════════════
+// 번인(Burn-in) 최적 시간 산출 (수율 손실 반영 출하 양품당 표준 비용)
+// Ref: Jensen & Petersen (1982), Burn-in; Mi (1994), IEEE Trans. Rel.
+//   C(t_b) = (c_0·I(t_b>0) + c_b·(t_b/AF) + c_s·F(t_b)) / R(t_b) + c_w·F_W(t_b)
+//   F_W(t_b) = 1 - R(t_b + W) / R(t_b)
+// ═══════════════════════════════════════════════════════════════
+function evaluateBurnInPoint(sfFn, tb, W, costs, af) {
+  const safeTb = Math.max(0, tb);
+  const r0 = Math.max(0, Math.min(1, sfFn(safeTb)));
+  const r1 = Math.max(0, Math.min(r0, sfFn(safeTb + W)));
+  const scrapRate = 1 - r0;
+  const fieldUnreliability = r0 > 1e-15 ? Math.max(0, Math.min(1, 1 - r1 / r0)) : 1;
+  const fieldPpm = fieldUnreliability * 1e6;
+  const chamberTime = safeTb / af;
+  const fixed = safeTb > 0 ? costs.fixedCost : 0;
+  const factoryCostPerGood = r0 > 1e-12
+    ? (fixed + costs.burnInCostPerUnitTime * chamberTime + costs.scrapCost * scrapRate) / r0
+    : Infinity;
+  const fieldCostPerGood = costs.warrantyCost * fieldUnreliability;
+  const totalCost = factoryCostPerGood + fieldCostPerGood;
+  return {
+    tBurnIn: safeTb,
+    chamberTime,
+    survival: r0,
+    scrapRate,
+    scrapPct: scrapRate * 100,
+    fieldUnreliability,
+    fieldPpm,
+    factoryCostPerGood,
+    fieldCostPerGood,
+    totalCost,
+  };
+}
+
+function solveSurvivalQuantile(sfFn, targetR, hiHint = 1000) {
+  let hi = Math.max(1e-6, hiHint);
+  let iter = 0;
+  while (sfFn(hi) > targetR && hi < 1e12 && iter < 80) {
+    hi *= 2;
+    iter++;
+  }
+  if (sfFn(hi) > targetR) return hi;
+  let lo = 0;
+  for (let i = 0; i < 60; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (sfFn(mid) > targetR) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
+function goldenMin(fn, a0, b0, iters = 45) {
+  const phi = 0.5 * (Math.sqrt(5) - 1);
+  let a = a0;
+  let b = b0;
+  let c = b - phi * (b - a);
+  let d = a + phi * (b - a);
+  let fc = fn(c);
+  let fd = fn(d);
+  for (let i = 0; i < iters; i++) {
+    if (Math.abs(b - a) <= Math.max(1e-9, b * 1e-8)) break;
+    if (fc < fd) {
+      b = d; d = c; fd = fc;
+      c = b - phi * (b - a);
+      fc = fn(c);
+    } else {
+      a = c; c = d; fc = fd;
+      d = a + phi * (b - a);
+      fd = fn(d);
+    }
+  }
+  const xBest = 0.5 * (a + b);
+  return { x: xBest, y: fn(xBest) };
+}
+
+export function optimizeBurnIn(analysisResult, options = {}) {
+  if (!analysisResult || !analysisResult.distribution || !analysisResult.params) {
+    throw new Error('번인 분석을 위해 먼저 유효한 수명 분포 적합 결과가 필요합니다.');
+  }
+  const { distribution, params } = analysisResult;
+  const wrapped = makeWrapper(distribution, params, analysisResult.ll ?? 0);
+  const sfFn = (t) => wrapped.sfFn(t);
+
+  const defaultW = Math.max(10, Math.round(Number.isFinite(analysisResult.mttf) ? analysisResult.mttf * 0.5 : 1000));
+  const W = options.warrantyPeriod === null || options.warrantyPeriod === undefined
+    ? defaultW
+    : Number(options.warrantyPeriod);
+  if (!Number.isFinite(W) || W <= 0) {
+    throw new Error(`보증 기간(W)은 0보다 큰 값이어야 합니다 (입력값: ${options.warrantyPeriod}).`);
+  }
+
+  const af = options.afBurnIn === null || options.afBurnIn === undefined ? 1 : Number(options.afBurnIn);
+  if (!Number.isFinite(af) || af < 1) {
+    throw new Error(`번인 가속계수(AF)는 1 이상이어야 합니다 (입력값: ${options.afBurnIn}).`);
+  }
+
+  const fixedCost = Number(options.fixedCost ?? 0);
+  const burnInCostPerUnitTime = Number(options.burnInCostPerUnitTime ?? 0);
+  const scrapCost = Number(options.scrapCost ?? 0);
+  const warrantyCost = Number(options.warrantyCost ?? 0);
+  if (![fixedCost, burnInCostPerUnitTime, scrapCost, warrantyCost].every(v => Number.isFinite(v) && v >= 0)) {
+    throw new Error('모든 비용 항목(고정비·가동단가·폐기비용·보증비용)은 0 이상이어야 합니다.');
+  }
+
+  const hasTargetPpm = options.targetFieldPpm !== null && options.targetFieldPpm !== undefined && options.targetFieldPpm !== '';
+  const targetFieldPpm = hasTargetPpm ? Number(options.targetFieldPpm) : null;
+  if (hasTargetPpm && (!Number.isFinite(targetFieldPpm) || targetFieldPpm <= 0 || targetFieldPpm >= 1e6)) {
+    throw new Error(`목표 보증 불량률(PPM)은 0 초과 1,000,000 미만이어야 합니다 (입력값: ${options.targetFieldPpm}).`);
+  }
+
+  const hasMaxT = options.maxBurnInTime !== null && options.maxBurnInTime !== undefined && options.maxBurnInTime !== '';
+  const userMaxT = hasMaxT ? Number(options.maxBurnInTime) : null;
+  if (hasMaxT && (!Number.isFinite(userMaxT) || userMaxT <= 0)) {
+    throw new Error(`탐색 최대 번인 시간은 0보다 커야 합니다 (입력값: ${options.maxBurnInTime}).`);
+  }
+
+  const costs = { fixedCost, burnInCostPerUnitTime, scrapCost, warrantyCost };
+  const baseline = evaluateBurnInPoint(sfFn, 0, W, costs, af);
+
+  // 탐색 상한 결정
+  const q50 = solveSurvivalQuantile(sfFn, 0.5, Math.max(W, Number.isFinite(analysisResult.mttf) ? analysisResult.mttf : 100));
+  const q85 = solveSurvivalQuantile(sfFn, 0.15, Math.max(q50, W));
+  let tMax;
+  if (userMaxT !== null) {
+    tMax = userMaxT;
+  } else if (distribution === 'weibull_mixture') {
+    const rawMax = Math.min(q50, Math.max(params.alpha1 * 4.5, W * 1.5));
+    tMax = Math.min(rawMax, q85);
+    tMax = Math.max(Math.min(params.alpha1 * 3, q85), tMax);
+  } else if (distribution === 'weibull' && params.beta < 1) {
+    const q10 = Weibull.quantile(0.1, params.alpha, params.beta);
+    const rawMax = Math.min(q50, Math.max(W * 2, q10 * 3));
+    tMax = Math.min(rawMax, q85);
+  } else {
+    tMax = Math.min(q50, W * 1.5);
+  }
+  if (!Number.isFinite(tMax) || tMax <= 0) tMax = Math.max(1, W);
+
+  // 200점 복합 그리드 (초반 고밀도 + 후반 선형)
+  const nGrid = 200;
+  const rawTs = [0];
+  for (let i = 1; i <= nGrid; i++) {
+    const frac = i / nGrid;
+    if (i <= 90) {
+      // 초반 0 ~ 15% 구간을 로그/제곱으로 촘촘하게 탐색
+      rawTs.push(tMax * 0.15 * Math.pow(i / 90, 2.2));
+    } else {
+      const f2 = (i - 90) / (nGrid - 90);
+      rawTs.push(tMax * (0.15 + 0.85 * f2));
+    }
+    if (!Number.isFinite(rawTs[rawTs.length - 1])) rawTs.pop();
+    void frac;
+  }
+  const gridTs = [...new Set(rawTs.map(v => Number(v.toPrecision(10))))].sort((a, b) => a - b);
+  const curve = gridTs.map(tb => evaluateBurnInPoint(sfFn, tb, W, costs, af));
+
+  // 최소 필드 PPM 지점 (수율 R >= 0.05 구간)
+  let minFieldPoint = curve[0];
+  for (const pt of curve) {
+    if (pt.survival >= 0.05 && pt.fieldUnreliability < minFieldPoint.fieldUnreliability) {
+      minFieldPoint = pt;
+    }
+  }
+
+  // 적합성 가드레일 판정
+  let eligible = false;
+  let ineligibleReason = null;
+  if (distribution === 'weibull') {
+    if (params.beta < 1) {
+      eligible = true;
+    } else if (Math.abs(params.beta - 1) < 0.05) {
+      ineligibleReason = `Weibull 형상모수 β = ${params.beta.toFixed(3)} (우발 고장형)으로, 번인을 적용해도 필드 보증 고장률이 개선되지 않습니다.`;
+    } else {
+      ineligibleReason = `Weibull 형상모수 β = ${params.beta.toFixed(3)} ≥ 1 (마모 고장형)으로, 번인을 적용하면 오히려 수명만 소모하고 필드 고장률이 증가(역효과)합니다.`;
+    }
+  } else if (distribution === 'weibull_mixture') {
+    const hasInfant = params.beta1 < 1 || params.beta2 < 1;
+    const hasDrop = minFieldPoint.fieldUnreliability < baseline.fieldUnreliability * (1 - 1e-4);
+    if (hasInfant || hasDrop) {
+      eligible = true;
+    } else {
+      ineligibleReason = `Weibull Mixture의 두 성분(β₁=${params.beta1.toFixed(2)}, β₂=${params.beta2.toFixed(2)}) 모두 마모형이며 조기 결함 분리 효과가 없어 번인이 역효과를 냅니다.`;
+    }
+  } else if (distribution === 'exponential') {
+    ineligibleReason = 'Exponential(지수분포)은 무기억성(고장률 일정)을 가지므로 번인 스크리닝 효과가 전혀 없습니다.';
+  } else if (distribution === 'weibull3p') {
+    ineligibleReason = 'Weibull 3P는 최소수명 γ 이후 마모 고장형(β ≥ 1)으로 가정되므로 번인 적용 시 수명만 감소(역효과)합니다.';
+  } else {
+    ineligibleReason = `${distribution} 단일 분포는 초기고장형(DFR) 번인 최적화 표준 대상이 아닙니다. Weibull 2P(β < 1) 또는 Weibull Mixture(이중 고장 모드)로 전환해 검토하세요.`;
+  }
+
+  // 최적 번인 시간 탐색 (eligible && R >= 0.05 구간)
+  let optimal = baseline;
+  let economicallyBeneficial = false;
+  if (eligible) {
+    const validIdxs = [];
+    for (let i = 1; i < curve.length; i++) {
+      if (curve[i].survival >= 0.05 && Number.isFinite(curve[i].totalCost)) {
+        validIdxs.push(i);
+      }
+    }
+    const localMinIdxs = [];
+    for (let k = 0; k < validIdxs.length; k++) {
+      const i = validIdxs[k];
+      const prev = curve[i - 1]?.totalCost ?? Infinity;
+      const curr = curve[i].totalCost;
+      const next = curve[i + 1]?.totalCost ?? Infinity;
+      if (curr <= prev && curr <= next) localMinIdxs.push(i);
+    }
+    if (validIdxs.length > 0) {
+      let bestIdx = validIdxs[0];
+      for (const i of validIdxs) {
+        if (curve[i].totalCost < curve[bestIdx].totalCost) bestIdx = i;
+      }
+      if (!localMinIdxs.includes(bestIdx)) localMinIdxs.unshift(bestIdx);
+    }
+    const topCandidates = localMinIdxs
+      .sort((a, b) => curve[a].totalCost - curve[b].totalCost)
+      .slice(0, 3);
+
+    const costFn = (t) => evaluateBurnInPoint(sfFn, t, W, costs, af).totalCost;
+    let bestPoint = baseline;
+    for (const idx of topCandidates) {
+      const left = idx > 1 ? curve[idx - 1].tBurnIn : Math.max(1e-9, curve[idx].tBurnIn * 0.1);
+      const right = idx + 1 < curve.length ? curve[idx + 1].tBurnIn : curve[idx].tBurnIn;
+      const refined = right > left ? goldenMin(costFn, left, right, 45) : { x: curve[idx].tBurnIn, y: curve[idx].totalCost };
+      const pt = evaluateBurnInPoint(sfFn, refined.x, W, costs, af);
+      if (pt.survival >= 0.05 && Number.isFinite(pt.totalCost) && pt.totalCost < bestPoint.totalCost) {
+        bestPoint = pt;
+      }
+    }
+    // 끝단 경계값 비교
+    const lastValid = validIdxs.length > 0 ? curve[validIdxs[validIdxs.length - 1]] : null;
+    if (lastValid && lastValid.totalCost < bestPoint.totalCost) {
+      bestPoint = lastValid;
+    }
+
+    if (bestPoint.tBurnIn > 0 && bestPoint.totalCost < baseline.totalCost - 1e-9) {
+      optimal = bestPoint;
+      economicallyBeneficial = true;
+    }
+  }
+
+  // 목표 보증 PPM 달성 최소 번인 시간 탐색
+  let targetPpmResult = null;
+  if (targetFieldPpm !== null) {
+    if (baseline.fieldPpm <= targetFieldPpm) {
+      targetPpmResult = {
+        status: 'already_met',
+        targetPpm: targetFieldPpm,
+        tBurnIn: 0,
+        chamberTime: 0,
+        point: baseline,
+      };
+    } else if (!eligible) {
+      targetPpmResult = {
+        status: 'ineligible',
+        targetPpm: targetFieldPpm,
+        minAchievablePpm: minFieldPoint.fieldPpm,
+        tAtMinPpm: minFieldPoint.tBurnIn,
+      };
+    } else {
+      let bracket = null;
+      for (let i = 1; i < curve.length; i++) {
+        if (curve[i].survival < 0.05) break;
+        if (curve[i].fieldPpm <= targetFieldPpm) {
+          bracket = [curve[i - 1].tBurnIn, curve[i].tBurnIn];
+          break;
+        }
+      }
+      if (bracket) {
+        let [lo, hi] = bracket;
+        for (let it = 0; it < 50; it++) {
+          const mid = 0.5 * (lo + hi);
+          const pm = evaluateBurnInPoint(sfFn, mid, W, costs, af).fieldPpm;
+          if (pm <= targetFieldPpm) hi = mid;
+          else lo = mid;
+        }
+        const pt = evaluateBurnInPoint(sfFn, hi, W, costs, af);
+        targetPpmResult = {
+          status: 'achievable',
+          targetPpm: targetFieldPpm,
+          tBurnIn: pt.tBurnIn,
+          chamberTime: pt.chamberTime,
+          point: pt,
+        };
+      } else {
+        targetPpmResult = {
+          status: 'unachievable',
+          targetPpm: targetFieldPpm,
+          minAchievablePpm: minFieldPoint.fieldPpm,
+          tAtMinPpm: minFieldPoint.tBurnIn,
+        };
+      }
+    }
+  }
+
+  // 시나리오 요약 표 (중복 제거·정렬)
+  const rawScenarios = [
+    { tag: '번인 미적용', ...baseline },
+    ...(optimal.tBurnIn > 0 ? [{ tag: '최적 비용 t_b*', ...optimal }] : []),
+    ...(targetPpmResult?.status === 'achievable' && targetPpmResult.tBurnIn > 0
+      ? [{ tag: `목표 ${targetFieldPpm.toLocaleString('ko-KR')} PPM`, ...targetPpmResult.point }]
+      : []),
+    ...[0.25, 0.5, 0.75, 1.0].map(f => ({
+      tag: `탐색 ${Math.round(f * 100)}%`,
+      ...evaluateBurnInPoint(sfFn, tMax * f, W, costs, af),
+    })),
+  ];
+  const deduped = [];
+  for (const sc of rawScenarios) {
+    const dup = deduped.find(d => Math.abs(d.tBurnIn - sc.tBurnIn) <= Math.max(1e-6, tMax * 0.005));
+    if (dup) {
+      if (!dup.tag.includes('최적') && sc.tag.includes('최적')) dup.tag = sc.tag;
+      else if (!dup.tag.includes('최적') && !dup.tag.includes('목표') && sc.tag.includes('목표')) dup.tag = sc.tag;
+    } else {
+      deduped.push(sc);
+    }
+  }
+  deduped.sort((a, b) => a.tBurnIn - b.tBurnIn);
+
+  const costPerUnit = baseline.totalCost - optimal.totalCost;
+  const ppmReduction = baseline.fieldPpm - optimal.fieldPpm;
+
+  return {
+    eligible,
+    ineligibleReason,
+    economicallyBeneficial,
+    distribution,
+    params,
+    inputs: {
+      warrantyPeriod: W,
+      afBurnIn: af,
+      fixedCost,
+      burnInCostPerUnitTime,
+      scrapCost,
+      warrantyCost,
+      targetFieldPpm,
+      maxBurnInTime: userMaxT,
+    },
+    tMax,
+    baseline,
+    optimal,
+    minFieldPoint,
+    targetPpmResult,
+    savings: {
+      costPerUnit,
+      costPct: baseline.totalCost > 0 ? (costPerUnit / baseline.totalCost) * 100 : 0,
+      ppmReduction,
+      ppmReductionPct: baseline.fieldPpm > 0 ? (ppmReduction / baseline.fieldPpm) * 100 : 0,
+    },
+    curve,
+    scenarios: deduped,
+  };
+}
+
 export { normalPPF, normalCDF };
