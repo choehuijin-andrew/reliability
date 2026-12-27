@@ -798,6 +798,34 @@ tr:hover td { background: var(--bg-hover); }
   border: 1px solid rgba(239, 68, 68, 0.2);
 }
 
+.info-box.success {
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid rgba(22, 163, 74, 0.22);
+}
+
+.badge-warn {
+  display: inline-block;
+  padding: 0.08rem 0.35rem;
+  border-radius: 999px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.info-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.24rem 0.55rem;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
 /* ═══ Section Headers ═══ */
 .section-title {
   font-size: 1.1rem;

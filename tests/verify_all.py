@@ -1368,6 +1368,51 @@ def main():
           abs(gg["chi2PVal"] - p_g) < 1e-5,
           f"beta=({gg['betaMLE']:.6f},{b_g:.6f}), chi2=({gg['chi2Stat']:.4f},{chi2_g:.4f})")
 
+    # ── Group 14: Phase 2 (v3.1.0) Statistical Significance Cross-Verification ──
+    print("\n[14] Phase 2 (v3.1.0) Statistical Significance Cross-Verification")
+    p2 = js["phase2Sig"]
+    _, py_fish_small = stats.fisher_exact([[6, 24], [1, 29]], alternative="two-sided")
+    ps = p2["propSmall"]
+    check("Fisher's Exact (small sample 6/30 vs 1/30) matches SciPy (< 1e-8) & selects fisher_exact",
+          abs(ps["pFisher"] - py_fish_small) < 1e-8 and ps["methodUsed"] == "fisher_exact",
+          f"js={ps['pFisher']:.10f}, py={py_fish_small:.10f}, method={ps['methodUsed']}")
+
+    _, py_fish_large = stats.fisher_exact([[45, 455], [20, 480]], alternative="two-sided")
+    pl = p2["propLarge"]
+    check("Fisher's Exact (large sample 45/500 vs 20/500) matches SciPy (< 1e-8) & selects wald_z",
+          abs(pl["pFisher"] - py_fish_large) < 1e-8 and pl["methodUsed"] == "wald_z",
+          f"js={pl['pFisher']:.10f}, py={py_fish_large:.10f}, method={pl['methodUsed']}")
+
+    pr = p2["pois"]
+    pi0 = 60000.0 / 110000.0
+    p_lo = float(stats.binom.cdf(6, 20, pi0))
+    p_hi = float(stats.binom.sf(5, 20, pi0))
+    py_pois_exact = min(1.0, 2.0 * min(p_lo, p_hi))
+    py_pi_lo = float(stats.beta.ppf(0.025, 6, 15))
+    py_pi_hi = float(stats.beta.ppf(0.975, 7, 14))
+    py_rr_lo = (50000.0 / 60000.0) * (py_pi_lo / (1.0 - py_pi_lo))
+    py_rr_hi = (50000.0 / 60000.0) * (py_pi_hi / (1.0 - py_pi_hi))
+    check("Poisson Rate exact conditional test & Clopper-Pearson CI (14/50k vs 6/60k) match SciPy (< 1e-6)",
+          abs(pr["pExact"] - py_pois_exact) < 1e-6 and
+          abs(pr["rateRatioCI"][0] - py_rr_lo) < 1e-6 and
+          abs(pr["rateRatioCI"][1] - py_rr_hi) < 1e-6 and
+          pr["rateRatioCI"][0] < pr["rateRatio"] < pr["rateRatioCI"][1],
+          f"js={pr['pExact']:.8f}, py={py_pois_exact:.8f}, jsCI={pr['rateRatioCI']}, pyCI=[{py_rr_lo:.6f}, {py_rr_hi:.6f}]")
+
+    adc = p2["adComplete"]
+    ads = p2["adCensored"]
+    check("AD p-value valid for complete data and strictly suppressed for censored data",
+          adc is not None and adc["pValue"] is not None and 0.0 < adc["pValue"] <= 1.0 and
+          ads is not None and ads["pValue"] is None and ads["status"] == "censored",
+          f"complete={adc}, censored={ads}")
+
+    alts = p2["altSig"]
+    check("ALT 3-test suite produces significant factor, parallelism, and lack-of-fit results",
+          len(alts["factorTests"]) >= 1 and alts["factorTests"][0]["pValue"] < 0.05 and
+          alts["parallelism"]["available"] is True and
+          alts["lackOfFit"]["available"] is True,
+          f"altSig={alts}")
+
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
     print(f"==========================================")

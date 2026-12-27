@@ -972,7 +972,12 @@ function renderForecastStep(body) {
         <div class="seg-pane" data-pane="season">
           <div class="grid-2">
             <div>
-              <h4 class="chart-title">연령 보정 계절성 (O/E 비율)</h4>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.25rem">
+                <h4 class="chart-title" style="margin:0">연령 보정 계절성 (O/E 비율)</h4>
+                ${localState.seasonality?.chi2Test?.available
+                  ? `<span class="goal-badge ${localState.seasonality.chi2Test.significant ? 'goal-warn' : 'goal-pass'}" style="padding:0.08rem 0.45rem;font-size:0.71rem">χ²=${localState.seasonality.chi2Test.stat.toFixed(2)}, p=${localState.seasonality.chi2Test.pValue < 0.0001 ? '<0.0001' : localState.seasonality.chi2Test.pValue.toFixed(4)}</span>`
+                  : ''}
+              </div>
               <div class="chart-container" style="height:240px"><canvas id="war-season-chart"></canvas></div>
             </div>
             <div>
@@ -986,7 +991,12 @@ function renderForecastStep(body) {
         </div>
 
         <div class="seg-pane" data-pane="heatmap">
-          <h4 class="chart-title">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · ▲ 빨간 테두리: 평균+2σ 이상치)</h4>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.35rem">
+            <h4 class="chart-title" style="margin:0">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · ▲ 빨간 테두리: 평균+2σ 이상치)</h4>
+            ${hm?.homogeneityTest?.available
+              ? `<span class="goal-badge ${hm.homogeneityTest.significant ? 'goal-warn' : 'goal-pass'}" style="padding:0.08rem 0.45rem;font-size:0.71rem">배치 이질성 χ²=${hm.homogeneityTest.stat.toFixed(2)}, p=${hm.homogeneityTest.pValue < 0.0001 ? '<0.0001' : hm.homogeneityTest.pValue.toFixed(4)}</span>`
+              : ''}
+          </div>
           ${hmHtml}
         </div>
         ${renderAuditMeta([

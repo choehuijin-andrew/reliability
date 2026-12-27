@@ -1392,6 +1392,48 @@ function renderALTAnalysis(body, ctx) {
         `모델: ${modelTitle} (${result.distribution === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'})`,
         `적용 CI: ${Math.round(localState.altConf)}% (표준화 Fisher Hessian)`,
       ]);
+      const fmtP = (p) => (p === null || !Number.isFinite(p)) ? '—' : (p < 0.0001 ? '< 0.0001' : p.toFixed(4));
+      const sigObj = result.significance || {};
+      const par = sigObj.parallelism;
+      const lof = sigObj.lackOfFit;
+      const shapeSym = result.distribution === 'weibull' ? 'β' : 'σ';
+      const sigBadgeHtml = (ok, yesTxt = '유의', noTxt = '비유의') =>
+        ok === null || ok === undefined ? '—'
+          : (ok ? `<span class="goal-badge goal-pass" style="padding:0.1rem 0.45rem;font-size:0.72rem">${yesTxt}</span>`
+                : `<span class="goal-badge goal-warn" style="padding:0.1rem 0.45rem;font-size:0.72rem">${noTxt}</span>`);
+      const factorSigRows = (sigObj.factorTests || []).map(ft => `<tr>
+        <td class="nowrap-cell"><strong>${escHtml(ft.label)}</strong></td>
+        <td class="nowrap-cell">${fmtNum(ft.value, 4)}${ft.unit ? ' ' + escHtml(ft.unit) : ''}</td>
+        <td class="nowrap-cell">${ft.se !== null ? fmtNum(ft.se, 4) : '—'}</td>
+        <td class="nowrap-cell">${ft.lower !== null ? fmtCI(ft.lower, ft.upper, 4) : '—'}</td>
+        <td class="nowrap-cell">${ft.waldChi2 !== null ? ft.waldChi2.toFixed(2) : '—'}</td>
+        <td class="nowrap-cell">${fmtP(ft.pLRT ?? ft.pWald)}</td>
+        <td class="nowrap-cell">${sigBadgeHtml(ft.significant)}</td>
+      </tr>`).join('');
+      const sigSummaryBadge = (par?.suspectMechanismShift || lof?.lackOfFitDetected)
+        ? ' <span class="badge-warn" style="font-size:0.68rem">주의</span>' : '';
+      const parHtml = par?.available ? `
+        <div class="info-box ${par.suspectMechanismShift ? 'danger' : 'success'}" style="margin-bottom:0.7rem">
+          <strong>형상모수 평행성 검정 (Common ${shapeSym} vs 개별 ${shapeSym}ⱼ):</strong>
+          LRT D = ${par.stat.toFixed(3)} (df=${par.df}), <strong>p = ${fmtP(par.pValue)}</strong>
+          — ${par.suspectMechanismShift
+            ? `스트레스별 ${shapeSym} 상이 · <strong>과가속 / 고장 메커니즘 변질 의심</strong>`
+            : `가속 메커니즘 일관성 충족 (공통 ${shapeSym} 가정 타당)`}
+        </div>
+        ${(par.groupShapes || []).length > 0 ? `<div class="table-wrapper" style="margin-bottom:0.85rem"><table><thead><tr><th>스트레스 수준</th><th>개별 ${shapeSym}ⱼ</th><th>위치모수</th><th>고장(구간포함)</th></tr></thead><tbody>${
+          par.groupShapes.map(gs => `<tr><td class="nowrap-cell">${escHtml(gs.label)}</td><td class="nowrap-cell">${gs.shape.toFixed(3)}</td><td class="nowrap-cell">${gs.loc.toFixed(3)}</td><td class="nowrap-cell">${gs.nFailures}건</td></tr>`).join('')
+        }</tbody></table></div>` : ''}` : `
+        <div class="info-box" style="margin-bottom:0.7rem"><strong>형상모수 평행성 검정:</strong> ${escHtml(par?.reason || '검정 불가')}</div>`;
+      const lofHtml = lof?.available ? `
+        <div class="info-box ${lof.lackOfFitDetected ? 'warning' : 'success'}" style="margin-bottom:0.5rem">
+          <strong>가속 모델 적합도 검정 (Lack-of-Fit LRT):</strong>
+          D = ${lof.stat.toFixed(3)} (df=${lof.df}), <strong>p = ${fmtP(lof.pValue)}</strong>
+          — ${lof.lackOfFitDetected
+            ? '직선 가속식과 자유 위치모수 간 유의차 감지 · 비선형/임계 스트레스 의심'
+            : '선형 가속 관계식 타당성 충족'}
+        </div>` : `
+        <div class="info-box" style="margin-bottom:0.5rem"><strong>가속 모델 적합도 검정 (Lack-of-Fit):</strong> ${escHtml(lof?.reason || '검정 불가')}</div>`;
+
       resEl.innerHTML = `
         <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('alt-res', localState.altConf)}</div>
         ${renderMetricStrip(stripItems)}
@@ -1400,10 +1442,23 @@ function renderALTAnalysis(body, ctx) {
         ${renderInsightCard(insight, 'alt-mle')}
         <div class="seg-tabs">
           <button type="button" class="seg-btn active" data-pane="plot">ALT 관계 플롯</button>
+          <button type="button" class="seg-btn" data-pane="sig">유의성 검정 (p-value)${sigSummaryBadge}</button>
           <button type="button" class="seg-btn" data-pane="formula">수식</button>
         </div>
         <div class="seg-pane active" data-pane="plot">
           <div class="chart-container" style="height:280px"><canvas id="alt-plot-chart"></canvas></div>
+        </div>
+        <div class="seg-pane" data-pane="sig">
+          <h4 class="chart-title">① 스트레스 인자별 유의성 검정 (α = ${(1 - result.confidence).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')})</h4>
+          <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <table class="compact-ci-table" data-export-table="alt-significance.csv">
+              <thead><tr><th>인자</th><th>추정치</th><th>SE</th><th>${Math.round(result.confidence * 100)}% CI</th><th>Wald χ²</th><th>LRT p</th><th>판정</th></tr></thead>
+              <tbody>${factorSigRows}</tbody>
+            </table>
+          </div>
+          <h4 class="chart-title">② 형상모수 평행성 검정 &amp; ③ 가속 모델 Lack-of-Fit</h4>
+          ${parHtml}
+          ${lofHtml}
         </div>
         <div class="seg-pane" data-pane="formula">
           <div class="formula-section">${formulaHtml}</div>

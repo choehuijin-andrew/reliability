@@ -8,7 +8,7 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { binomialCDF, chi2PPF } from '../core/special-math.js';
+import { binomialCDF, chi2PPF, logGamma, normalSF, normalPPF, regularizedBeta } from '../core/special-math.js';
 import { brentq } from '../core/optimizer.js';
 
 const MAX_N = CONSTANTS.MAX_SAMPLE_SEARCH;
@@ -571,3 +571,148 @@ export const AQLStandards = {
     };
   },
 };
+
+/**
+ * 2-표본 불량률 유의성 검정 (A vs B)
+ * - Wald Z-검정 (대표본 근사) + 양측 Fisher's Exact Test (초기하분포 정확 검정)
+ * - 소표본(기대빈도 < 5)에서는 Fisher's Exact를 주 판정으로 사용
+ */
+export function compareTwoProportions({ x1, n1, x2, n2, confidence = 0.95 }) {
+  const c1 = Math.round(Number(x1));
+  const m1 = Math.round(Number(n1));
+  const c2 = Math.round(Number(x2));
+  const m2 = Math.round(Number(n2));
+  if (!Number.isFinite(m1) || m1 < 1 || !Number.isFinite(m2) || m2 < 1) {
+    throw new Error('표본 수(n₁, n₂)는 1 이상의 정수여야 합니다.');
+  }
+  if (!Number.isFinite(c1) || c1 < 0 || c1 > m1 || !Number.isFinite(c2) || c2 < 0 || c2 > m2) {
+    throw new Error('불량 수(x₁, x₂)는 0 이상 표본 수 이하의 정수여야 합니다.');
+  }
+  assertUnitOpen(confidence, '신뢰수준(C)');
+
+  const p1 = c1 / m1;
+  const p2 = c2 / m2;
+  const diff = p2 - p1; // 개선 B - 기존 A (음수면 개선)
+  const pPool = (c1 + c2) / (m1 + m2);
+  const sePool = Math.sqrt(pPool * (1 - pPool) * (1 / m1 + 1 / m2));
+  const zStat = sePool > 0 ? diff / sePool : 0;
+  const pWald = sePool > 0 ? Math.max(0, Math.min(1, 2 * normalSF(Math.abs(zStat)))) : 1;
+
+  // Fisher's Exact Test (양측: 관측 확률 이하인 모든 표의 확률 합)
+  const N = m1 + m2;
+  const K = c1 + c2;
+  const logHyperDen = logGamma(N + 1) - logGamma(m1 + 1) - logGamma(m2 + 1);
+  const logHyperPMF = (k) =>
+    logGamma(K + 1) - logGamma(k + 1) - logGamma(K - k + 1)
+    + logGamma(N - K + 1) - logGamma(m1 - k + 1) - logGamma(m2 - (K - k) + 1)
+    - logHyperDen;
+  const kMin = Math.max(0, K - m2);
+  const kMax = Math.min(m1, K);
+  let pFisher = 1;
+  if (kMax - kMin <= 50000) {
+    const pObs = Math.exp(logHyperPMF(c1));
+    let sumP = 0;
+    for (let k = kMin; k <= kMax; k++) {
+      const pk = Math.exp(logHyperPMF(k));
+      if (pk <= pObs * (1 + 1e-12)) sumP += pk;
+    }
+    pFisher = Math.max(0, Math.min(1, sumP));
+  } else {
+    pFisher = pWald;
+  }
+
+  const minExpected = Math.min(m1 * pPool, m1 * (1 - pPool), m2 * pPool, m2 * (1 - pPool));
+  const useFisher = minExpected < 5;
+  const pValue = useFisher ? pFisher : pWald;
+  const zCrit = normalPPF((1 + confidence) / 2);
+  const seDiff = Math.sqrt(Math.max(0, (p1 * (1 - p1)) / m1 + (p2 * (1 - p2)) / m2));
+  const diffCI = [diff - zCrit * seDiff, diff + zCrit * seDiff];
+  const relRisk = p1 > 0 ? p2 / p1 : null;
+  const reductionPct = p1 > 0 ? ((p1 - p2) / p1) * 100 : null;
+  const alpha = 1 - confidence;
+  const significant = pValue < alpha;
+  const verdict = !significant ? 'no_diff' : (diff < 0 ? 'improved' : 'worsened');
+
+  return {
+    x1: c1, n1: m1, x2: c2, n2: m2,
+    p1, p2, diff, diffCI,
+    relRisk, reductionPct,
+    zStat, pWald, pFisher,
+    pValue, methodUsed: useFisher ? 'fisher_exact' : 'wald_z',
+    minExpected,
+    significant, verdict, confidence,
+  };
+}
+
+/**
+ * 2-표본 고장률(MTBF) 유의성 검정 (A vs B — Poisson Rate Test)
+ * - 조건부 정확 이항 검정(Exact Conditional Binomial Test) + 정규 근사 Z-검정
+ * - 고장률 비(λ2/λ1) 및 MTBF 배수(MTBF2/MTBF1) 정확 신뢰구간(Clopper-Pearson Beta 역함수)
+ */
+export function compareTwoPoissonRates({ k1, T1, k2, T2, confidence = 0.95 }) {
+  const f1 = Math.round(Number(k1));
+  const t1 = Number(T1);
+  const f2 = Math.round(Number(k2));
+  const t2 = Number(T2);
+  if (!Number.isFinite(t1) || t1 <= 0 || !Number.isFinite(t2) || t2 <= 0) {
+    throw new Error('총 누적 시험시간(T₁, T₂)은 0보다 커야 합니다.');
+  }
+  if (!Number.isFinite(f1) || f1 < 0 || !Number.isFinite(f2) || f2 < 0) {
+    throw new Error('고장 건수(k₁, k₂)는 0 이상의 정수여야 합니다.');
+  }
+  assertUnitOpen(confidence, '신뢰수준(C)');
+
+  const rate1 = f1 / t1;
+  const rate2 = f2 / t2;
+  const mtbf1 = f1 > 0 ? t1 / f1 : Infinity;
+  const mtbf2 = f2 > 0 ? t2 / f2 : Infinity;
+  const rateRatio = rate1 > 0 ? rate2 / rate1 : (rate2 === 0 ? 1 : Infinity);
+  const mtbfRatio = (Number.isFinite(mtbf1) && Number.isFinite(mtbf2) && mtbf1 > 0) ? mtbf2 / mtbf1 : null;
+
+  const K = f1 + f2;
+  const pi0 = t2 / (t1 + t2); // H0 하에서 B에서 고장날 확률
+  let pExact = 1;
+  let pWald = 1;
+  let zStat = 0;
+
+  if (K > 0) {
+    const pLo = binomialCDF(f2, K, pi0);
+    const pHi = 1 - (f2 > 0 ? binomialCDF(f2 - 1, K, pi0) : 0);
+    pExact = Math.max(0, Math.min(1, 2 * Math.min(pLo, pHi)));
+
+    const lamPool = K / (t1 + t2);
+    const se = Math.sqrt(lamPool * (1 / t1 + 1 / t2));
+    zStat = se > 0 ? (rate2 - rate1) / se : 0;
+    pWald = se > 0 ? Math.max(0, Math.min(1, 2 * normalSF(Math.abs(zStat)))) : 1;
+  }
+
+  // 정확한 Clopper-Pearson 신뢰구간 for π = (λ2·T2) / (λ1·T1 + λ2·T2) -> λ2/λ1 = (T1/T2) * π/(1-π)
+  const alpha = 1 - confidence;
+  const halfA = alpha / 2;
+  const invBeta = (target, a, b) => brentq(x => regularizedBeta(x, a, b) - target, 1e-12, 1 - 1e-12, 1e-11, 200);
+  let piLo = 0;
+  let piHi = 1;
+  if (K > 0) {
+    piLo = f2 === 0 ? 0 : invBeta(halfA, f2, f1 + 1);
+    piHi = f1 === 0 ? 1 : invBeta(1 - halfA, f2 + 1, f1);
+  }
+  const toRatio = (pi) => pi <= 0 ? 0 : (pi >= 1 ? Infinity : (t1 / t2) * (pi / (1 - pi)));
+  const rateRatioCI = [toRatio(piLo), toRatio(piHi)];
+  const mtbfRatioCI = [
+    rateRatioCI[1] === Infinity ? 0 : (rateRatioCI[1] > 0 ? 1 / rateRatioCI[1] : Infinity),
+    rateRatioCI[0] > 0 ? 1 / rateRatioCI[0] : Infinity,
+  ];
+
+  const significant = pExact < alpha;
+  const verdict = !significant ? 'no_diff' : (rate2 < rate1 ? 'improved' : 'worsened');
+
+  return {
+    k1: f1, T1: t1, k2: f2, T2: t2,
+    rate1, rate2, mtbf1, mtbf2,
+    rateRatio, rateRatioCI,
+    mtbfRatio, mtbfRatioCI,
+    zStat, pWald, pExact,
+    pValue: pExact,
+    significant, verdict, confidence,
+  };
+}

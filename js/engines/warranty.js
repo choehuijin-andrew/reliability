@@ -12,6 +12,7 @@
  *   4) 연령 효과(마모 β>1)를 제거한 순수 달력 계절성 지수(O_j / E_j) 산출
  */
 
+import { chi2CDF } from '../core/special-math.js';
 import { cholesky } from '../core/optimizer.js';
 import { Weibull, Weibull3P, Lognormal, Normal, Exponential } from '../core/distributions.js';
 import { analyze as analyzeLife } from './life-analysis.js';
@@ -989,12 +990,38 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
     ? `연령 보정 후 ${maxMonth}월의 고장 발생이 기대치 대비 약 ${Math.round((maxVal - 1) * 100)}% 높게 나타납니다. 계절 환경·가동률 요인을 점검하세요.`
     : '연령 효과를 제외하면 뚜렷한 계절성 변동 없이 안정적인 고장 패턴을 보입니다.';
 
+  // 계절성 Pearson χ² 적합도 검정 (H0: 12개월 균일 계절성 지수 = 1.0)
+  const totalO = obsMonth.reduce((s, v) => s + v, 0);
+  const totalE = expMonth.reduce((s, v) => s + v, 0);
+  const totalR = riskMonth.reduce((s, v) => s + v, 0);
+  let chi2Stat = 0;
+  let validBins = 0;
+  for (let m = 0; m < 12; m++) {
+    const eScaled = fittedDist
+      ? (totalE > 0 ? expMonth[m] * (totalO / totalE) : 0)
+      : (totalR > 0 ? riskMonth[m] * (totalO / totalR) : 0);
+    if (eScaled > 0) {
+      chi2Stat += ((obsMonth[m] - eScaled) ** 2) / eScaled;
+      validBins++;
+    }
+  }
+  const chi2Df = Math.max(1, validBins - 1);
+  const chi2P = totalO > 0 && validBins >= 2 ? Math.max(0, Math.min(1, 1 - chi2CDF(chi2Stat, chi2Df))) : 1;
+  const chi2Test = {
+    available: totalO > 0 && validBins >= 2,
+    stat: chi2Stat,
+    df: chi2Df,
+    pValue: chi2P,
+    significant: chi2P < 0.05,
+  };
+
   return {
     method,
     canApplySeasonality: true,
     seasonalIndices,
     observedByMonth: obsMonth,
     expectedByMonth: expMonth,
+    chi2Test,
     description,
   };
 }
@@ -1058,7 +1085,50 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
     }
   }
 
-  return { heatmapData, maxServiceAge };
+  // 배치(출하 코호트) 간 이질성 Pearson χ² 검정 (연령별 통합 누적 고장률 기준 O_i vs E_i)
+  let homogeneityTest = { available: false, stat: null, df: 0, pValue: null, significant: false };
+  const pooledByAge = new Map();
+  const cohortObsExp = [];
+  for (let i = 0; i < nCohorts; i++) {
+    const sales = Number(salesByPeriod[i]) || 0;
+    if (sales <= 0) continue;
+    const activeRates = heatmapData[i].rates.filter(r => r.isActive);
+    if (activeRates.length === 0) continue;
+    const lastActive = activeRates[activeRates.length - 1];
+    const entry = pooledByAge.get(lastActive.age) || { sumF: 0, sumN: 0 };
+    entry.sumF += lastActive.failures;
+    entry.sumN += sales;
+    pooledByAge.set(lastActive.age, entry);
+    cohortObsExp.push({ sales, obsF: lastActive.failures, maxAge: lastActive.age });
+  }
+  if (cohortObsExp.length >= 2) {
+    const sumAllF = cohortObsExp.reduce((s, c) => s + c.obsF, 0);
+    const sumAllN = cohortObsExp.reduce((s, c) => s + c.sales, 0);
+    const overallRate = sumAllN > 0 ? sumAllF / sumAllN : 0;
+    let chi2H = 0;
+    const expList = cohortObsExp.map(c => {
+      const grp = pooledByAge.get(c.maxAge);
+      const pRef = (grp && grp.sumN > c.sales) ? (grp.sumF / grp.sumN) : overallRate;
+      return { obs: c.obsF, exp: c.sales * pRef };
+    });
+    const sumExp = expList.reduce((s, x) => s + x.exp, 0);
+    const scaleH = sumExp > 0 ? sumAllF / sumExp : 1;
+    let validC = 0;
+    for (const item of expList) {
+      const eAdj = item.exp * scaleH;
+      if (eAdj > 0) {
+        chi2H += ((item.obs - eAdj) ** 2) / eAdj;
+        validC++;
+      }
+    }
+    if (sumAllF > 0 && validC >= 2) {
+      const dfH = validC - 1;
+      const pH = Math.max(0, Math.min(1, 1 - chi2CDF(chi2H, dfH)));
+      homogeneityTest = { available: true, stat: chi2H, df: dfH, pValue: pH, significant: pH < 0.05 };
+    }
+  }
+
+  return { heatmapData, maxServiceAge, homogeneityTest };
 }
 
 /**

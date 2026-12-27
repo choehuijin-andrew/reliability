@@ -7,7 +7,7 @@
  * Ref: ReliaSoft Weibull++ v21 Reference Manual
  */
 
-import { normalCDF, normalPPF, chi2PPF } from './special-math.js';
+import { normalCDF, normalPPF, chi2CDF, chi2PPF } from './special-math.js';
 import { centralHessian, invMatrix, cholesky, matVec, brentq } from './optimizer.js';
 import { Weibull, Lognormal, Normal, Exponential, DISTRIBUTIONS } from './distributions.js';
 
@@ -220,6 +220,156 @@ export function computeModifiedAD(obs, cdfFn) {
 
   const ad = totalN * (sum - uEnd);
   return Number.isFinite(ad) ? Math.max(0, ad) : Infinity;
+}
+
+/**
+ * Anderson-Darling 근사 p-value (완전 데이터 전용 — Stephens 1974/1977, D'Agostino & Stephens 1986)
+ * 관측중단 데이터는 분포가 중단율/모수에 의존하므로 단순 공식 p-value를 반환하지 않습니다.
+ */
+export function computeADPValue(adStat, n, distName, isComplete) {
+  if (!isComplete) {
+    return { pValue: null, aStar: null, status: 'censored', label: '중단 포함 (AICc 기준)' };
+  }
+  if (!Number.isFinite(adStat) || !Number.isFinite(n) || n < 5) {
+    return { pValue: null, aStar: null, status: 'insufficient', label: '표본 부족 (n<5)' };
+  }
+  let aStar = adStat;
+  let p = null;
+  if (distName === 'normal' || distName === 'lognormal') {
+    aStar = adStat * (1 + 0.75 / n + 2.25 / (n * n));
+    if (aStar >= 0.6) p = Math.exp(1.2937 - 5.709 * aStar + 0.0186 * aStar * aStar);
+    else if (aStar > 0.34) p = Math.exp(0.9177 - 4.279 * aStar - 1.38 * aStar * aStar);
+    else if (aStar > 0.2) p = 1 - Math.exp(-8.318 + 42.796 * aStar - 59.938 * aStar * aStar);
+    else p = 1 - Math.exp(-13.436 + 101.14 * aStar - 223.73 * aStar * aStar);
+  } else if (distName === 'weibull') {
+    aStar = adStat * (1 + 0.2 / Math.sqrt(n));
+    // Stephens(1977) Weibull 2P / EV 임계값 기반 로그 보간 근사
+    const pts = [[0.474, 0.25], [0.637, 0.10], [0.757, 0.05], [0.877, 0.025], [1.038, 0.01], [1.25, 0.002]];
+    if (aStar <= pts[0][0]) p = Math.min(0.99, 0.25 + (pts[0][0] - aStar) * 1.4);
+    else if (aStar >= pts[pts.length - 1][0]) p = Math.max(0.0001, pts[pts.length - 1][1] * Math.exp(-3 * (aStar - pts[pts.length - 1][0])));
+    else {
+      for (let i = 0; i < pts.length - 1; i++) {
+        if (aStar >= pts[i][0] && aStar <= pts[i + 1][0]) {
+          const t = (aStar - pts[i][0]) / (pts[i + 1][0] - pts[i][0]);
+          p = Math.exp(Math.log(pts[i][1]) + t * (Math.log(pts[i + 1][1]) - Math.log(pts[i][1])));
+          break;
+        }
+      }
+    }
+  } else if (distName === 'exponential') {
+    aStar = adStat * (1 + 0.6 / n);
+    if (aStar >= 1.0) p = Math.exp(1.14 - 2.65 * aStar);
+    else if (aStar >= 0.6) p = Math.exp(0.92 - 2.27 * aStar);
+    else p = Math.min(0.99, Math.exp(-0.2 - 1.1 * aStar));
+  } else {
+    return { pValue: null, aStar: null, status: 'unsupported', label: '복합분포 (AICc 기준)' };
+  }
+  p = Math.max(0, Math.min(1, p));
+  const status = p >= 0.10 ? 'pass' : (p >= 0.05 ? 'warn' : 'fail');
+  const label = status === 'pass' ? '채택' : (status === 'warn' ? '주의' : '기각');
+  return { pValue: p, aStar, status, label };
+}
+
+/**
+ * 비모수 생존 비교 검정 (Log-Rank & Wilcoxon-Breslow)
+ * Ref: Klein & Moeschberger (2003), Ch. 7; Meeker & Escobar (1998), Ch. 3
+ */
+function runWeightedLogRank(obsLists, weightMode = 'logrank') {
+  const K = obsLists.length;
+  if (K < 2) return null;
+  const eventMap = new Map();
+  const groupN = obsLists.map(list => list.reduce((s, r) => s + (r.count || 1), 0));
+  for (let g = 0; g < K; g++) {
+    for (const r of obsLists[g]) {
+      const t = r.type === 'exact' ? r.start : r.start;
+      const isFail = r.type === 'exact';
+      const cnt = r.count || 1;
+      if (!eventMap.has(t)) eventMap.set(t, { d: new Array(K).fill(0), c: new Array(K).fill(0) });
+      const b = eventMap.get(t);
+      if (isFail) b.d[g] += cnt;
+      else b.c[g] += cnt;
+    }
+  }
+  const times = Array.from(eventMap.keys()).sort((a, b) => a - b);
+  const atRisk = groupN.slice();
+  const Z = new Array(K).fill(0);
+  const V = Array.from({ length: K }, () => new Array(K).fill(0));
+
+  for (const t of times) {
+    const b = eventMap.get(t);
+    const nTot = atRisk.reduce((s, v) => s + v, 0);
+    const dTot = b.d.reduce((s, v) => s + v, 0);
+    if (dTot > 0 && nTot > 0) {
+      const w = weightMode === 'wilcoxon' ? nTot : 1;
+      for (let g = 0; g < K; g++) {
+        Z[g] += w * (b.d[g] - dTot * (atRisk[g] / nTot));
+      }
+      if (nTot > 1) {
+        const factor = (w * w * dTot * (nTot - dTot)) / (nTot * nTot * (nTot - 1));
+        for (let i = 0; i < K; i++) {
+          for (let j = 0; j < K; j++) {
+            const delta = i === j ? 1 : 0;
+            V[i][j] += factor * atRisk[i] * (delta * nTot - atRisk[j]);
+          }
+        }
+      }
+    }
+    for (let g = 0; g < K; g++) {
+      atRisk[g] = Math.max(0, atRisk[g] - b.d[g] - b.c[g]);
+    }
+  }
+
+  let stat = 0;
+  const df = K - 1;
+  if (K === 2) {
+    if (V[0][0] <= 1e-12) return { stat: 0, df: 1, pValue: 1, significant: false };
+    stat = (Z[0] * Z[0]) / V[0][0];
+  } else {
+    const zSub = Z.slice(0, K - 1);
+    const vSub = V.slice(0, K - 1).map(row => row.slice(0, K - 1));
+    const vInv = invMatrix(vSub);
+    if (!vInv) return null;
+    for (let i = 0; i < K - 1; i++) {
+      for (let j = 0; j < K - 1; j++) stat += zSub[i] * vInv[i][j] * zSub[j];
+    }
+    stat = Math.max(0, stat);
+  }
+  const pValue = Math.max(0, Math.min(1, 1 - chi2CDF(stat, df)));
+  return { stat, df, pValue };
+}
+
+export function computeNonParametricGroupTests(groupObsEntries, alpha = 0.05) {
+  if (!Array.isArray(groupObsEntries) || groupObsEntries.length < 2) {
+    return { available: false, reason: '2개 이상의 그룹이 필요합니다.' };
+  }
+  const hasIntervalOnly = groupObsEntries.some(g =>
+    g.obs.length === 0 || g.obs.every(o => o.type === 'interval' || o.type === 'left')
+  );
+  if (hasIntervalOnly) {
+    return { available: false, reason: '구간/좌측 관측중단 전용 그룹은 표준 Log-Rank 검정 대상이 아닙니다.' };
+  }
+  const filteredLists = groupObsEntries.map(g => g.obs.filter(o => o.type === 'exact' || o.type === 'right'));
+  const lrAll = runWeightedLogRank(filteredLists, 'logrank');
+  const wbAll = runWeightedLogRank(filteredLists, 'wilcoxon');
+  const pairwise = [];
+  for (let i = 0; i < groupObsEntries.length; i++) {
+    for (let j = i + 1; j < groupObsEntries.length; j++) {
+      const lr = runWeightedLogRank([filteredLists[i], filteredLists[j]], 'logrank');
+      const wb = runWeightedLogRank([filteredLists[i], filteredLists[j]], 'wilcoxon');
+      pairwise.push({
+        groupA: groupObsEntries[i].name,
+        groupB: groupObsEntries[j].name,
+        logRank: lr ? { ...lr, significant: lr.pValue < alpha } : null,
+        wilcoxon: wb ? { ...wb, significant: wb.pValue < alpha } : null,
+      });
+    }
+  }
+  return {
+    available: true,
+    omnibusLogRank: lrAll ? { ...lrAll, significant: lrAll.pValue < alpha } : null,
+    omnibusWilcoxon: wbAll ? { ...wbAll, significant: wbAll.pValue < alpha } : null,
+    pairwise,
+  };
 }
 
 /**

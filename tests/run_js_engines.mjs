@@ -1016,4 +1016,16 @@ out.growthGrouped = {
   chi2PVal: rgGrp.gof.pValue,
 };
 
+// 16. Phase 2 (v3.1.0) Statistical Significance Cross-Verification
+const adCompFit = LA.analyze(input.uncensRows, { distribution: 'weibull', confidence: 0.95, includeMixture: false, computeProfileLR: false, generatePlots: false });
+const adCensFit = LA.analyze(input.censRows, { distribution: 'weibull', confidence: 0.95, includeMixture: false, computeProfileLR: false, generatePlots: false });
+out.phase2Sig = {
+  propSmall: SP.compareTwoProportions({ x1: 6, n1: 30, x2: 1, n2: 30, confidence: 0.95 }),
+  propLarge: SP.compareTwoProportions({ x1: 45, n1: 500, x2: 20, n2: 500, confidence: 0.95 }),
+  pois: SP.compareTwoPoissonRates({ k1: 14, T1: 50000, k2: 6, T2: 60000, confidence: 0.95 }),
+  adComplete: adCompFit.comparison.find(c => c.dist === 'weibull')?.adTest ?? null,
+  adCensored: adCensFit.comparison.find(c => c.dist === 'weibull')?.adTest ?? null,
+  altSig: altW.significance,
+};
+
 console.log(JSON.stringify(out));

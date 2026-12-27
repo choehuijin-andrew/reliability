@@ -13,7 +13,7 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { normalCDF, normalSF, normalPPF } from '../core/special-math.js';
+import { normalCDF, normalSF, normalPPF, chi2CDF } from '../core/special-math.js';
 import {
   multiStartMinimize,
   centralHessian,
@@ -226,71 +226,77 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
   // Weibull:   ln(eta) = c0 + Σ c_j z_j, shape = beta
   // Lognormal: mu      = c0 + Σ c_j z_j, shape = sigma
   // 모든 GLL 모델(단일/다요인)에 4종 관측중단(정확/우측/좌측/구간) 동일 적용
+  // 단일 그룹 음의 로그우도 헬퍼 (Full / Reduced / Common-β / Free-β 공용)
+  const evalGroupNLL = (g, lnShape, loc) => {
+    if (!Number.isFinite(loc) || loc > 50 || loc < -50) return 1e30;
+    const shape = Math.exp(lnShape);
+    let nll = 0;
+    if (distribution === 'weibull') {
+      const lnEta = loc;
+      const beta = shape;
+      for (const t of g.failures) {
+        const lnz = Math.log(t) - lnEta;
+        const u = beta * lnz;
+        if (u > 700) return 1e30;
+        const h = u < -700 ? 0 : Math.exp(u);
+        nll -= lnShape - lnEta + (beta - 1) * lnz - h;
+      }
+      for (const t of g.censored) {
+        const u = beta * (Math.log(t) - lnEta);
+        if (u > 700) return 1e30;
+        nll += u < -700 ? 0 : Math.exp(u);
+      }
+      for (const end of g.lefts) {
+        const u = beta * (Math.log(end) - lnEta);
+        const h = u > 700 ? Infinity : (u < -700 ? 0 : Math.exp(u));
+        const pEvt = h === Infinity ? 1 : -Math.expm1(-h);
+        nll -= Math.log(Math.max(pEvt, 1e-300));
+      }
+      for (const iv of g.intervals) {
+        const u1 = beta * (Math.log(iv.start) - lnEta);
+        const u2 = beta * (Math.log(iv.end) - lnEta);
+        const h1 = u1 > 700 ? Infinity : (u1 < -700 ? 0 : Math.exp(u1));
+        const h2 = u2 > 700 ? Infinity : (u2 < -700 ? 0 : Math.exp(u2));
+        const s1 = h1 === Infinity ? 0 : Math.exp(-h1);
+        const s2 = h2 === Infinity ? 0 : Math.exp(-h2);
+        nll -= Math.log(Math.max(s1 - s2, 1e-300));
+      }
+    } else {
+      const mu = loc;
+      const sigma = shape;
+      for (const t of g.failures) {
+        const lnT = Math.log(t);
+        const z = (lnT - mu) / sigma;
+        nll -= -lnT - lnShape - 0.5 * (LOG2PI + z * z);
+      }
+      for (const t of g.censored) {
+        const z = (Math.log(t) - mu) / sigma;
+        nll -= Math.log(Math.max(normalSF(z), 1e-300));
+      }
+      for (const end of g.lefts) {
+        const z = (Math.log(end) - mu) / sigma;
+        nll -= Math.log(Math.max(normalCDF(z), 1e-300));
+      }
+      for (const iv of g.intervals) {
+        const z1 = (Math.log(iv.start) - mu) / sigma;
+        const z2 = (Math.log(iv.end) - mu) / sigma;
+        nll -= Math.log(Math.max(normalCDF(z2) - normalCDF(z1), 1e-300));
+      }
+    }
+    return Number.isFinite(nll) ? nll : 1e30;
+  };
+
   const negLLStd = (params) => {
     const lnShape = params[0];
     if (lnShape < -6 || lnShape > 6) return 1e30;
-    const shape = Math.exp(lnShape);
     const c0 = params[1];
     let nll = 0;
 
     for (const g of groups) {
       let loc = c0;
       for (let j = 0; j < p; j++) loc += params[j + 2] * g.zVals[j];
-      if (!Number.isFinite(loc) || loc > 50 || loc < -50) return 1e30;
-
-      if (distribution === 'weibull') {
-        const lnEta = loc;
-        const beta = shape;
-        for (const t of g.failures) {
-          const lnz = Math.log(t) - lnEta;
-          const u = beta * lnz;
-          if (u > 700) return 1e30;
-          const h = u < -700 ? 0 : Math.exp(u);
-          nll -= lnShape - lnEta + (beta - 1) * lnz - h;
-        }
-        for (const t of g.censored) {
-          const u = beta * (Math.log(t) - lnEta);
-          if (u > 700) return 1e30;
-          nll += u < -700 ? 0 : Math.exp(u);
-        }
-        for (const end of g.lefts) {
-          const u = beta * (Math.log(end) - lnEta);
-          const h = u > 700 ? Infinity : (u < -700 ? 0 : Math.exp(u));
-          const pEvt = h === Infinity ? 1 : -Math.expm1(-h);
-          nll -= Math.log(Math.max(pEvt, 1e-300));
-        }
-        for (const iv of g.intervals) {
-          const u1 = beta * (Math.log(iv.start) - lnEta);
-          const u2 = beta * (Math.log(iv.end) - lnEta);
-          const h1 = u1 > 700 ? Infinity : (u1 < -700 ? 0 : Math.exp(u1));
-          const h2 = u2 > 700 ? Infinity : (u2 < -700 ? 0 : Math.exp(u2));
-          const s1 = h1 === Infinity ? 0 : Math.exp(-h1);
-          const s2 = h2 === Infinity ? 0 : Math.exp(-h2);
-          nll -= Math.log(Math.max(s1 - s2, 1e-300));
-        }
-      } else {
-        const mu = loc;
-        const sigma = shape;
-        for (const t of g.failures) {
-          const lnT = Math.log(t);
-          const z = (lnT - mu) / sigma;
-          nll -= -lnT - lnShape - 0.5 * (LOG2PI + z * z);
-        }
-        for (const t of g.censored) {
-          const z = (Math.log(t) - mu) / sigma;
-          nll -= Math.log(Math.max(normalSF(z), 1e-300));
-        }
-        for (const end of g.lefts) {
-          const z = (Math.log(end) - mu) / sigma;
-          nll -= Math.log(Math.max(normalCDF(z), 1e-300));
-        }
-        for (const iv of g.intervals) {
-          const z1 = (Math.log(iv.start) - mu) / sigma;
-          const z2 = (Math.log(iv.end) - mu) / sigma;
-          nll -= Math.log(Math.max(normalCDF(z2) - normalCDF(z1), 1e-300));
-        }
-      }
-      if (!Number.isFinite(nll)) return 1e30;
+      nll += evalGroupNLL(g, lnShape, loc);
+      if (!Number.isFinite(nll) || nll >= 1e29) return 1e30;
     }
     return nll;
   };
@@ -525,6 +531,183 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     : [null, null];
 
   const firstThermal = stressParameters.find(sp => sp.type === 'reciprocal_k') || null;
+  const llFull = -opt.fval;
+  const alphaSig = Math.max(0.001, Math.min(0.2, 1 - confidence));
+
+  // ── ALT 3대 통계적 유의성 검정 (Ref: Meeker & Escobar Ch. 18-19 / JMP Fit Life by X) ──
+  // 1) 스트레스 인자별 유의성 검정 (Wald χ² + 요인 제외 축소 모델 LRT)
+  const factorTests = stressParameters.map((sp, j) => {
+    const waldZ = (sp.coefSE !== null && sp.coefSE > 0) ? sp.coef / sp.coefSE : null;
+    const waldChi2 = waldZ !== null ? waldZ * waldZ : null;
+    const pWald = waldZ !== null ? Math.max(0, Math.min(1, 2 * normalSF(Math.abs(waldZ)))) : null;
+    let lrtStat = null;
+    let pLRT = null;
+    try {
+      const keepIdxs = [];
+      for (let k = 0; k < p; k++) if (k !== j) keepIdxs.push(k);
+      const redNLL = (th) => {
+        const lnSh = th[0];
+        if (lnSh < -6 || lnSh > 6) return 1e30;
+        const c0 = th[1];
+        let sum = 0;
+        for (const g of groups) {
+          let loc = c0;
+          for (let m = 0; m < keepIdxs.length; m++) loc += th[2 + m] * g.zVals[keepIdxs[m]];
+          sum += evalGroupNLL(g, lnSh, loc);
+          if (!Number.isFinite(sum) || sum >= 1e29) return 1e30;
+        }
+        return sum;
+      };
+      const initRed = [lnShapeHat, c0Hat, ...keepIdxs.map(k => cHat[k])];
+      const redOpt = multiStartMinimize(redNLL, [initRed], { maxIter: 250, nmMaxIter: 2000 + 500 * keepIdxs.length });
+      if (redOpt && Number.isFinite(redOpt.fval) && redOpt.fval < 1e20) {
+        const llRed = -redOpt.fval;
+        lrtStat = Math.max(0, 2 * (llFull - llRed));
+        pLRT = Math.max(0, Math.min(1, 1 - chi2CDF(lrtStat, 1)));
+      }
+    } catch {
+      lrtStat = null;
+      pLRT = null;
+    }
+    const pValue = pLRT ?? pWald;
+    const significant = pValue !== null ? pValue < alphaSig : null;
+    sp.waldChi2 = waldChi2;
+    sp.pWald = pWald;
+    sp.lrtStat = lrtStat;
+    sp.pLRT = pLRT;
+    sp.pValue = pValue;
+    sp.significant = significant;
+    return {
+      name: sp.name,
+      shortLabel: sp.shortLabel || sp.symbol,
+      value: sp.value,
+      unit: sp.unit,
+      se: sp.se,
+      lower: sp.lower,
+      upper: sp.upper,
+      waldChi2,
+      pWald,
+      lrtStat,
+      pLRT,
+      pValue,
+      significant,
+    };
+  });
+
+  // 공통 형상모수 · 자유 위치모수 모델 적합 헬퍼 (평행성 & Lack-of-Fit 공용)
+  const fitCommonShapeFreeLoc = (targetGroups) => {
+    const G = targetGroups.length;
+    const initLocs = targetGroups.map(g => {
+      let loc = c0Hat;
+      for (let j = 0; j < p; j++) loc += cHat[j] * g.zVals[j];
+      return loc;
+    });
+    const obj = (th) => {
+      const lnSh = th[0];
+      if (lnSh < -6 || lnSh > 6) return 1e30;
+      let sum = 0;
+      for (let gi = 0; gi < G; gi++) {
+        sum += evalGroupNLL(targetGroups[gi], lnSh, th[1 + gi]);
+        if (!Number.isFinite(sum) || sum >= 1e29) return 1e30;
+      }
+      return sum;
+    };
+    const res = multiStartMinimize(obj, [[lnShapeHat, ...initLocs]], {
+      maxIter: 260,
+      nmMaxIter: Math.min(8000, 2200 + 800 * G),
+    });
+    if (!res || !Number.isFinite(res.fval) || res.fval >= 1e20) return null;
+    return { ll: -res.fval, shape: Math.exp(res.x[0]), locs: res.x.slice(1) };
+  };
+
+  // 2) 형상모수 평행성 검정 (Common β/σ vs Free β_j/σ_j LRT)
+  const eligGroups = groups.filter(g => (g.failures.length + g.intervals.length + g.lefts.length) >= 2);
+  let parallelism = { available: false, reason: '개별 형상모수 추정이 가능한 스트레스 수준(고장 ≥ 2건)이 2개 미만입니다.', groupShapes: [] };
+  if (eligGroups.length >= 2) {
+    let llFree = 0;
+    let freeOk = true;
+    const groupShapes = [];
+    for (const g of eligGroups) {
+      let initLoc = c0Hat;
+      for (let j = 0; j < p; j++) initLoc += cHat[j] * g.zVals[j];
+      const gObj = (th) => {
+        if (th[0] < -6 || th[0] > 6) return 1e30;
+        return evalGroupNLL(g, th[0], th[1]);
+      };
+      const gOpt = multiStartMinimize(gObj, [
+        [lnShapeHat, initLoc],
+        [Math.log(distribution === 'weibull' ? 1.5 : 0.5), initLoc],
+      ], { maxIter: 200, nmMaxIter: 1800 });
+      if (!gOpt || !Number.isFinite(gOpt.fval) || gOpt.fval >= 1e20) {
+        freeOk = false;
+        break;
+      }
+      llFree += -gOpt.fval;
+      groupShapes.push({
+        label: g.rawStresses.join(' / '),
+        shape: Math.exp(gOpt.x[0]),
+        loc: gOpt.x[1],
+        nFailures: g.failures.length + g.intervals.length + g.lefts.length,
+      });
+    }
+    const commonElig = freeOk ? fitCommonShapeFreeLoc(eligGroups) : null;
+    if (freeOk && commonElig) {
+      const dfPar = eligGroups.length - 1;
+      const statPar = Math.max(0, 2 * (llFree - commonElig.ll));
+      const pPar = Math.max(0, Math.min(1, 1 - chi2CDF(statPar, dfPar)));
+      parallelism = {
+        available: true,
+        stat: statPar,
+        df: dfPar,
+        pValue: pPar,
+        llCommon: commonElig.ll,
+        llFree,
+        commonShape: commonElig.shape,
+        suspectMechanismShift: pPar < 0.05,
+        groupShapes,
+      };
+    } else {
+      parallelism = {
+        available: false,
+        reason: '일부 스트레스 수준의 개별 2모수 MLE가 수렴하지 않아 평행성 검정을 생략했습니다.',
+        groupShapes,
+      };
+    }
+  }
+
+  // 3) 가속 모델 적합도 검정 (Lack-of-Fit LRT: 직선 가속식 vs 수준별 자유 위치모수)
+  const dfLof = groups.length - (p + 1);
+  let lackOfFit;
+  if (dfLof <= 0) {
+    lackOfFit = {
+      available: false,
+      df: 0,
+      reason: `스트레스 수준 조합 수(${groups.length})가 모형 파라미터 수(${p + 1}) 이하(포화 모델)여서 Lack-of-Fit 검정이 불가합니다.`,
+    };
+  } else {
+    const commonAll = (eligGroups.length === groups.length && parallelism.available)
+      ? { ll: parallelism.llCommon }
+      : fitCommonShapeFreeLoc(groups);
+    if (commonAll) {
+      const statLof = Math.max(0, 2 * (commonAll.ll - llFull));
+      const pLof = Math.max(0, Math.min(1, 1 - chi2CDF(statLof, dfLof)));
+      lackOfFit = {
+        available: true,
+        stat: statLof,
+        df: dfLof,
+        pValue: pLof,
+        llModel: llFull,
+        llFreeLoc: commonAll.ll,
+        lackOfFitDetected: pLof < 0.05,
+      };
+    } else {
+      lackOfFit = {
+        available: false,
+        df: dfLof,
+        reason: '자유 위치모수 기준 모형이 수렴하지 않아 Lack-of-Fit 검정을 생략했습니다.',
+      };
+    }
+  }
 
   return {
     distribution,
@@ -540,9 +723,10 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     EaSE: firstThermal?.se ?? null,
     EaCI: firstThermal ? [firstThermal.lower, firstThermal.upper] : [null, null],
     stressParameters,
+    significance: { factorTests, parallelism, lackOfFit },
     covStd,
     covOrig,
-    ll: -opt.fval,
+    ll: llFull,
     negLL: opt.fval,
     confidence,
     useCondition,

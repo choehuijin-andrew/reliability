@@ -17,6 +17,8 @@ import {
   findLTPDForNC,
   calculateWeibullBxSampleSize,
   calculateLTFR,
+  compareTwoProportions,
+  compareTwoPoissonRates,
   AQLStandards,
 } from '../js/engines/sample-planning.js';
 import {
@@ -1446,6 +1448,99 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
   check('P1-01: Norris-Landzberg generateAFvsStress 감속(AF ≤ 1) 예외 없이 유효 곡선 생성',
     nlCurve.length >= 10 && nlCurve.every(pt => Number.isFinite(pt.af) && pt.af > 1),
     `len=${nlCurve.length}, firstAF=${nlCurve[0]?.af}`
+  );
+
+  // Phase 2 (v3.1.0) 유의성 검정 회귀 테스트
+  const altDiv = fitALT([
+    { stressValues: [85], failures: [120, 260, 450, 720, 1100, 1650, 2400, 3500], censored: [] },
+    { stressValues: [125], failures: [95, 100, 104, 108, 112, 115, 119, 123], censored: [] },
+  ], [{ name: '온도', type: 'reciprocal_k', useVal: 55 }], { distribution: 'weibull', confidence: 0.95 });
+  const altSameBeta = fitALT([
+    { stressValues: [85], failures: [800, 950, 1100, 1250, 1400, 1550], censored: [] },
+    { stressValues: [125], failures: [80, 95, 110, 125, 140, 155], censored: [] },
+  ], [{ name: '온도', type: 'reciprocal_k', useVal: 55 }], { distribution: 'weibull', confidence: 0.95 });
+  check('P2-01: ALT 형상모수 평행성 검정 — 상이 β 탐지(기각) 및 동일 β 통과',
+    altDiv.significance?.parallelism?.available === true &&
+    altDiv.significance.parallelism.suspectMechanismShift === true &&
+    altDiv.significance.parallelism.pValue < 0.05 &&
+    altSameBeta.significance?.parallelism?.available === true &&
+    altSameBeta.significance.parallelism.suspectMechanismShift === false,
+    JSON.stringify({ div: altDiv.significance?.parallelism, same: altSameBeta.significance?.parallelism })
+  );
+
+  const altCurved = fitALT([
+    { stressValues: [65], failures: [1000, 1150, 1300, 1450, 1600, 1750], censored: [] },
+    { stressValues: [95], failures: [800, 920, 1040, 1160, 1280, 1400], censored: [] },
+    { stressValues: [125], failures: [40, 46, 52, 58, 64, 70], censored: [] },
+  ], [{ name: '온도', type: 'reciprocal_k', useVal: 40 }], { distribution: 'weibull', confidence: 0.95 });
+  check('P2-02: ALT Lack-of-Fit — 2수준 포화(unavailable) & 3수준 비선형 탐지',
+    altSameBeta.significance?.lackOfFit?.available === false &&
+    altSameBeta.significance.lackOfFit.df === 0 &&
+    altCurved.significance?.lackOfFit?.available === true &&
+    altCurved.significance.lackOfFit.lackOfFitDetected === true,
+    JSON.stringify({ sat: altSameBeta.significance?.lackOfFit, curved: altCurved.significance?.lackOfFit })
+  );
+
+  check('P2-03: ADT & 파괴 열화 p-value·유의성·Breusch-Pagan 가용성 확인',
+    adtBoot.stressParams.every(sp => Number.isFinite(sp.pValue) && typeof sp.significant === 'boolean') &&
+    adtBoot.bpTest?.available === true &&
+    destSqrt.stressParams.every(sp => Number.isFinite(sp.pValue) && typeof sp.significant === 'boolean') &&
+    destSqrt.bpTest?.available === true,
+    JSON.stringify({ adtBp: adtBoot.bpTest, destBp: destSqrt.bpTest })
+  );
+
+  const lifeComp = analyze([
+    { time: 120, event: 'F' }, { time: 210, event: 'F' }, { time: 300, event: 'F' },
+    { time: 390, event: 'F' }, { time: 480, event: 'F' }, { time: 600, event: 'F' },
+  ], { distribution: 'weibull', confidence: 0.95 });
+  const lifeCens = analyze([
+    { time: 120, event: 'F' }, { time: 210, event: 'F' }, { time: 300, event: 'F' },
+    { time: 390, event: 'F' }, { time: 500, event: 'C', count: 3 },
+  ], { distribution: 'weibull', confidence: 0.95 });
+  const life3p = analyze([
+    { time: 550, event: 'F' }, { time: 610, event: 'F' }, { time: 680, event: 'F' },
+    { time: 760, event: 'F' }, { time: 860, event: 'F' }, { time: 980, event: 'F' },
+    { time: 1120, event: 'F' }, { time: 1300, event: 'F' }, { time: 1520, event: 'F' },
+    { time: 1800, event: 'F' },
+  ], { distribution: 'weibull3p', confidence: 0.95 });
+  const abSigP2 = compareGroups({
+    A: [{ time: 100, event: 'F' }, { time: 130, event: 'F' }, { time: 160, event: 'F' }, { time: 190, event: 'F' }, { time: 220, event: 'F' }, { time: 250, event: 'C' }],
+    B: [{ time: 600, event: 'F' }, { time: 720, event: 'F' }, { time: 840, event: 'F' }, { time: 960, event: 'F' }, { time: 1080, event: 'F' }, { time: 1200, event: 'C' }],
+  }, { distribution: 'weibull', confidence: 0.95 });
+  check('P2-04: 수명 분석 AD p(완전/중단), 3P 경계보정 LRT, Log-Rank p, P(T_B>T_A)',
+    Number.isFinite(lifeComp.comparison.find(c => c.dist === 'weibull')?.adTest?.pValue) &&
+    lifeCens.comparison.find(c => c.dist === 'weibull')?.adTest?.status === 'censored' &&
+    life3p.modelTests?.weibull3pVs2p?.significant === true &&
+    abSigP2.pairwise[0]?.logRank?.pValue < 0.05 &&
+    abSigP2.pairwise[0]?.probBGreaterA > 0.8,
+    JSON.stringify({ w3p: life3p.modelTests?.weibull3pVs2p, lr: abSigP2.pairwise[0]?.logRank, prob: abSigP2.pairwise[0]?.probBGreaterA })
+  );
+
+  const warSales15 = Array(15).fill(5000);
+  const warMat15 = Array.from({ length: 15 }, (_, i) => {
+    const row = Array(16).fill(0);
+    for (let j = i + 1; j <= 15; j++) row[j] = 10 + ((j % 12 === 7) ? 15 : 0);
+    return row;
+  });
+  const warSea15 = analyzeSeasonality(warSales15, warMat15, null, { ageMode: 'jmp_next_month' });
+  const warHm15 = generateBatchHeatmap(warSales15, warMat15, { ageMode: 'jmp_next_month' });
+  check('P2-05: Warranty 계절성 χ² 및 배치 히트맵 이질성 χ² 검정 가용',
+    warSea15.chi2Test?.available === true && Number.isFinite(warSea15.chi2Test.pValue) &&
+    warHm15.homogeneityTest?.available === true && Number.isFinite(warHm15.homogeneityTest.pValue),
+    JSON.stringify({ sea: warSea15.chi2Test, hm: warHm15.homogeneityTest })
+  );
+
+  const p00 = compareTwoProportions({ x1: 0, n1: 50, x2: 0, n2: 50, confidence: 0.95 });
+  const k00 = compareTwoPoissonRates({ k1: 0, T1: 1000, k2: 0, T2: 2000, confidence: 0.95 });
+  let p2InvalidCaught = 0;
+  try { compareTwoProportions({ x1: 1, n1: 0, x2: 0, n2: 10 }); } catch { p2InvalidCaught++; }
+  try { compareTwoProportions({ x1: 11, n1: 10, x2: 0, n2: 10 }); } catch { p2InvalidCaught++; }
+  try { compareTwoPoissonRates({ k1: 1, T1: 0, k2: 1, T2: 100 }); } catch { p2InvalidCaught++; }
+  check('P2-06: 2-표본 불량률/고장률 0건 경계값 무오류 및 잘못된 입력 예외 처리',
+    Number.isFinite(p00.pValue) && p00.pValue === 1 &&
+    Number.isFinite(k00.pExact) && k00.pExact === 1 &&
+    p2InvalidCaught === 3,
+    JSON.stringify({ p00: p00.pValue, k00: k00.pExact, p2InvalidCaught })
   );
 }
 

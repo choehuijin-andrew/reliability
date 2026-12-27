@@ -424,6 +424,42 @@ export function explainALT(result, unit = '시간') {
       detail: `B10 상한/하한 비율이 ${(b10.upper / b10.lower).toFixed(1)}배입니다. 의사결정 시 하한값(${fmtVal(b10.lower, 0)}${unit}) 기준의 보수적 판단을 권장합니다.`,
     });
   }
+  const sig = result.significance;
+  if (sig) {
+    const nonSig = (sig.factorTests || []).filter(f => f.significant === false);
+    if (nonSig.length > 0) {
+      const names = nonSig.map(f => `${f.name}(p=${f.pValue < 0.0001 ? '<0.0001' : f.pValue.toFixed(3)})`).join(', ');
+      risks.push({
+        level: 'warning',
+        title: '비유의 스트레스 인자 감지 (과적합 주의)',
+        detail: `${names} 인자는 신뢰수준 ${Math.round((result.confidence ?? 0.95) * 100)}%에서 통계적으로 유의하지 않습니다. 해당 인자를 제거한 단순 모델과 비교하세요.`,
+      });
+    }
+    if (sig.parallelism?.available) {
+      const pTxt = sig.parallelism.pValue < 0.0001 ? '< 0.0001' : sig.parallelism.pValue.toFixed(4);
+      if (sig.parallelism.suspectMechanismShift) {
+        risks.push({
+          level: 'danger',
+          title: `형상모수 평행성 기각 (LRT p = ${pTxt})`,
+          detail: `스트레스 수준별 ${result.distribution === 'weibull' ? 'β' : 'σ'}가 통계적으로 다릅니다. 과가속에 의한 고장 메커니즘 변질이 의심되므로 최고 스트레스 수준 제외 또는 파손 분석(FA)을 수행하세요.`,
+        });
+      } else {
+        implications.push(`형상모수 평행성 검정(Common ${result.distribution === 'weibull' ? 'β' : 'σ'} vs 개별): LRT p = ${pTxt} (가속 메커니즘 일관성 충족).`);
+      }
+    }
+    if (sig.lackOfFit?.available) {
+      const pTxt = sig.lackOfFit.pValue < 0.0001 ? '< 0.0001' : sig.lackOfFit.pValue.toFixed(4);
+      if (sig.lackOfFit.lackOfFitDetected) {
+        risks.push({
+          level: 'warning',
+          title: `가속 모델 적합도 부족 (Lack-of-Fit p = ${pTxt})`,
+          detail: '선형 가속 관계식과 스트레스 수준별 자유 추정 모형 간 유의한 차이가 있습니다. 비선형·임계 스트레스 또는 가속 모델(Arrhenius/IPL/Eyring) 재선정을 검토하세요.',
+        });
+      } else {
+        implications.push(`가속 모델 적합도(Lack-of-Fit LRT): p = ${pTxt} (가속 수식 타당성 충족).`);
+      }
+    }
+  }
   if (risks.length === 0) {
     risks.push({
       level: 'ok',
@@ -508,6 +544,30 @@ export function explainLifeAnalysis(result, unit = '시간') {
     } else {
       implications.push(`1위 분포가 2위(${secondName})보다 AICc 기준 ${dAIC.toFixed(2)}점 앞서 통계적으로 뚜렷하게 적합합니다.`);
     }
+  }
+
+  // AD 적합도 p-value (완전 데이터 한정) & 모형 선택 검정 (3P / Mixture)
+  const selComp = result.comparison?.find(c => c.dist === result.distribution);
+  if (selComp?.adTest && selComp.adTest.pValue !== null) {
+    const adP = selComp.adTest.pValue;
+    const adPTxt = adP < 0.001 ? '< 0.001' : adP.toFixed(3);
+    implications.push(`Anderson-Darling 적합도 검정(완전 데이터 근사): p ≈ ${adPTxt} (${selComp.adTest.label}).`);
+    if (selComp.adTest.status === 'fail') {
+      risks.push({
+        level: 'warning',
+        title: `적합도 검정 기각 주의 (AD p ≈ ${adPTxt})`,
+        detail: `${dName} 분포가 관측 데이터와 유의하게 다를 수 있습니다. AICc 상위 분포 또는 혼합분포(Mixture) 적합을 검토하세요.`,
+      });
+    }
+  }
+  const mt = result.modelTests;
+  if (mt?.weibull3pVs2p) {
+    const w3 = mt.weibull3pVs2p;
+    const wpTxt = w3.pValue < 0.0001 ? '< 0.0001' : w3.pValue.toFixed(4);
+    implications.push(`Weibull 3P 경계 보정 LRT (H₀: γ=0): D = ${w3.stat.toFixed(2)}, p = ${wpTxt} (${w3.label}).`);
+  }
+  if (mt?.mixtureVs2p && mt.mixtureVs2p.favorsMixture) {
+    implications.push(`Weibull Mixture vs 2P: ΔBIC = ${mt.mixtureVs2p.deltaBIC.toFixed(2)} (${mt.mixtureVs2p.label} — 이중 고장모드 의심).`);
   }
 
   // 위험 신호등 진단
@@ -608,15 +668,33 @@ export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonal
   }
 
   if (seasonality?.description) {
+    const sChi = seasonality.chi2Test;
+    const sChiTxt = sChi?.available
+      ? ` (χ² = ${sChi.stat.toFixed(2)}, df = ${sChi.df}, p = ${sChi.pValue < 0.0001 ? '< 0.0001' : sChi.pValue.toFixed(4)})`
+      : '';
     if (seasonality.canApplySeasonality === false) {
       risks.push({ level: 'info', title: '계절성 분석 불가 (12개월 미만)', detail: seasonality.description });
     } else {
       const maxSI = Math.max(...(seasonality.seasonalIndices || [1]));
-      if (maxSI > 1.2) {
-        risks.push({ level: 'warning', title: '계절성 변동 감지', detail: seasonality.description });
+      if (maxSI > 1.2 || sChi?.significant) {
+        risks.push({ level: 'warning', title: `계절성 변동 감지${sChi?.significant ? ' (χ² 유의)' : ''}`, detail: `${seasonality.description}${sChiTxt}` });
       } else {
-        risks.push({ level: 'ok', title: '계절성 안정', detail: seasonality.description });
+        risks.push({ level: 'ok', title: '계절성 안정', detail: `${seasonality.description}${sChiTxt}` });
       }
+    }
+  }
+
+  // 배치(출하월) 간 이질성 χ² 검정
+  if (heatmap?.homogeneityTest?.available) {
+    const ht = heatmap.homogeneityTest;
+    const htP = ht.pValue < 0.0001 ? '< 0.0001' : ht.pValue.toFixed(4);
+    implications.push(`배치(출하월) 간 이질성 검정: χ² = ${ht.stat.toFixed(2)}, df = ${ht.df}, p = ${htP} (${ht.significant ? '배치별 품질 차이 유의' : '배치 간 균일'}).`);
+    if (ht.significant) {
+      risks.push({
+        level: 'warning',
+        title: `배치 간 고장률 이질성 유의 (p = ${htP})`,
+        detail: '출하 월별 누적 고장률 차이가 통계적으로 유의합니다. 배치 히트맵 탭에서 이상 출하월과 부품 LOT 변경 이력을 확인하세요.',
+      });
     }
   }
 
@@ -832,6 +910,23 @@ export function explainADT(result, unit = '시간') {
       detail: `Ea = ${result.Ea.toFixed(3)} eV는 일반적 열적 열화 범위(0.2~1.8 eV)를 벗어납니다.`,
     });
   }
+  const adtNonSig = (stressParams || []).filter(sp => sp.significant === false);
+  if (adtNonSig.length > 0) {
+    const names = adtNonSig.map(sp => `${sp.shortLabel || sp.name}(p=${sp.pValue < 0.0001 ? '<0.0001' : sp.pValue.toFixed(3)})`).join(', ');
+    risks.push({
+      level: 'warning',
+      title: '비유의 가속 인자 감지 (ADT)',
+      detail: `${names} 인자의 회귀계수가 신뢰수준 ${C}%에서 유의하지 않습니다. 시료 수 보강 또는 해당 인자 제외를 검토하세요.`,
+    });
+  }
+  if (result.bpTest?.available && result.bpTest.significant) {
+    const bpP = result.bpTest.pValue < 0.0001 ? '< 0.0001' : result.bpTest.pValue.toFixed(4);
+    risks.push({
+      level: 'warning',
+      title: `잔차 이분산 감지 (Breusch-Pagan p = ${bpP})`,
+      detail: '스트레스 수준에 따라 ln|bᵢ| 잔차 분산이 달라질 수 있습니다. Student-t/Bootstrap 구간을 함께 참조하세요.',
+    });
+  }
 
   const metrics = [
     ...(stressParams.length > 0
@@ -917,6 +1012,14 @@ export function explainGroupComparison(compResult, unit = '시간') {
     }
     if (lrt) {
       implications.push(`우도비 검정(LRT): D = ${lrt.stat.toFixed(3)}, 자유도 ${lrt.df}, p-value = ${lrt.pValue < 0.0001 ? '< 0.0001' : lrt.pValue.toFixed(4)} (${lrt.significant ? '동일 수명 가설 기각' : '동일 수명 가설 기각 불가'}).`);
+    }
+    if (pair.logRank) {
+      const lrP = pair.logRank.pValue < 0.0001 ? '< 0.0001' : pair.logRank.pValue.toFixed(4);
+      const wbTxt = pair.wilcoxon ? `, Wilcoxon-Breslow p = ${pair.wilcoxon.pValue < 0.0001 ? '< 0.0001' : pair.wilcoxon.pValue.toFixed(4)}` : '';
+      implications.push(`비모수 검정: Log-Rank p = ${lrP}${wbTxt}.`);
+    }
+    if (Number.isFinite(pair.probBGreaterA)) {
+      implications.push(`확률적 우위: P(T_${pair.groupB} > T_${pair.groupA}) = ${(pair.probBGreaterA * 100).toFixed(1)}%.`);
     }
   }
 
@@ -1211,10 +1314,20 @@ export function explainDestructiveDegradation(res, unit = '시간') {
   }
   if (res.heteroscedasticWarning && res.responseDist === 'normal') {
     const ratioTxt = res.sdRatio ? `최대/최소 σ 비율 ${res.sdRatio.toFixed(2)}배` : `|잔차|-평균 상관계수 ${res.absCorrResidMu.toFixed(2)}`;
+    const bpTxt = res.bpTest?.available ? `, Breusch-Pagan p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}` : '';
     risks.push({
       level: 'warning',
       title: '시점별 잔차 이분산 감지 → Lognormal 전환 검토',
-      detail: `관측 시점·조건별 산포 변동이 큽니다(${ratioTxt}). 등분산 정규(Normal) 가정 대신 '응답 분포: 로그정규(Lognormal)'로 전환하여 AICc를 비교하세요.`,
+      detail: `관측 시점·조건별 산포 변동이 큽니다(${ratioTxt}${bpTxt}). 등분산 정규(Normal) 가정 대신 '응답 분포: 로그정규(Lognormal)'로 전환하여 AICc를 비교하세요.`,
+    });
+  }
+  const destNonSig = (res.stressParams || []).filter(sp => sp.significant === false);
+  if (destNonSig.length > 0) {
+    const names = destNonSig.map(sp => `${sp.shortLabel || sp.name}(p=${sp.pValue < 0.0001 ? '<0.0001' : sp.pValue.toFixed(3)})`).join(', ');
+    risks.push({
+      level: 'warning',
+      title: '비유의 가속 인자 감지 (파괴 열화)',
+      detail: `${names} 인자의 가속 효과가 신뢰수준 ${confPct}%에서 유의하지 않습니다. 해당 인자 제외 또는 데이터 보강을 검토하세요.`,
     });
   }
   if (res.pathMismatchWarning && Number.isFinite(res.linearR2)) {

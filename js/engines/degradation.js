@@ -13,7 +13,7 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { tPPF, normalCDF, normalPPF } from '../core/special-math.js';
+import { tPPF, tCDF, chi2CDF, normalCDF, normalSF, normalPPF } from '../core/special-math.js';
 import { solveLinear, invMatrix, cholesky, multiStartMinimize, centralHessian } from '../core/optimizer.js';
 import { transformStressValue } from './alt-analysis.js';
 import { analyze as analyzeLife } from './life-analysis.js';
@@ -59,6 +59,50 @@ function quantileArr(sorted, q) {
   const hi = Math.ceil(pos);
   if (lo === hi) return sorted[lo];
   return sorted[lo] + (pos - lo) * (sorted[hi] - sorted[lo]);
+}
+
+/**
+ * Koenker Studentized Breusch-Pagan 이분산성 검정
+ * H0: 등분산 (Var(e_i) = const) vs H1: 이분산 (LM = n * R²_aux ~ χ²_q)
+ */
+function computeBreuschPaganTest(residuals, designRows) {
+  const n = residuals.length;
+  if (!Array.isArray(designRows) || designRows.length !== n || n < 6) {
+    return { available: false, stat: null, df: 0, pValue: null, significant: false };
+  }
+  const m = designRows[0].length;
+  const df = m - 1;
+  if (df < 1 || n <= m) {
+    return { available: false, stat: null, df: 0, pValue: null, significant: false };
+  }
+  const ySq = residuals.map(r => r * r);
+  const yBar = ySq.reduce((s, v) => s + v, 0) / n;
+  const ssTot = ySq.reduce((s, v) => s + (v - yBar) ** 2, 0);
+  if (ssTot <= 1e-24) {
+    return { available: true, stat: 0, df, pValue: 1, significant: false };
+  }
+  const XtX = Array.from({ length: m }, () => new Array(m).fill(0));
+  const Xty = new Array(m).fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let r = 0; r < m; r++) {
+      Xty[r] += designRows[i][r] * ySq[i];
+      for (let c = 0; c < m; c++) XtX[r][c] += designRows[i][r] * designRows[i][c];
+    }
+  }
+  const beta = solveLinear(XtX, Xty);
+  if (!beta || !beta.every(Number.isFinite)) {
+    return { available: false, stat: null, df: 0, pValue: null, significant: false };
+  }
+  let ssRes = 0;
+  for (let i = 0; i < n; i++) {
+    let pred = 0;
+    for (let r = 0; r < m; r++) pred += beta[r] * designRows[i][r];
+    ssRes += (ySq[i] - pred) ** 2;
+  }
+  const r2Aux = Math.max(0, Math.min(1, 1 - ssRes / ssTot));
+  const stat = n * r2Aux;
+  const pValue = Math.max(0, Math.min(1, 1 - chi2CDF(stat, df)));
+  return { available: true, stat, df, pValue, significant: pValue < 0.05 };
 }
 
 const K_B = CONSTANTS.BOLTZMANN_EV;
@@ -644,11 +688,14 @@ export function analyzeADT(data, {
 
   const timeScalePower = pathModel === 'sqrt' ? 2 : 1;
 
-  // 스트레스별 물리 파라미터 & Student-t CI
+  // 스트레스별 물리 파라미터 & Student-t CI / p-value
   const stressParams = effectiveSpecs.map((spec, j) => {
     const aj = alphaCoefs[j];
     const seAj = df > 0 ? Math.sqrt(Math.max(0, s2 * invZtZ[j + 1][j + 1])) / xScales[j] : null;
     const ciA = (seAj !== null && tCrit !== null) ? [aj - tCrit * seAj, aj + tCrit * seAj] : [null, null];
+    const tStat = (seAj !== null && seAj > 0 && df > 0) ? aj / seAj : null;
+    const pValue = (tStat !== null && df > 0) ? Math.max(0, Math.min(1, 2 * (1 - tCDF(Math.abs(tStat), df)))) : null;
+    const significant = pValue !== null ? pValue < (1 - confidence) : null;
 
     if (spec.type === 'reciprocal_k') {
       const factor = 1000 * K_B * timeScalePower;
@@ -661,6 +708,7 @@ export function analyzeADT(data, {
         unit: 'eV',
         coef: aj,
         coefSE: seAj,
+        tStat, df, pValue, significant,
         value: -aj * factor,
         se: seAj !== null ? seAj * factor : null,
         ci: ciA[0] !== null ? [-ciA[1] * factor, -ciA[0] * factor] : [null, null],
@@ -677,6 +725,7 @@ export function analyzeADT(data, {
         unit: '',
         coef: aj,
         coefSE: seAj,
+        tStat, df, pValue, significant,
         value: aj * timeScalePower,
         se: seAj !== null ? seAj * timeScalePower : null,
         ci: ciA[0] !== null ? [ciA[0] * timeScalePower, ciA[1] * timeScalePower] : [null, null],
@@ -693,6 +742,7 @@ export function analyzeADT(data, {
         unit: '',
         coef: aj,
         coefSE: seAj,
+        tStat, df, pValue, significant,
         value: -aj * timeScalePower,
         se: seAj !== null ? seAj * timeScalePower : null,
         ci: ciA[0] !== null ? [-ciA[1] * timeScalePower, -ciA[0] * timeScalePower] : [null, null],
@@ -707,6 +757,7 @@ export function analyzeADT(data, {
       unit: '',
       coef: aj,
       coefSE: seAj,
+      tStat, df, pValue, significant,
       value: aj * timeScalePower,
       se: seAj !== null ? seAj * timeScalePower : null,
       ci: ciA[0] !== null ? [ciA[0] * timeScalePower, ciA[1] * timeScalePower] : [null, null],
@@ -922,11 +973,15 @@ export function analyzeADT(data, {
     : null;
   const pathMismatchWarning = pathModel === 'sqrt' && meanLinearR2 !== null && (meanLinearR2 - meanPathR2 > 0.025);
 
+  const adtResids = pathResults.map((pr, i) => ys[i] - pr.predLnB);
+  const bpTest = computeBreuschPaganTest(adtResids, Z);
+
   return {
     pathResults,
     meanPathR2,
     meanLinearR2,
     pathMismatchWarning,
+    bpTest,
     stressAverages,
     stressSpecs: effectiveSpecs,
     stressParams,
@@ -1322,8 +1377,8 @@ export function analyzeDestructiveDegradation(data, {
     varM += dm * dm;
   }
   const absCorrResidMu = (varR > 1e-18 && varM > 1e-18) ? Math.abs(covRM / Math.sqrt(varR * varM)) : 0;
-  // 소표본(df=1~2) max/min 비율 오경보(99.8%) 완화: |r|-μ 상관 >= 0.45 또는 sdRatio >= 4.0 일 때만 경고
-  const heteroscedasticWarning = Boolean(!isLogN && ((sdRatio !== null && sdRatio >= 4.0) || absCorrResidMu >= 0.45));
+  const bpTest = computeBreuschPaganTest(residList, muList.map(m => [1, m]));
+  const heteroscedasticWarning = Boolean(!isLogN && ((sdRatio !== null && sdRatio >= 4.0) || absCorrResidMu >= 0.45 || (n >= 12 && bpTest.significant)));
 
   // √t 경로 모델 불일치 감지 (선형 t 모델 c_lin 재적합 R² 대비 0.025 이상 낮을 때)
   let linearR2 = null;
@@ -1391,6 +1446,9 @@ export function analyzeDestructiveDegradation(data, {
     const gammaJ = gammaHat[j];
     const seC = hasCov ? Math.sqrt(Math.max(0, covStd[3 + j][3 + j])) : null;
     const seGamma = seC !== null ? seC / xStds[j] : null;
+    const zStat = (seGamma !== null && seGamma > 0) ? gammaJ / seGamma : null;
+    const pValue = zStat !== null ? Math.max(0, Math.min(1, 2 * normalSF(Math.abs(zStat)))) : null;
+    const significant = pValue !== null ? pValue < (1 - conf) : null;
     if (spec.type === 'reciprocal_k') {
       const factor = -1000 * K_B * timeExpFactor;
       const val = gammaJ * factor;
@@ -1405,6 +1463,7 @@ export function analyzeDestructiveDegradation(data, {
         coef: gammaJ,
         value: val,
         se,
+        zStat, pValue, significant,
         lower: se !== null ? val - zCrit * se : null,
         upper: se !== null ? val + zCrit * se : null,
       };
@@ -1425,6 +1484,7 @@ export function analyzeDestructiveDegradation(data, {
         coef: gammaJ,
         value: val,
         se,
+        zStat, pValue, significant,
         lower: se !== null ? val - zCrit * se : null,
         upper: se !== null ? val + zCrit * se : null,
       };
@@ -1442,6 +1502,7 @@ export function analyzeDestructiveDegradation(data, {
         coef: gammaJ,
         value: val,
         se,
+        zStat, pValue, significant,
         lower: se !== null ? val - zCrit * se : null,
         upper: se !== null ? val + zCrit * se : null,
       };
@@ -1458,6 +1519,7 @@ export function analyzeDestructiveDegradation(data, {
       coef: gammaJ,
       value: val,
       se,
+      zStat, pValue, significant,
       lower: se !== null ? val - zCrit * se : null,
       upper: se !== null ? val + zCrit * se : null,
     };
@@ -1665,6 +1727,7 @@ export function analyzeDestructiveDegradation(data, {
     linearR2,
     pathMismatchWarning,
     heteroscedasticWarning,
+    bpTest,
     sdRatio,
     absCorrResidMu,
     ll,

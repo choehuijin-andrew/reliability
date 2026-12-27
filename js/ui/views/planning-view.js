@@ -8,6 +8,8 @@ import {
   findLTPDForNC,
   calculateWeibullBxSampleSize,
   calculateLTFR,
+  compareTwoProportions,
+  compareTwoPoissonRates,
   generateOCCurve,
   generateNCMatrix,
   generateBxTradeoff,
@@ -54,6 +56,18 @@ const localState = {
       { enabled: true, name: '경 결점 (Minor)', aql: 2.5 },
     ],
   },
+  ab: {
+    mode: 'prop',
+    x1: 12,
+    n1: 500,
+    x2: 4,
+    n2: 500,
+    k1: 14,
+    T1: 50000,
+    k2: 6,
+    T2: 60000,
+    conf: 95,
+  },
 };
 
 const SUB_TABS = [
@@ -62,6 +76,7 @@ const SUB_TABS = [
   { id: 'ltpd', label: 'LTPD' },
   { id: 'ltfr', label: 'LTFR' },
   { id: 'aql', label: 'AQL (ISO 2859-1)' },
+  { id: 'ab_test', label: 'A/B 유의성 검정' },
 ];
 
 function assertPercentOpen(val, label) {
@@ -89,6 +104,7 @@ export function getSessionSnapshot() {
     wbx: { ...localState.wbx },
     ltfr: { ...localState.ltfr },
     aql: { ...localState.aql },
+    ab: { ...localState.ab },
   };
 }
 
@@ -99,6 +115,7 @@ export function restoreSessionSnapshot(snap) {
   if (snap.ltpd) Object.assign(localState.ltpd, snap.ltpd);
   if (snap.wbx) Object.assign(localState.wbx, snap.wbx);
   if (snap.ltfr) Object.assign(localState.ltfr, snap.ltfr);
+  if (snap.ab) Object.assign(localState.ab, snap.ab);
   if (snap.aql) {
     Object.assign(localState.aql, snap.aql);
     if (!localState.aql.standard) localState.aql.standard = 'iso1999';
@@ -177,10 +194,11 @@ function renderShell(container, ctx) {
   else if (localState.subTab === 'ltpd') renderLTPD(body, ctx);
   else if (localState.subTab === 'weibull_bx') renderWeibullBx(body, ctx);
   else if (localState.subTab === 'ltfr') renderLTFR(body, ctx);
+  else if (localState.subTab === 'ab_test') renderABTest(body, ctx);
   else renderAQL(body, ctx);
 
-  // AQL 외 4개 하위 탭: 공통 Stale 결과 배지 + Enter 키 실행
-  if (localState.subTab !== 'aql') {
+  // AQL·A/B 검정 외 하위 탭: 공통 Stale 결과 배지 + Enter 키 실행
+  if (localState.subTab !== 'aql' && localState.subTab !== 'ab_test') {
     const runBtn = body.querySelector('#sr-run, #ltpd-run, #wbx-run, #ltfr-run');
     bindStaleResultGuard(body, '#sr-run, #ltpd-run, #wbx-run, #ltfr-run', '#sr-result, #ltpd-result, #wbx-result, #ltfr-result');
     if (runBtn) {
@@ -961,4 +979,218 @@ function renderAQL(body, ctx) {
   });
   bindCommonInteractions(body);
   run();
+}
+
+// ──────────────────────────────────────────────────────────────
+// 6. 개선 효과 A/B 유의성 검정 (2-표본 불량률 / 고장률 MTBF)
+// ──────────────────────────────────────────────────────────────
+function renderABTest(body, ctx) {
+  const unit = ctx.state?.unit || '시간';
+  const unitShort = unit === '시간' ? 'h' : unit;
+  const s = localState.ab;
+  const isProp = s.mode !== 'poisson';
+
+  body.innerHTML = `
+    <div class="split-layout">
+      <div class="panel-left">
+        <div class="glass-card">
+          <h3 class="section-title">A/B 개선 효과 유의성 검정</h3>
+          <div class="seg-tabs" style="margin:0 0 0.9rem">
+            <button type="button" class="seg-btn${isProp ? ' active' : ''}" data-abmode="prop">불량률 (Z / Fisher)</button>
+            <button type="button" class="seg-btn${!isProp ? ' active' : ''}" data-abmode="poisson">고장률 / MTBF (Poisson)</button>
+          </div>
+          ${isProp ? `
+            <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">기존(A)과 개선(B) 공정·설계의 불량 건수 차이를 검정합니다. 기대빈도 5 미만 소표본은 Fisher's Exact 검정을 자동 적용합니다.</p>
+            <div class="grid-2">
+              <div class="form-group">
+                ${labelWithHelp('기존(A) 불량 수 x₁', '기존 조건에서 발생한 불량/고장 개수', 'ab-x1')}
+                <input type="number" id="ab-x1" value="${s.x1}" min="0" step="1" inputmode="numeric">
+              </div>
+              <div class="form-group">
+                ${labelWithHelp('기존(A) 표본 수 n₁', '기존 조건 전체 검사/투입 수량', 'ab-n1')}
+                <input type="number" id="ab-n1" value="${s.n1}" min="1" step="1" inputmode="numeric">
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                ${labelWithHelp('개선(B) 불량 수 x₂', '개선 조건에서 발생한 불량/고장 개수', 'ab-x2')}
+                <input type="number" id="ab-x2" value="${s.x2}" min="0" step="1" inputmode="numeric">
+              </div>
+              <div class="form-group">
+                ${labelWithHelp('개선(B) 표본 수 n₂', '개선 조건 전체 검사/투입 수량', 'ab-n2')}
+                <input type="number" id="ab-n2" value="${s.n2}" min="1" step="1" inputmode="numeric">
+              </div>
+            </div>
+          ` : `
+            <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">지수분포(일정 고장률) 가정 하에 기존(A)과 개선(B)의 누적 시험시간 대비 고장률/MTBF 개선 여부를 정확 이항 조건부 검정으로 판정합니다.</p>
+            <div class="grid-2">
+              <div class="form-group">
+                ${labelWithHelp('기존(A) 고장 수 k₁', '기존 조건 누적 고장 건수', 'ab-k1')}
+                <input type="number" id="ab-k1" value="${s.k1}" min="0" step="1" inputmode="numeric">
+              </div>
+              <div class="form-group">
+                ${labelWithHelp(`기존(A) 누적 시간 T₁ (${unitShort})`, '시료 수 × 시험시간 합계', 'ab-T1')}
+                <input type="number" id="ab-T1" value="${s.T1}" min="0.01" step="100" inputmode="decimal">
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                ${labelWithHelp('개선(B) 고장 수 k₂', '개선 조건 누적 고장 건수', 'ab-k2')}
+                <input type="number" id="ab-k2" value="${s.k2}" min="0" step="1" inputmode="numeric">
+              </div>
+              <div class="form-group">
+                ${labelWithHelp(`개선(B) 누적 시간 T₂ (${unitShort})`, '시료 수 × 시험시간 합계', 'ab-T2')}
+                <input type="number" id="ab-T2" value="${s.T2}" min="0.01" step="100" inputmode="decimal">
+              </div>
+            </div>
+          `}
+          <div class="form-group">
+            ${labelWithHelp('신뢰수준 (C)', '양측 유의수준 α = 1 - C 기준으로 판정합니다.', 'ab-conf')}
+            <div class="input-with-unit"><input type="number" id="ab-conf" value="${s.conf}" min="50" max="99.9" step="1" inputmode="decimal"><span class="input-unit">%</span></div>
+          </div>
+          <div id="ab-error"></div>
+          <button type="button" id="ab-run" class="btn btn-primary btn-block">유의성 검정 실행</button>
+        </div>
+      </div>
+      <div class="panel-right">
+        <div id="ab-result"></div>
+      </div>
+    </div>
+  `;
+
+  body.querySelectorAll('[data-abmode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localState.ab.mode = btn.dataset.abmode;
+      renderABTest(body, ctx);
+    });
+  });
+
+  const fmtP = (p) => (Number.isFinite(p) ? (p < 0.0001 ? '< 0.0001' : p.toFixed(4)) : '—');
+  const fmtRatio = (v) => (!Number.isFinite(v) ? (v === Infinity ? '∞' : '—') : `${v.toFixed(3)}배`);
+
+  const run = (autoScroll = false) => {
+    const errEl = body.querySelector('#ab-error');
+    const resEl = body.querySelector('#ab-result');
+    clearInlineError(errEl);
+    try {
+      const confPct = parseFloat(body.querySelector('#ab-conf').value);
+      assertPercentOpen(confPct, '신뢰수준(C)');
+      localState.ab.conf = confPct;
+      const confidence = confPct / 100;
+
+      if (localState.ab.mode !== 'poisson') {
+        const x1 = Number(body.querySelector('#ab-x1').value);
+        const n1 = Number(body.querySelector('#ab-n1').value);
+        const x2 = Number(body.querySelector('#ab-x2').value);
+        const n2 = Number(body.querySelector('#ab-n2').value);
+        Object.assign(localState.ab, { x1, n1, x2, n2 });
+        const r = compareTwoProportions({ x1, n1, x2, n2, confidence });
+        const verdictBadge = r.verdict === 'improved'
+          ? '<span class="goal-badge goal-pass">통계적 개선 유의 (B &lt; A)</span>'
+          : r.verdict === 'worsened'
+          ? '<span class="goal-badge goal-fail">통계적 악화 유의 (B &gt; A)</span>'
+          : '<span class="goal-badge goal-warn">유의차 미확정 (우연 범위)</span>';
+        const mainMethod = r.methodUsed === 'fisher_exact' ? "Fisher's Exact (소표본 자동)" : 'Wald Z-검정 (대표본)';
+        const headline = r.verdict === 'improved'
+          ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%) 대비 ${Math.abs(r.reductionPct ?? 0).toFixed(1)}% 유의하게 감소했습니다 (p = ${fmtP(r.pValue)}).`
+          : r.verdict === 'worsened'
+          ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%)보다 유의하게 높습니다 (p = ${fmtP(r.pValue)}).`
+          : `불량률 차이(${(r.diff * 100).toFixed(2)}%p)는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (p = ${fmtP(r.pValue)}).`;
+        const formulaHtml = formulaStep('2-표본 불량률 Z-검정 & Fisher 초기하 정확 검정', `Z = \\frac{\\hat{p}_2 - \\hat{p}_1}{\\sqrt{\\hat{p}(1-\\hat{p})(\\frac{1}{n_1}+\\frac{1}{n_2})}}, \\quad \\hat{p} = \\frac{x_1+x_2}{n_1+n_2}`);
+        resEl.innerHTML = `
+          <div class="glass-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
+              <h3 class="section-title" style="margin:0">2-표본 불량률 검정 결과</h3>
+              ${verdictBadge}
+            </div>
+            ${renderMetricStrip([
+              { label: '기존(A) 불량률', value: `${(r.p1 * 100).toFixed(2)}%`, sub: `${r.x1} / ${r.n1}` },
+              { label: '개선(B) 불량률', value: `${(r.p2 * 100).toFixed(2)}%`, sub: `${r.x2} / ${r.n2}`, tone: r.verdict === 'improved' ? 'success' : (r.verdict === 'worsened' ? 'danger' : undefined) },
+              { label: `주 판정 p-value`, value: fmtP(r.pValue), sub: mainMethod, tone: r.significant ? 'accent' : 'warning' },
+              { label: '상대 위험 (p₂/p₁)', value: r.relRisk !== null ? `${r.relRisk.toFixed(2)}배` : '—', sub: r.reductionPct !== null ? `감소율 ${r.reductionPct.toFixed(1)}%` : '' },
+            ])}
+            ${renderInsightCard({
+              headline,
+              implications: [
+                `차이(B−A) = ${(r.diff * 100).toFixed(2)}%p (${confPct}% CI: ${(r.diffCI[0] * 100).toFixed(2)}%p ~ ${(r.diffCI[1] * 100).toFixed(2)}%p).`,
+                `Fisher's Exact 양측 p = ${fmtP(r.pFisher)} / Wald Z = ${r.zStat.toFixed(3)} (p = ${fmtP(r.pWald)}). 최소 기대빈도 = ${r.minExpected.toFixed(2)}.`,
+              ],
+              risks: [r.methodUsed === 'fisher_exact'
+                ? { level: 'info', title: '소표본 정확 검정 적용', detail: `최소 기대빈도(${r.minExpected.toFixed(2)})가 5 미만이므로 대표본 근사 대신 Fisher's Exact p-value를 주 판정 기준으로 사용했습니다.` }
+                : { level: 'ok', title: '대표본 근사 조건 충족', detail: `최소 기대빈도(${r.minExpected.toFixed(2)}) ≥ 5로 Wald Z와 Fisher's Exact 결과가 일관됩니다.` }],
+              reportText: `[A/B 불량률 유의성 검정] ${headline} | A=${r.x1}/${r.n1} (${(r.p1 * 100).toFixed(2)}%), B=${r.x2}/${r.n2} (${(r.p2 * 100).toFixed(2)}%), Fisher p=${fmtP(r.pFisher)}, Wald p=${fmtP(r.pWald)}`,
+            }, 'ab-prop')}
+            <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
+              <summary class="accordion-summary">검정 수식 보기 (KaTeX)</summary>
+              <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
+            </details>
+          </div>
+        `;
+      } else {
+        const k1 = Number(body.querySelector('#ab-k1').value);
+        const T1 = Number(body.querySelector('#ab-T1').value);
+        const k2 = Number(body.querySelector('#ab-k2').value);
+        const T2 = Number(body.querySelector('#ab-T2').value);
+        Object.assign(localState.ab, { k1, T1, k2, T2 });
+        const r = compareTwoPoissonRates({ k1, T1, k2, T2, confidence });
+        const verdictBadge = r.verdict === 'improved'
+          ? '<span class="goal-badge goal-pass">MTBF 개선 유의 (λ₂ &lt; λ₁)</span>'
+          : r.verdict === 'worsened'
+          ? '<span class="goal-badge goal-fail">고장률 악화 유의 (λ₂ &gt; λ₁)</span>'
+          : '<span class="goal-badge goal-warn">유의차 미확정 (우연 범위)</span>';
+        const fmtMtbf = (v) => (Number.isFinite(v) ? `${fmtInt(v)} ${unitShort}` : `∞ (0건)`);
+        const headline = r.verdict === 'improved'
+          ? `개선(B) 고장률(${(r.rate2 * 1e9).toFixed(0)} FIT)이 기존(A)(${(r.rate1 * 1e9).toFixed(0)} FIT) 대비 유의하게 낮습니다 (Exact p = ${fmtP(r.pExact)}).`
+          : r.verdict === 'worsened'
+          ? `개선(B) 고장률(${(r.rate2 * 1e9).toFixed(0)} FIT)이 기존(A)(${(r.rate1 * 1e9).toFixed(0)} FIT)보다 유의하게 높습니다 (Exact p = ${fmtP(r.pExact)}).`
+          : `두 조건의 고장률/MTBF 차이는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (Exact p = ${fmtP(r.pExact)}).`;
+        const formulaHtml = formulaStep('2-표본 포아송 고장률 조건부 정확 이항 검정', `k_2 \\mid (k_1+k_2=K) \\sim \\text{Binomial}\\!\\left(K,\\; \\pi_0 = \\frac{T_2}{T_1+T_2}\\right)`);
+        resEl.innerHTML = `
+          <div class="glass-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
+              <h3 class="section-title" style="margin:0">2-표본 고장률 / MTBF 검정 결과</h3>
+              ${verdictBadge}
+            </div>
+            ${renderMetricStrip([
+              { label: '기존(A) MTBF', value: fmtMtbf(r.mtbf1), sub: `${r.k1}건 / ${fmtInt(r.T1)}${unitShort}` },
+              { label: '개선(B) MTBF', value: fmtMtbf(r.mtbf2), sub: `${r.k2}건 / ${fmtInt(r.T2)}${unitShort}`, tone: r.verdict === 'improved' ? 'success' : (r.verdict === 'worsened' ? 'danger' : undefined) },
+              { label: '조건부 정확 p-value', value: fmtP(r.pExact), sub: `Wald p = ${fmtP(r.pWald)}`, tone: r.significant ? 'accent' : 'warning' },
+              { label: 'MTBF 배수 (B/A)', value: fmtRatio(r.mtbfRatio), sub: `${confPct}% CI: ${fmtRatio(r.mtbfRatioCI[0])} ~ ${fmtRatio(r.mtbfRatioCI[1])}` },
+            ])}
+            ${renderInsightCard({
+              headline,
+              implications: [
+                `고장률 비(λ₂/λ₁) = ${fmtRatio(r.rateRatio)} (정확 Clopper-Pearson ${confPct}% CI: ${fmtRatio(r.rateRatioCI[0])} ~ ${fmtRatio(r.rateRatioCI[1])}).`,
+                `지수분포(형상모수 β=1, 일정 고장률) 가정 기반이므로 마모고장형(β>1) 데이터는 수명 분석의 '다중 그룹 비교(Log-Rank/LRT)'를 사용하세요.`,
+              ],
+              risks: [{ level: 'info', title: '일정 고장률(지수분포) 가정', detail: '마모 또는 초기결함이 지배적인 제품은 시간 노출(T₁, T₂)만으로 비교하면 왜곡될 수 있습니다.' }],
+              reportText: `[A/B 고장률(MTBF) 유의성 검정] ${headline} | A=${r.k1}F/${fmtInt(r.T1)}${unitShort}, B=${r.k2}F/${fmtInt(r.T2)}${unitShort}, Exact p=${fmtP(r.pExact)}, λ2/λ1=${fmtRatio(r.rateRatio)}`,
+            }, 'ab-poisson')}
+            <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
+              <summary class="accordion-summary">검정 수식 보기 (KaTeX)</summary>
+              <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
+            </details>
+          </div>
+        `;
+      }
+      bindCommonInteractions(resEl);
+      if (autoScroll) scrollToResultOnMobile(resEl);
+    } catch (e) {
+      renderInlineError(errEl, e.message);
+      renderErrorPlaceholder(resEl, e.message);
+    }
+  };
+
+  const abRunBtn = body.querySelector('#ab-run');
+  abRunBtn.addEventListener('click', () => run(true));
+  bindStaleResultGuard(body, '#ab-run', '#ab-result');
+  body.querySelectorAll('input, select').forEach(el => {
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        abRunBtn.click();
+      }
+    });
+  });
+  run(false);
 }

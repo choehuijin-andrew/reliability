@@ -1243,6 +1243,29 @@ function renderADT(body, ctx) {
         </div>
 
         <div class="seg-pane" data-pane="table">
+          <h4 class="chart-title">가속 회귀 모수 유의성 검정 (Student-t)</h4>
+          <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <table class="compact-ci-table" data-export-table="degradation-adt-params.csv">
+              <thead><tr><th>인자</th><th>추정치</th><th>SE</th><th>${Math.round((res.confidence ?? 0.9) * 100)}% CI</th><th>t-통계량</th><th>p-value</th><th>판정</th></tr></thead>
+              <tbody>${res.stressParams.map(sp => {
+                const pTxt = Number.isFinite(sp.pValue) ? (sp.pValue < 0.0001 ? '< 0.0001' : sp.pValue.toFixed(4)) : '—';
+                const badge = sp.significant === null || sp.significant === undefined ? '—'
+                  : (sp.significant ? '<span class="goal-badge goal-pass" style="padding:0.1rem 0.45rem;font-size:0.72rem">유의</span>'
+                                    : '<span class="goal-badge goal-warn" style="padding:0.1rem 0.45rem;font-size:0.72rem">비유의</span>');
+                return `<tr>
+                  <td class="nowrap-cell"><strong>${escHtml(sp.label)}</strong></td>
+                  <td class="nowrap-cell">${sp.value.toFixed(4)}${sp.unit ? ' ' + escHtml(sp.unit) : ''}</td>
+                  <td class="nowrap-cell">${sp.se !== null ? sp.se.toFixed(4) : '—'}</td>
+                  <td class="nowrap-cell">${sp.ci?.[0] !== null ? fmtCI(sp.ci[0], sp.ci[1], 4) : '—'}</td>
+                  <td class="nowrap-cell">${Number.isFinite(sp.tStat) ? sp.tStat.toFixed(2) : '—'}</td>
+                  <td class="nowrap-cell">${pTxt}</td>
+                  <td class="nowrap-cell">${badge}</td>
+                </tr>`;
+              }).join('')}</tbody>
+            </table>
+          </div>
+          ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.4rem 0 0.75rem">등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}</strong> (${res.bpTest.significant ? '이분산 의심' : '등분산 충족'})</p>` : ''}
+          <h4 class="chart-title">시료별 외삽 가상 수명</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-adt-units.csv">
               <thead><tr><th>시료</th><th>스트레스</th><th>열화 속도 (bᵢ)</th><th>AF</th><th>예측 가상 수명 (${escHtml(unitShort)})</th></tr></thead>
@@ -1832,23 +1855,32 @@ function renderDestructive(body, ctx) {
           </div>
 
           <div class="seg-pane${activePane === 'params' ? ' active' : ''}" data-pane="params">
-            <h4 class="chart-title">MLE 모수 추정치</h4>
-            <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <h4 class="chart-title">MLE 모수 추정치 · 유의성 검정 (Wald Z)</h4>
+            <div class="table-wrapper" style="margin-bottom:0.55rem">
               <table class="compact-ci-table" data-export-table="destructive-params.csv">
-                <thead><tr><th class="nowrap-cell">모수</th><th class="nowrap-cell">추정치</th><th class="nowrap-cell">SE</th><th class="nowrap-cell">${confPct}% 신뢰구간</th></tr></thead>
+                <thead><tr><th class="nowrap-cell">모수</th><th class="nowrap-cell">추정치</th><th class="nowrap-cell">SE</th><th class="nowrap-cell">${confPct}% 신뢰구간</th><th class="nowrap-cell">p-value</th><th class="nowrap-cell">판정</th></tr></thead>
                 <tbody>
-                  <tr><td class="nowrap-cell"><strong>절편 (β₀)</strong></td><td class="nowrap-cell">${res.beta0.toFixed(4)}</td><td class="nowrap-cell">${res.beta0SE !== null ? res.beta0SE.toFixed(4) : '—'}</td><td class="nowrap-cell">—</td></tr>
-                  <tr><td class="nowrap-cell"><strong>사용조건 기울기 (β₁)</strong></td><td class="nowrap-cell">${res.beta1Use.toExponential(4)}</td><td class="nowrap-cell">${res.beta1UseSE !== null ? res.beta1UseSE.toExponential(3) : '—'}</td><td class="nowrap-cell">—</td></tr>
-                  <tr><td class="nowrap-cell"><strong>잔차 표준편차 (σ)</strong></td><td class="nowrap-cell">${res.sigma.toFixed(4)}</td><td class="nowrap-cell">${res.sigmaSE !== null ? res.sigmaSE.toFixed(4) : '—'}</td><td class="nowrap-cell">${res.sigmaCI[0] !== null ? fmtCI(res.sigmaCI[0], res.sigmaCI[1], 4) : '—'}</td></tr>
-                  ${res.stressParams.map(sp => `<tr>
+                  <tr><td class="nowrap-cell"><strong>절편 (β₀)</strong></td><td class="nowrap-cell">${res.beta0.toFixed(4)}</td><td class="nowrap-cell">${res.beta0SE !== null ? res.beta0SE.toFixed(4) : '—'}</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td></tr>
+                  <tr><td class="nowrap-cell"><strong>사용조건 기울기 (β₁)</strong></td><td class="nowrap-cell">${res.beta1Use.toExponential(4)}</td><td class="nowrap-cell">${res.beta1UseSE !== null ? res.beta1UseSE.toExponential(3) : '—'}</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td></tr>
+                  <tr><td class="nowrap-cell"><strong>잔차 표준편차 (σ)</strong></td><td class="nowrap-cell">${res.sigma.toFixed(4)}</td><td class="nowrap-cell">${res.sigmaSE !== null ? res.sigmaSE.toFixed(4) : '—'}</td><td class="nowrap-cell">${res.sigmaCI[0] !== null ? fmtCI(res.sigmaCI[0], res.sigmaCI[1], 4) : '—'}</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td></tr>
+                  ${res.stressParams.map(sp => {
+                    const pTxt = Number.isFinite(sp.pValue) ? (sp.pValue < 0.0001 ? '< 0.0001' : sp.pValue.toFixed(4)) : '—';
+                    const badge = sp.significant === null || sp.significant === undefined ? '—'
+                      : (sp.significant ? '<span class="goal-badge goal-pass" style="padding:0.1rem 0.45rem;font-size:0.72rem">유의</span>'
+                                        : '<span class="goal-badge goal-warn" style="padding:0.1rem 0.45rem;font-size:0.72rem">비유의</span>');
+                    return `<tr>
                     <td class="nowrap-cell"><strong>${escHtml(sp.name)} (${escHtml(sp.shortLabel || sp.symbol)})</strong></td>
                     <td class="nowrap-cell">${sp.value.toFixed(4)}${sp.unit ? ' ' + escHtml(sp.unit) : ''}</td>
                     <td class="nowrap-cell">${sp.se !== null ? sp.se.toFixed(4) : '—'}</td>
                     <td class="nowrap-cell">${sp.lower !== null ? fmtCI(sp.lower, sp.upper, 4) : '—'}</td>
-                  </tr>`).join('')}
+                    <td class="nowrap-cell">${pTxt}</td>
+                    <td class="nowrap-cell">${badge}</td>
+                  </tr>`;
+                  }).join('')}
                 </tbody>
               </table>
             </div>
+            ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:0 0 0.75rem">등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}</strong> (${res.bpTest.significant ? '이분산 감지 · Lognormal 검토' : '등분산 충족'})</p>` : ''}
             <h4 class="chart-title">사용 조건 수명 분위수 (Bx Life)</h4>
             <div class="table-wrapper" style="margin-bottom:${!isSingle ? '0.85rem' : '0'}">
               <table class="compact-ci-table" data-export-table="destructive-bx.csv">

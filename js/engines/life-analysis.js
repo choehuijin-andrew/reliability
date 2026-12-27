@@ -28,6 +28,8 @@ import {
   computeKaplanMeier,
   computeMedianRanks,
   computeModifiedAD,
+  computeADPValue,
+  computeNonParametricGroupTests,
   getProbPlotCoords,
   computeFisherCI,
   computeDeltaCDFCI,
@@ -555,6 +557,34 @@ export function analyze(dataRows, options = {}) {
     }
   }
 
+  const isCompleteData = nRight === 0 && nLeft === 0 && nInterval === 0;
+  const fitW2 = fits.find(f => f.dist === 'weibull');
+  const fitW3 = fits.find(f => f.dist === 'weibull3p');
+  const fitMix = fits.find(f => f.dist === 'weibull_mixture');
+  let weibull3pVs2p = null;
+  if (fitW2 && fitW3 && Number.isFinite(fitW2.ll) && Number.isFinite(fitW3.ll)) {
+    const stat = Math.max(0, 2 * (fitW3.ll - fitW2.ll));
+    const pValue = stat <= 1e-9 ? 1 : Math.max(0, Math.min(1, 0.5 * (1 - chi2CDF(stat, 1))));
+    weibull3pVs2p = {
+      stat,
+      pValue,
+      significant: pValue < 0.05,
+      gamma: fitW3.params.gamma,
+      label: pValue < 0.05 ? 'γ > 0 유의 (3P 권장)' : 'γ = 0 채택 (2P 충분)',
+    };
+  }
+  let mixtureVs2p = null;
+  if (fitW2 && fitMix && Number.isFinite(fitW2.bic) && Number.isFinite(fitMix.bic)) {
+    const deltaBIC = fitW2.bic - fitMix.bic;
+    const strength = deltaBIC >= 10 ? '매우 강한 증거' : (deltaBIC >= 6 ? '강한 증거' : (deltaBIC >= 2 ? '약한 증거' : '단일 Weibull 권장'));
+    mixtureVs2p = {
+      deltaBIC,
+      deltaAICc: (Number.isFinite(fitW2.aic_c) && Number.isFinite(fitMix.aic_c)) ? (fitW2.aic_c - fitMix.aic_c) : null,
+      favorsMixture: deltaBIC >= 6,
+      label: strength,
+    };
+  }
+
   return {
     distribution: selectedFit.dist,
     params: selectedFit.params,
@@ -569,10 +599,12 @@ export function analyze(dataRows, options = {}) {
       aic_c: f.aic_c,
       bic: f.bic,
       ad: f.ad,
+      adTest: computeADPValue(f.ad, nTotal, f.dist, isCompleteData),
       ll: f.ll,
       minus2ll: f.minus2ll,
       best: Boolean(f.best),
     })),
+    modelTests: { weibull3pVs2p, mixtureVs2p, isCompleteData },
     deltaAICcSecond,
     fisherCI,
     profileLRCI,
@@ -936,6 +968,36 @@ export function compareGroups(groupRowsMap, options = {}) {
         }
       }
 
+      // 확률적 우위 P(T_B > T_A) = ∫_0^∞ f_A(t) · R_B(t) dt (로그-시간 Simpson 400구간 적분)
+      let probBGreaterA = null;
+      try {
+        const wA = makeWrapper(gA.result.distribution, gA.result.params, gA.result.ll);
+        const wB = makeWrapper(gB.result.distribution, gB.result.params, gB.result.ll);
+        if (wA && wB) {
+          const refs = [gA.result.bxLife?.B1?.estimate, gA.result.bxLife?.B50?.estimate, gB.result.bxLife?.B1?.estimate, gB.result.bxLife?.B50?.estimate, gA.result.mttf, gB.result.mttf]
+            .filter(v => Number.isFinite(v) && v > 0);
+          const tLo = Math.max(1e-9, (refs.length ? Math.min(...refs) : 1) * 1e-4);
+          const tHi = Math.max(tLo * 100, (refs.length ? Math.max(...refs) : 100) * 12);
+          const uLo = Math.log(tLo);
+          const uHi = Math.log(tHi);
+          const nSeg = 400;
+          const h = (uHi - uLo) / nSeg;
+          const integrand = (u) => {
+            const t = Math.exp(u);
+            const fA = wA.pdfFn(t);
+            const rB = wB.sfFn(t);
+            return Number.isFinite(fA) && Number.isFinite(rB) ? fA * rB * t : 0;
+          };
+          let sum = integrand(uLo) + integrand(uHi);
+          for (let s = 1; s < nSeg; s++) {
+            sum += (s % 2 === 1 ? 4 : 2) * integrand(uLo + s * h);
+          }
+          probBGreaterA = Math.max(0, Math.min(1, (h / 3) * sum));
+        }
+      } catch {
+        probBGreaterA = null;
+      }
+
       pairwise.push({
         groupA: gA.name,
         groupB: gB.name,
@@ -945,6 +1007,7 @@ export function compareGroups(groupRowsMap, options = {}) {
         b10Ratio: ratio,
         b10RatioCI: pairRatioCI,
         ratioSignificant: pairRatioSig,
+        probBGreaterA,
         lrt: pairLRT,
       });
     }
@@ -1002,11 +1065,26 @@ export function compareGroups(groupRowsMap, options = {}) {
     ratioSignificant = pairwise[0].ratioSignificant;
   }
 
+  const nonParametric = computeNonParametricGroupTests(
+    groups.map(g => ({ name: g.name, obs: g.result.dataSummary?.normalizedObs || [] })),
+    1 - confidence
+  );
+  if (nonParametric.available && nonParametric.pairwise) {
+    for (const np of nonParametric.pairwise) {
+      const target = pairwise.find(pw => pw.groupA === np.groupA && pw.groupB === np.groupB);
+      if (target) {
+        target.logRank = np.logRank;
+        target.wilcoxon = np.wilcoxon;
+      }
+    }
+  }
+
   return {
     distribution: sameDistribution ? uniqueDists[0] : 'mixed',
     sameDistribution,
     groupDistributions,
     overallLrt,
+    nonParametric,
     significantPairCount,
     confidence,
     ciMethod,

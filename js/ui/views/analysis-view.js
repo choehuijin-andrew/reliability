@@ -1426,25 +1426,25 @@ function renderInputTab(body, shellContainer, ctx) {
               }).join('')}</tbody>
             </table>
           </div>
-          ${gr.pairwise && gr.pairwise.length > 1 ? `
-          <h4 class="chart-title" style="margin-top:0.4rem">전체 쌍별 비교 (${gr.pairwise.length}쌍)</h4>
+          ${gr.pairwise && gr.pairwise.length >= 1 ? `
+          <h4 class="chart-title" style="margin-top:0.4rem">${gr.pairwise.length > 1 ? `전체 쌍별 비교 (${gr.pairwise.length}쌍)` : '쌍별 통계 검정 (모수 LRT · 비모수 Log-Rank · 우위 확률)'}</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table data-export-table="ab-pairwise.csv">
-              <thead><tr><th>비교 쌍</th><th>LRT (D)</th><th>p-value</th><th>Holm 보정 p</th><th>B10 배수 (${Math.round(gr.confidence * 100)}% CI)</th><th>판정</th></tr></thead>
+              <thead><tr><th>비교 쌍</th><th>LRT p</th>${gr.pairwise.length > 1 ? '<th>Holm p</th>' : ''}<th>Log-Rank p</th><th>Wilcoxon p</th><th>P(T_B&gt;T_A)</th><th>B10 배수 (${Math.round(gr.confidence * 100)}% CI)</th><th>판정</th></tr></thead>
               <tbody>${gr.pairwise.map(pw => {
-                const pTxt = pw.lrt ? (pw.lrt.pValue < 0.0001 ? '< 0.0001' : pw.lrt.pValue.toFixed(4)) : '—';
-                const paTxt = pw.lrt && Number.isFinite(pw.lrt.pAdjusted)
-                  ? (pw.lrt.pAdjusted < 0.0001 ? '< 0.0001' : pw.lrt.pAdjusted.toFixed(4))
-                  : '—';
+                const fP = (v) => Number.isFinite(v) ? (v < 0.0001 ? '< 0.0001' : v.toFixed(4)) : '—';
                 const ratioTxt = pw.b10Ratio
                   ? `${pw.b10Ratio.toFixed(2)}배${pw.b10RatioCI ? ` ${fmtCI(pw.b10RatioCI[0], pw.b10RatioCI[1], 2)}` : ''}`
                   : '—';
+                const probTxt = Number.isFinite(pw.probBGreaterA) ? `${(pw.probBGreaterA * 100).toFixed(1)}%` : '—';
                 const verdict = ((pw.lrt?.significantAdjusted ?? pw.lrt?.significant) || pw.contourOverlap === false || (!pw.lrt && pw.ratioSignificant)) ? '유의차' : '중첩';
                 return `<tr>
                   <td class="nowrap-cell"><strong>${escHtml(pw.groupA)} vs ${escHtml(pw.groupB)}</strong></td>
-                  <td class="nowrap-cell">${pw.lrt ? pw.lrt.stat.toFixed(2) : '—'}</td>
-                  <td class="nowrap-cell">${pTxt}</td>
-                  <td class="nowrap-cell">${paTxt}</td>
+                  <td class="nowrap-cell">${fP(pw.lrt?.pValue)}</td>
+                  ${gr.pairwise.length > 1 ? `<td class="nowrap-cell">${fP(pw.lrt?.pAdjusted)}</td>` : ''}
+                  <td class="nowrap-cell">${fP(pw.logRank?.pValue)}</td>
+                  <td class="nowrap-cell">${fP(pw.wilcoxon?.pValue)}</td>
+                  <td class="nowrap-cell">${probTxt}</td>
                   <td class="nowrap-cell">${ratioTxt}</td>
                   <td class="nowrap-cell">${verdict}</td>
                 </tr>`;
@@ -1518,14 +1518,32 @@ function renderInputTab(body, shellContainer, ctx) {
 
     const compRows = r.comparison.map(c => {
       const sel = c.dist === r.distribution;
+      const adt = c.adTest;
+      let adCell = '<span class="muted-text" style="font-size:0.72rem">—</span>';
+      if (adt) {
+        if (adt.pValue !== null && Number.isFinite(adt.pValue)) {
+          const pTxt = adt.pValue < 0.001 ? '< 0.001' : adt.pValue.toFixed(3);
+          const cls = adt.status === 'pass' ? 'goal-pass' : (adt.status === 'warn' ? 'goal-warn' : 'goal-fail');
+          adCell = `<span class="goal-badge ${cls}" style="padding:0.08rem 0.4rem;font-size:0.7rem">${escHtml(adt.label)} (${pTxt})</span>`;
+        } else {
+          adCell = `<span class="muted-text" style="font-size:0.72rem">${escHtml(adt.label || '중단 포함')}</span>`;
+        }
+      }
       return `<tr class="js-pick-dist${sel ? ' row-selected' : ''}" data-dist="${escHtml(c.dist)}" style="cursor:pointer">
         <td><strong>${escHtml(DIST_LABELS[c.dist] || c.dist)}</strong>${c.best ? ' <span class="badge-star">최적</span>' : ''}${sel ? ' <span class="badge-sel">선택</span>' : ''}</td>
         <td>${fmtNum(c.aic_c, 2)}</td>
         <td>${fmtNum(c.bic, 2)}</td>
         <td>${fmtNum(c.ad, 4)}</td>
+        <td class="nowrap-cell">${adCell}</td>
         <td>${fmtNum(c.minus2ll, 2)}</td>
       </tr>`;
     }).join('');
+    const mt = r.modelTests;
+    const modelTestsHtml = (mt?.weibull3pVs2p || mt?.mixtureVs2p) ? `
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.55rem;font-size:0.75rem">
+        ${mt.weibull3pVs2p ? `<span class="info-pill"><strong>Weibull 3P vs 2P (경계보정 LRT):</strong> D=${mt.weibull3pVs2p.stat.toFixed(2)}, p=${mt.weibull3pVs2p.pValue < 0.0001 ? '<0.0001' : mt.weibull3pVs2p.pValue.toFixed(4)} (${escHtml(mt.weibull3pVs2p.label)})</span>` : ''}
+        ${mt.mixtureVs2p ? `<span class="info-pill"><strong>Mixture vs 2P:</strong> ΔBIC=${mt.mixtureVs2p.deltaBIC.toFixed(2)} (${escHtml(mt.mixtureVs2p.label)})</span>` : ''}
+      </div>` : '';
 
     const targetVal = parseFloat(localState.targetB10);
     let goalBadge = '';
@@ -1592,10 +1610,11 @@ function renderInputTab(body, shellContainer, ctx) {
       <div class="seg-pane active" data-pane="comp">
         <div class="table-wrapper">
           <table data-export-table="life-distribution-comparison.csv">
-            <thead><tr><th>분포 (행 클릭으로 변경)</th><th>${termHelp('AICc ↓', '표본 크기를 보정한 정보량 기준입니다. 값이 작을수록 적합도가 높습니다.')}</th><th>BIC ↓</th><th>${termHelp('수정 AD ↓', 'Anderson-Darling 적합도 통계량(꼬리 가중). 작을수록 적합합니다.')}</th><th>-2LL</th></tr></thead>
+            <thead><tr><th>분포 (행 클릭으로 변경)</th><th>${termHelp('AICc ↓', '표본 크기를 보정한 정보량 기준입니다. 값이 작을수록 적합도가 높습니다.')}</th><th>BIC ↓</th><th>${termHelp('수정 AD ↓', 'Anderson-Darling 적합도 통계량(꼬리 가중). 작을수록 적합합니다.')}</th><th>${termHelp('AD p-value', '완전 데이터에만 Stephens 근사 p-value를 제공합니다. 관측중단 포함 시 AICc 기준으로 판단합니다.')}</th><th>-2LL</th></tr></thead>
             <tbody>${compRows}</tbody>
           </table>
         </div>
+        ${modelTestsHtml}
       </div>
       <div class="seg-pane" data-pane="km">
         <div class="table-wrapper">

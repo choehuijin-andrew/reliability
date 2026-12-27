@@ -976,6 +976,67 @@ check('v3.0.6 static checks (mobile touch-action/zoom-toggle, jump bar, unit-fix
   degSrc.includes('예제 불러오기')
 );
 
+// Phase 2 (v3.1.0) Statistical Significance explainer & UI static checks
+const altWarnIns = explainALT({
+  distribution: 'weibull',
+  beta: 2.0,
+  confidence: 0.95,
+  stressParameters: [{ symbol: 'Ea', name: '온도', label: 'Ea', unit: 'eV', value: 0.7, lower: 0.5, upper: 0.9 }],
+  dataSummary: { nFailures: 20, nCensored: 0 },
+  useCondition: { bxLife: { B10: { estimate: 50000, lower: 30000, upper: 80000 } }, groupAFs: [{ af: 40 }] },
+  significance: {
+    factorTests: [{ name: '습도', pValue: 0.42, significant: false }],
+    parallelism: { available: true, pValue: 0.008, suspectMechanismShift: true },
+    lackOfFit: { available: true, pValue: 0.012, lackOfFitDetected: true },
+  },
+});
+check('explainALT warns on non-significant factor, parallelism failure, and lack-of-fit',
+  altWarnIns.risks.some(r => r.title.includes('비유의 스트레스')) &&
+  altWarnIns.risks.some(r => r.title.includes('평행성 기각')) &&
+  altWarnIns.risks.some(r => r.title.includes('Lack-of-Fit'))
+);
+
+const warChiIns = explainWarranty(
+  { summary: { totalUnits: 50000, totalFailures: 300, failureRatePct: 0.6 } },
+  { name: 'weibull', displayName: 'Weibull 2P', params: { beta: 1.5, eta: 50 } },
+  null,
+  { canApplySeasonality: true, seasonalIndices: Array(12).fill(1.0), description: '테스트', chi2Test: { available: true, stat: 25.4, df: 11, pValue: 0.008, significant: true } },
+  { heatmapData: [], homogeneityTest: { available: true, stat: 31.2, df: 14, pValue: 0.005, significant: true } }
+);
+check('explainWarranty flags seasonality chi2 and batch homogeneity chi2 significance',
+  warChiIns.risks.some(r => r.title.includes('χ² 유의')) &&
+  warChiIns.risks.some(r => r.title.includes('이질성 유의'))
+);
+
+const abNpIns = explainGroupComparison({
+  distribution: 'weibull',
+  confidence: 0.95,
+  groups: [
+    { name: 'A', result: { bxLife: { B10: { estimate: 120 } }, mttf: 300, dataSummary: { nFailures: 7, nCensored: 2 } } },
+    { name: 'B', result: { bxLife: { B10: { estimate: 420 } }, mttf: 750, dataSummary: { nFailures: 7, nCensored: 2 } } },
+  ],
+  pairwise: [{
+    groupA: 'A', groupB: 'B', contourOverlap: false, b10A: 120, b10B: 420, b10Ratio: 3.5,
+    b10RatioCI: [1.9, 6.2],
+    probBGreaterA: 0.923,
+    lrt: { stat: 12.4, df: 2, pValue: 0.002, significant: true },
+    logRank: { stat: 10.1, df: 1, pValue: 0.0015, significant: true },
+    wilcoxon: { stat: 9.5, df: 1, pValue: 0.0021, significant: true },
+  }],
+});
+check('explainGroupComparison includes Log-Rank p, Wilcoxon p, and P(T_B > T_A)',
+  abNpIns.implications.some(l => l.includes('Log-Rank')) &&
+  abNpIns.implications.some(l => l.includes('P(T_B > T_A) = 92.3%'))
+);
+
+check('Phase 2 (v3.1.0) UI static wiring checks across 5 views',
+  accViewSrc.includes('alt-significance.csv') && accViewSrc.includes('형상모수 평행성 검정') &&
+  degSrc.includes('degradation-adt-params.csv') && degSrc.includes('Breusch-Pagan') &&
+  anaViewSrc.includes('AD p-value') && anaViewSrc.includes('Weibull 3P vs 2P') && anaViewSrc.includes('Log-Rank p') &&
+  warViewSrc.includes('배치 이질성') &&
+  planViewSrc.includes('ab_test') && planViewSrc.includes('compareTwoProportions') && planViewSrc.includes('compareTwoPoissonRates')
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');
