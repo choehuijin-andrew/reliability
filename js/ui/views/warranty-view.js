@@ -104,6 +104,7 @@ const localState = {
   futureSameMonth: false,
   startYearMonth: '',
   seed: '',
+  isSampleData: true,
   matrix: makeSampleNevada(),
   preprocessed: null,
   sales: [],
@@ -143,6 +144,7 @@ export function getSessionSnapshot() {
     futureSameMonth: localState.futureSameMonth,
     startYearMonth: localState.startYearMonth,
     seed: localState.seed,
+    isSampleData: localState.isSampleData,
     matrix: (localState.matrix || []).map(r => r.slice()),
   };
 }
@@ -212,8 +214,13 @@ function renderInputStep(body, shellContainer, ctx) {
   body.innerHTML = `
     <div class="glass-card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem">
-        <h3 class="section-title" style="margin:0">Nevada 차트 (1열: 출하량, 2열~: 월별 반품량)</h3>
+        <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap">
+          <h3 class="section-title" style="margin:0">Nevada 차트 (1열: 출하량, 2열~: 월별 반품량)</h3>
+          <span class="sample-state-badge" id="war-sample-badge" style="display:${localState.isSampleData ? 'inline-flex' : 'none'}">예제 샘플 적용 중</span>
+        </div>
         <div class="toolbar-compact" style="margin-top:0">
+          <button type="button" id="war-paste-top" class="btn btn-secondary btn-xs">엑셀 붙여넣기</button>
+          <button type="button" id="war-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
           <details class="compact-menu">
             <summary class="btn btn-secondary btn-xs">샘플 ▾</summary>
             <div class="menu-popover">
@@ -263,6 +270,7 @@ function renderInputStep(body, shellContainer, ctx) {
       </details>
 
       <div id="war-hot" style="max-width:100%;overflow:hidden"></div>
+      <p class="muted-text" style="font-size:0.74rem;margin:0.35rem 0 0">※ 회색 셀: 출하 이전 시점(입력 불가) · 출하 당월 대각선 셀: 초기 반품(DOA) 입력 가능</p>
       <div id="war-err" style="display:none;margin-top:0.75rem"></div>
     </div>
   `;
@@ -294,14 +302,30 @@ function renderInputStep(body, shellContainer, ctx) {
         },
         afterChange(changes, source) {
           if (source === 'loadData' || !changes) return;
+          setSampleBadge(false);
           notifyDraftDirty();
         },
       });
     }
   };
+  const setSampleBadge = (flag) => {
+    localState.isSampleData = Boolean(flag);
+    const b = body.querySelector('#war-sample-badge');
+    if (b) b.style.display = localState.isSampleData ? 'inline-flex' : 'none';
+  };
   initGrid(localState.matrix);
 
-  body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); initGrid(localState.matrix); notifyDraftDirty(); });
+  body.querySelector('#war-paste-top')?.addEventListener('click', () => {
+    body.querySelector('#war-paste')?.click();
+  });
+  body.querySelector('#war-clear-sheet')?.addEventListener('click', () => {
+    localState.matrix = Array.from({ length: 5 }, () => Array(6).fill(''));
+    setSampleBadge(false);
+    initGrid(localState.matrix);
+    notifyDraftDirty();
+    showToast('Nevada 시트를 비웠습니다. 데이터를 직접 입력하거나 붙여넣으세요.');
+  });
+  body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); setSampleBadge(true); initGrid(localState.matrix); notifyDraftDirty(); });
   body.querySelector('#war-csv-tpl').addEventListener('click', () => {
     const sample = makeSampleNevada();
     const cols = ['출하량', ...Array.from({ length: sample[0].length - 1 }, (_, i) => `M${i + 1}`)];
@@ -339,12 +363,13 @@ function renderInputStep(body, shellContainer, ctx) {
     if (Number.isFinite(cVal) && cVal >= 50 && cVal <= 99.9) localState.confidence = cVal;
     syncWarAdvSummary();
   });
-  body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); initGrid(localState.matrix); notifyDraftDirty(); });
+  body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); setSampleBadge(true); initGrid(localState.matrix); notifyDraftDirty(); });
   body.querySelector('#war-sample-seasonal').addEventListener('click', () => {
     localState.matrix = makeSeasonalSampleNevada();
     localState.startYearMonth = '2024-01';
     const ymEl = body.querySelector('#war-ym');
     if (ymEl) ymEl.value = '2024-01';
+    setSampleBadge(true);
     initGrid(localState.matrix);
     notifyDraftDirty();
     showToast('15개월 계절성 샘플(2024-01 시작)을 불러왔습니다.');
@@ -411,6 +436,7 @@ function renderInputStep(body, shellContainer, ctx) {
         );
         localState.startYearMonth = res.startYearMonth;
         localState.matrix = res.matrix.map(r => r.map(v => v === null ? '' : v));
+        setSampleBadge(false);
         const ymInput = body.querySelector('#war-ym');
         if (ymInput) ymInput.value = res.startYearMonth;
         initGrid(localState.matrix);
@@ -433,6 +459,7 @@ function renderInputStep(body, shellContainer, ctx) {
         const norm = normalizeNevadaPasteRows(parsed.rawRows);
         if (norm.rows.length > 0) {
           localState.matrix = norm.rows;
+          setSampleBadge(false);
           if (norm.detectedStartYearMonth) {
             localState.startYearMonth = norm.detectedStartYearMonth;
             const ymEl = body.querySelector('#war-ym');
@@ -457,6 +484,7 @@ function renderInputStep(body, shellContainer, ctx) {
     const norm = normalizeNevadaPasteRows(rows);
     if (norm.rows.length > 0) {
       localState.matrix = norm.rows;
+      setSampleBadge(false);
       if (norm.detectedStartYearMonth) {
         localState.startYearMonth = norm.detectedStartYearMonth;
         const ymEl = body.querySelector('#war-ym');

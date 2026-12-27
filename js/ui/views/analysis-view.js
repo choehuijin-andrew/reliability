@@ -44,6 +44,7 @@ import {
   openPasteModal,
   showToast,
   notifyDraftDirty,
+  scrollToResultOnMobile,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -1065,6 +1066,7 @@ function renderInputTab(body, shellContainer, ctx) {
         ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.55rem">※ <code>Start = 0</code> 입력 시 좌측 관측중단(<code>[0, End]</code>), <code>End = *</code> 또는 빈칸은 우측 관측중단으로 처리됩니다.</div>`
         : ''}
       <div id="ana-hot" style="margin-top:0.55rem;max-width:100%;overflow:hidden"></div>
+      <p class="muted-text" style="font-size:0.74rem;margin:0.35rem 0 0">※ 개수 미입력 시 기본값 1로 처리됩니다. 제외 체크 시 행을 삭제하지 않고 분석에서만 제외합니다.</p>
       <div id="ana-dirty-badge" class="ana-dirty-banner" style="display:${localState.isDirty ? 'block' : 'none'};margin-top:0.55rem">
         ※ 입력 데이터가 변경되었습니다. 아래 버튼을 눌러 재분석하세요.
       </div>
@@ -2029,6 +2031,7 @@ function renderInputTab(body, shellContainer, ctx) {
     localState.selectedDist = 'auto';
     resetCalcTimeState();
     run(true);
+    scrollToResultOnMobile(body.querySelector('#ana-summary'));
   });
   bindCommonInteractions(body);
   if (hasValidRows(localState.rawRows, localState.dataMode, localState.useGroups)) {
@@ -3112,7 +3115,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
   };
 
   bindContextBar(body, 'bi', () => renderBurnInTab(body, shellContainer, ctx));
-  body.querySelector('#bi-run').addEventListener('click', runBurnIn);
+  body.querySelector('#bi-run').addEventListener('click', () => { runBurnIn(); scrollToResultOnMobile(body.querySelector('#bi-result')); });
   body.querySelector('#bi-preset-infant').addEventListener('click', () => loadPresetAndRun('infant', 'weibull', 2000));
   body.querySelector('#bi-preset-mix').addEventListener('click', () => loadPresetAndRun('mixture', 'weibull_mixture', 300));
   ['#bi-warranty', '#bi-af', '#bi-cost-hr', '#bi-cost-fix', '#bi-scrap', '#bi-war-cost', '#bi-target-ppm', '#bi-max-t'].forEach(sel => {

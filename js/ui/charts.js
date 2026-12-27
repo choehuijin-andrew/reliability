@@ -6,6 +6,35 @@ import { CONSTANTS } from '../core/constants.js';
 import { normalPPF, normalCDF } from '../core/special-math.js';
 
 const _charts = new Map();
+const _touchZoomActive = new Map();
+
+function isCoarsePointer() {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: coarse)').matches;
+}
+
+function buildNarrowLogTicks(minVal, maxVal) {
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || minVal <= 0 || maxVal <= minVal) return [];
+  const span = maxVal - minVal;
+  const roughStep = span / 5;
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(roughStep, 1e-9))));
+  const niceBases = [1, 2, 2.5, 5, 10];
+  let step = mag;
+  for (const b of niceBases) {
+    if (b * mag >= roughStep * 0.85) {
+      step = b * mag;
+      break;
+    }
+  }
+  const first = Math.ceil((minVal * 0.9999) / step) * step;
+  const ticks = [];
+  for (let v = first; v <= maxVal * 1.0001; v += step) {
+    ticks.push({ value: Number(v.toPrecision(6)) });
+    if (ticks.length >= 8) break;
+  }
+  return ticks;
+}
 
 function seriesPalette() {
   const isBlack = document.body.getAttribute('data-theme') === 'black';
@@ -158,10 +187,15 @@ function baseOptions(xTitle, yTitle, extra = {}) {
         borderColor: p.grid,
         borderWidth: 1,
       },
-      zoom: {
-        pan: { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
-        zoom: { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
-      },
+      zoom: isCoarsePointer()
+        ? {
+            pan: { enabled: false, mode: 'xy' },
+            zoom: { wheel: { enabled: false }, pinch: { enabled: false }, mode: 'xy' },
+          }
+        : {
+            pan: { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
+            zoom: { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
+          },
       ...(extra.plugins || {}),
     },
     scales: {
@@ -183,19 +217,55 @@ function baseOptions(xTitle, yTitle, extra = {}) {
   };
 }
 
+function syncZoomToggleUI(canvas, canvasId, active) {
+  if (canvas) canvas.classList.toggle('chart-touch-zoom-on', Boolean(active));
+  const parent = canvas?.parentElement?.parentElement;
+  const btn = parent?.querySelector(`[data-toolbar="tb-${canvasId}"] .js-zoom-toggle`);
+  if (btn) {
+    btn.classList.toggle('active', Boolean(active));
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+}
+
 function attachChartToolbar(canvas, canvasId) {
   const parent = canvas.parentElement;
   if (!parent || !parent.parentElement) return;
   const host = parent.parentElement;
   const toolbarId = `tb-${canvasId}`;
-  if (host.querySelector(`[data-toolbar="${toolbarId}"]`)) return;
+  if (host.querySelector(`[data-toolbar="${toolbarId}"]`)) {
+    syncZoomToggleUI(canvas, canvasId, false);
+    return;
+  }
 
+  const hintText = isCoarsePointer()
+    ? '터치로 수치 확인 · 🔍 버튼으로 확대/이동'
+    : 'Ctrl+휠 줌 · Ctrl+드래그 이동';
   const bar = document.createElement('div');
   bar.className = 'chart-toolbar';
   bar.setAttribute('data-toolbar', toolbarId);
-  bar.innerHTML = `<span class="chart-hint">Ctrl+휠 줌 · Ctrl+드래그 이동</span><button type="button" class="js-zoom-reset">줌 초기화</button><button type="button" class="js-png-save">PNG 저장</button>`;
+  bar.innerHTML = `<span class="chart-hint">${hintText}</span><button type="button" class="js-zoom-toggle" aria-pressed="false" title="차트 확대/이동 모드 켜기·끄기">🔍 차트 확대/이동</button><button type="button" class="js-zoom-reset">줌 초기화</button><button type="button" class="js-png-save">PNG 저장</button>`;
   host.insertBefore(bar, parent);
 
+  bar.querySelector('.js-zoom-toggle').addEventListener('click', () => {
+    const chart = _charts.get(canvasId);
+    const next = !_touchZoomActive.get(canvasId);
+    _touchZoomActive.set(canvasId, next);
+    syncZoomToggleUI(document.getElementById(canvasId), canvasId, next);
+    if (chart?.options?.plugins?.zoom) {
+      const z = chart.options.plugins.zoom;
+      if (next) {
+        z.pan = { enabled: true, mode: 'xy', modifierKey: undefined };
+        z.zoom = { wheel: { enabled: true, modifierKey: undefined }, pinch: { enabled: true }, mode: 'xy' };
+      } else if (isCoarsePointer()) {
+        z.pan = { enabled: false, mode: 'xy' };
+        z.zoom = { wheel: { enabled: false }, pinch: { enabled: false }, mode: 'xy' };
+      } else {
+        z.pan = { enabled: true, mode: 'xy', modifierKey: 'ctrl' };
+        z.zoom = { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' };
+      }
+      try { chart.update('none'); } catch { /* 무시 */ }
+    }
+  });
   bar.querySelector('.js-zoom-reset').addEventListener('click', () => Charts.resetZoom(canvasId));
   bar.querySelector('.js-png-save').addEventListener('click', () => Charts.downloadPNG(canvasId));
 }
@@ -277,13 +347,16 @@ export const Charts = {
     this.destroy(canvasId);
     const canvas = document.getElementById(canvasId);
     if (!canvas || typeof window.Chart === 'undefined') return null;
+    _touchZoomActive.set(canvasId, false);
     const chart = new window.Chart(canvas, config);
     _charts.set(canvasId, chart);
     attachChartToolbar(canvas, canvasId);
+    syncZoomToggleUI(canvas, canvasId, false);
     return chart;
   },
 
   destroy(canvasId) {
+    _touchZoomActive.delete(canvasId);
     const old = _charts.get(canvasId);
     if (old) {
       old.destroy();
@@ -294,6 +367,7 @@ export const Charts = {
   destroyAll() {
     for (const c of _charts.values()) c.destroy();
     _charts.clear();
+    _touchZoomActive.clear();
   },
 
   resizeAll() {
@@ -585,15 +659,25 @@ export const Charts = {
     const xDataPts = pts(y).map(pt => pt.x).filter(v => Number.isFinite(v) && v > 0);
     const xDataMin = (Number.isFinite(xMin) && xMin > 0) ? xMin : (xDataPts.length ? Math.min(...xDataPts) : 1);
     const xDataMax = xDataPts.length ? Math.max(...xDataPts) : 100;
+    const xDecades = (xDataMin > 0 && xDataMax > xDataMin) ? Math.log10(xDataMax / xDataMin) : 2;
+    const isNarrowLog = xDecades <= 0.85;
     const xScaleCfg = {
       type: 'logarithmic',
+      ...(isNarrowLog
+        ? {
+            afterBuildTicks(axis) {
+              const custom = buildNarrowLogTicks(xDataMin, xDataMax);
+              if (custom.length >= 3) axis.ticks = custom;
+            },
+          }
+        : {}),
       ticks: {
         color: p.muted,
-        autoSkip: true,
+        autoSkip: !isNarrowLog,
         autoSkipPadding: 14,
         maxTicksLimit: 8,
         maxRotation: 0,
-        callback: makeAdaptiveLogTickCallback(xDataMin, xDataMax),
+        callback: isNarrowLog ? (v) => fmtNiceLogVal(v) : makeAdaptiveLogTickCallback(xDataMin, xDataMax),
       },
     };
     if (Number.isFinite(xMin) && xMin > 0) xScaleCfg.min = xMin;

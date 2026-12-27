@@ -40,6 +40,7 @@ import {
   openPasteModal,
   showToast,
   notifyDraftDirty,
+  scrollToResultOnMobile,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -546,7 +547,7 @@ function renderDesign(body, ctx) {
         <h3 class="section-title" style="margin:0">가속 모델 &amp; 조건</h3>
         <div style="display:flex;gap:0.3rem;flex-wrap:wrap">
           <button type="button" id="acc-open-guide" class="btn btn-secondary btn-xs">표준 가이드</button>
-          ${hasRef ? `<button type="button" id="acc-load-ref" class="btn btn-secondary btn-xs">문헌 검증값</button>` : ''}
+          ${hasRef ? `<button type="button" id="acc-load-ref" class="btn btn-secondary btn-xs" title="현재 가속 모델의 국제 규격 문헌 기준 조건(JEDEC/IPC 등)을 입력칸에 불러와 계산 정확도를 검증합니다">문헌 검증값 불러오기</button>` : ''}
         </div>
       </div>
 
@@ -603,14 +604,12 @@ function renderDesign(body, ctx) {
       <details class="adv-panel">
         <summary>보증 기준 (<span id="acc-adv-sum">β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}</span>)</summary>
         <div class="adv-panel-body">
-          <div class="grid-2">
+          <div class="grid-3">
             <div>${labelWithHelp('형상모수 (β)', 'Weibull 형상모수', 'acc-beta')}<input type="number" id="acc-beta" value="${localState.beta}" min="0.1" step="0.1"></div>
-            <div>${labelWithHelp('신뢰수준 (C)', '보통 90%', 'acc-conf')}<div class="input-with-unit"><input type="number" id="acc-conf" value="${localState.confidence}" min="1" max="99.9" step="1"><span class="input-unit">%</span></div></div>
-          </div>
-          <div class="grid-2" style="margin-top:0.65rem">
             <div>${labelWithHelp('Bx 기준 (%)', 'B10 = 10%', 'acc-bx')}<div class="input-with-unit"><input type="number" id="acc-bx" value="${localState.bxPercent}" min="0.1" max="50" step="0.5"><span class="input-unit">%</span></div></div>
             <div>${labelWithHelp('허용 고장수 (c)', '0 = 무고장 보증', 'acc-c')}<input type="number" id="acc-c" value="${localState.allowedFailures}" min="0" max="20" step="1"></div>
           </div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.5rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 바로 변경할 수 있습니다.</div>
         </div>
       </details>
 
@@ -690,7 +689,6 @@ function renderDesign(body, ctx) {
       const model = localState.model;
       const afParams = readModelParams(body, model);
       localState.beta = parseFloat(body.querySelector('#acc-beta').value);
-      localState.confidence = parseFloat(body.querySelector('#acc-conf').value);
       localState.bxPercent = parseFloat(body.querySelector('#acc-bx').value);
       localState.allowedFailures = parseInt(body.querySelector('#acc-c').value, 10) || 0;
       const advSumPre = body.querySelector('#acc-adv-sum');
@@ -779,8 +777,6 @@ function renderDesign(body, ctx) {
       `;
       bindConfidenceBar(kpiArea, 'acc-res', (num) => {
         localState.confidence = num;
-        const cIn = body.querySelector('#acc-conf');
-        if (cIn) cIn.value = String(num);
         run(false);
       });
 
@@ -1043,8 +1039,8 @@ function renderDesign(body, ctx) {
       run(false);
     });
   });
-  body.querySelector('#acc-run').addEventListener('click', () => run(false));
-  body.querySelectorAll('#acc-beta, #acc-conf, #acc-bx, #acc-c').forEach(el => {
+  body.querySelector('#acc-run').addEventListener('click', () => { run(false); scrollToResultOnMobile(body.querySelector('#acc-result')); });
+  body.querySelectorAll('#acc-beta, #acc-bx, #acc-c').forEach(el => {
     el.addEventListener('change', () => run(false));
   });
   body.addEventListener('keydown', (e) => {
@@ -1663,7 +1659,7 @@ function renderALTAnalysis(body, ctx) {
       },
     });
   });
-  body.querySelector('#alt-run').addEventListener('click', run);
+  body.querySelector('#alt-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#alt-result')); });
   bindCommonInteractions(body);
   run();
 }

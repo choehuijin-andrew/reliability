@@ -61,6 +61,21 @@ export function mountGuideView(container, ctx) {
       <div class="hero-badge">ISO 2859-1 · JEDEC JESD91A · Weibull++ / JMP 기준 수식</div>
       <h2 class="hero-title">신뢰성 공학 분석 모듈</h2>
       <p class="hero-desc">분석 목적에 맞는 카드를 클릭해 바로 시작하세요.</p>
+      <div class="guide-quickstart" aria-label="목적별 빠른 시작">
+        <span class="qs-group"><strong>시험 전 설계:</strong>
+          <button type="button" class="guide-qs-btn js-go" data-tab="planning" data-subtab="success_run">시료수 계획</button>
+          <button type="button" class="guide-qs-btn js-go" data-tab="acceleration" data-subtab="design">가속 시험 설계</button>
+        </span>
+        <span class="qs-group"><strong>시험 후 분석:</strong>
+          <button type="button" class="guide-qs-btn js-go" data-tab="analysis" data-subtab="input">수명 분석</button>
+          <button type="button" class="guide-qs-btn js-go" data-tab="acceleration" data-subtab="analysis">ALT 분석</button>
+          <button type="button" class="guide-qs-btn js-go" data-tab="degradation" data-subtab="general">열화 / ADT</button>
+        </span>
+        <span class="qs-group"><strong>양산 후 보증:</strong>
+          <button type="button" class="guide-qs-btn js-go" data-tab="warranty" data-subtab="input">Warranty 예측</button>
+          <button type="button" class="guide-qs-btn js-go" data-tab="system" data-subtab="rbd">시스템 RBD · 성장</button>
+        </span>
+      </div>
     </div>
 
     <div class="guide-grid">${scenarioCards}</div>

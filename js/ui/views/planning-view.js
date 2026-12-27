@@ -27,6 +27,7 @@ import {
   bindCommonInteractions,
   renderKaTeX,
   showToast,
+  scrollToResultOnMobile,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -293,7 +294,7 @@ function renderSuccessRun(body, ctx) {
     }
   };
 
-  body.querySelector('#sr-run').addEventListener('click', run);
+  body.querySelector('#sr-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#sr-result')); });
   bindCommonInteractions(body);
   run();
 }
@@ -380,7 +381,7 @@ function renderLTPD(body, ctx) {
     }
   };
 
-  body.querySelector('#ltpd-run').addEventListener('click', run);
+  body.querySelector('#ltpd-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#ltpd-result')); });
   bindCommonInteractions(body);
   run();
 }
@@ -502,7 +503,7 @@ function renderWeibullBx(body, ctx) {
     }
   };
 
-  body.querySelector('#wbx-run').addEventListener('click', run);
+  body.querySelector('#wbx-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#wbx-result')); });
   bindCommonInteractions(body);
   run();
 }
@@ -606,7 +607,7 @@ function renderLTFR(body, ctx) {
     }
   };
 
-  body.querySelector('#ltfr-run').addEventListener('click', run);
+  body.querySelector('#ltfr-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#ltfr-result')); });
   body.querySelector('#ltfr-unit')?.addEventListener('change', run);
   bindCommonInteractions(body);
   run();

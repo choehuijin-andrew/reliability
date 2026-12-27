@@ -32,6 +32,7 @@ import {
   openPasteModal,
   showToast,
   notifyDraftDirty,
+  scrollToResultOnMobile,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -326,7 +327,7 @@ const DEST_PRESETS = {
     pathModel: 'linear',
     stresses: [
       { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
-      { name: '습도(%RH)', type: 'log', useVal: 50 },
+      { name: '습도(%)', type: 'log', useVal: 50 },
     ],
     makeRows: makeDestPeckSample,
   },
@@ -361,6 +362,9 @@ const localState = {
   destPane: 'charts',
   destRows: makeDestArrheniusSample(),
   confidence: 95,
+  isGeneralSample: true,
+  isAdtSample: true,
+  isDestSample: true,
 };
 
 function flushGrid() {
@@ -476,7 +480,10 @@ function renderGeneral(body, ctx) {
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem">
-        <h3 class="section-title" style="margin:0">일반 열화 데이터 입력</h3>
+        <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap">
+          <h3 class="section-title" style="margin:0">일반 열화 데이터 입력</h3>
+          <span class="sample-state-badge" id="deg-sample-badge" style="display:${localState.isGeneralSample ? 'inline-flex' : 'none'}">예제 샘플 적용 중</span>
+        </div>
         <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
       </div>
       <div class="grid-2">
@@ -492,7 +499,7 @@ function renderGeneral(body, ctx) {
       <details class="adv-panel">
         <summary>모델 옵션 (<span id="deg-adv-sum">${escHtml(localState.model)} · ${escHtml(localState.dist)} · ${localState.confidence}%</span>)</summary>
         <div class="adv-panel-body">
-          <div class="grid-3">
+          <div class="grid-2">
             <div>${labelWithHelp('경로 모델', '자동(R² 최고) 또는 특정 모델 선택', 'deg-mod')}
               <select id="deg-mod">
                 <option value="auto"${localState.model === 'auto' ? ' selected' : ''}>자동 (공통 최적 AICc)</option>
@@ -513,8 +520,8 @@ function renderGeneral(body, ctx) {
                 <option value="exponential"${localState.dist === 'exponential' ? ' selected' : ''}>Exponential 1P</option>
               </select>
             </div>
-            <div>${labelWithHelp('신뢰수준 (CI)', '수명 분포 신뢰구간 수준입니다.', 'deg-conf')}<div class="input-with-unit"><input type="number" id="deg-conf" value="${localState.confidence}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div></div>
           </div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
         </div>
       </details>
 
@@ -522,7 +529,9 @@ function renderGeneral(body, ctx) {
         <select id="deg-sample-sel" class="toolbar-select" style="min-width:150px">
           ${Object.entries(GENERAL_SAMPLES).map(([k, s]) => `<option value="${k}"${k === localState.sampleKey ? ' selected' : ''}>${escHtml(s.label)}</option>`).join('')}
         </select>
-        <button type="button" id="deg-load-sample" class="btn btn-secondary btn-xs">적용</button>
+        <button type="button" id="deg-load-sample" class="btn btn-secondary btn-xs">예제 불러오기</button>
+        <button type="button" id="deg-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
+        <button type="button" id="deg-paste-top" class="btn btn-secondary btn-xs">엑셀 붙여넣기</button>
         <details class="compact-menu compact-menu-left">
           <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
           <div class="menu-popover">
@@ -579,11 +588,17 @@ function renderGeneral(body, ctx) {
       },
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
+        setGeneralSampleBadge(false);
         notifyDraftDirty();
         if (changes.some(([, col]) => col === 3)) this.render();
       },
     });
     _hotTab = 'general';
+  };
+  const setGeneralSampleBadge = (flag) => {
+    localState.isGeneralSample = Boolean(flag);
+    const b = body.querySelector('#deg-sample-badge');
+    if (b) b.style.display = localState.isGeneralSample ? 'inline-flex' : 'none';
   };
   initGrid(localState.generalRows || sample.rows);
   bindExpandGridToggle(body, () => { if (_hot) _hot.render(); });
@@ -596,7 +611,6 @@ function renderGeneral(body, ctx) {
       localState.direction = body.querySelector('#deg-dir').value;
       localState.model = body.querySelector('#deg-mod').value;
       localState.dist = body.querySelector('#deg-dist').value;
-      localState.confidence = parseFloat(body.querySelector('#deg-conf').value) || 95;
       const degAdvPre = body.querySelector('#deg-adv-sum');
       if (degAdvPre) degAdvPre.textContent = `${localState.model} · ${localState.dist} · ${localState.confidence}%`;
       flushGrid();
@@ -699,8 +713,6 @@ function renderGeneral(body, ctx) {
       `;
       bindConfidenceBar(resEl, 'deg-res', (num) => {
         localState.confidence = num;
-        const cIn = body.querySelector('#deg-conf');
-        if (cIn) cIn.value = String(num);
         run();
       });
       bindCommonInteractions(resEl);
@@ -778,6 +790,7 @@ function renderGeneral(body, ctx) {
     localState.threshold = s.threshold;
     localState.direction = s.direction;
     localState.generalRows = s.rows.map(r => r.slice());
+    setGeneralSampleBadge(true);
     body.querySelector('#deg-thr').value = s.threshold;
     body.querySelector('#deg-dir').value = s.direction;
     const modEl = body.querySelector('#deg-mod');
@@ -792,12 +805,24 @@ function renderGeneral(body, ctx) {
     localState.threshold = s.threshold;
     localState.direction = s.direction;
     localState.generalRows = s.rows.map(r => r.slice());
+    setGeneralSampleBadge(true);
     body.querySelector('#deg-thr').value = s.threshold;
     body.querySelector('#deg-dir').value = s.direction;
     const modEl = body.querySelector('#deg-mod');
     if (modEl) modEl.value = 'auto';
     initGrid(localState.generalRows);
     run();
+  });
+  body.querySelector('#deg-paste-top')?.addEventListener('click', () => body.querySelector('#deg-paste')?.click());
+  body.querySelector('#deg-clear-sheet')?.addEventListener('click', () => {
+    localState.generalRows = Array.from({ length: 5 }, () => ['', '', '', false]);
+    setGeneralSampleBadge(false);
+    initGrid(localState.generalRows);
+    notifyDraftDirty();
+    clearInlineError(body.querySelector('#deg-err'));
+    const resEl = body.querySelector('#deg-result');
+    if (resEl) resEl.innerHTML = `<div class="ana-empty-guide"><h3 class="section-title" style="margin:0 0 0.35rem">데이터가 비워졌습니다</h3><p class="muted-text" style="margin:0;font-size:0.86rem">엑셀 데이터를 붙여넣거나 좌측 시트에 직접 입력한 뒤 분석을 실행하세요.</p></div>`;
+    showToast('일반 열화 시트를 비웠습니다.');
   });
   body.querySelector('#deg-add-row').addEventListener('click', () => {
     if (!_hot) return;
@@ -823,6 +848,7 @@ function renderGeneral(body, ctx) {
             return next;
           });
           localState.generalRows = copy.map(r => r.slice());
+          setGeneralSampleBadge(false);
           initGrid(copy);
           showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
           run();
@@ -847,21 +873,22 @@ function renderGeneral(body, ctx) {
         return next;
       });
       localState.generalRows = copy.map(r => r.slice());
+      setGeneralSampleBadge(false);
       initGrid(copy);
       showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
       run();
     }
     e.target.value = '';
   });
-  ['#deg-dir', '#deg-mod', '#deg-dist', '#deg-conf'].forEach(sel => {
+  ['#deg-dir', '#deg-mod', '#deg-dist'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('change', run);
   });
-  ['#deg-thr', '#deg-conf'].forEach(sel => {
+  ['#deg-thr'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#deg-run').addEventListener('click', run);
+  body.querySelector('#deg-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#deg-result')); });
   bindCommonInteractions(body);
   run();
 }
@@ -917,7 +944,10 @@ function renderADT(body, ctx) {
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem">
-        <h3 class="section-title" style="margin:0">가속 열화(ADT) 데이터 입력</h3>
+        <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap">
+          <h3 class="section-title" style="margin:0">가속 열화(ADT) 데이터 입력</h3>
+          <span class="sample-state-badge" id="adt-sample-badge" style="display:${localState.isAdtSample ? 'inline-flex' : 'none'}">예제 샘플 적용 중</span>
+        </div>
         <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
       </div>
       <div style="display:grid;grid-template-columns:1.55fr 0.95fr;gap:0.65rem">
@@ -949,15 +979,14 @@ function renderADT(body, ctx) {
               </select>
             </div>
           </div>
-          <div class="grid-2" style="margin-top:0.65rem">
-            <div>${labelWithHelp('수명 분포', '사용조건 가상 수명 분포', 'adt-dist')}
-              <select id="adt-dist">
-                <option value="weibull"${localState.adtDist === 'weibull' ? ' selected' : ''}>Weibull 2P</option>
-                <option value="lognormal"${localState.adtDist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
-              </select>
-            </div>
-            <div>${labelWithHelp('신뢰수준 (CI)', '가속 파라미터 및 수명 분포 신뢰구간 수준입니다.', 'adt-conf')}<div class="input-with-unit"><input type="number" id="adt-conf" value="${localState.confidence}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div></div>
+          <div style="margin-top:0.65rem">
+            ${labelWithHelp('수명 분포', '사용조건 가상 수명 분포', 'adt-dist')}
+            <select id="adt-dist">
+              <option value="weibull"${localState.adtDist === 'weibull' ? ' selected' : ''}>Weibull 2P</option>
+              <option value="lognormal"${localState.adtDist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
+            </select>
           </div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
           <div style="margin-top:0.65rem">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;cursor:pointer;margin:0">
               <input type="checkbox" id="adt-boot"${localState.adtBootstrap ? ' checked' : ''} style="width:auto">
@@ -976,7 +1005,9 @@ function renderADT(body, ctx) {
             <button type="button" id="adt-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
           </div>
         </details>
-        <button type="button" id="adt-sample" class="btn btn-secondary btn-xs">샘플 복원</button>
+        <button type="button" id="adt-paste-top" class="btn btn-secondary btn-xs">엑셀 붙여넣기</button>
+        <button type="button" id="adt-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
+        <button type="button" id="adt-sample" class="btn btn-secondary btn-xs">예제 불러오기</button>
         <div class="btn-group-inline" style="margin-left:auto">
           <button type="button" id="adt-add-row" class="btn btn-secondary btn-xs">행 +</button>
           <button type="button" id="adt-del-row" class="btn btn-secondary btn-xs">행 −</button>
@@ -1047,12 +1078,18 @@ function renderADT(body, ctx) {
         },
         afterChange(changes, source) {
           if (source === 'loadData' || !changes) return;
+          setAdtSampleBadge(false);
           notifyDraftDirty();
           if (changes.some(([, col]) => col === exCol)) this.render();
         },
       });
       _hotTab = 'adt';
     }
+  };
+  const setAdtSampleBadge = (flag) => {
+    localState.isAdtSample = Boolean(flag);
+    const b = body.querySelector('#adt-sample-badge');
+    if (b) b.style.display = localState.isAdtSample ? 'inline-flex' : 'none';
   };
 
   if (!Array.isArray(localState.adtRows) || localState.adtRows.length === 0) {
@@ -1067,7 +1104,6 @@ function renderADT(body, ctx) {
     try {
       syncSpecs();
       localState.adtThreshold = parseFloat(body.querySelector('#adt-thr').value);
-      localState.confidence = parseFloat(body.querySelector('#adt-conf').value) || 95;
       localState.adtPath = body.querySelector('#adt-path').value;
       localState.adtDist = body.querySelector('#adt-dist').value;
       localState.adtDirection = body.querySelector('#adt-dir').value;
@@ -1232,8 +1268,6 @@ function renderADT(body, ctx) {
       `;
       bindConfidenceBar(resEl, 'adt-res', (num) => {
         localState.confidence = num;
-        const cIn = body.querySelector('#adt-conf');
-        if (cIn) cIn.value = String(num);
         run();
       });
       bindCommonInteractions(resEl);
@@ -1336,6 +1370,7 @@ function renderADT(body, ctx) {
     localState.adtPath = pr.pathModel || 'linear';
     localState.adtRows = pr.makeRows();
     localState.adtBootstrap = true;
+    localState.isAdtSample = true;
     renderADT(body, ctx);
   });
   body.querySelector('#adt-add-stress')?.addEventListener('click', () => {
@@ -1377,7 +1412,24 @@ function renderADT(body, ctx) {
     localState.adtThreshold = pr.threshold;
     localState.adtPath = pr.pathModel || 'linear';
     localState.adtRows = pr.makeRows();
+    localState.isAdtSample = true;
     renderADT(body, ctx);
+  });
+  body.querySelector('#adt-paste-top')?.addEventListener('click', () => body.querySelector('#adt-paste')?.click());
+  body.querySelector('#adt-clear-sheet')?.addEventListener('click', () => {
+    const cols = localState.adtStresses.length + 4;
+    localState.adtRows = Array.from({ length: 5 }, () => {
+      const row = Array(cols).fill('');
+      row[cols - 1] = false;
+      return row;
+    });
+    setAdtSampleBadge(false);
+    initGrid(localState.adtRows);
+    notifyDraftDirty();
+    clearInlineError(body.querySelector('#adt-err'));
+    const resEl = body.querySelector('#adt-result');
+    if (resEl) resEl.innerHTML = `<div class="ana-empty-guide"><h3 class="section-title" style="margin:0 0 0.35rem">데이터가 비워졌습니다</h3><p class="muted-text" style="margin:0;font-size:0.86rem">엑셀 데이터를 붙여넣거나 좌측 시트에 직접 입력한 뒤 분석을 실행하세요.</p></div>`;
+    showToast('ADT 시트를 비웠습니다.');
   });
   body.querySelector('#adt-add-row').addEventListener('click', () => {
     if (!_hot) return;
@@ -1407,6 +1459,7 @@ function renderADT(body, ctx) {
             return next;
           });
           localState.adtRows = copy.map(r => r.slice());
+          setAdtSampleBadge(false);
           initGrid(copy);
           showToast(`${loadedCount}개 행을 불러와 분석했습니다.`);
           run();
@@ -1433,21 +1486,22 @@ function renderADT(body, ctx) {
         return next;
       });
       localState.adtRows = copy.map(r => r.slice());
+      setAdtSampleBadge(false);
       initGrid(copy);
       showToast(`${file.name}에서 ${loadedCount}개 행을 불러와 분석했습니다.`);
       run();
     }
     e.target.value = '';
   });
-  ['#adt-path', '#adt-dir', '#adt-dist', '#adt-conf', '#adt-boot'].forEach(sel => {
+  ['#adt-path', '#adt-dir', '#adt-dist', '#adt-boot'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('change', run);
   });
-  ['#adt-thr', '#adt-conf'].forEach(sel => {
+  ['#adt-thr'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#adt-run').addEventListener('click', run);
+  body.querySelector('#adt-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#adt-result')); });
   bindCommonInteractions(body);
   run();
 }
@@ -1482,8 +1536,11 @@ function renderDestructive(body, ctx) {
   body.innerHTML = `
     <div class="grid-cols-1-2">
       <div class="glass-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;margin-bottom:0.65rem">
-          <h3 class="section-title" style="margin:0">파괴 열화 (단면 MLE)</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;margin-bottom:0.65rem;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap">
+            <h3 class="section-title" style="margin:0">파괴 열화 (단면 MLE)</h3>
+            <span class="sample-state-badge" id="dest-sample-badge" style="display:${localState.isDestSample ? 'inline-flex' : 'none'}">예제 샘플 적용 중</span>
+          </div>
           <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
         </div>
 
@@ -1529,21 +1586,16 @@ function renderDestructive(body, ctx) {
                 </select>
               </div>
             </div>
-            <div class="form-row">
-              <div class="form-group" style="margin-bottom:0.55rem">
-                ${labelWithHelp('신뢰수준 (%)', 'z-공간 Delta Method 기반 F(t) 및 Bx 신뢰구간 수준입니다.', 'dest-conf')}
-                <input type="number" id="dest-conf" value="${localState.destConfidence}" min="50" max="99.9" step="0.5">
-              </div>
-              <div class="form-group" style="margin-bottom:0.55rem">
-                ${labelWithHelp('스트레스 구성 모드', '단일 조건(시간만) 또는 가속 모델(Arrhenius/IPL/Peck)로 입력 열을 전환합니다.', 'dest-stress-mode')}
-                <select id="dest-stress-mode">
-                  <option value="single"${curStressMode === 'single' ? ' selected' : ''}>단일 조건 (시간만)</option>
-                  <option value="arrhenius"${curStressMode === 'arrhenius' ? ' selected' : ''}>온도 단독 (Arrhenius)</option>
-                  <option value="ipl"${curStressMode === 'ipl' ? ' selected' : ''}>전압/하중 단독 (IPL)</option>
-                  <option value="peck"${curStressMode === 'peck' ? ' selected' : ''}>온도 + 습도 (Peck)</option>
-                </select>
-              </div>
+            <div class="form-group" style="margin-bottom:0.55rem">
+              ${labelWithHelp('스트레스 구성 모드', '단일 조건(시간만) 또는 가속 모델(Arrhenius/IPL/Peck)로 입력 열을 전환합니다.', 'dest-stress-mode')}
+              <select id="dest-stress-mode">
+                <option value="single"${curStressMode === 'single' ? ' selected' : ''}>단일 조건 (시간만)</option>
+                <option value="arrhenius"${curStressMode === 'arrhenius' ? ' selected' : ''}>온도 단독 (Arrhenius)</option>
+                <option value="ipl"${curStressMode === 'ipl' ? ' selected' : ''}>전압/하중 단독 (IPL)</option>
+                <option value="peck"${curStressMode === 'peck' ? ' selected' : ''}>온도 + 습도 (Peck)</option>
+              </select>
             </div>
+            <div class="muted-text" style="font-size:0.74rem;margin:-0.15rem 0 0.55rem">※ 신뢰수준(현재 ${localState.destConfidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
             ${stressConfigHtml}
           </div>
         </details>
@@ -1557,6 +1609,8 @@ function renderDestructive(body, ctx) {
               <button type="button" id="dest-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
             </div>
           </details>
+          <button type="button" id="dest-paste-top" class="btn btn-secondary btn-xs">엑셀 붙여넣기</button>
+          <button type="button" id="dest-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
           <button type="button" id="dest-add-row" class="btn btn-secondary btn-xs">행 +</button>
           <button type="button" id="dest-del-row" class="btn btn-secondary btn-xs">행 −</button>
         </div>
@@ -1610,9 +1664,15 @@ function renderDestructive(body, ctx) {
       licenseKey: 'non-commercial-and-evaluation',
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
+        setDestSampleBadge(false);
         notifyDraftDirty();
       },
     });
+  };
+  const setDestSampleBadge = (flag) => {
+    localState.isDestSample = Boolean(flag);
+    const b = body.querySelector('#dest-sample-badge');
+    if (b) b.style.display = localState.isDestSample ? 'inline-flex' : 'none';
   };
   initGrid(localState.destRows);
 
@@ -1635,8 +1695,6 @@ function renderDestructive(body, ctx) {
       localState.destDirection = body.querySelector('#dest-dir').value;
       localState.destPath = body.querySelector('#dest-path').value;
       localState.destResponseDist = body.querySelector('#dest-rdist')?.value || 'normal';
-      const confVal = parseFloat(body.querySelector('#dest-conf').value);
-      localState.destConfidence = Number.isFinite(confVal) ? Math.min(99.9, Math.max(50, confVal)) : 95;
       body.querySelectorAll('.js-dest-sname').forEach(el => {
         const i = parseInt(el.dataset.idx, 10);
         if (localState.destStresses[i]) localState.destStresses[i].name = el.value.trim() || `S${i + 1}`;
@@ -1834,8 +1892,6 @@ function renderDestructive(body, ctx) {
 
       bindConfidenceBar(resEl, 'dest-res', (num) => {
         localState.destConfidence = num;
-        const cIn = body.querySelector('#dest-conf');
-        if (cIn) cIn.value = String(num);
         run();
       });
       bindCommonInteractions(resEl);
@@ -1934,7 +1990,24 @@ function renderDestructive(body, ctx) {
     localState.destDirection = pr.direction;
     localState.destPath = pr.pathModel;
     localState.destRows = pr.makeRows();
+    localState.isDestSample = true;
     renderDestructive(body, ctx);
+  });
+  body.querySelector('#dest-paste-top')?.addEventListener('click', () => body.querySelector('#dest-paste')?.click());
+  body.querySelector('#dest-clear-sheet')?.addEventListener('click', () => {
+    const totalCols = localState.destStresses.length + 3;
+    localState.destRows = Array.from({ length: 5 }, () => {
+      const blank = Array(totalCols).fill('');
+      blank[totalCols - 1] = false;
+      return blank;
+    });
+    setDestSampleBadge(false);
+    initGrid(localState.destRows);
+    notifyDraftDirty();
+    clearInlineError(body.querySelector('#dest-err'));
+    const resEl = body.querySelector('#dest-result');
+    if (resEl) resEl.innerHTML = `<div class="ana-empty-guide"><h3 class="section-title" style="margin:0 0 0.35rem">데이터가 비워졌습니다</h3><p class="muted-text" style="margin:0;font-size:0.86rem">엑셀 데이터를 붙여넣거나 좌측 시트에 직접 입력한 뒤 분석을 실행하세요.</p></div>`;
+    showToast('파괴 열화 시트를 비웠습니다.');
   });
   body.querySelector('#dest-add-row').addEventListener('click', () => {
     if (!_hot) return;
@@ -1970,6 +2043,7 @@ function renderDestructive(body, ctx) {
             return next;
           });
           localState.destRows = copy.map(r => r.slice());
+          setDestSampleBadge(false);
           initGrid(copy);
           showToast(`${parsed.rows.length}개 행을 불러와 분석했습니다.`);
           run();
@@ -1992,6 +2066,7 @@ function renderDestructive(body, ctx) {
         return next;
       });
       localState.destRows = copy.map(r => r.slice());
+      setDestSampleBadge(false);
       initGrid(copy);
       showToast(`${file.name}에서 ${dataOnly.length}개 행을 불러와 분석했습니다.`);
       run();
@@ -2014,6 +2089,7 @@ function renderDestructive(body, ctx) {
     localState.destDirection = pr.direction;
     localState.destPath = pr.pathModel;
     localState.destRows = pr.makeRows();
+    localState.isDestSample = true;
     renderDestructive(body, ctx);
   });
   body.querySelectorAll('.js-dest-sname').forEach(el => {
@@ -2033,15 +2109,15 @@ function renderDestructive(body, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  ['#dest-path', '#dest-rdist', '#dest-dir', '#dest-conf'].forEach(sel => {
+  ['#dest-path', '#dest-rdist', '#dest-dir'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('change', run);
   });
-  ['#dest-thr', '#dest-conf'].forEach(sel => {
+  ['#dest-thr'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#dest-run').addEventListener('click', run);
+  body.querySelector('#dest-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#dest-result')); });
   bindCommonInteractions(body);
   run();
 }

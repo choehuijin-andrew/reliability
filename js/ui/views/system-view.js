@@ -30,6 +30,7 @@ import {
   openPasteModal,
   showToast,
   notifyDraftDirty,
+  scrollToResultOnMobile,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -702,7 +703,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#rg-run').addEventListener('click', run);
+  body.querySelector('#rg-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#rg-result')); });
   bindCommonInteractions(body);
   run();
 }
@@ -880,7 +881,7 @@ function renderRbdTab(body, shellContainer, ctx) {
         ${paramInputs}
         ${isDup ? `<label>총 수량 (n)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="n" value="${st.n ?? 2}" min="2" max="20" step="1"></label>` : ''}
         ${st.config === 'k_of_n' ? `<label>필요 수량 (k)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="k" value="${st.k ?? 2}" min="1" max="${st.n ?? 3}" step="1"></label>` : ''}
-        ${isDup ? `<label>CCF β (%)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="1" title="공통원인고장(IEC 61508-6 β-factor, 0=독립 가정)"></label>` : ''}
+        ${isDup ? `<label>CCF β<sub>ccf</sub> (%)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="1" title="공통원인고장(IEC 61508-6 β-factor, 0=독립 가정 · Weibull 형상모수 β와 별개)"></label>` : ''}
         ${localState.allocationMethod === 'weighted' ? `<label>배분 가중치<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="weight" value="${st.weight ?? 1}" min="0.01" step="any"></label>` : ''}
       </div>
     </div>`;
@@ -902,8 +903,8 @@ function renderRbdTab(body, shellContainer, ctx) {
             <input type="number" id="rbd-tm" value="${localState.missionTime}" min="1" step="any">
           </div>
           <div class="form-group">
-            ${labelWithHelp('목표 시스템 R*', '임무 시간 t_M에서 달성하려는 목표 시스템 신뢰도(%)입니다.', 'rbd-tr')}
-            <input type="number" id="rbd-tr" value="${localState.targetSysR}" min="1" max="99.99" step="0.1">
+            ${labelWithHelp('목표 시스템 R* (%)', '임무 시간 t_M에서 달성하려는 목표 시스템 신뢰도(%)입니다.', 'rbd-tr')}
+            <div class="input-with-unit"><input type="number" id="rbd-tr" value="${localState.targetSysR}" min="1" max="99.99" step="0.1"><span class="input-unit">%</span></div>
           </div>
         </div>
         <div class="form-group">
@@ -1070,7 +1071,7 @@ function renderRbdTab(body, shellContainer, ctx) {
           ${unit === '시간' ? `
           <div class="std-rate-strip">
             <span class="std-rate-item">임무시간(@${fmtInt(res.missionTime)}h) 불량률: <strong>${fmtInt(res.ppmMission)} ppm</strong></span>
-            <span class="std-rate-item">${termHelp('등가 평균 FIT', '임무시간 t_M 구간의 평균 고장률 h̄ = -ln(R_sys(t_M))/t_M × 10⁹입니다. 마모형(β>1)은 시점에 따라 순간 고장률이 증가하므로 t_M 구간 평균치로 해석하세요.')}: <strong>${fmtInt(res.equivFitMission)} FIT</strong></span>
+            <span class="std-rate-item">${termHelp('등가 평균 FIT', '임무시간(t_M) 구간 평균 등가 고장률: -ln(R(t_M))/t_M × 10⁹ (마모형 β>1은 구간 평균치로 해석)')}: <strong>${fmtInt(res.equivFitMission)} FIT</strong></span>
             <span class="std-rate-item">연환산 AFR: <strong>${res.afrMission.toFixed(2)}%</strong></span>
           </div>` : ''}
           ${renderInsightCard(insight, 'system-rbd')}
@@ -1209,7 +1210,7 @@ function renderRbdTab(body, shellContainer, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#rbd-run').addEventListener('click', run);
+  body.querySelector('#rbd-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#rbd-result')); });
   bindCommonInteractions(body);
   run();
 }

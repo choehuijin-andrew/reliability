@@ -40,6 +40,13 @@ export function notifyDraftDirty() {
   }
 }
 
+export function scrollToResultOnMobile(el) {
+  if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+  if (el && typeof el.scrollIntoView === 'function') {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
 export function positionTooltipPopup(popup) {
   if (!popup || typeof window === 'undefined') return;
   popup.classList.remove('tooltip-below');
@@ -77,7 +84,7 @@ export function labelWithHelp(labelText, helpText, forId = '') {
  * 인라인 용어 점선 밑줄 툴팁 (표 헤더/라벨 내부용, ? 아이콘 없이 미니멀 표시)
  */
 export function termHelp(labelText, tipText) {
-  return `<span class="tooltip-container term-tip-wrap" tabindex="0"><span class="term-tip-trigger">${escHtml(labelText)}</span><div class="tooltip-popup">${escHtml(tipText)}</div></span>`;
+  return `<span class="tooltip-container term-tip-wrap" tabindex="0"><span class="term-tip-trigger" title="${escHtml(tipText)}">${escHtml(labelText)}</span><div class="tooltip-popup">${escHtml(tipText)}</div></span>`;
 }
 
 /**

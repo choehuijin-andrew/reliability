@@ -137,6 +137,16 @@ function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
   state.activeTab = tabId;
   updateActiveNav(tabId);
 
+  const unitSelEl = document.getElementById('global-unit-select');
+  const unitFixedEl = document.getElementById('global-unit-fixed');
+  if (unitSelEl && unitFixedEl) {
+    const isWar = tabId === 'warranty';
+    unitSelEl.style.display = isWar ? 'none' : '';
+    unitFixedEl.style.display = isWar ? 'inline-flex' : 'none';
+  }
+  const jumpBar = document.getElementById('mobile-jump-bar');
+  if (jumpBar) jumpBar.classList.toggle('is-hidden', tabId === 'guide');
+
   if (updateHash) {
     const targetHash = subTab ? `#${tabId}/${subTab}` : `#${tabId}`;
     if (window.location.hash !== targetHash) {
@@ -315,6 +325,18 @@ function init() {
   document.addEventListener('input', scheduleAutoDraft);
   document.addEventListener('rea:dirty', scheduleAutoDraft);
   window.addEventListener('beforeunload', saveAutoDraftNow);
+
+  document.getElementById('mjump-input')?.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  document.getElementById('mjump-result')?.addEventListener('click', () => {
+    const target = document.querySelector(
+      '#sr-result, #ltpd-result, #wbx-result, #ltfr-result, #aql-output, #acc-result, #alt-result, #ana-summary, #bi-result, #deg-result, #adt-result, #dest-result, #rbd-result, #rg-result, #war-body'
+    );
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
 
   const initial = parseHash();
   navigateTo(initial.tab, initial.subTab, null, false);

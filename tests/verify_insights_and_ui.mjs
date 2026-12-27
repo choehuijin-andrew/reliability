@@ -45,7 +45,10 @@ function check(name, cond, detail = '') {
 }
 
 console.log('\n[1] Insights & Advisor Unit Tests');
-check('SCENARIOS has 7 cards', SCENARIOS.length === 7);
+check('SCENARIOS has 6 cards matching analysis tabs (3x2 grid)',
+  SCENARIOS.length === 6 &&
+  SCENARIOS.some(s => s.tab === 'acceleration' && s.quickLinks.some(q => q.subTab === 'analysis'))
+);
 check('GLOSSARY has 16 terms', GLOSSARY.length === 16);
 
 const srIns = explainSamplePlan('success_run', { confidence: 90, reliability: 99, allowedFailures: 0, nextCN: 388 }, { n: 230 });
@@ -928,6 +931,49 @@ check('Sprint 4 static checks (guide-view nested role=button removed, rea:dirty 
   mainSrc.includes("document.addEventListener('rea:dirty', scheduleAutoDraft)") &&
   compSrc.includes('export function positionTooltipPopup(') &&
   cssSrc.includes('.tooltip-popup.tooltip-below')
+);
+
+// v3.0.6 UX / Mobile / Intuition / Polish checks
+const destPeckIns = explainDestructiveDegradation({
+  responseDist: 'normal',
+  direction: 'decreasing',
+  threshold: 60,
+  confidence: 0.95,
+  nObs: 48,
+  beta0: 100,
+  beta1Use: -1e-4,
+  sigma: 3,
+  r2: 0.95,
+  rmse: 2.5,
+  f0: 0,
+  hasCov: true,
+  directionMismatch: false,
+  Ea: 0.7,
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '습도(%)', type: 'log', useVal: 50 }],
+  stressParams: [
+    { name: '온도(°C)', type: 'reciprocal_k', shortLabel: 'Ea', symbol: 'Ea', value: 0.7, unit: 'eV' },
+    { name: '습도(%)', type: 'log', shortLabel: 'n', symbol: 'n', value: 2.5, unit: '' },
+  ],
+  bxLife: { B10: { estimate: 25000, lower: 20000, upper: 31000 }, B50: { estimate: 30000, lower: 25000, upper: 36000 } },
+}, '시간');
+check('explainDestructiveDegradation labels Peck 2-stress as Peck (온도+습도) 파괴 열화',
+  destPeckIns.headline.includes('[Peck (온도+습도) 파괴 열화]')
+);
+check('termHelp attaches native title tooltip attribute',
+  termHelp('등가 평균 FIT', '임무시간 평균').includes('title="임무시간 평균"')
+);
+check('v3.0.6 static checks (mobile touch-action/zoom-toggle, jump bar, unit-fixed, sample badge, β_ccf, 습도(%), 예제 불러오기)',
+  chartsSrc.includes('isCoarsePointer()') &&
+  chartsSrc.includes('js-zoom-toggle') &&
+  chartsSrc.includes('buildNarrowLogTicks(') &&
+  cssSrc.includes('touch-action: pan-y') &&
+  cssSrc.includes('.mobile-jump-bar') &&
+  cssSrc.includes('.sample-state-badge') &&
+  indexHtml.includes('id="mobile-jump-bar"') &&
+  indexHtml.includes('id="global-unit-fixed"') &&
+  sysViewSrc.includes('β<sub>ccf</sub>') &&
+  degSrc.includes("name: '습도(%)'") &&
+  degSrc.includes('예제 불러오기')
 );
 
 console.log('\n==========================================');

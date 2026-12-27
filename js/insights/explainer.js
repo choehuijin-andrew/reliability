@@ -1128,8 +1128,14 @@ export function explainDestructiveDegradation(res, unit = '시간') {
   const b10 = res.bxLife?.B10;
   const b50 = res.bxLife?.B50;
   const isSingle = !res.stressSpecs || res.stressSpecs.length === 0;
+  const isPeckDest = !isSingle
+    && res.stressParams.length === 2
+    && res.stressParams.some(sp => sp.type === 'reciprocal_k')
+    && res.stressParams.some(sp => sp.type === 'log' && /습도|rh|humid/i.test(String(sp.name || '')));
   const modelTag = isSingle
     ? '단일 조건 파괴 열화'
+    : isPeckDest
+    ? 'Peck (온도+습도) 파괴 열화'
     : res.stressParams.map(sp => sp.type === 'reciprocal_k' ? 'Arrhenius' : sp.type === 'log' ? 'IPL' : sp.type).join(' × ') + ' 파괴 열화';
 
   const spSummary = res.stressParams

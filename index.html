@@ -64,6 +64,7 @@
                         <option value="사이클">사이클</option>
                         <option value="km">km</option>
                     </select>
+                    <span id="global-unit-fixed" class="unit-fixed-pill" style="display:none" title="Warranty 모듈은 월(month) 단위 고정입니다">월 (고정)</span>
                     <details class="header-menu" id="header-menu">
                         <summary class="btn btn-secondary btn-xs">설정</summary>
                         <div class="menu-popover">
@@ -84,6 +85,11 @@
 
         <div class="container">
             <main id="tab-content"></main>
+        </div>
+
+        <div id="mobile-jump-bar" class="mobile-jump-bar is-hidden" aria-label="입력·결과 빠른 이동">
+            <button type="button" id="mjump-input">↑ 입력</button>
+            <button type="button" id="mjump-result">↓ 결과</button>
         </div>
     </div>
 
