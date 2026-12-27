@@ -24,6 +24,7 @@ import {
   cholesky,
 } from '../core/optimizer.js';
 import { Weibull, Lognormal } from '../core/distributions.js';
+import { computeMedianRanks } from '../core/inference.js';
 
 const K_B = CONSTANTS.BOLTZMANN_EV;
 const K_OFF = CONSTANTS.KELVIN_OFFSET;
@@ -709,6 +710,38 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     }
   }
 
+  // 4) Minitab식 스트레스 수준별 확률지 데이터 (Median Ranks + 공통 β 평행선 + 개별 β_j 선)
+  const probPlotGroups = groups.map(g => {
+    const obs = [];
+    for (const t of g.failures) if (t > 0) obs.push({ type: 'exact', start: t, end: t, count: 1 });
+    for (const t of g.censored) if (t > 0) obs.push({ type: 'right', start: t, end: Infinity, count: 1 });
+    for (const iv of (g.intervals || [])) {
+      if (Number.isFinite(iv.end) && iv.end > iv.start) {
+        obs.push({ type: 'interval', start: Math.max(0, iv.start), end: iv.end, count: 1 });
+      }
+    }
+    for (const end of (g.lefts || [])) {
+      if (Number.isFinite(end) && end > 0) obs.push({ type: 'left', start: 0, end, count: 1 });
+    }
+    const mr = obs.length > 0 ? computeMedianRanks(obs) : { times: [], fValues: [] };
+    let commonLoc = c0Hat;
+    for (let j = 0; j < p; j++) commonLoc += cHat[j] * g.zVals[j];
+    const label = g.rawStresses.join(' / ');
+    const matched = (parallelism.groupShapes || []).find(gs => gs.label === label) || null;
+    return {
+      label,
+      rawStresses: g.rawStresses.slice(),
+      times: mr.times,
+      fValues: mr.fValues,
+      commonLoc,
+      commonShape: shapeHat,
+      freeShape: matched ? matched.shape : null,
+      freeLoc: matched ? matched.loc : null,
+      nFailures: g.failures.length + (g.intervals?.length || 0) + (g.lefts?.length || 0),
+      nCensored: g.censored.length,
+    };
+  });
+
   return {
     distribution,
     stressSpecs,
@@ -724,6 +757,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     EaCI: firstThermal ? [firstThermal.lower, firstThermal.upper] : [null, null],
     stressParameters,
     significance: { factorTests, parallelism, lackOfFit },
+    probPlotGroups,
     covStd,
     covOrig,
     ll: llFull,

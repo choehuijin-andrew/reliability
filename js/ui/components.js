@@ -83,8 +83,24 @@ export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null
 
 export function positionTooltipPopup(popup) {
   if (!popup || typeof window === 'undefined') return;
-  popup.classList.remove('tooltip-below');
+  popup.classList.remove('tooltip-below', 'tooltip-fixed');
   popup.style.setProperty('--tip-shift-x', '0px');
+  popup.style.left = '';
+  popup.style.top = '';
+  if (popup.closest('.table-wrapper, .table-wrap') && popup.parentElement) {
+    popup.classList.add('tooltip-fixed');
+    const wr = popup.parentElement.getBoundingClientRect();
+    const w = popup.offsetWidth || 260;
+    const h = popup.offsetHeight || 80;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, wr.left + wr.width / 2 - w / 2));
+    let top = wr.top - h - 8;
+    if (top < 8) {
+      top = Math.min(window.innerHeight - h - 8, wr.bottom + 8);
+    }
+    popup.style.left = `${Math.round(left)}px`;
+    popup.style.top = `${Math.round(Math.max(8, top))}px`;
+    return;
+  }
   const rect = popup.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return;
   if (rect.top < 8) {

@@ -21,6 +21,7 @@ import {
   fmtInt,
   fmtCI,
   labelWithHelp,
+  helpTooltip,
   termHelp,
   renderBetaBadge,
   downloadCSV,
@@ -96,6 +97,8 @@ const localState = {
   altStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
   altRows: null,
   altResult: null,
+  altShowFreeLines: true,
+  altShowUseLine: true,
 };
 
 const ALT_PRESETS = {
@@ -1432,11 +1435,69 @@ function renderALTAnalysis(body, ctx) {
       const par = sigObj.parallelism;
       const lof = sigObj.lackOfFit;
       const shapeSym = result.distribution === 'weibull' ? 'β' : 'σ';
+      const alphaNum = 1 - result.confidence;
+      const alphaStr = alphaNum.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+      const fTests = sigObj.factorTests || [];
+      const nonSigFactors = fTests.filter(f => f.significant === false);
+      const anyFactorSigAvail = fTests.some(f => f.significant !== null && f.significant !== undefined);
+      const allFactorsSig = anyFactorSigAvail && nonSigFactors.length === 0;
+      const maxFactorP = fTests.reduce((m, f) => {
+        const pv = f.pLRT ?? f.pWald;
+        return Number.isFinite(pv) ? Math.max(m, pv) : m;
+      }, -1);
+      const gateFailed = Boolean(par?.suspectMechanismShift || lof?.lackOfFitDetected);
+
+      // Gate-First 상단 검정 실패 시 사용조건 B10 카드 경고 표시
+      if (gateFailed && stripItems.length > 0) {
+        const lastIdx = stripItems.length - 1;
+        stripItems[lastIdx] = {
+          ...stripItems[lastIdx],
+          tone: 'warning',
+          sub: `${stripItems[lastIdx].sub ? `${stripItems[lastIdx].sub} · ` : ''}⚠ 가속 전제 미충족(참고용)`,
+        };
+      }
+
+      const gateFactorCls = !anyFactorSigAvail ? '' : (allFactorsSig ? 'gate-pass' : 'gate-warn');
+      const gateFactorVal = !anyFactorSigAvail ? '산출 불가' : (allFactorsSig ? `PASS (최대 p=${fmtP(maxFactorP)})` : `주의 (${nonSigFactors.length}개 비유의)`);
+      const gateParCls = !par?.available ? '' : (par.suspectMechanismShift ? 'gate-fail' : 'gate-pass');
+      const gateParVal = !par?.available ? '검정 불가' : (par.suspectMechanismShift ? `기각 (p=${fmtP(par.pValue)})` : `PASS (p=${fmtP(par.pValue)})`);
+      const gateLofCls = !lof?.available ? '' : (lof.lackOfFitDetected ? 'gate-warn' : 'gate-pass');
+      const gateLofVal = !lof?.available ? '포화 모델 (df=0)' : (lof.lackOfFitDetected ? `주의 (p=${fmtP(lof.pValue)})` : `PASS (p=${fmtP(lof.pValue)})`);
+
+      const gateBarHtml = `
+        <div class="alt-gate-bar" id="alt-gate-bar">
+          <div class="alt-gate-item ${gateFactorCls}" data-goto-pane="sig">
+            <div class="alt-gate-head">
+              <span>① 인자 유의성</span>
+              ${helpTooltip(`의미: 각 스트레스 인자(Ea, n 등)가 실제로 수명에 영향을 주는지 검정합니다.\n기준: p < α(${alphaStr})이면 유의(PASS), p ≥ α이면 과적합 또는 데이터 부족을 의심합니다.`)}
+            </div>
+            <div class="alt-gate-val">${gateFactorVal}</div>
+            <div class="alt-gate-sub">기준: p &lt; ${alphaStr}</div>
+          </div>
+          <div class="alt-gate-item ${gateParCls}" data-goto-pane="sig">
+            <div class="alt-gate-head">
+              <span>② 형상모수 평행성 (${shapeSym})</span>
+              ${helpTooltip(`의미: 스트레스 수준별 고장 메커니즘(${shapeSym})이 동일한지 검정합니다.\n기준: p ≥ 0.05이면 공통 ${shapeSym} 가정 충족(PASS). 소표본(조건당 5~8건)은 검정력이 낮으므로 아래 확률지 직선이 나란한지 꼭 함께 보세요.`)}
+            </div>
+            <div class="alt-gate-val">${gateParVal}</div>
+            <div class="alt-gate-sub">기준: p ≥ 0.05 · 확률지 병행</div>
+          </div>
+          <div class="alt-gate-item ${gateLofCls}" data-goto-pane="sig">
+            <div class="alt-gate-head">
+              <span>③ 가속선 적합도 (LoF)</span>
+              ${helpTooltip('의미: 수명-스트레스 관계가 직선(Arrhenius/IPL 등)으로 잘 설명되는지 검정합니다.\n기준: p ≥ 0.05이면 선형 가속식 타당(PASS). p < 0.05이면 과가속·비선형 변곡을 의심합니다. (1요인 2수준은 포화 모델로 검정 불가)')}
+            </div>
+            <div class="alt-gate-val">${gateLofVal}</div>
+            <div class="alt-gate-sub">기준: p ≥ 0.05 · 3수준+ 권장</div>
+          </div>
+        </div>
+      `;
+
       const sigBadgeHtml = (ok, yesTxt = '유의', noTxt = '비유의') =>
         ok === null || ok === undefined ? '—'
           : (ok ? `<span class="goal-badge goal-pass" style="padding:0.1rem 0.45rem;font-size:0.72rem">${yesTxt}</span>`
                 : `<span class="goal-badge goal-warn" style="padding:0.1rem 0.45rem;font-size:0.72rem">${noTxt}</span>`);
-      const factorSigRows = (sigObj.factorTests || []).map(ft => `<tr>
+      const factorSigRows = fTests.map(ft => `<tr>
         <td class="nowrap-cell"><strong>${escHtml(ft.label)}</strong></td>
         <td class="nowrap-cell">${fmtNum(ft.value, 4)}${ft.unit ? ' ' + escHtml(ft.unit) : ''}</td>
         <td class="nowrap-cell">${ft.se !== null ? fmtNum(ft.se, 4) : '—'}</td>
@@ -1449,51 +1510,85 @@ function renderALTAnalysis(body, ctx) {
         ? ' <span class="badge-warn" style="font-size:0.68rem">주의</span>' : '';
       const parHtml = par?.available ? `
         <div class="info-box ${par.suspectMechanismShift ? 'danger' : 'success'}" style="margin-bottom:0.7rem">
-          <strong>형상모수 평행성 검정 (Common ${shapeSym} vs 개별 ${shapeSym}ⱼ):</strong>
+          <span><strong>형상모수 평행성 검정 (Common ${shapeSym} vs 개별 ${shapeSym}ⱼ):</strong>
           LRT D = ${par.stat.toFixed(3)} (df=${par.df}), <strong>p = ${fmtP(par.pValue)}</strong>
           — ${par.suspectMechanismShift
             ? `스트레스별 ${shapeSym} 상이 · <strong>과가속 / 고장 메커니즘 변질 의심</strong>`
-            : `가속 메커니즘 일관성 충족 (공통 ${shapeSym} 가정 타당)`}
+            : `가속 메커니즘 일관성 충족 (공통 ${shapeSym} 가정 타당)`}</span>
+          ${helpTooltip(`귀무가설(H₀): 모든 스트레스 수준에서 ${shapeSym}가 같다.\n판정 기준: p ≥ 0.05면 채택(평행성 충족), p < 0.05면 기각(수준별 고장 모드 변질 의심). Minitab과 동일하게 확률지 직선 기울기도 눈으로 함께 확인하세요.`)}
         </div>
-        ${(par.groupShapes || []).length > 0 ? `<div class="table-wrapper" style="margin-bottom:0.85rem"><table><thead><tr><th>스트레스 수준</th><th>개별 ${shapeSym}ⱼ</th><th>위치모수</th><th>고장(구간포함)</th></tr></thead><tbody>${
+        ${(par.groupShapes || []).length > 0 ? `<div class="table-wrapper" style="margin-bottom:0.85rem"><table><thead><tr><th>스트레스 수준</th><th>개별 ${shapeSym}ⱼ ${helpTooltip(`각 스트레스 수준 데이터만 따로 적합했을 때의 ${shapeSym} 추정치입니다. 공통 ${shapeSym}(${fmtNum(result.shape, 2)})와 2배 이상 벌어지거나 1.0을 경계로 갈리면 메커니즘 변화를 의심하세요.`)}</th><th>위치모수</th><th>고장(구간포함)</th></tr></thead><tbody>${
           par.groupShapes.map(gs => `<tr><td class="nowrap-cell">${escHtml(gs.label)}</td><td class="nowrap-cell">${gs.shape.toFixed(3)}</td><td class="nowrap-cell">${gs.loc.toFixed(3)}</td><td class="nowrap-cell">${gs.nFailures}건</td></tr>`).join('')
         }</tbody></table></div>` : ''}` : `
-        <div class="info-box" style="margin-bottom:0.7rem"><strong>형상모수 평행성 검정:</strong> ${escHtml(par?.reason || '검정 불가')}</div>`;
+        <div class="info-box" style="margin-bottom:0.7rem"><span><strong>형상모수 평행성 검정:</strong> ${escHtml(par?.reason || '검정 불가')}</span>${helpTooltip('각 스트레스 수준에 고장이 2건 이상 있는 조건이 최소 2개 이상일 때 평행성 LRT를 수행할 수 있습니다.')}</div>`;
       const lofHtml = lof?.available ? `
         <div class="info-box ${lof.lackOfFitDetected ? 'warning' : 'success'}" style="margin-bottom:0.5rem">
-          <strong>가속 모델 적합도 검정 (Lack-of-Fit LRT):</strong>
+          <span><strong>가속 모델 적합도 검정 (Lack-of-Fit LRT):</strong>
           D = ${lof.stat.toFixed(3)} (df=${lof.df}), <strong>p = ${fmtP(lof.pValue)}</strong>
           — ${lof.lackOfFitDetected
             ? '직선 가속식과 자유 위치모수 간 유의차 감지 · 비선형/임계 스트레스 의심'
-            : '선형 가속 관계식 타당성 충족'}
+            : '선형 가속 관계식 타당성 충족'}</span>
+          ${helpTooltip('귀무가설(H₀): 선택한 가속 수식(Arrhenius/IPL 등)이 수준별 실제 수명 평균을 잘 설명한다.\n판정 기준: p ≥ 0.05면 직선 가속식 타당, p < 0.05면 고스트레스 꺾임/모델 부적합 의심.')}
         </div>` : `
-        <div class="info-box" style="margin-bottom:0.5rem"><strong>가속 모델 적합도 검정 (Lack-of-Fit):</strong> ${escHtml(lof?.reason || '검정 불가')}</div>`;
+        <div class="info-box" style="margin-bottom:0.5rem"><span><strong>가속 모델 적합도 검정 (Lack-of-Fit):</strong> ${escHtml(lof?.reason || '검정 불가')}</span>${helpTooltip('자유도 = (스트레스 수준 수) - (인자 수 + 1). 1요인 2수준처럼 두 점을 잇는 포화 모델은 자유도가 0이라 직선 여부를 검정할 수 없으며, 최소 3수준 이상 시험을 권장합니다.')}</div>`;
 
       resEl.innerHTML = `
         <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('alt-res', localState.altConf)}</div>
+        ${gateBarHtml}
         ${renderMetricStrip(stripItems)}
         ${result.distribution === 'weibull' && Number.isFinite(result.beta) ? `<div style="margin:-0.35rem 0 0.65rem">${renderBetaBadge(result.beta)}</div>` : ''}
         ${altRateHtml}
         ${renderInsightCard(insight, 'alt-mle')}
         <div class="seg-tabs">
-          <button type="button" class="seg-btn active" data-pane="plot">ALT 관계 플롯</button>
-          <button type="button" class="seg-btn" data-pane="sig">유의성 검정 (p-value)${sigSummaryBadge}</button>
-          <button type="button" class="seg-btn" data-pane="formula">수식</button>
+          <button type="button" class="seg-btn active" data-pane="sig">1. 가속 검정 · 평행성 확률지${sigSummaryBadge}</button>
+          <button type="button" class="seg-btn" data-pane="plot">2. ALT 관계 플롯 (외삽)</button>
+          <button type="button" class="seg-btn" data-pane="formula">3. 수식 (KaTeX)</button>
         </div>
-        <div class="seg-pane active" data-pane="plot">
-          <div class="chart-container" style="height:280px"><canvas id="alt-plot-chart"></canvas></div>
-        </div>
-        <div class="seg-pane" data-pane="sig">
-          <h4 class="chart-title">① 스트레스 인자별 유의성 검정 (α = ${(1 - result.confidence).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')})</h4>
+        <div class="seg-pane active" data-pane="sig">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
+            <h4 class="chart-title" style="margin:0;display:inline-flex;align-items:center;gap:0.3rem">
+              스트레스 수준별 확률지 (${shapeSym} 평행성 · 사용조건 외삽)
+              ${helpTooltip(`Minitab 확률지와 동일합니다.\n• 실선: 모든 수준에 공통 ${shapeSym}를 적용한 평행 적합선\n• 점선: 각 수준 데이터만 따로 적합한 개별 ${shapeSym}ⱼ 선\n• 판독법: 실선과 점선이 크게 엇갈리거나 직선끼리 교차하면 과가속(메커니즘 변화)을 의심하세요.`)}
+            </h4>
+            <div style="display:flex;gap:0.75rem;flex-wrap:wrap;font-size:0.75rem">
+              <label style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;margin:0;white-space:nowrap">
+                <input type="checkbox" id="alt-prob-free"${localState.altShowFreeLines ? ' checked' : ''} style="width:auto;margin:0">개별 ${shapeSym}ⱼ 점선
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:0.3rem;cursor:pointer;margin:0;white-space:nowrap">
+                <input type="checkbox" id="alt-prob-use"${localState.altShowUseLine ? ' checked' : ''} style="width:auto;margin:0">사용조건 외삽선
+              </label>
+            </div>
+          </div>
+          <div class="chart-container" style="height:290px;margin-bottom:0.95rem"><canvas id="alt-prob-chart"></canvas></div>
+
+          <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
+            ① 스트레스 인자별 유의성 검정 (α = ${alphaStr})
+            ${helpTooltip(`선택한 신뢰수준(${Math.round(result.confidence * 100)}%)의 유의수준 α = ${alphaStr}를 기준으로 각 가속 인자(Ea, n 등)가 수명에 미치는 효과가 우연이 아닌지 판정합니다.`)}
+          </h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="alt-significance.csv">
-              <thead><tr><th>인자</th><th>추정치</th><th>SE</th><th>${Math.round(result.confidence * 100)}% CI</th><th>Wald χ²</th><th>LRT p</th><th>판정</th></tr></thead>
+              <thead><tr>
+                <th>인자</th>
+                <th>추정치</th>
+                <th>SE</th>
+                <th>${Math.round(result.confidence * 100)}% CI</th>
+                <th>Wald χ² ${helpTooltip('모수 추정치를 표준오차로 나눈 제곱값((θ̂/SE)²)입니다. 클수록(자유도 1 기준 약 3.84 초과) 해당 인자 효과가 뚜렷합니다.')}</th>
+                <th>LRT p ${helpTooltip('해당 인자를 모형에서 뺐을 때와 넣었을 때의 우도비 검정 p-value입니다. 소표본에서도 Wald보다 정확합니다. 기준: p < α이면 유의.')}</th>
+                <th>판정 ${helpTooltip(`p < α(${alphaStr})이면 '유의'(가속 효과 확인), p ≥ α이면 '비유의'(과적합 주의 — 단순 모델과 비교 권장).`)}</th>
+              </tr></thead>
               <tbody>${factorSigRows}</tbody>
             </table>
           </div>
           <h4 class="chart-title">② 형상모수 평행성 검정 &amp; ③ 가속 모델 Lack-of-Fit</h4>
           ${parHtml}
           ${lofHtml}
+        </div>
+        <div class="seg-pane" data-pane="plot">
+          <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
+            ALT 관계 플롯 (스트레스 vs ln 수명 외삽)
+            ${helpTooltip('각 스트레스 수준별 실측점과 직선 가속식, 사용 조건 외삽 삼각형을 보여줍니다. 고스트레스 점들이 직선에서 크게 벗어나 꺾이면 Lack-of-Fit 경고와 함께 확인하세요.')}
+          </h4>
+          <div class="chart-container" style="height:290px"><canvas id="alt-plot-chart"></canvas></div>
         </div>
         <div class="seg-pane" data-pane="formula">
           <div class="formula-section">${formulaHtml}</div>
@@ -1515,10 +1610,34 @@ function renderALTAnalysis(body, ctx) {
       });
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
-        if (paneId === 'plot') Charts.resizeAll();
+        if (paneId === 'plot') {
+          Charts.drawALTPlot('alt-plot-chart', result, unit);
+          Charts.resizeAll();
+        }
+        if (paneId === 'sig') Charts.resizeAll();
         if (paneId === 'formula') renderKaTeX(resEl);
       });
-      Charts.drawALTPlot('alt-plot-chart', result, unit);
+      const redrawAltProb = () => Charts.drawALTProbPlot('alt-prob-chart', result, unit, {
+        showFreeLines: localState.altShowFreeLines,
+        showUseLine: localState.altShowUseLine,
+      });
+      redrawAltProb();
+      resEl.querySelector('#alt-prob-free')?.addEventListener('change', (ev) => {
+        localState.altShowFreeLines = Boolean(ev.target.checked);
+        redrawAltProb();
+      });
+      resEl.querySelector('#alt-prob-use')?.addEventListener('change', (ev) => {
+        localState.altShowUseLine = Boolean(ev.target.checked);
+        redrawAltProb();
+      });
+      resEl.querySelectorAll('#alt-gate-bar .alt-gate-item').forEach(card => {
+        card.addEventListener('click', (ev) => {
+          if (ev.target.closest('.tooltip-container')) return;
+          const tabBtn = resEl.querySelector(`.seg-btn[data-pane="${card.dataset.gotoPane}"]`);
+          if (tabBtn) tabBtn.click();
+          resEl.querySelector('#alt-prob-chart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      });
 
       resEl.querySelector('#alt-to-rbd')?.addEventListener('click', () => {
         if (!result.useCondition) {

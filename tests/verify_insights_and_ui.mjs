@@ -1067,6 +1067,19 @@ check('v3.2.0 P2 checks: CSV exports, Warranty badge & date modal, KPI units, 4 
   cssSrc.includes('white-space: nowrap;\n  flex-shrink: 0;')
 );
 
+check('v3.3.0 checks: Gate-First ALT UI, Minitab-style parallelism prob plot, fixed table tooltips, criterion ? help',
+  chartsSrc.includes('drawALTProbPlot(') &&
+  accViewSrc.includes('alt-gate-bar') &&
+  accViewSrc.includes('alt-prob-chart') &&
+  accViewSrc.includes('1. 가속 검정 · 평행성 확률지') &&
+  accViewSrc.includes('helpTooltip(') &&
+  degSrc.includes('helpTooltip(') &&
+  compSrc.includes('tooltip-fixed') &&
+  cssSrc.includes('.tooltip-popup.tooltip-fixed') &&
+  cssSrc.includes('.alt-gate-bar') &&
+  cssSrc.includes('white-space: pre-line;')
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

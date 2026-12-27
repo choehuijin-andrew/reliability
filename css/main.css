@@ -589,6 +589,7 @@ input[type="number"], input[type="text"] { font-size: 1rem; }
   z-index: 1000;
   box-shadow: var(--shadow-md);
   line-height: 1.5;
+  white-space: pre-line;
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
@@ -598,6 +599,21 @@ input[type="number"], input[type="text"] { font-size: 1rem; }
 .tooltip-popup.tooltip-below {
   bottom: auto;
   top: 125%;
+}
+
+.tooltip-popup.tooltip-fixed {
+  position: fixed;
+  bottom: auto;
+  transform: none;
+  white-space: pre-line;
+  text-align: left;
+  font-weight: 400;
+  width: min(290px, calc(100vw - 16px));
+  z-index: 9500;
+}
+
+.tooltip-popup.tooltip-fixed::after {
+  display: none;
 }
 
 .tooltip-container:hover .tooltip-popup,
@@ -2946,6 +2962,77 @@ code {
   background: var(--bg-tertiary);
   border: 1px solid var(--border-color);
   border-radius: 8px;
+}
+
+/* ── v3.3.0: ALT 가속 성립 3대 검정 게이트 바 ── */
+.alt-gate-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+}
+
+.alt-gate-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.alt-gate-item:hover {
+  border-color: var(--border-color-hover);
+}
+
+.alt-gate-item.gate-pass {
+  border-color: rgba(22, 163, 74, 0.35);
+  background: var(--success-bg);
+}
+
+.alt-gate-item.gate-warn {
+  border-color: rgba(217, 119, 6, 0.4);
+  background: var(--warning-bg);
+}
+
+.alt-gate-item.gate-fail {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: var(--danger-bg);
+}
+
+.alt-gate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.alt-gate-val {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.alt-gate-item.gate-pass .alt-gate-val { color: var(--success); }
+.alt-gate-item.gate-warn .alt-gate-val { color: var(--warning); }
+.alt-gate-item.gate-fail .alt-gate-val { color: var(--danger); }
+
+.alt-gate-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 768px) {
+  .alt-gate-bar {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ── v2.4: 입력표 넓게 보기 토글 & 감사 메타 바 & 표준 지표 바 ── */

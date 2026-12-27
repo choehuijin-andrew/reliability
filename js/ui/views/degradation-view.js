@@ -16,6 +16,7 @@ import {
   fmtInt,
   fmtCI,
   labelWithHelp,
+  helpTooltip,
   downloadCSV,
   renderMetricStrip,
   renderInsightCard,
@@ -1243,10 +1244,18 @@ function renderADT(body, ctx) {
         </div>
 
         <div class="seg-pane" data-pane="table">
-          <h4 class="chart-title">가속 회귀 모수 유의성 검정 (Student-t)</h4>
+          <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
+            가속 회귀 모수 유의성 검정 (Student-t)
+            ${helpTooltip('스트레스 요인별 열화 속도(ln|bᵢ|) 회귀계수가 통계적으로 0과 다른지 t-검정으로 판정합니다.')}
+          </h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-adt-params.csv">
-              <thead><tr><th>인자</th><th>추정치</th><th>SE</th><th>${Math.round((res.confidence ?? 0.9) * 100)}% CI</th><th>t-통계량</th><th>p-value</th><th>판정</th></tr></thead>
+              <thead><tr>
+                <th>인자</th><th>추정치</th><th>SE</th><th>${Math.round((res.confidence ?? 0.9) * 100)}% CI</th>
+                <th>t-통계량 ${helpTooltip('회귀계수 추정치를 표준오차로 나눈 값(α̂/SE)입니다. 절댓값이 클수록 가속 인자 효과가 뚜렷합니다.')}</th>
+                <th>p-value ${helpTooltip('귀무가설(인자 효과=0)이 참일 때 관측치 이상이 나올 확률입니다. 기준: p < α(1-신뢰수준)이면 유의.')}</th>
+                <th>판정 ${helpTooltip('신뢰수준 기준 p < α이면 유의, p ≥ α이면 비유의(시료 보강 또는 단순 모델 검토).')}</th>
+              </tr></thead>
               <tbody>${res.stressParams.map(sp => {
                 const pTxt = Number.isFinite(sp.pValue) ? (sp.pValue < 0.0001 ? '< 0.0001' : sp.pValue.toFixed(4)) : '—';
                 const badge = sp.significant === null || sp.significant === undefined ? '—'
@@ -1264,7 +1273,7 @@ function renderADT(body, ctx) {
               }).join('')}</tbody>
             </table>
           </div>
-          ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.4rem 0 0.75rem">등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}</strong> (${res.bpTest.significant ? '이분산 의심' : '등분산 충족'})</p>` : ''}
+          ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.4rem 0 0.75rem;display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap"><span>등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}</strong> (${res.bpTest.significant ? '이분산 의심' : '등분산 충족'})</span>${helpTooltip('의미: 스트레스 수준에 따라 잔차 산포(분산)가 일정한지 검정합니다.\n기준: p ≥ 0.05이면 등분산 충족, p < 0.05이면 이분산 의심(Student-t/Bootstrap 구간 함께 확인).')}</p>` : ''}
           <h4 class="chart-title">시료별 외삽 가상 수명</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-adt-units.csv">
@@ -1861,10 +1870,17 @@ function renderDestructive(body, ctx) {
           </div>
 
           <div class="seg-pane${activePane === 'params' ? ' active' : ''}" data-pane="params">
-            <h4 class="chart-title">MLE 모수 추정치 · 유의성 검정 (Wald Z)</h4>
+            <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
+              MLE 모수 추정치 · 유의성 검정 (Wald Z)
+              ${helpTooltip('파괴 열화 직접 MLE로 추정한 각 가속 파라미터의 효과가 통계적으로 0과 다른지 Wald Z 검정으로 판정합니다.')}
+            </h4>
             <div class="table-wrapper" style="margin-bottom:0.55rem">
               <table class="compact-ci-table" data-export-table="destructive-params.csv">
-                <thead><tr><th class="nowrap-cell">모수</th><th class="nowrap-cell">추정치</th><th class="nowrap-cell">SE</th><th class="nowrap-cell">${confPct}% 신뢰구간</th><th class="nowrap-cell">p-value</th><th class="nowrap-cell">판정</th></tr></thead>
+                <thead><tr>
+                  <th class="nowrap-cell">모수</th><th class="nowrap-cell">추정치</th><th class="nowrap-cell">SE</th><th class="nowrap-cell">${confPct}% 신뢰구간</th>
+                  <th class="nowrap-cell">p-value ${helpTooltip('Wald Z 양측 검정 p-value입니다. 기준: p < α(1-신뢰수준)이면 해당 가속 인자가 유의합니다.')}</th>
+                  <th class="nowrap-cell">판정 ${helpTooltip('p < α이면 유의(가속 효과 확인), p ≥ α이면 비유의(인자 제외 또는 데이터 보강 검토).')}</th>
+                </tr></thead>
                 <tbody>
                   <tr><td class="nowrap-cell"><strong>절편 (β₀)</strong></td><td class="nowrap-cell">${res.beta0.toFixed(4)}</td><td class="nowrap-cell">${res.beta0SE !== null ? res.beta0SE.toFixed(4) : '—'}</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td></tr>
                   <tr><td class="nowrap-cell"><strong>사용조건 기울기 (β₁)</strong></td><td class="nowrap-cell">${res.beta1Use.toExponential(4)}</td><td class="nowrap-cell">${res.beta1UseSE !== null ? res.beta1UseSE.toExponential(3) : '—'}</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td><td class="nowrap-cell">—</td></tr>
@@ -1886,7 +1902,7 @@ function renderDestructive(body, ctx) {
                 </tbody>
               </table>
             </div>
-            ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:0 0 0.75rem">등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}</strong> (${res.bpTest.significant ? '이분산 감지 · Lognormal 검토' : '등분산 충족'})</p>` : ''}
+            ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:0 0 0.75rem;display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap"><span>등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}</strong> (${res.bpTest.significant ? '이분산 감지 · Lognormal 검토' : '등분산 충족'})</span>${helpTooltip('의미: 시간/조건에 따라 측정값 산포(σ)가 커지거나 달라지는지 검정합니다.\n기준: p ≥ 0.05이면 등분산 정규 가정 충족, p < 0.05이면 응답 분포를 Lognormal로 전환해 AICc 비교를 권장합니다.')}</p>` : ''}
             <h4 class="chart-title">사용 조건 수명 분위수 (Bx Life)</h4>
             <div class="table-wrapper" style="margin-bottom:${!isSingle ? '0.85rem' : '0'}">
               <table class="compact-ci-table" data-export-table="destructive-bx.csv">

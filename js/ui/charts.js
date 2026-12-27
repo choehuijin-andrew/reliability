@@ -1263,6 +1263,168 @@ export const Charts = {
     });
   },
 
+  drawALTProbPlot(canvasId, altResult, unit = '시간', { showFreeLines = true, showUseLine = true } = {}) {
+    const groups = altResult?.probPlotGroups || [];
+    if (!groups.length) return;
+    const p = themePalette();
+    const palette = seriesPalette();
+    const isWeibull = altResult.distribution === 'weibull';
+    const shapeSym = isWeibull ? 'β' : 'σ';
+    const probTicks = [0.01, 0.05, 0.1, 0.25, 0.5, 0.632, 0.8, 0.9, 0.95, 0.99];
+    const toY = (f) => isWeibull ? Math.log(-Math.log(1 - f)) : normalPPF(f);
+    const toF = (y) => isWeibull ? (1 - Math.exp(-Math.exp(y))) : normalCDF(y);
+    const toX = (loc, shape, y) => isWeibull ? (loc + y / shape) : (loc + y * shape);
+    const tickObjs = probTicks.map(f => ({ value: toY(f), label: f === 0.632 ? '63.2%' : `${Math.round(f * 100)}%` }));
+    const yLo = toY(0.01);
+    const yHi = toY(0.98);
+    const unitShort = unit === '시간' ? 'h' : unit;
+
+    let xMin = Infinity;
+    let xMax = -Infinity;
+    const datasets = [];
+
+    groups.forEach((g, idx) => {
+      const color = palette[idx % palette.length];
+      const obsPts = [];
+      for (let i = 0; i < (g.times || []).length; i++) {
+        const t = g.times[i];
+        const f = g.fValues[i];
+        if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(f) || f <= 0 || f >= 1) continue;
+        const xv = Math.log(t);
+        const yv = toY(f);
+        if (!Number.isFinite(xv) || !Number.isFinite(yv)) continue;
+        obsPts.push({ x: xv, y: yv });
+        if (xv < xMin) xMin = xv;
+        if (xv > xMax) xMax = xv;
+      }
+      if (obsPts.length > 0) {
+        datasets.push({
+          label: `${g.label} 관측점`,
+          data: obsPts,
+          borderColor: color,
+          backgroundColor: color,
+          pointRadius: 4,
+          showLine: false,
+        });
+      }
+      if (Number.isFinite(g.commonLoc) && Number.isFinite(g.commonShape) && g.commonShape > 0) {
+        const x1 = toX(g.commonLoc, g.commonShape, yLo);
+        const x2 = toX(g.commonLoc, g.commonShape, yHi);
+        if (Number.isFinite(x1) && Number.isFinite(x2)) {
+          datasets.push({
+            label: `${g.label} 공통 ${shapeSym}=${g.commonShape.toFixed(2)}`,
+            data: [{ x: x1, y: yLo }, { x: x2, y: yHi }],
+            borderColor: color,
+            borderWidth: 2.1,
+            pointRadius: 0,
+            showLine: true,
+            fill: false,
+          });
+          xMin = Math.min(xMin, x1, x2);
+          xMax = Math.max(xMax, x1, x2);
+        }
+      }
+      if (showFreeLines && Number.isFinite(g.freeLoc) && Number.isFinite(g.freeShape) && g.freeShape > 0) {
+        const x1 = toX(g.freeLoc, g.freeShape, yLo);
+        const x2 = toX(g.freeLoc, g.freeShape, yHi);
+        if (Number.isFinite(x1) && Number.isFinite(x2)) {
+          datasets.push({
+            label: `${g.label} 개별 ${shapeSym}=${g.freeShape.toFixed(2)}`,
+            data: [{ x: x1, y: yLo }, { x: x2, y: yHi }],
+            borderColor: `${color}bb`,
+            borderWidth: 1.4,
+            borderDash: [5, 4],
+            pointRadius: 0,
+            showLine: true,
+            fill: false,
+          });
+        }
+      }
+    });
+
+    if (showUseLine && altResult.useCondition && Number.isFinite(altResult.useCondition.locationLog) && Number.isFinite(altResult.shape) && altResult.shape > 0) {
+      const uLoc = altResult.useCondition.locationLog;
+      const x1 = toX(uLoc, altResult.shape, yLo);
+      const x2 = toX(uLoc, altResult.shape, yHi);
+      if (Number.isFinite(x1) && Number.isFinite(x2)) {
+        datasets.push({
+          label: `사용 조건 외삽 (${altResult.useCondition.useValues.join(' / ')})`,
+          data: [{ x: x1, y: yLo }, { x: x2, y: yHi }],
+          borderColor: p.green,
+          borderWidth: 2.6,
+          borderDash: [8, 4],
+          pointRadius: 0,
+          showLine: true,
+          fill: false,
+        });
+        xMin = Math.min(xMin, x1, x2);
+        xMax = Math.max(xMax, x1, x2);
+      }
+    }
+
+    if (Number.isFinite(xMin) && Number.isFinite(xMax) && xMax > xMin) {
+      const pad = Math.max(0.1, (xMax - xMin) * 0.04);
+      datasets.push({
+        label: 'B10 기준 (F=10%)',
+        data: [{ x: xMin - pad, y: toY(0.10) }, { x: xMax + pad, y: toY(0.10) }],
+        borderColor: `${p.muted}99`,
+        borderWidth: 1.2,
+        borderDash: [5, 5],
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      });
+    }
+
+    this.createOrUpdate(canvasId, {
+      type: 'scatter',
+      data: { datasets },
+      options: {
+        ...baseOptions(`수명 (${unitShort}, 로그 눈금)`, '누적 고장률 F(t) (%)', {
+          xScale: {
+            ticks: {
+              color: p.muted,
+              maxRotation: 0,
+              autoSkip: true,
+              maxTicksLimit: 7,
+              callback: (v) => fmtNiceLogVal(Math.exp(v)),
+            },
+          },
+          yScale: {
+            min: toY(0.008),
+            max: toY(0.985),
+            afterBuildTicks: (axis) => {
+              const filtered = selectNonOverlappingProbTicks(tickObjs, axis.min, axis.max);
+              axis.ticks = filtered.map(t => ({ value: t.value }));
+            },
+            ticks: {
+              color: p.muted,
+              callback: (v) => {
+                const hit = tickObjs.find(t => Math.abs(t.value - v) < 1e-4);
+                return hit ? hit.label : '';
+              },
+            },
+          },
+        }),
+        plugins: {
+          legend: { labels: { color: p.text, font: { size: 10.5 }, boxWidth: 14, usePointStyle: false } },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const fPct = Math.max(0, Math.min(100, toF(ctx.parsed.y) * 100));
+                return `${ctx.dataset.label}: ${fmtNiceLogVal(Math.exp(ctx.parsed.x))}${unitShort} (${fPct.toFixed(2)}%)`;
+              },
+            },
+          },
+          zoom: {
+            pan: { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
+            zoom: { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: true }, mode: 'xy' },
+          },
+        },
+      },
+    });
+  },
+
   drawWarrantyForecast(canvasId, monthly, mode = 'failures', intervalType = 'prediction', { autoZoomY = false } = {}) {
     const p = themePalette();
     const keyMap = {

@@ -1542,6 +1542,17 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
     p2InvalidCaught === 3,
     JSON.stringify({ p00: p00.pValue, k00: k00.pExact, p2InvalidCaught })
   );
+
+  check('P2-07: ALT probPlotGroups 구조(관측점·공통/개별 형상모수 직선) 무결성 검증',
+    Array.isArray(altSameBeta.probPlotGroups) &&
+    altSameBeta.probPlotGroups.length === 2 &&
+    altSameBeta.probPlotGroups.every(g =>
+      g.times.length > 0 && g.fValues.length === g.times.length &&
+      Number.isFinite(g.commonLoc) && Number.isFinite(g.commonShape) && g.commonShape > 0 &&
+      Number.isFinite(g.freeShape) && g.freeShape > 0
+    ),
+    JSON.stringify(altSameBeta.probPlotGroups)
+  );
 }
 
 // ══════════════════════════════════════════════════════════════
