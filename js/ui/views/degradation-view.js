@@ -1273,7 +1273,7 @@ function renderADT(body, ctx) {
               }).join('')}</tbody>
             </table>
           </div>
-          ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.4rem 0 0.75rem;display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap"><span>등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}</strong> (${res.bpTest.significant ? '이분산 의심' : '등분산 충족'})</span>${helpTooltip('의미: 스트레스 수준에 따라 잔차 산포(분산)가 일정한지 검정합니다.\n기준: p ≥ 0.05이면 등분산 충족, p < 0.05이면 이분산 의심(Student-t/Bootstrap 구간 함께 확인).')}</p>` : ''}
+          ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.4rem 0 0.75rem;display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap"><span>등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>${res.bpTest.pValue < 0.0001 ? 'p < 0.0001' : `p = ${res.bpTest.pValue.toFixed(4)}`}</strong> (${res.bpTest.significant ? '이분산 의심' : '등분산 충족'})</span>${helpTooltip('의미: 스트레스 수준에 따라 잔차 산포(분산)가 일정한지 검정합니다.\n기준: p ≥ 0.05이면 등분산 충족, p < 0.05이면 이분산 의심(Student-t/Bootstrap 구간 함께 확인).')}</p>` : ''}
           <h4 class="chart-title">시료별 외삽 가상 수명</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-adt-units.csv">
@@ -1902,7 +1902,7 @@ function renderDestructive(body, ctx) {
                 </tbody>
               </table>
             </div>
-            ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:0 0 0.75rem;display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap"><span>등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>p = ${res.bpTest.pValue < 0.0001 ? '< 0.0001' : res.bpTest.pValue.toFixed(4)}</strong> (${res.bpTest.significant ? '이분산 감지 · Lognormal 검토' : '등분산 충족'})</span>${helpTooltip('의미: 시간/조건에 따라 측정값 산포(σ)가 커지거나 달라지는지 검정합니다.\n기준: p ≥ 0.05이면 등분산 정규 가정 충족, p < 0.05이면 응답 분포를 Lognormal로 전환해 AICc 비교를 권장합니다.')}</p>` : ''}
+            ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:0 0 0.75rem;display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap"><span>등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>${res.bpTest.pValue < 0.0001 ? 'p < 0.0001' : `p = ${res.bpTest.pValue.toFixed(4)}`}</strong> (${res.bpTest.significant ? '이분산 감지 · Lognormal 검토' : '등분산 충족'})</span>${helpTooltip('의미: 시간/조건에 따라 측정값 산포(σ)가 커지거나 달라지는지 검정합니다.\n기준: p ≥ 0.05이면 등분산 정규 가정 충족, p < 0.05이면 응답 분포를 Lognormal로 전환해 AICc 비교를 권장합니다.')}</p>` : ''}
             <h4 class="chart-title">사용 조건 수명 분위수 (Bx Life)</h4>
             <div class="table-wrapper" style="margin-bottom:${!isSingle ? '0.85rem' : '0'}">
               <table class="compact-ci-table" data-export-table="destructive-bx.csv">

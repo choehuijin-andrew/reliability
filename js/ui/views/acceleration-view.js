@@ -263,7 +263,7 @@ function flushAltGrid() {
 
 export function getSessionSnapshot() {
   flushAltGrid();
-  const { altResult, ...rest } = localState;
+  const { altResult, altComparison, ...rest } = localState;
   return {
     ...rest,
     altStresses: localState.altStresses.map(s => ({ ...s })),
@@ -273,15 +273,19 @@ export function getSessionSnapshot() {
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { altResult, altStresses, altRows, ...rest } = snap;
+  const { altResult, altComparison, altStresses, altRows, ...rest } = snap;
   Object.assign(localState, rest);
   if (Array.isArray(altStresses) && altStresses.length > 0) {
-    localState.altStresses = altStresses.map(s => ({ ...s }));
+    localState.altStresses = altStresses.map(s => ({
+      ...s,
+      name: s?.name === '습도(%RH)' ? '습도(%)' : s?.name,
+    }));
   }
   if (Array.isArray(altRows) && altRows.length > 0) {
-    localState.altRows = altRows.map(r => r.slice());
+    localState.altRows = altRows.filter(Array.isArray).map(r => r.slice());
   }
   localState.altResult = null;
+  localState.altComparison = null;
 }
 
 export function mountAccelerationView(container, ctx, subTab = null, payload = null) {
@@ -838,6 +842,21 @@ function renderDesign(body, ctx) {
           <p class="muted-text" style="font-size:0.74rem;margin-top:0.35rem">등가 단일 사용온도: <strong>${mpRes.equivUseTempC.toFixed(1)}°C</strong> · 가중 등가 가속계수 AF_eff: <strong>${af.toFixed(2)}×</strong></p>
         </div>` : '';
 
+      const designSummaryTableHtml = `
+        <div class="table-wrapper" style="margin-top:0.85rem">
+          <table class="compact-ci-table" data-export-table="acceleration-design-summary.csv">
+            <thead><tr><th>모델</th><th>AF</th><th>목표 B${localState.bxPercent} (${escHtml(effUnit)})</th><th>β / C / c</th><th>시료 수 (n)</th><th>${isCycleModel ? '필요 사이클' : `필요 시간 (${escHtml(effUnit)})`}</th></tr></thead>
+            <tbody><tr>
+              <td>${escHtml(model)}</td>
+              <td>${fmtNum(af, 2)}×</td>
+              <td>${fmtInt(dRes.goal === 'life' ? dRes.certifiedBxLife : localState.targetLife)}</td>
+              <td>${localState.beta} / ${localState.confidence}% / c=${localState.allowedFailures}</td>
+              <td>${dRes.goal === 'sample_size' ? (dRes.requiredSampleSize > 0 ? fmtInt(dRes.requiredSampleSize) : '초과') : fmtInt(localState.nSample)}</td>
+              <td><strong>${dRes.goal === 'test_time' ? fmtNum(dRes.requiredTestTime, 1) : fmtNum(localState.testTime, 1)}</strong></td>
+            </tr></tbody>
+          </table>
+        </div>`;
+
       detailArea.innerHTML = `
         ${renderInsightCard(insight, 'acc-design')}
         ${isCycleModel ? `<div class="muted-text" style="font-size:0.75rem;margin-top:0.5rem">참고: ${termHelp('AF_cycles', '열사이클 모델(Coffin-Manson, Norris-Landzberg)은 시험 시간 대신 사이클 수 기준으로 가속계수를 계산합니다.')} 적용됨</div>` : ''}
@@ -857,6 +876,7 @@ function renderDesign(body, ctx) {
               <div class="chart-container" style="height:240px"><canvas id="acc-trade-chart"></canvas></div>
             </div>
           </div>
+          ${designSummaryTableHtml}
           ${mpDamageTableHtml}
         </div>
         <div class="seg-pane${activePane === 'fit' ? ' active' : ''}" data-pane="fit">
@@ -938,19 +958,6 @@ function renderDesign(body, ctx) {
           })()}
         </div>
         <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
-          <div class="table-wrapper" style="margin-bottom:0.85rem">
-            <table class="compact-ci-table" data-export-table="acceleration-design-summary.csv">
-              <thead><tr><th>모델</th><th>AF</th><th>목표 B${localState.bxPercent} (${escHtml(effUnit)})</th><th>β / C / c</th><th>시료 수 (n)</th><th>${isCycleModel ? '필요 사이클' : `필요 시간 (${escHtml(effUnit)})`}</th></tr></thead>
-              <tbody><tr>
-                <td>${escHtml(model)}</td>
-                <td>${fmtNum(af, 2)}×</td>
-                <td>${fmtInt(dRes.goal === 'life' ? dRes.certifiedBxLife : localState.targetLife)}</td>
-                <td>${localState.beta} / ${localState.confidence}% / c=${localState.allowedFailures}</td>
-                <td>${dRes.goal === 'sample_size' ? (dRes.requiredSampleSize > 0 ? fmtInt(dRes.requiredSampleSize) : '초과') : fmtInt(localState.nSample)}</td>
-                <td><strong>${dRes.goal === 'test_time' ? fmtNum(dRes.requiredTestTime, 1) : fmtNum(localState.testTime, 1)}</strong></td>
-              </tr></tbody>
-            </table>
-          </div>
           <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, effUnit)}</div>
         </div>
         ${(!isCycleModel && af > 1) ? `<div style="margin-top:0.85rem;display:flex;justify-content:flex-end"><button type="button" id="acc-to-burnin" class="btn btn-secondary btn-sm">이 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →</button></div>` : ''}
@@ -1256,7 +1263,9 @@ function renderALTAnalysis(body, ctx) {
       return copy.slice(0, cols.length);
     });
     const pCount = localState.altStresses.length;
-    const stressWidths = localState.altStresses.map(() => (pCount >= 2 ? 64 : 74));
+    const stressWidths = localState.altStresses.map(s =>
+      Math.max(pCount >= 2 ? 66 : 76, Math.min(96, String(s?.name || '').length * 10 + 18))
+    );
     const colWidths = isInt
       ? [...stressWidths, 62, 74, 48, 48]
       : [...stressWidths, 68, 52, 48, 48];
@@ -1447,6 +1456,7 @@ function renderALTAnalysis(body, ctx) {
         `적용 CI: ${Math.round(localState.altConf)}% (표준화 Fisher Hessian)`,
       ]);
       const fmtP = (p) => (p === null || !Number.isFinite(p)) ? '—' : (p < 0.0001 ? '< 0.0001' : p.toFixed(4));
+      const fmtPEq = (p) => (p === null || !Number.isFinite(p)) ? 'p = —' : (p < 0.0001 ? 'p < 0.0001' : `p = ${p.toFixed(4)}`);
       const sigObj = result.significance || {};
       const par = sigObj.parallelism;
       const lof = sigObj.lackOfFit;
@@ -1474,11 +1484,11 @@ function renderALTAnalysis(body, ctx) {
       }
 
       const gateFactorCls = !anyFactorSigAvail ? '' : (allFactorsSig ? 'gate-pass' : 'gate-warn');
-      const gateFactorVal = !anyFactorSigAvail ? '산출 불가' : (allFactorsSig ? `PASS (최대 p=${fmtP(maxFactorP)})` : `주의 (${nonSigFactors.length}개 비유의)`);
+      const gateFactorVal = !anyFactorSigAvail ? '산출 불가' : (allFactorsSig ? `PASS (최대 ${fmtPEq(maxFactorP)})` : `주의 (${nonSigFactors.length}개 비유의)`);
       const gateParCls = !par?.available ? '' : (par.suspectMechanismShift ? 'gate-fail' : 'gate-pass');
-      const gateParVal = !par?.available ? '검정 불가' : (par.suspectMechanismShift ? `기각 (p=${fmtP(par.pValue)})` : `PASS (p=${fmtP(par.pValue)})`);
+      const gateParVal = !par?.available ? '검정 불가' : (par.suspectMechanismShift ? `기각 (${fmtPEq(par.pValue)})` : `PASS (${fmtPEq(par.pValue)})`);
       const gateLofCls = !lof?.available ? '' : (lof.lackOfFitDetected ? 'gate-warn' : 'gate-pass');
-      const gateLofVal = !lof?.available ? '포화 모델 (df=0)' : (lof.lackOfFitDetected ? `주의 (p=${fmtP(lof.pValue)})` : `PASS (p=${fmtP(lof.pValue)})`);
+      const gateLofVal = !lof?.available ? '포화 모델 (df=0)' : (lof.lackOfFitDetected ? `주의 (${fmtPEq(lof.pValue)})` : `PASS (${fmtPEq(lof.pValue)})`);
 
       const gateBarHtml = `
         <div class="alt-gate-bar" id="alt-gate-bar">
@@ -1514,7 +1524,7 @@ function renderALTAnalysis(body, ctx) {
           : (ok ? `<span class="goal-badge goal-pass" style="padding:0.1rem 0.45rem;font-size:0.72rem">${yesTxt}</span>`
                 : `<span class="goal-badge goal-warn" style="padding:0.1rem 0.45rem;font-size:0.72rem">${noTxt}</span>`);
       const factorSigRows = fTests.map(ft => `<tr>
-        <td class="nowrap-cell"><strong>${escHtml(ft.label)}</strong></td>
+        <td class="nowrap-cell"><strong>${escHtml(ft.label || ft.name || ft.shortLabel || '')}</strong></td>
         <td class="nowrap-cell">${fmtNum(ft.value, 4)}${ft.unit ? ' ' + escHtml(ft.unit) : ''}</td>
         <td class="nowrap-cell">${ft.se !== null ? fmtNum(ft.se, 4) : '—'}</td>
         <td class="nowrap-cell">${ft.lower !== null ? fmtCI(ft.lower, ft.upper, 4) : '—'}</td>
@@ -1527,7 +1537,7 @@ function renderALTAnalysis(body, ctx) {
       const parHtml = par?.available ? `
         <div class="info-box ${par.suspectMechanismShift ? 'danger' : 'success'}" style="margin-bottom:0.7rem">
           <span><strong>형상모수 평행성 검정 (Common ${shapeSym} vs 개별 ${shapeSym}ⱼ):</strong>
-          LRT D = ${par.stat.toFixed(3)} (df=${par.df}), <strong>p = ${fmtP(par.pValue)}</strong>
+          LRT D = ${par.stat.toFixed(3)} (df=${par.df}), <strong>${fmtPEq(par.pValue)}</strong>
           — ${par.suspectMechanismShift
             ? `스트레스별 ${shapeSym} 상이 · <strong>과가속 / 고장 메커니즘 변질 의심</strong>`
             : `가속 메커니즘 일관성 충족 (공통 ${shapeSym} 가정 타당)`}</span>
@@ -1540,7 +1550,7 @@ function renderALTAnalysis(body, ctx) {
       const lofHtml = lof?.available ? `
         <div class="info-box ${lof.lackOfFitDetected ? 'warning' : 'success'}" style="margin-bottom:0.5rem">
           <span><strong>가속 모델 적합도 검정 (Lack-of-Fit LRT):</strong>
-          D = ${lof.stat.toFixed(3)} (df=${lof.df}), <strong>p = ${fmtP(lof.pValue)}</strong>
+          D = ${lof.stat.toFixed(3)} (df=${lof.df}), <strong>${fmtPEq(lof.pValue)}</strong>
           — ${lof.lackOfFitDetected
             ? '직선 가속식과 자유 위치모수 간 유의차 감지 · 비선형/임계 스트레스 의심'
             : '선형 가속 관계식 타당성 충족'}</span>

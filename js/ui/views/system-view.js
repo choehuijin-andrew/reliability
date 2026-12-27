@@ -563,12 +563,37 @@ function renderGrowthTab(body, shellContainer, ctx) {
       Charts.drawGrowthCumulative('rg-cum-chart', res, unit);
 
       resEl.querySelector('#rg-to-ltfr')?.addEventListener('click', () => {
-        if (res.betaMLE >= 1.0) {
-          showToast(`주의: β = ${res.betaMLE.toFixed(2)} ≥ 1(고장률 정체/증가) 상태입니다. LTFR의 지수분포(β=1) 전제와 맞지 않아 참고용 경고와 함께 연계됩니다.`);
-        }
-        ctx.navigateTo('planning', 'ltfr', {
+        const go = () => ctx.navigateTo('planning', 'ltfr', {
           fromGrowth: { mtbf: res.achievedMTBF, beta: res.betaMLE, deteriorating: res.betaMLE >= 1.0 },
         });
+        if (res.betaMLE >= 1.0) {
+          const existing = document.getElementById('rea-rg-ltfr-warn');
+          if (existing) existing.remove();
+          const modal = document.createElement('div');
+          modal.id = 'rea-rg-ltfr-warn';
+          modal.className = 'modal-backdrop';
+          modal.innerHTML = `<div class="modal-dialog" style="max-width:440px">
+            <div class="modal-head">
+              <h3>⚠ 악화/정체 추세 연계 주의</h3>
+              <button type="button" class="btn btn-secondary btn-xs js-close" aria-label="닫기">×</button>
+            </div>
+            <p class="muted-text" style="margin:0.65rem 0;font-size:0.84rem;line-height:1.55">
+              현재 형상모수 <strong>β = ${res.betaMLE.toFixed(2)} (≥ 1.0)</strong>은 고장률이 정체 또는 악화되는 상태입니다.<br>
+              LTFR 시료수 계산은 일정 고장률(지수분포 β = 1)을 전제하므로, 공식 보증 판정이 아닌 <strong>참고용</strong>으로만 사용하세요.
+            </p>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-secondary js-close">취소</button>
+              <button type="button" class="btn btn-primary js-proceed">참고용으로 이동</button>
+            </div>
+          </div>`;
+          document.body.appendChild(modal);
+          const close = () => modal.remove();
+          modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
+          modal.addEventListener('click', (ev) => { if (ev.target === modal) close(); });
+          modal.querySelector('.js-proceed').addEventListener('click', () => { close(); go(); });
+          return;
+        }
+        go();
       });
     } catch (e) {
       Charts.destroyAll();
@@ -888,7 +913,7 @@ function renderRbdTab(body, shellContainer, ctx) {
         ${paramInputs}
         ${isDup ? `<label>총 수량 (n)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="n" value="${st.n ?? 2}" min="2" max="20" step="1"></label>` : ''}
         ${st.config === 'k_of_n' ? `<label>필요 수량 (k)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="k" value="${st.k ?? 2}" min="1" max="${st.n ?? 3}" step="1"></label>` : ''}
-        ${isDup ? `<label>CCF β<sub>ccf</sub> (%)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="1" title="공통원인고장(IEC 61508-6 β-factor, 0=독립 가정 · Weibull 형상모수 β와 별개)"></label>` : ''}
+        ${isDup ? `<label><span>CCF β<sub>ccf</sub> (%)</span><input type="number" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="1" title="공통원인고장(IEC 61508-6 β-factor, 0=독립 가정 · Weibull 형상모수 β와 별개)"></label>` : ''}
         ${localState.allocationMethod === 'weighted' ? `<label>배분 가중치<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="weight" value="${st.weight ?? 1}" min="0.01" step="any"></label>` : ''}
       </div>
     </div>`;
@@ -1126,8 +1151,10 @@ function renderRbdTab(body, shellContainer, ctx) {
                     <td class="nowrap-cell">${fmtInt(s.currentUnitB10)}</td>
                     <td class="nowrap-cell"><strong>${fmtInt(s.targetUnitB10)}</strong></td>
                     <td class="nowrap-cell">
-                      <button type="button" class="btn btn-secondary btn-xs js-rbd-to-wbx" data-idx="${idx}">Bx 계획 →</button>
-                      <button type="button" class="btn btn-secondary btn-xs js-rbd-to-acc" data-idx="${idx}">가속 설계 →</button>
+                      <div style="display:flex;flex-wrap:wrap;gap:4px">
+                        <button type="button" class="btn btn-secondary btn-xs js-rbd-to-wbx" data-idx="${idx}" title="Weibull Bx 시료수 계획으로 전달">Bx →</button>
+                        <button type="button" class="btn btn-secondary btn-xs js-rbd-to-acc" data-idx="${idx}" title="가속 시험 설계로 전달">가속 →</button>
+                      </div>
                     </td>
                   </tr>`).join('')}
                 </tbody>

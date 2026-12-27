@@ -30,6 +30,8 @@ import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
 import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci } from '../js/ui/components.js';
+import { getSessionSnapshot as getAnaSnap, restoreSessionSnapshot as restoreAnaSnap } from '../js/ui/views/analysis-view.js';
+import { getSessionSnapshot as getPlanSnap, restoreSessionSnapshot as restorePlanSnap } from '../js/ui/views/planning-view.js';
 
 let passed = 0;
 let failed = 0;
@@ -1086,6 +1088,36 @@ check('v3.4.0 checks: ALT distribution comparison (Weibull/Lognormal/Exponential
   accViewSrc.includes('js-alt-pick-dist') &&
   accViewSrc.includes('자동 (최적 AICc)') &&
   accViewSrc.includes('Exponential 1P')
+);
+
+// v3.4.1 QA Hotfix: snapshot JSON round-trip & static guards
+const anaSnapJson = JSON.parse(JSON.stringify(getAnaSnap()));
+anaSnapJson.invalidCellCoords = {}; // simulate corrupt pre-v3.4.1 draft
+anaSnapJson.rowsByType.group = ['bad_row', [100, 'F', 1, 'A', false]];
+restoreAnaSnap(anaSnapJson);
+const anaSnapAfter = getAnaSnap();
+const planSnapBad = JSON.parse(JSON.stringify(getPlanSnap()));
+planSnapBad.sr.conf = -10;
+planSnapBad.sr.rel = 150;
+restorePlanSnap(planSnapBad);
+const planSnapAfter = getPlanSnap();
+const expSrcCheck = fs.readFileSync('js/insights/explainer.js', 'utf8');
+const altEngSrcCheck = fs.readFileSync('js/engines/alt-analysis.js', 'utf8');
+const noDupPEq = !/p\s*=\s*<\s*0\.0001|p\s*=\s*\$\{[^}]*\?\s*'<\s*0\.0001'/i.test(
+  expSrcCheck + warViewSrc + accViewSrc + degSrc
+);
+check('v3.4.1 checks: Set crash guard, ALT factor label, RBD CCF span & modal, AQL ceil, no p=<0.0001, date CSV, invalid draft guard',
+  !('invalidCellCoords' in anaSnapAfter) &&
+  anaSnapAfter.rowsByType.group.every(Array.isArray) &&
+  planSnapAfter.sr.conf > 0 && planSnapAfter.sr.conf < 100 &&
+  planSnapAfter.sr.rel > 0 && planSnapAfter.sr.rel < 100 &&
+  altEngSrcCheck.includes('label: sp.label') &&
+  sysViewSrc.includes('<span>CCF β<sub>ccf</sub> (%)</span>') &&
+  sysViewSrc.includes('rea-rg-ltfr-warn') &&
+  planViewSrc.includes('Math.ceil(payload.ltpdFromAql.ltpdPct * 10000) / 10000') &&
+  warViewSrc.includes('js-ship-csv') && warViewSrc.includes('js-ret-csv') &&
+  noDupPEq,
+  JSON.stringify({ hasInv: 'invalidCellCoords' in anaSnapAfter, planSr: planSnapAfter.sr, noDupPEq })
 );
 
 console.log('\n==========================================');

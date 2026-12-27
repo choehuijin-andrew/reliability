@@ -1567,6 +1567,19 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
     Number.isFinite(altCmp.resultsByDist.exponential?.useCondition?.bxLife?.B10?.estimate),
     JSON.stringify(altCmp.comparison)
   );
+
+  // v3.4.1 QA 회귀 테스트
+  const aqlChecks = [[125, 3], [50, 2], [80, 3], [200, 5]];
+  const aqlRoundOk = aqlChecks.every(([n, c]) => {
+    const ltpd = findLTPDForNC(n, c, 0.10);
+    const ceilPct = Math.ceil(ltpd * 10000) / 10000;
+    return calculateLTPD(ceilPct, 10, c).n === n;
+  });
+  const ftLbl = altSameBeta.significance?.factorTests?.[0]?.label;
+  check('P2-09: AQL→LTPD 소수 4자리 올림 역산 정밀 일치(n=125 등) 및 ALT factorTests.label 비공백',
+    aqlRoundOk && typeof ftLbl === 'string' && ftLbl.length > 0,
+    JSON.stringify({ aqlRoundOk, ftLbl })
+  );
 }
 
 // ══════════════════════════════════════════════════════════════

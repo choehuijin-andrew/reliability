@@ -678,23 +678,25 @@ const ALL_BUFFER_KEYS = ['standard', 'interval', 'group', 'group_interval', 'com
 
 export function getSessionSnapshot() {
   flushGrid();
-  const { result, weibayesResult, groupResult, competingResult, rowsByType, ...rest } = localState;
+  const { result, weibayesResult, groupResult, competingResult, rowsByType, invalidCellCoords, ...rest } = localState;
   const copiedByType = {};
   for (const k of ALL_BUFFER_KEYS) {
     const arr = rowsByType?.[k] || createEmptyRows(k);
-    copiedByType[k] = arr.map(r => r.slice());
+    copiedByType[k] = arr.map(r => (Array.isArray(r) ? r.slice() : []));
   }
   return {
     ...rest,
     rowsByType: copiedByType,
-    rawRows: localState.rawRows.map(r => r.slice()),
+    rawRows: (Array.isArray(localState.rawRows) ? localState.rawRows : createEmptyRows('standard'))
+      .map(r => (Array.isArray(r) ? r.slice() : [])),
   };
 }
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { result, weibayesResult, groupResult, competingResult, rawRows, rowsByType, ...rest } = snap;
+  const { result, weibayesResult, groupResult, competingResult, rawRows, rowsByType, invalidCellCoords, ...rest } = snap;
   Object.assign(localState, rest);
+  localState.invalidCellCoords = new Set();
   localState.confidence = clampConfidence(localState.confidence);
   localState.ciSided = localState.ciSided === 'one_lower' ? 'one_lower' : 'two';
   localState.groupFormat = localState.groupFormat === 'interval' ? 'interval' : 'standard';
@@ -712,14 +714,16 @@ export function restoreSessionSnapshot(snap) {
   for (const k of ALL_BUFFER_KEYS) restoredByType[k] = createEmptyRows(k);
   if (rowsByType && typeof rowsByType === 'object') {
     for (const k of ALL_BUFFER_KEYS) {
-      if (Array.isArray(rowsByType[k]) && rowsByType[k].length > 0) {
-        restoredByType[k] = rowsByType[k].map(r => r.slice());
+      if (Array.isArray(rowsByType[k])) {
+        const cleanRows = rowsByType[k].filter(Array.isArray).map(r => r.slice());
+        if (cleanRows.length > 0) restoredByType[k] = cleanRows;
       }
     }
   }
   const bKey = getBufferKey(localState.inputType, localState.groupFormat);
-  if (Array.isArray(rawRows) && rawRows.length > 0 && (!rowsByType || !rowsByType[bKey])) {
-    restoredByType[bKey] = rawRows.map(r => r.slice());
+  if (Array.isArray(rawRows) && (!rowsByType || !rowsByType[bKey])) {
+    const cleanRaw = rawRows.filter(Array.isArray).map(r => r.slice());
+    if (cleanRaw.length > 0) restoredByType[bKey] = cleanRaw;
   }
   localState.rowsByType = restoredByType;
   localState.rawRows = restoredByType[bKey];
@@ -1136,7 +1140,7 @@ function renderInputTab(body, shellContainer, ctx) {
       cells(row, col) {
         const inst = this.instance;
         const val = inst.getDataAtCell(row, exCol);
-        const isInv = localState.invalidCellCoords?.has(`${row},${col}`);
+        const isInv = localState.invalidCellCoords instanceof Set && localState.invalidCellCoords.has(`${row},${col}`);
         if (isInv && col !== exCol) {
           return { className: 'ht-invalid-cell' };
         }
@@ -1148,7 +1152,7 @@ function renderInputTab(body, shellContainer, ctx) {
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
         notifyDraftDirty();
-        if (localState.invalidCellCoords?.size) {
+        if (localState.invalidCellCoords instanceof Set && localState.invalidCellCoords.size) {
           for (const [r, c] of changes) localState.invalidCellCoords.delete(`${r},${c}`);
         }
         if (changes.some(([, col]) => col === exCol)) {

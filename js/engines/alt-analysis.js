@@ -607,6 +607,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     sp.significant = significant;
     return {
       name: sp.name,
+      label: sp.label,
       shortLabel: sp.shortLabel || sp.symbol,
       value: sp.value,
       unit: sp.unit,

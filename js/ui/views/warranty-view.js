@@ -411,9 +411,15 @@ function renderInputStep(body, shellContainer, ctx) {
         <button type="button" class="btn btn-secondary btn-xs js-close" aria-label="닫기">×</button>
       </div>
       <p class="muted-text" style="margin:0.45rem 0 0.65rem;font-size:0.8rem">출하 내역과 반품 로그(<code>YYYY-MM-DD</code> 또는 <code>YYYY-MM</code>)를 붙여넣으면 월별 Nevada 상삼각 표와 시작 연월이 자동 생성됩니다.</p>
-      <label class="field-label">1. 월별 출하 내역 (출하연월/일자, 출하수량)</label>
+      <label class="field-label" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+        <span>1. 월별 출하 내역 (출하연월/일자, 출하수량)</span>
+        <label class="btn btn-secondary btn-xs" style="margin:0;cursor:pointer">CSV 불러오기<input type="file" class="js-ship-csv" accept=".csv,.txt" style="display:none"></label>
+      </label>
       <textarea class="paste-area js-ship-txt" style="height:110px" placeholder="2024-01&#9;10000&#10;2024-02&#9;12000&#10;2024-03&#9;11000"></textarea>
-      <label class="field-label" style="margin-top:0.65rem">2. 반품/고장 로그 (출하일, 고장/반품일, [수량=1])</label>
+      <label class="field-label" style="margin-top:0.65rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+        <span>2. 반품/고장 로그 (출하일, 고장/반품일, [수량=1])</span>
+        <label class="btn btn-secondary btn-xs" style="margin:0;cursor:pointer">CSV 불러오기<input type="file" class="js-ret-csv" accept=".csv,.txt" style="display:none"></label>
+      </label>
       <textarea class="paste-area js-ret-txt" style="height:125px" placeholder="2024-01-12&#9;2024-02-18&#9;5&#10;2024-01-20&#9;2024-03-04&#9;8&#10;2024-02-05&#9;2024-03-11&#9;7"></textarea>
       <div id="war-date-preview" class="muted-text" style="font-size:0.76rem;margin-top:0.4rem">미리보기: 출하 0건 · 반품 로그 0건</div>
       <div id="war-date-err" style="display:none;margin-top:0.5rem"></div>
@@ -437,6 +443,17 @@ function renderInputStep(body, shellContainer, ctx) {
     };
     shipTa.addEventListener('input', updatePreview);
     retTa.addEventListener('input', updatePreview);
+    const bindCsvUpload = (sel, targetTa) => {
+      modal.querySelector(sel)?.addEventListener('change', async (ev) => {
+        const f = ev.target.files?.[0];
+        if (!f) return;
+        targetTa.value = (await f.text()).replace(/^\uFEFF/, '');
+        updatePreview();
+        ev.target.value = '';
+      });
+    };
+    bindCsvUpload('.js-ship-csv', shipTa);
+    bindCsvUpload('.js-ret-csv', retTa);
     modal.querySelector('.js-fill-sample')?.addEventListener('click', () => {
       shipTa.value = '2024-01\t10000\n2024-02\t12000\n2024-03\t11000\n2024-04\t13000';
       retTa.value = '2024-01-12\t2024-02-18\t8\n2024-01-20\t2024-03-04\t12\n2024-01-25\t2024-04-10\t16\n2024-02-05\t2024-03-11\t10\n2024-02-14\t2024-04-20\t15\n2024-03-08\t2024-04-25\t9';
@@ -998,7 +1015,7 @@ function renderForecastStep(body) {
               <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.25rem">
                 <h4 class="chart-title" style="margin:0">연령 보정 계절성 (O/E 비율)</h4>
                 ${localState.seasonality?.chi2Test?.available
-                  ? `<span class="goal-badge ${localState.seasonality.chi2Test.significant ? 'goal-warn' : 'goal-pass'}" style="padding:0.08rem 0.45rem;font-size:0.71rem">χ²=${localState.seasonality.chi2Test.stat.toFixed(2)}, p=${localState.seasonality.chi2Test.pValue < 0.0001 ? '<0.0001' : localState.seasonality.chi2Test.pValue.toFixed(4)}</span>`
+                  ? `<span class="goal-badge ${localState.seasonality.chi2Test.significant ? 'goal-warn' : 'goal-pass'}" style="padding:0.08rem 0.45rem;font-size:0.71rem">χ²=${localState.seasonality.chi2Test.stat.toFixed(2)}, ${localState.seasonality.chi2Test.pValue < 0.0001 ? 'p < 0.0001' : `p = ${localState.seasonality.chi2Test.pValue.toFixed(4)}`}</span>`
                   : ''}
               </div>
               <div class="chart-container" style="height:240px"><canvas id="war-season-chart"></canvas></div>
@@ -1017,7 +1034,7 @@ function renderForecastStep(body) {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.35rem">
             <h4 class="chart-title" style="margin:0">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · ▲ 빨간 테두리: 평균+2σ 이상치)</h4>
             ${hm?.homogeneityTest?.available
-              ? `<span class="goal-badge ${hm.homogeneityTest.significant ? 'goal-warn' : 'goal-pass'}" style="padding:0.08rem 0.45rem;font-size:0.71rem">배치 이질성 χ²=${hm.homogeneityTest.stat.toFixed(2)}, p=${hm.homogeneityTest.pValue < 0.0001 ? '<0.0001' : hm.homogeneityTest.pValue.toFixed(4)}</span>`
+              ? `<span class="goal-badge ${hm.homogeneityTest.significant ? 'goal-warn' : 'goal-pass'}" style="padding:0.08rem 0.45rem;font-size:0.71rem">배치 이질성 χ²=${hm.homogeneityTest.stat.toFixed(2)}, ${hm.homogeneityTest.pValue < 0.0001 ? 'p < 0.0001' : `p = ${hm.homogeneityTest.pValue.toFixed(4)}`}</span>`
               : ''}
           </div>
           ${hmHtml}

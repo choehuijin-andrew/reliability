@@ -111,11 +111,40 @@ export function getSessionSnapshot() {
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
   if (snap.subTab && SUB_TABS.some(t => t.id === snap.subTab)) localState.subTab = snap.subTab;
-  if (snap.sr) Object.assign(localState.sr, snap.sr);
-  if (snap.ltpd) Object.assign(localState.ltpd, snap.ltpd);
-  if (snap.wbx) Object.assign(localState.wbx, snap.wbx);
-  if (snap.ltfr) Object.assign(localState.ltfr, snap.ltfr);
-  if (snap.ab) Object.assign(localState.ab, snap.ab);
+  const isPct = (v) => Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) < 100;
+  if (snap.sr) {
+    if (isPct(snap.sr.conf)) localState.sr.conf = Number(snap.sr.conf);
+    if (isPct(snap.sr.rel)) localState.sr.rel = Number(snap.sr.rel);
+    if (Number.isInteger(Number(snap.sr.c)) && Number(snap.sr.c) >= 0) localState.sr.c = Number(snap.sr.c);
+  }
+  if (snap.ltpd) {
+    if (isPct(snap.ltpd.p)) localState.ltpd.p = Number(snap.ltpd.p);
+    if (isPct(snap.ltpd.beta)) localState.ltpd.beta = Number(snap.ltpd.beta);
+    if (Number.isInteger(Number(snap.ltpd.c)) && Number(snap.ltpd.c) >= 0) localState.ltpd.c = Number(snap.ltpd.c);
+  }
+  if (snap.wbx) {
+    if (Number.isFinite(Number(snap.wbx.beta)) && Number(snap.wbx.beta) > 0) localState.wbx.beta = Number(snap.wbx.beta);
+    if (Number.isFinite(Number(snap.wbx.life)) && Number(snap.wbx.life) > 0) localState.wbx.life = Number(snap.wbx.life);
+    if (Number.isFinite(Number(snap.wbx.time)) && Number(snap.wbx.time) > 0) localState.wbx.time = Number(snap.wbx.time);
+    if (isPct(snap.wbx.bx)) localState.wbx.bx = Number(snap.wbx.bx);
+    if (isPct(snap.wbx.conf)) localState.wbx.conf = Number(snap.wbx.conf);
+    if (Number.isInteger(Number(snap.wbx.c)) && Number(snap.wbx.c) >= 0) localState.wbx.c = Number(snap.wbx.c);
+    if (snap.wbx.type === 'type1_binomial' || snap.wbx.type === 'type2_chi2') localState.wbx.type = snap.wbx.type;
+  }
+  if (snap.ltfr) {
+    if (Number.isFinite(Number(snap.ltfr.fr)) && Number(snap.ltfr.fr) > 0) localState.ltfr.fr = Number(snap.ltfr.fr);
+    if (snap.ltfr.unit) localState.ltfr.unit = snap.ltfr.unit;
+    if (Number.isFinite(Number(snap.ltfr.time)) && Number(snap.ltfr.time) > 0) localState.ltfr.time = Number(snap.ltfr.time);
+    if (isPct(snap.ltfr.conf)) localState.ltfr.conf = Number(snap.ltfr.conf);
+    if (Number.isInteger(Number(snap.ltfr.c)) && Number(snap.ltfr.c) >= 0) localState.ltfr.c = Number(snap.ltfr.c);
+  }
+  if (snap.ab) {
+    if (snap.ab.mode === 'prop' || snap.ab.mode === 'poisson') localState.ab.mode = snap.ab.mode;
+    if (isPct(snap.ab.conf)) localState.ab.conf = Number(snap.ab.conf);
+    for (const k of ['x1', 'n1', 'x2', 'n2', 'k1', 'T1', 'k2', 'T2']) {
+      if (Number.isFinite(Number(snap.ab[k])) && Number(snap.ab[k]) >= 0) localState.ab[k] = Number(snap.ab[k]);
+    }
+  }
   if (snap.aql) {
     Object.assign(localState.aql, snap.aql);
     if (!localState.aql.standard) localState.aql.standard = 'iso1999';
@@ -128,7 +157,7 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   }
   if (payload?.ltpdFromAql) {
     localState.lastAqlLink = payload.ltpdFromAql;
-    localState.ltpd.p = Number(payload.ltpdFromAql.ltpdPct.toPrecision(4));
+    localState.ltpd.p = Math.ceil(payload.ltpdFromAql.ltpdPct * 10000) / 10000;
     localState.ltpd.beta = 10;
     localState.ltpd.c = payload.ltpdFromAql.c;
     localState.subTab = 'ltpd';
@@ -251,12 +280,12 @@ function renderSuccessRun(body, ctx) {
       const C = parseFloat(body.querySelector('#sr-conf').value);
       const R = parseFloat(body.querySelector('#sr-rel').value);
       const c = parseInt(body.querySelector('#sr-c').value, 10);
-      localState.sr = { conf: C, rel: R, c };
 
       assertPercentOpen(C, '신뢰수준(C)');
       assertPercentOpen(R, '목표 신뢰도(R)');
       const n = calculateBinomialSampleSize(C / 100, R / 100, c);
       if (n < 0) throw new Error('탐색 한도(100,000개)를 초과했습니다. 목표 신뢰도나 신뢰수준을 조정하세요.');
+      localState.sr = { conf: C, rel: R, c };
       const nextCN = calculateBinomialSampleSize(C / 100, R / 100, c + 1);
       const ncMatrix = generateNCMatrix(C / 100, R / 100, 5);
       const ocData = generateOCCurve(n, c);
@@ -361,12 +390,12 @@ function renderLTPD(body, ctx) {
       const p = parseFloat(body.querySelector('#ltpd-p').value);
       const beta = parseFloat(body.querySelector('#ltpd-beta').value);
       const c = parseInt(body.querySelector('#ltpd-c').value, 10);
-      localState.ltpd = { p, beta, c };
 
       assertPercentOpen(p, '허용 불량률(LTPD, p)');
       assertPercentOpen(beta, '소비자 위험(β)');
       const res = calculateLTPD(p, beta, c);
       if (res.n < 0) throw new Error('탐색 한도(100,000개)를 초과했습니다.');
+      localState.ltpd = { p, beta, c };
       const ocData = generateOCCurve(res.n, c, Math.min(0.5, Math.max((p / 100) * 3.5, 0.005)));
       const insight = explainSamplePlan('ltpd', { ltpdPercent: p, betaPercent: beta, allowedFailures: c }, res, ctx.state.unit);
 
@@ -478,7 +507,6 @@ function renderWeibullBx(body, ctx) {
       const conf = parseFloat(body.querySelector('#wbx-conf').value);
       const c = parseInt(body.querySelector('#wbx-c').value, 10);
       const type = body.querySelector('#wbx-type').value;
-      localState.wbx = { beta, life, bx, time, conf, c, type };
 
       assertPercentOpen(bx, 'Bx 고장률');
       assertPercentOpen(conf, '신뢰수준(C)');
@@ -492,6 +520,7 @@ function renderWeibullBx(body, ctx) {
         testType: type,
       };
       const res = calculateWeibullBxSampleSize(inputs);
+      localState.wbx = { beta, life, bx, time, conf, c, type };
       const tradeoff = generateBxTradeoff(inputs).map(d => ({ x: d.t, y: d.n }));
       const insight = explainSamplePlan('weibull_bx', inputs, res, unit);
 
@@ -602,7 +631,6 @@ function renderLTFR(body, ctx) {
       const time = parseFloat(body.querySelector('#ltfr-time').value);
       const conf = parseFloat(body.querySelector('#ltfr-conf').value);
       const c = parseInt(body.querySelector('#ltfr-c').value, 10);
-      localState.ltfr = { fr, unit: frUnit, time, conf, c };
 
       assertPercentOpen(conf, '신뢰수준(C)');
       const useRawUnit = isNonTimeUnit && frUnit === 'perHour';
@@ -617,6 +645,7 @@ function renderLTFR(body, ctx) {
         allowedFailures: c,
       };
       const res = calculateLTFR(inputs);
+      localState.ltfr = { fr, unit: frUnit, time, conf, c };
       const insight = explainSamplePlan('ltfr', inputs, res, calcUnitText);
       const nonTimeWarn = (isNonTimeUnit && frUnit !== 'perHour')
         ? `<div class="info-box warning" style="margin-bottom:0.75rem"><strong>단위 기준 안내:</strong> FIT·%/1,000h·%/h는 시간(h) 기준 지표이므로 입력 시험시간(${fmtInt(time)})과 결과는 <strong>시간(h)</strong> 기준으로 계산됩니다. ${escHtml(unit)} 단위를 직접 쓰려면 고장률 단위를 <code>/ ${escHtml(unit)}</code>로 변경하세요.</div>`
