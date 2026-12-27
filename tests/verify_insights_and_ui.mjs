@@ -603,7 +603,7 @@ check('v2.4.2 polish: one-sided LCB gateHint branch, weibull3p beta badge, eager
   anaViewSrc.includes("r.distribution === 'weibull3p') ? renderBetaBadge") &&
   degSrc.indexOf("body.querySelector('#deg-adv-sum')") < degSrc.indexOf('analyzeGeneral(rows,') &&
   degSrc.indexOf("body.querySelector('#adt-adv-sum')") < degSrc.indexOf('analyzeADT(data,') &&
-  accViewSrc.indexOf("body.querySelector('#alt-adv-sum')") < accViewSrc.indexOf('fitALT(') &&
+  accViewSrc.indexOf("body.querySelector('#alt-adv-sum')") < accViewSrc.indexOf('compareALTDistributions(') &&
   accViewSrc.includes('sp.latexSymbol || sp.symbol') &&
   fs.readFileSync('js/ui/main.js', 'utf8').includes("version: '3.0'") &&
   indexHtml.includes('version-pill">v3.0<') &&
@@ -1078,6 +1078,14 @@ check('v3.3.0 checks: Gate-First ALT UI, Minitab-style parallelism prob plot, fi
   cssSrc.includes('.tooltip-popup.tooltip-fixed') &&
   cssSrc.includes('.alt-gate-bar') &&
   cssSrc.includes('white-space: pre-line;')
+);
+
+check('v3.4.0 checks: ALT distribution comparison (Weibull/Lognormal/Exponential auto AICc + row click)',
+  accViewSrc.includes('compareALTDistributions') &&
+  accViewSrc.includes('alt-dist-comparison.csv') &&
+  accViewSrc.includes('js-alt-pick-dist') &&
+  accViewSrc.includes('자동 (최적 AICc)') &&
+  accViewSrc.includes('Exponential 1P')
 );
 
 console.log('\n==========================================');

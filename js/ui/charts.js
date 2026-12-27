@@ -1184,7 +1184,7 @@ export const Charts = {
         pts.sort((a, b) => a.x - b.x);
         const color = palette[idx % palette.length];
         datasets.push({
-          label: `${altResult.distribution === 'weibull' ? 'ln(η)' : 'μ'} (${altResult.stressSpecs.slice(1).map(s => s.name).join('/')}=${secKey})`,
+          label: `${altResult.distribution !== 'lognormal' ? 'ln(η)' : 'μ'} (${altResult.stressSpecs.slice(1).map(s => s.name).join('/')}=${secKey})`,
           data: pts,
           borderColor: color,
           backgroundColor: color,
@@ -1197,7 +1197,7 @@ export const Charts = {
       }
     } else if (linePts.length >= 2) {
       datasets.push({
-        label: altResult.distribution === 'weibull' ? '추정 특성수명 ln(η)' : '추정 로그평균 (μ)',
+        label: altResult.distribution !== 'lognormal' ? '추정 특성수명 ln(η)' : '추정 로그평균 (μ)',
         data: linePts,
         borderColor: p.accent,
         borderWidth: 2.2,
@@ -1268,7 +1268,7 @@ export const Charts = {
     if (!groups.length) return;
     const p = themePalette();
     const palette = seriesPalette();
-    const isWeibull = altResult.distribution === 'weibull';
+    const isWeibull = altResult.distribution === 'weibull' || altResult.distribution === 'exponential';
     const shapeSym = isWeibull ? 'β' : 'σ';
     const probTicks = [0.01, 0.05, 0.1, 0.25, 0.5, 0.632, 0.8, 0.9, 0.95, 0.99];
     const toY = (f) => isWeibull ? Math.log(-Math.log(1 - f)) : normalPPF(f);

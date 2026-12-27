@@ -23,7 +23,7 @@ import {
   matTranspose,
   cholesky,
 } from '../core/optimizer.js';
-import { Weibull, Lognormal } from '../core/distributions.js';
+import { Weibull, Lognormal, computeAICc, computeBIC } from '../core/distributions.js';
 import { computeMedianRanks } from '../core/inference.js';
 
 const K_B = CONSTANTS.BOLTZMANN_EV;
@@ -98,7 +98,9 @@ function fitOLS(y, X) {
 export function fitALT(rawGroups, stressSpecs, options = {}) {
   const distribution = options.distribution ?? 'weibull';
   const confidence = options.confidence ?? 0.9;
-  if (!['weibull', 'lognormal'].includes(distribution)) {
+  const isExp = distribution === 'exponential';
+  const isWeibFam = distribution === 'weibull' || isExp;
+  if (!['weibull', 'lognormal', 'exponential'].includes(distribution)) {
     throw new Error(`지원하지 않는 ALT 분포: ${distribution}`);
   }
   if (!Array.isArray(stressSpecs) || stressSpecs.length < 1) {
@@ -232,7 +234,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     if (!Number.isFinite(loc) || loc > 50 || loc < -50) return 1e30;
     const shape = Math.exp(lnShape);
     let nll = 0;
-    if (distribution === 'weibull') {
+    if (isWeibFam) {
       const lnEta = loc;
       const beta = shape;
       for (const t of g.failures) {
@@ -302,7 +304,11 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     return nll;
   };
 
-  const guesses = distribution === 'weibull'
+  const negLLExp = (locParams) => negLLStd([0, ...locParams]);
+  const optObj = isExp ? negLLExp : negLLStd;
+  const guesses = isExp
+    ? [olsCoefs.slice(), [olsCoefs[0] + 0.5, ...olsCoefs.slice(1)]]
+    : distribution === 'weibull'
     ? [
         [Math.log(1.5), ...olsCoefs],
         [Math.log(0.8), ...olsCoefs],
@@ -314,13 +320,13 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
         [Math.log(0.25), ...olsCoefs],
       ];
 
-  const opt = multiStartMinimize(negLLStd, guesses, { maxIter: 500, nmMaxIter: 5000 + 1000 * p });
+  const opt = multiStartMinimize(optObj, guesses, { maxIter: 500, nmMaxIter: 5000 + 1000 * p });
   if (!opt) throw new Error('ALT MLE 최적화에 수렴하지 못했습니다. 스트레스 조건 및 데이터를 확인하세요.');
 
-  const lnShapeHat = opt.x[0];
+  const lnShapeHat = isExp ? 0 : opt.x[0];
   const shapeHat = Math.exp(lnShapeHat);
-  const c0Hat = opt.x[1];
-  const cHat = opt.x.slice(2); // 길이 p
+  const c0Hat = isExp ? opt.x[0] : opt.x[1];
+  const cHat = isExp ? opt.x.slice(1) : opt.x.slice(2); // 길이 p
 
   // 원래 파라미터로 역변환:
   // a_j = c_j / s_j,   a_0 = c_0 - Σ a_j * mean_j
@@ -328,17 +334,26 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
   const a0Hat = c0Hat - aHat.reduce((s, aj, j) => s + aj * xMeans[j], 0);
 
   // 표준화 공간에서 중앙차분 Hessian 계산 → 정확한 공분산 행렬 확보
+  // Exponential은 패딩 전 (p+1)×(p+1) 행렬에 Cholesky 양정치 검증 후 row/col 0을 0으로 패딩
   const dim = p + 2;
-  const Hstd = centralHessian(negLLStd, opt.x, 1e-5);
-  const covStd = invMatrix(Hstd);
-
-  // Jacobian J = ∂(lnShape, a0, a1, ..., ap) / ∂(lnShape, c0, c1, ..., cp)
-  // Cholesky 양정치 검증 통과 시에만 공분산/신뢰구간 허용 (가짜 0폭 CI/NaN 방지)
+  const Hraw = centralHessian(optObj, opt.x, 1e-5);
+  const covRaw = invMatrix(Hraw);
   const validCovStd = Boolean(
-    covStd &&
-    covStd.every((row, i) => Number.isFinite(row[i]) && row[i] >= 0) &&
-    cholesky(covStd)
+    covRaw &&
+    covRaw.every((row, i) => Number.isFinite(row[i]) && row[i] >= 0) &&
+    cholesky(covRaw)
   );
+  let covStd = null;
+  if (validCovStd) {
+    if (isExp) {
+      covStd = Array.from({ length: dim }, () => new Array(dim).fill(0));
+      for (let i = 0; i < p + 1; i++) {
+        for (let j = 0; j < p + 1; j++) covStd[i + 1][j + 1] = covRaw[i][j];
+      }
+    } else {
+      covStd = covRaw;
+    }
+  }
   let covOrig = null;
   let stdErrStd = new Array(dim).fill(null);
   let stdErrOrig = new Array(dim).fill(null);
@@ -476,11 +491,11 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     for (const frac of [0.01, 0.05, 0.1, 0.5]) {
       const key = `B${Math.round(frac * 100)}`;
       let qOffset, gVec;
-      if (distribution === 'weibull') {
+      if (isWeibFam) {
         const logQ = Math.log(-Math.log1p(-frac));
         qOffset = logQ / shapeHat;
-        // ln(t_Bx) = locUse + exp(-lnShape) * logQ
-        gVec = [-qOffset, 1, ...zUse];
+        // ln(t_Bx) = locUse + exp(-lnShape) * logQ (isExp일 때 covStd[0][0]=0이므로 gVec[0] 기여 0)
+        gVec = [isExp ? 0 : -qOffset, 1, ...zUse];
       } else {
         const zp = normalPPF(frac);
         qOffset = shapeHat * zp;
@@ -498,7 +513,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     }
 
     const scaleUse = Math.exp(locUse);
-    const mttf = distribution === 'weibull'
+    const mttf = isWeibFam
       ? Weibull.mttf(scaleUse, shapeHat)
       : Lognormal.mttf(locUse, shapeHat);
 
@@ -509,7 +524,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
       etaOrMedianCI: seLoc !== null ? [Math.exp(locUse - z * seLoc), Math.exp(locUse + z * seLoc)] : [null, null],
       mttf,
       bxLife,
-      cdf: (t) => (t <= 0 ? 0 : (distribution === 'weibull' ? Weibull.cdf(t, scaleUse, shapeHat) : Lognormal.cdf(t, locUse, shapeHat))),
+      cdf: (t) => (t <= 0 ? 0 : (isWeibFam ? Weibull.cdf(t, scaleUse, shapeHat) : Lognormal.cdf(t, locUse, shapeHat))),
       groupAFs: groups.map(g => {
         let locG = c0Hat;
         for (let j = 0; j < p; j++) locG += cHat[j] * g.zVals[j];
@@ -526,10 +541,10 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     };
   }
 
-  const shapeSE = stdErrStd[0];
-  const shapeCI = shapeSE !== null
-    ? [shapeHat * Math.exp(-z * shapeSE), shapeHat * Math.exp(z * shapeSE)]
-    : [null, null];
+  const shapeSE = isExp ? 0 : stdErrStd[0];
+  const shapeCI = isExp
+    ? [1, 1]
+    : (shapeSE !== null ? [shapeHat * Math.exp(-z * shapeSE), shapeHat * Math.exp(z * shapeSE)] : [null, null]);
 
   const firstThermal = stressParameters.find(sp => sp.type === 'reciprocal_k') || null;
   const llFull = -opt.fval;
@@ -546,20 +561,32 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     try {
       const keepIdxs = [];
       for (let k = 0; k < p; k++) if (k !== j) keepIdxs.push(k);
-      const redNLL = (th) => {
-        const lnSh = th[0];
-        if (lnSh < -6 || lnSh > 6) return 1e30;
-        const c0 = th[1];
-        let sum = 0;
-        for (const g of groups) {
-          let loc = c0;
-          for (let m = 0; m < keepIdxs.length; m++) loc += th[2 + m] * g.zVals[keepIdxs[m]];
-          sum += evalGroupNLL(g, lnSh, loc);
-          if (!Number.isFinite(sum) || sum >= 1e29) return 1e30;
-        }
-        return sum;
-      };
-      const initRed = [lnShapeHat, c0Hat, ...keepIdxs.map(k => cHat[k])];
+      const redNLL = isExp
+        ? (th) => {
+            const c0 = th[0];
+            let sum = 0;
+            for (const g of groups) {
+              let loc = c0;
+              for (let m = 0; m < keepIdxs.length; m++) loc += th[1 + m] * g.zVals[keepIdxs[m]];
+              sum += evalGroupNLL(g, 0, loc);
+              if (!Number.isFinite(sum) || sum >= 1e29) return 1e30;
+            }
+            return sum;
+          }
+        : (th) => {
+            const lnSh = th[0];
+            if (lnSh < -6 || lnSh > 6) return 1e30;
+            const c0 = th[1];
+            let sum = 0;
+            for (const g of groups) {
+              let loc = c0;
+              for (let m = 0; m < keepIdxs.length; m++) loc += th[2 + m] * g.zVals[keepIdxs[m]];
+              sum += evalGroupNLL(g, lnSh, loc);
+              if (!Number.isFinite(sum) || sum >= 1e29) return 1e30;
+            }
+            return sum;
+          };
+      const initRed = isExp ? [c0Hat, ...keepIdxs.map(k => cHat[k])] : [lnShapeHat, c0Hat, ...keepIdxs.map(k => cHat[k])];
       const redOpt = multiStartMinimize(redNLL, [initRed], { maxIter: 250, nmMaxIter: 2000 + 500 * keepIdxs.length });
       if (redOpt && Number.isFinite(redOpt.fval) && redOpt.fval < 1e20) {
         const llRed = -redOpt.fval;
@@ -603,6 +630,22 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
       for (let j = 0; j < p; j++) loc += cHat[j] * g.zVals[j];
       return loc;
     });
+    if (isExp) {
+      const objExp = (th) => {
+        let sum = 0;
+        for (let gi = 0; gi < G; gi++) {
+          sum += evalGroupNLL(targetGroups[gi], 0, th[gi]);
+          if (!Number.isFinite(sum) || sum >= 1e29) return 1e30;
+        }
+        return sum;
+      };
+      const resE = multiStartMinimize(objExp, [initLocs], {
+        maxIter: 260,
+        nmMaxIter: Math.min(8000, 2200 + 800 * G),
+      });
+      if (!resE || !Number.isFinite(resE.fval) || resE.fval >= 1e20) return null;
+      return { ll: -resE.fval, shape: 1, locs: resE.x.slice() };
+    }
     const obj = (th) => {
       const lnSh = th[0];
       if (lnSh < -6 || lnSh > 6) return 1e30;
@@ -623,8 +666,10 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
 
   // 2) 형상모수 평행성 검정 (Common β/σ vs Free β_j/σ_j LRT)
   const eligGroups = groups.filter(g => (g.failures.length + g.intervals.length + g.lefts.length) >= 2);
-  let parallelism = { available: false, reason: '개별 형상모수 추정이 가능한 스트레스 수준(고장 ≥ 2건)이 2개 미만입니다.', groupShapes: [] };
-  if (eligGroups.length >= 2) {
+  let parallelism = isExp
+    ? { available: false, reason: 'Exponential 1P는 형상모수 β = 1로 고정된 모델입니다. β 평행성은 Weibull 2P로 확인하세요.', groupShapes: [] }
+    : { available: false, reason: '개별 형상모수 추정이 가능한 스트레스 수준(고장 ≥ 2건)이 2개 미만입니다.', groupShapes: [] };
+  if (!isExp && eligGroups.length >= 2) {
     let llFree = 0;
     let freeOk = true;
     const groupShapes = [];
@@ -742,15 +787,20 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     };
   });
 
+  const nTotalAll = totalFailures + totalCensored + totalInterval + totalLeft;
+  const kParams = isExp ? (p + 1) : (p + 2);
+  const aicc = computeAICc(llFull, kParams, nTotalAll);
+  const bic = computeBIC(llFull, kParams, nTotalAll);
+
   return {
     distribution,
     stressSpecs,
     a0: a0Hat,
     aCoefs: aHat,
     shape: shapeHat,
-    shapeName: distribution === 'weibull' ? 'beta' : 'sigma',
+    shapeName: isWeibFam ? 'beta' : 'sigma',
     shapeCI,
-    beta: distribution === 'weibull' ? shapeHat : null,
+    beta: isWeibFam ? shapeHat : null,
     sigma: distribution === 'lognormal' ? shapeHat : null,
     Ea: firstThermal?.value ?? null,
     EaSE: firstThermal?.se ?? null,
@@ -762,6 +812,10 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     covOrig,
     ll: llFull,
     negLL: opt.fval,
+    kParams,
+    aicc,
+    bic,
+    minus2ll: -2 * llFull,
     confidence,
     useCondition,
     dataSummary: {
@@ -770,10 +824,65 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
       nCensored: totalCensored,
       nInterval: totalInterval,
       nLeft: totalLeft,
-      nTotal: totalFailures + totalCensored + totalInterval + totalLeft,
+      nTotal: nTotalAll,
     },
     groups,
     // 표준화 정보 (재예측/차트용)
     scaling: { xMeans, xScales, c0: c0Hat, cCoefs: cHat },
+  };
+}
+
+/**
+ * ALT 수명 분포 3종 동시 적합 비교 (Weibull 2P / Lognormal 2P / Exponential 1P)
+ * - AD 통계량은 다중 스트레스 ALT에서 단일 값으로 정의되지 않으므로 AICc 기준 정렬
+ */
+export function compareALTDistributions(rawGroups, stressSpecs, options = {}) {
+  const requested = options.distribution ?? 'auto';
+  const confidence = options.confidence ?? 0.9;
+  const candidates = ['weibull', 'lognormal', 'exponential'];
+  const resultsByDist = {};
+  const comparison = [];
+  let firstErr = null;
+
+  for (const dist of candidates) {
+    try {
+      const res = fitALT(rawGroups, stressSpecs, { distribution: dist, confidence });
+      resultsByDist[dist] = res;
+      comparison.push({
+        dist,
+        aicc: res.aicc,
+        bic: res.bic,
+        minus2ll: res.minus2ll,
+        ll: res.ll,
+        shape: res.shape,
+        shapeLabel: dist === 'lognormal' ? `σ = ${res.shape.toFixed(3)}` : (dist === 'exponential' ? 'β = 1 (고정)' : `β = ${res.shape.toFixed(3)}`),
+        parallelismP: res.significance?.parallelism?.available ? res.significance.parallelism.pValue : null,
+        b10: res.useCondition?.bxLife?.B10?.estimate ?? null,
+        best: false,
+      });
+    } catch (e) {
+      if (!firstErr) firstErr = e;
+    }
+  }
+
+  if (comparison.length === 0) {
+    throw firstErr || new Error('ALT 수명 분포 적합에 실패했습니다.');
+  }
+
+  comparison.sort((a, b) => {
+    const va = Number.isFinite(a.aicc) ? a.aicc : Infinity;
+    const vb = Number.isFinite(b.aicc) ? b.aicc : Infinity;
+    return va - vb;
+  });
+  comparison[0].best = true;
+  const bestDist = comparison[0].dist;
+  const selectedDist = (requested !== 'auto' && resultsByDist[requested]) ? requested : bestDist;
+
+  return {
+    selected: resultsByDist[selectedDist],
+    selectedDist,
+    bestDist,
+    comparison,
+    resultsByDist,
   };
 }

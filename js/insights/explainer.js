@@ -366,7 +366,11 @@ export function explainALT(result, unit = '시간') {
   const risks = [];
   const implications = [];
   const b10 = result.useCondition?.bxLife?.B10;
-  const distLabel = result.distribution === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P';
+  const distLabel = result.distribution === 'weibull'
+    ? 'Weibull 2P'
+    : result.distribution === 'exponential'
+    ? 'Exponential 1P (β=1)'
+    : 'Lognormal 2P';
 
   const headline = b10
     ? `${distLabel} 동시 MLE 결과, 사용 조건의 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}(${Math.round(result.confidence * 100)}% CI: ${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}${unit})로 추정됩니다.`
@@ -389,7 +393,9 @@ export function explainALT(result, unit = '시간') {
     }
   }
 
-  if (result.distribution === 'weibull' && result.beta !== null) {
+  if (result.distribution === 'exponential') {
+    implications.push('Exponential 1P 모델: 형상모수 β = 1 (우발고장형 · 일정 고장률)로 고정된 가정입니다. 마모/초기고장 여부는 Weibull 2P와 AICc를 비교해 확인하세요.');
+  } else if (result.distribution === 'weibull' && result.beta !== null) {
     if (result.beta < 0.9) {
       implications.push(`공통 형상모수 β = ${result.beta.toFixed(2)} (< 1): 초기 결함형 고장이 지배적입니다.`);
     } else if (result.beta <= 1.1) {

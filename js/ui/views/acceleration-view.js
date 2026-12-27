@@ -12,7 +12,7 @@ import {
   REFERENCE_DATA,
   verifyReference,
 } from '../../engines/acceleration.js';
-import { fitALT } from '../../engines/alt-analysis.js';
+import { fitALT, compareALTDistributions } from '../../engines/alt-analysis.js';
 import { parseTabularText, parseNumericCell, normalizeEventCode } from '../../core/parser.js';
 import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js';
 import {
@@ -90,13 +90,14 @@ const localState = {
   fitMissionHours: 1000,
   // ALT Analysis
   designPane: 'charts',
-  altDist: 'weibull',
+  altDist: 'auto',
   altPreset: 'arrhenius',
   altDataMode: 'standard',
   altConf: 95,
   altStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
   altRows: null,
   altResult: null,
+  altComparison: null,
   altShowFreeLines: true,
   altShowUseLine: true,
 };
@@ -1164,7 +1165,7 @@ function renderALTAnalysis(body, ctx) {
       ${stressEditorHtml}
 
       <details class="adv-panel">
-        <summary>분석 옵션 (<span id="alt-adv-sum">${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${localState.altDataMode === 'interval' ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%</span>)</summary>
+        <summary>분석 옵션 (<span id="alt-adv-sum">${localState.altDist === 'auto' ? '자동 AICc' : (localState.altDist === 'weibull' ? 'Weibull 2P' : (localState.altDist === 'exponential' ? 'Exponential 1P' : 'Lognormal 2P'))} · ${localState.altDataMode === 'interval' ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%</span>)</summary>
         <div class="adv-panel-body">
           <div class="grid-2">
             <div>
@@ -1175,10 +1176,12 @@ function renderALTAnalysis(body, ctx) {
               </select>
             </div>
             <div>
-              ${labelWithHelp('수명 분포', 'Weibull 2P 또는 Lognormal 2P', 'alt-dist')}
+              ${labelWithHelp('수명 분포', '자동(AICc 최적) 또는 Weibull / Lognormal / Exponential(β=1) 선택', 'alt-dist')}
               <select id="alt-dist" title="ALT 수명 분포 선택">
+                <option value="auto"${localState.altDist === 'auto' ? ' selected' : ''}>자동 (최적 AICc)</option>
                 <option value="weibull"${localState.altDist === 'weibull' ? ' selected' : ''}>Weibull 2P</option>
                 <option value="lognormal"${localState.altDist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
+                <option value="exponential"${localState.altDist === 'exponential' ? ' selected' : ''}>Exponential 1P (β=1)</option>
               </select>
             </div>
           </div>
@@ -1368,23 +1371,36 @@ function renderALTAnalysis(body, ctx) {
       }
       if (excludedCount > 0) showToast(`제외 체크된 ${excludedCount}개 행을 건너뛰고 분석했습니다.`);
 
-      const result = fitALT(Array.from(groupsMap.values()), localState.altStresses, {
+      const cmp = compareALTDistributions(Array.from(groupsMap.values()), localState.altStresses, {
         distribution: localState.altDist,
         confidence: localState.altConf / 100,
       });
+      localState.altComparison = cmp;
+      const result = cmp.selected;
       localState.altResult = result;
       const insight = explainALT(result, unit);
       const b10 = result.useCondition?.bxLife?.B10;
 
+      const altDistNames = {
+        weibull: 'Weibull 2P',
+        lognormal: 'Lognormal 2P',
+        exponential: 'Exponential 1P (β=1)',
+      };
+      const altDistName = altDistNames[result.distribution] || result.distribution;
       const altSum = body.querySelector('#alt-adv-sum');
-      if (altSum) altSum.textContent = `${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${isInt ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%`;
+      if (altSum) {
+        const modeTxt = localState.altDist === 'auto' ? `자동→${altDistName}` : altDistName;
+        altSum.textContent = `${modeTxt} · ${isInt ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%`;
+      }
 
       const stripItems = [
-        {
-          label: result.distribution === 'weibull' ? '공통 β' : '공통 σ',
-          value: fmtNum(result.shape, 4),
-          sub: `CI ${fmtCI(result.shapeCI[0], result.shapeCI[1], 3)}`,
-        },
+        result.distribution === 'exponential'
+          ? { label: '형상모수 (고정)', value: 'β = 1.000', sub: '우발고장형 고정' }
+          : {
+              label: result.distribution === 'weibull' ? '공통 β' : '공통 σ',
+              value: fmtNum(result.shape, 4),
+              sub: `CI ${fmtCI(result.shapeCI[0], result.shapeCI[1], 3)}`,
+            },
         ...result.stressParameters.map(sp => ({
           label: sp.label,
           value: `${fmtNum(sp.value, 4)} ${sp.unit}`.trim(),
@@ -1400,8 +1416,8 @@ function renderALTAnalysis(body, ctx) {
       ];
 
       const formulaHtml = formulaStep(
-        `${result.distribution === 'weibull' ? 'Weibull' : 'Lognormal'}–${modelTitle} 수명-스트레스 모형`,
-        `${result.distribution === 'weibull' ? '\\ln\\eta' : '\\mu'} = ${result.a0.toFixed(4)} ${result.aCoefs.map((a, i) => `${a >= 0 ? '+' : '-'}${Math.abs(a).toFixed(4)}\\,X_${i + 1}`).join(' ')}`
+        `${altDistName}–${modelTitle} 수명-스트레스 모형`,
+        `${result.distribution === 'lognormal' ? '\\mu' : '\\ln\\eta'} = ${result.a0.toFixed(4)} ${result.aCoefs.map((a, i) => `${a >= 0 ? '+' : '-'}${Math.abs(a).toFixed(4)}\\,X_${i + 1}`).join(' ')}`
       ) + result.stressParameters.map(sp => formulaStep(sp.label, `${sp.latexSymbol || sp.symbol} = ${sp.value.toFixed(4)}${sp.unit ? `\\,\\text{${escHtml(sp.unit)}}` : ''}`)).join('');
 
       const resEl = body.querySelector('#alt-result');
@@ -1427,7 +1443,7 @@ function renderALTAnalysis(body, ctx) {
         </div>` : '';
       const altAuditHtml = renderAuditMeta([
         `제외 체크 행: ${excludedCount}건`,
-        `모델: ${modelTitle} (${result.distribution === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'})`,
+        `모델: ${modelTitle} (${altDistName})`,
         `적용 CI: ${Math.round(localState.altConf)}% (표준화 Fisher Hessian)`,
       ]);
       const fmtP = (p) => (p === null || !Number.isFinite(p)) ? '—' : (p < 0.0001 ? '< 0.0001' : p.toFixed(4));
@@ -1545,6 +1561,36 @@ function renderALTAnalysis(body, ctx) {
           <button type="button" class="seg-btn" data-pane="formula">3. 수식 (KaTeX)</button>
         </div>
         <div class="seg-pane active" data-pane="sig">
+          <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
+            수명 분포 적합도 비교 (행을 클릭해 분포 전환)
+            ${helpTooltip('ALT는 가속 시간 스케일 모델(AFT)이므로 Weibull 2P · Lognormal 2P · Exponential 1P(β=1) 3종을 비교합니다.\n• AD 통계량은 다중 스트레스에서 단일 값이 정의되지 않아 제외했습니다.\n• BIC·-2LL은 3번 수식 탭 하단에서 참조값으로 확인할 수 있습니다.')}
+          </h4>
+          <div class="table-wrapper" style="margin-bottom:0.9rem">
+            <table class="compact-ci-table" data-export-table="alt-dist-comparison.csv">
+              <thead><tr>
+                <th>분포 (행 클릭으로 변경)</th>
+                <th>AICc ↓ ${helpTooltip('표본 수·파라미터 수를 보정한 적합도 지표(JMP 표준)입니다.\n• 낮을수록 더 적합합니다.\n• 1위와 ΔAICc < 2이면 통계적 우열이 미미하므로 물리적 고장 메커니즘(마모/절연=Weibull, 화학/확산=Lognormal)으로 결정하세요.')}</th>
+                <th>공통 형상 (β/σ)</th>
+                <th>평행성 p ${helpTooltip('각 분포의 스트레스별 형상모수 평행성 LRT p-value입니다. p ≥ 0.05 권장. (Exponential은 β=1 고정)')}</th>
+                <th>사용조건 B10 (${escHtml(altUnitShort)})</th>
+              </tr></thead>
+              <tbody>${cmp.comparison.map(c => {
+                const isSel = c.dist === result.distribution;
+                const dLbl = altDistNames[c.dist] || c.dist;
+                const pTxt = c.parallelismP !== null && Number.isFinite(c.parallelismP)
+                  ? (c.parallelismP < 0.0001 ? '< 0.0001' : c.parallelismP.toFixed(4))
+                  : (c.dist === 'exponential' ? '고정 (β=1)' : '—');
+                return `<tr class="js-alt-pick-dist${isSel ? ' row-selected' : ''}" data-dist="${escHtml(c.dist)}" style="cursor:pointer">
+                  <td class="nowrap-cell"><strong>${escHtml(dLbl)}</strong>${c.best ? ' <span class="badge-star">최적</span>' : ''}${isSel ? ' <span class="badge-sel">선택</span>' : ''}</td>
+                  <td class="nowrap-cell">${Number.isFinite(c.aicc) ? c.aicc.toFixed(2) : '—'}</td>
+                  <td class="nowrap-cell">${escHtml(c.shapeLabel)}</td>
+                  <td class="nowrap-cell">${pTxt}</td>
+                  <td class="nowrap-cell">${c.b10 && Number.isFinite(c.b10) ? fmtInt(c.b10) : '—'}</td>
+                </tr>`;
+              }).join('')}</tbody>
+            </table>
+          </div>
+
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
             <h4 class="chart-title" style="margin:0;display:inline-flex;align-items:center;gap:0.3rem">
               스트레스 수준별 확률지 (${shapeSym} 평행성 · 사용조건 외삽)
@@ -1592,6 +1638,12 @@ function renderALTAnalysis(body, ctx) {
         </div>
         <div class="seg-pane" data-pane="formula">
           <div class="formula-section">${formulaHtml}</div>
+          <p class="muted-text" style="font-size:0.76rem;margin-top:0.65rem">
+            참조 적합도 (${escHtml(altDistName)}):
+            <strong>AICc</strong> = ${Number.isFinite(result.aicc) ? result.aicc.toFixed(2) : '—'} ·
+            <strong>BIC</strong> = ${Number.isFinite(result.bic) ? result.bic.toFixed(2) : '—'} ·
+            <strong>-2LL</strong> = ${Number.isFinite(result.minus2ll) ? result.minus2ll.toFixed(2) : '—'}
+          </p>
         </div>
         <div style="margin-top:0.85rem;display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap">
           <button type="button" id="alt-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>
@@ -1638,6 +1690,16 @@ function renderALTAnalysis(body, ctx) {
           resEl.querySelector('#alt-prob-chart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         });
       });
+      resEl.querySelectorAll('.js-alt-pick-dist').forEach(tr => {
+        tr.addEventListener('click', () => {
+          const picked = tr.dataset.dist;
+          if (!picked || picked === result.distribution) return;
+          localState.altDist = picked;
+          const selEl = body.querySelector('#alt-dist');
+          if (selEl) selEl.value = picked;
+          run();
+        });
+      });
 
       resEl.querySelector('#alt-to-rbd')?.addEventListener('click', () => {
         if (!result.useCondition) {
@@ -1655,6 +1717,12 @@ function renderALTAnalysis(body, ctx) {
           }
           block.eta = result.useCondition.etaOrMedian;
           block.beta = result.beta;
+        } else if (result.distribution === 'exponential') {
+          if (!Number.isFinite(result.useCondition.etaOrMedian) || result.useCondition.etaOrMedian <= 0) {
+            showToast('추정된 사용 조건 MTTF 값이 유효하지 않아 RBD에 추가할 수 없습니다.');
+            return;
+          }
+          block.mttf = result.useCondition.etaOrMedian;
         } else {
           if (!Number.isFinite(result.useCondition.locationLog)) {
             showToast('추정된 사용 조건 μ 값이 유효하지 않아 RBD에 추가할 수 없습니다.');

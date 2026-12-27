@@ -30,7 +30,7 @@ import {
   calcAcceleratedFIT,
   calcMissionProfileAF,
 } from '../js/engines/acceleration.js';
-import { fitALT } from '../js/engines/alt-analysis.js';
+import { fitALT, compareALTDistributions } from '../js/engines/alt-analysis.js';
 import {
   analyze,
   compareGroups,
@@ -1552,6 +1552,20 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
       Number.isFinite(g.freeShape) && g.freeShape > 0
     ),
     JSON.stringify(altSameBeta.probPlotGroups)
+  );
+
+  const altCmp = compareALTDistributions([
+    { stressValues: [85], failures: [800, 950, 1100, 1250, 1400, 1550], censored: [] },
+    { stressValues: [125], failures: [80, 95, 110, 125, 140, 155], censored: [] },
+  ], [{ name: '온도', type: 'reciprocal_k', useVal: 55 }], { distribution: 'auto', confidence: 0.95 });
+  check('P2-08: compareALTDistributions 3종 적합·AICc 정렬·best 지정·Exponential β=1 고정',
+    altCmp.comparison.length === 3 &&
+    altCmp.comparison[0].best === true &&
+    altCmp.comparison[0].aicc <= altCmp.comparison[1].aicc &&
+    altCmp.comparison[1].aicc <= altCmp.comparison[2].aicc &&
+    altCmp.resultsByDist.exponential?.beta === 1 &&
+    Number.isFinite(altCmp.resultsByDist.exponential?.useCondition?.bxLife?.B10?.estimate),
+    JSON.stringify(altCmp.comparison)
   );
 }
 
