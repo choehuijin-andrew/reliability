@@ -293,6 +293,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   if (payload?.model) localState.model = payload.model;
   if (payload?.fromSuccessRun) {
     const f = payload.fromSuccessRun;
+    localState.handoffWarning = null;
     if (Number.isFinite(f.n) && f.n >= 1) localState.nSample = Math.round(f.n);
     if (Number.isFinite(f.confidence) && f.confidence > 0 && f.confidence < 100) localState.confidence = f.confidence;
     if (Number.isFinite(f.allowedFailures) && f.allowedFailures >= 0) localState.allowedFailures = Math.round(f.allowedFailures);
@@ -303,6 +304,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   }
   if (payload?.fromRbd) {
     const f = payload.fromRbd;
+    localState.handoffWarning = null;
     if (Number.isFinite(f.beta) && f.beta > 0) localState.beta = parseFloat(f.beta.toFixed(2));
     if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.targetLife = formatHandoffLife(f.targetLife);
     localState.bxPercent = 10;
@@ -311,6 +313,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   }
   if (payload?.fromADT) {
     const f = payload.fromADT;
+    localState.handoffWarning = null;
     localState.model = f.model || 'arrhenius';
     if (Number.isFinite(f.ea) && f.ea > 0) localState.ea = parseFloat(f.ea.toFixed(4));
     if (Number.isFinite(f.nPower) && f.nPower > 0) localState.nPower = parseFloat(f.nPower.toFixed(4));
@@ -1043,6 +1046,7 @@ function renderDesign(body, ctx) {
   });
   body.querySelector('#acc-open-guide').addEventListener('click', () => {
     openPresetModal(localState.model, (vals) => {
+      localState.handoffWarning = null;
       Object.assign(localState, vals);
       renderDesign(body, ctx);
       showToast('표준 파라미터를 적용했습니다.');
@@ -1264,11 +1268,11 @@ function renderALTAnalysis(body, ctx) {
     });
     const pCount = localState.altStresses.length;
     const stressWidths = localState.altStresses.map(s =>
-      Math.max(pCount >= 2 ? 66 : 76, Math.min(96, String(s?.name || '').length * 10 + 18))
+      Math.max(pCount >= 3 ? 60 : (pCount >= 2 ? 66 : 76), Math.min(96, String(s?.name || '').length * 10 + 18))
     );
     const colWidths = isInt
-      ? [...stressWidths, 62, 74, 48, 48]
-      : [...stressWidths, 68, 52, 48, 48];
+      ? [...stressWidths, 62, 76, 48, 48]
+      : [...stressWidths, 68, 58, 48, 48];
     _altHot = new window.Handsontable(el, {
       data: norm,
       colHeaders,

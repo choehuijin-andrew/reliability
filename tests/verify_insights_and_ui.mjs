@@ -1103,8 +1103,8 @@ restorePlanSnap(planSnapBad);
 const planSnapAfter = getPlanSnap();
 const expSrcCheck = fs.readFileSync('js/insights/explainer.js', 'utf8');
 const altEngSrcCheck = fs.readFileSync('js/engines/alt-analysis.js', 'utf8');
-const noDupPEq = !/p\s*=\s*<\s*0\.0001|p\s*=\s*\$\{[^}]*\?\s*'<\s*0\.0001'/i.test(
-  expSrcCheck + warViewSrc + accViewSrc + degSrc
+const noDupPEq = !/p\s*=\s*<\s*0\.0001|p\s*=\s*\$\{[^}]*\?\s*'<\s*0\.0001'|p\s*=\s*\$\{\s*fmtP\(/i.test(
+  expSrcCheck + warViewSrc + accViewSrc + degSrc + planViewSrc
 );
 check('v3.4.1 checks: Set crash guard, ALT factor label, RBD CCF span & modal, AQL ceil, no p=<0.0001, date CSV, invalid draft guard',
   !('invalidCellCoords' in anaSnapAfter) &&
@@ -1118,6 +1118,17 @@ check('v3.4.1 checks: Set crash guard, ALT factor label, RBD CCF span & modal, A
   warViewSrc.includes('js-ship-csv') && warViewSrc.includes('js-ret-csv') &&
   noDupPEq,
   JSON.stringify({ hasInv: 'invalidCellCoords' in anaSnapAfter, planSr: planSnapAfter.sr, noDupPEq })
+);
+
+check('v3.4.2 checks: handoffWarning reset, ALT F/C width, A/B fmtPEq, destructive pseudo-failure disclaimer',
+  (accViewSrc.match(/localState\.handoffWarning = null;/g) || []).length >= 7 &&
+  accViewSrc.includes('pCount >= 3 ? 60') &&
+  accViewSrc.includes('[...stressWidths, 68, 58, 48, 48]') &&
+  planViewSrc.includes('const fmtPEq =') &&
+  degSrc.includes('isDestructive: true') &&
+  !('handoffNote' in anaSnapAfter) &&
+  anaViewSrc.includes('id="ana-handoff-note"') &&
+  anaViewSrc.includes('id="ana-handoff-note-close"')
 );
 
 console.log('\n==========================================');

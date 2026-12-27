@@ -2012,7 +2012,7 @@ function renderDestructive(body, ctx) {
         if (!w) { showToast('유효한 B10/B50 수명이 없어 수명 분석으로 보낼 수 없습니다.'); return; }
         const probs = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95];
         const rows = probs.map(p => [Number((w.eta * Math.pow(-Math.log(1 - p), 1 / w.beta)).toFixed(2)), 'F', 1, false]);
-        ctx.navigateTo('analysis', 'input', { fromDegradation: { rows, sourceLabel: '파괴 열화 대표 분위수(10점)' } });
+        ctx.navigateTo('analysis', 'input', { fromDegradation: { rows, sourceLabel: '파괴 열화 대표 분위수(10점)', isDestructive: true } });
       });
 
       const redrawPaths = () => Charts.drawDestructivePaths('dest-path-chart', res, unit, {

@@ -1158,6 +1158,7 @@ function renderABTest(body, ctx) {
   });
 
   const fmtP = (p) => (Number.isFinite(p) ? (p < 0.0001 ? '< 0.0001' : p.toFixed(4)) : '—');
+  const fmtPEq = (p, prefix = 'p') => (!Number.isFinite(p) ? `${prefix} = —` : (p < 0.0001 ? `${prefix} < 0.0001` : `${prefix} = ${p.toFixed(4)}`));
   const fmtRatio = (v) => (!Number.isFinite(v) ? (v === Infinity ? '∞' : '—') : `${v.toFixed(3)}배`);
 
   const run = (autoScroll = false) => {
@@ -1167,7 +1168,6 @@ function renderABTest(body, ctx) {
     try {
       const confPct = parseFloat(body.querySelector('#ab-conf').value);
       assertPercentOpen(confPct, '신뢰수준(C)');
-      localState.ab.conf = confPct;
       const confidence = confPct / 100;
 
       if (localState.ab.mode !== 'poisson') {
@@ -1175,8 +1175,8 @@ function renderABTest(body, ctx) {
         const n1 = Number(body.querySelector('#ab-n1').value);
         const x2 = Number(body.querySelector('#ab-x2').value);
         const n2 = Number(body.querySelector('#ab-n2').value);
-        Object.assign(localState.ab, { x1, n1, x2, n2 });
         const r = compareTwoProportions({ x1, n1, x2, n2, confidence });
+        Object.assign(localState.ab, { conf: confPct, x1, n1, x2, n2 });
         const verdictBadge = r.verdict === 'improved'
           ? '<span class="goal-badge goal-pass">통계적 개선 유의 (B &lt; A)</span>'
           : r.verdict === 'worsened'
@@ -1184,10 +1184,10 @@ function renderABTest(body, ctx) {
           : '<span class="goal-badge goal-warn">유의차 미확정 (우연 범위)</span>';
         const mainMethod = r.methodUsed === 'fisher_exact' ? "Fisher's Exact (소표본 자동)" : 'Wald Z-검정 (대표본)';
         const headline = r.verdict === 'improved'
-          ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%) 대비 ${Math.abs(r.reductionPct ?? 0).toFixed(1)}% 유의하게 감소했습니다 (p = ${fmtP(r.pValue)}).`
+          ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%) 대비 ${Math.abs(r.reductionPct ?? 0).toFixed(1)}% 유의하게 감소했습니다 (${fmtPEq(r.pValue)}).`
           : r.verdict === 'worsened'
-          ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%)보다 유의하게 높습니다 (p = ${fmtP(r.pValue)}).`
-          : `불량률 차이(${(r.diff * 100).toFixed(2)}%p)는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (p = ${fmtP(r.pValue)}).`;
+          ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%)보다 유의하게 높습니다 (${fmtPEq(r.pValue)}).`
+          : `불량률 차이(${(r.diff * 100).toFixed(2)}%p)는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (${fmtPEq(r.pValue)}).`;
         const formulaHtml = formulaStep('2-표본 불량률 Z-검정 & Fisher 초기하 정확 검정', `Z = \\frac{\\hat{p}_2 - \\hat{p}_1}{\\sqrt{\\hat{p}(1-\\hat{p})(\\frac{1}{n_1}+\\frac{1}{n_2})}}, \\quad \\hat{p} = \\frac{x_1+x_2}{n_1+n_2}`);
         resEl.innerHTML = `
           <div class="glass-card">
@@ -1205,12 +1205,12 @@ function renderABTest(body, ctx) {
               headline,
               implications: [
                 `차이(B−A) = ${(r.diff * 100).toFixed(2)}%p (${confPct}% CI: ${(r.diffCI[0] * 100).toFixed(2)}%p ~ ${(r.diffCI[1] * 100).toFixed(2)}%p).`,
-                `Fisher's Exact 양측 p = ${fmtP(r.pFisher)} / Wald Z = ${r.zStat.toFixed(3)} (p = ${fmtP(r.pWald)}). 최소 기대빈도 = ${r.minExpected.toFixed(2)}.`,
+                `Fisher's Exact 양측 ${fmtPEq(r.pFisher)} / Wald Z = ${r.zStat.toFixed(3)} (${fmtPEq(r.pWald)}). 최소 기대빈도 = ${r.minExpected.toFixed(2)}.`,
               ],
               risks: [r.methodUsed === 'fisher_exact'
                 ? { level: 'info', title: '소표본 정확 검정 적용', detail: `최소 기대빈도(${r.minExpected.toFixed(2)})가 5 미만이므로 대표본 근사 대신 Fisher's Exact p-value를 주 판정 기준으로 사용했습니다.` }
                 : { level: 'ok', title: '대표본 근사 조건 충족', detail: `최소 기대빈도(${r.minExpected.toFixed(2)}) ≥ 5로 Wald Z와 Fisher's Exact 결과가 일관됩니다.` }],
-              reportText: `[A/B 불량률 유의성 검정] ${headline} | A=${r.x1}/${r.n1} (${(r.p1 * 100).toFixed(2)}%), B=${r.x2}/${r.n2} (${(r.p2 * 100).toFixed(2)}%), Fisher p=${fmtP(r.pFisher)}, Wald p=${fmtP(r.pWald)}`,
+              reportText: `[A/B 불량률 유의성 검정] ${headline} | A=${r.x1}/${r.n1} (${(r.p1 * 100).toFixed(2)}%), B=${r.x2}/${r.n2} (${(r.p2 * 100).toFixed(2)}%), ${fmtPEq(r.pFisher, 'Fisher p')}, ${fmtPEq(r.pWald, 'Wald p')}`,
             }, 'ab-prop')}
             <div class="table-wrapper" style="margin-top:0.8rem">
               <table class="compact-ci-table" data-export-table="planning-ab-test.csv">
@@ -1235,8 +1235,8 @@ function renderABTest(body, ctx) {
         const T1 = Number(body.querySelector('#ab-T1').value);
         const k2 = Number(body.querySelector('#ab-k2').value);
         const T2 = Number(body.querySelector('#ab-T2').value);
-        Object.assign(localState.ab, { k1, T1, k2, T2 });
         const r = compareTwoPoissonRates({ k1, T1, k2, T2, confidence });
+        Object.assign(localState.ab, { conf: confPct, k1, T1, k2, T2 });
         const verdictBadge = r.verdict === 'improved'
           ? '<span class="goal-badge goal-pass">MTBF 개선 유의 (λ₂ &lt; λ₁)</span>'
           : r.verdict === 'worsened'
@@ -1244,10 +1244,10 @@ function renderABTest(body, ctx) {
           : '<span class="goal-badge goal-warn">유의차 미확정 (우연 범위)</span>';
         const fmtMtbf = (v) => (Number.isFinite(v) ? `${fmtInt(v)} ${unitShort}` : `∞ (0건)`);
         const headline = r.verdict === 'improved'
-          ? `개선(B) 고장률(${(r.rate2 * 1e9).toFixed(0)} FIT)이 기존(A)(${(r.rate1 * 1e9).toFixed(0)} FIT) 대비 유의하게 낮습니다 (Exact p = ${fmtP(r.pExact)}).`
+          ? `개선(B) 고장률(${(r.rate2 * 1e9).toFixed(0)} FIT)이 기존(A)(${(r.rate1 * 1e9).toFixed(0)} FIT) 대비 유의하게 낮습니다 (${fmtPEq(r.pExact, 'Exact p')}).`
           : r.verdict === 'worsened'
-          ? `개선(B) 고장률(${(r.rate2 * 1e9).toFixed(0)} FIT)이 기존(A)(${(r.rate1 * 1e9).toFixed(0)} FIT)보다 유의하게 높습니다 (Exact p = ${fmtP(r.pExact)}).`
-          : `두 조건의 고장률/MTBF 차이는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (Exact p = ${fmtP(r.pExact)}).`;
+          ? `개선(B) 고장률(${(r.rate2 * 1e9).toFixed(0)} FIT)이 기존(A)(${(r.rate1 * 1e9).toFixed(0)} FIT)보다 유의하게 높습니다 (${fmtPEq(r.pExact, 'Exact p')}).`
+          : `두 조건의 고장률/MTBF 차이는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (${fmtPEq(r.pExact, 'Exact p')}).`;
         const formulaHtml = formulaStep('2-표본 포아송 고장률 조건부 정확 이항 검정', `k_2 \\mid (k_1+k_2=K) \\sim \\text{Binomial}\\!\\left(K,\\; \\pi_0 = \\frac{T_2}{T_1+T_2}\\right)`);
         resEl.innerHTML = `
           <div class="glass-card">
@@ -1258,7 +1258,7 @@ function renderABTest(body, ctx) {
             ${renderMetricStrip([
               { label: '기존(A) MTBF', value: fmtMtbf(r.mtbf1), sub: `${r.k1}건 / ${fmtInt(r.T1)}${unitShort}` },
               { label: '개선(B) MTBF', value: fmtMtbf(r.mtbf2), sub: `${r.k2}건 / ${fmtInt(r.T2)}${unitShort}`, tone: r.verdict === 'improved' ? 'success' : (r.verdict === 'worsened' ? 'danger' : undefined) },
-              { label: '조건부 정확 p-value', value: fmtP(r.pExact), sub: `Wald p = ${fmtP(r.pWald)}`, tone: r.significant ? 'accent' : 'warning' },
+              { label: '조건부 정확 p-value', value: fmtP(r.pExact), sub: fmtPEq(r.pWald, 'Wald p'), tone: r.significant ? 'accent' : 'warning' },
               { label: 'MTBF 배수 (B/A)', value: fmtRatio(r.mtbfRatio), sub: `${confPct}% CI: ${fmtRatio(r.mtbfRatioCI[0])} ~ ${fmtRatio(r.mtbfRatioCI[1])}` },
             ])}
             ${renderInsightCard({
@@ -1268,7 +1268,7 @@ function renderABTest(body, ctx) {
                 `지수분포(형상모수 β=1, 일정 고장률) 가정 기반이므로 마모고장형(β>1) 데이터는 수명 분석의 '다중 그룹 비교(Log-Rank/LRT)'를 사용하세요.`,
               ],
               risks: [{ level: 'info', title: '일정 고장률(지수분포) 가정', detail: '마모 또는 초기결함이 지배적인 제품은 시간 노출(T₁, T₂)만으로 비교하면 왜곡될 수 있습니다.' }],
-              reportText: `[A/B 고장률(MTBF) 유의성 검정] ${headline} | A=${r.k1}F/${fmtInt(r.T1)}${unitShort}, B=${r.k2}F/${fmtInt(r.T2)}${unitShort}, Exact p=${fmtP(r.pExact)}, λ2/λ1=${fmtRatio(r.rateRatio)}`,
+              reportText: `[A/B 고장률(MTBF) 유의성 검정] ${headline} | A=${r.k1}F/${fmtInt(r.T1)}${unitShort}, B=${r.k2}F/${fmtInt(r.T2)}${unitShort}, ${fmtPEq(r.pExact, 'Exact p')}, λ2/λ1=${fmtRatio(r.rateRatio)}`,
             }, 'ab-poisson')}
             <div class="table-wrapper" style="margin-top:0.8rem">
               <table class="compact-ci-table" data-export-table="planning-ab-test.csv">

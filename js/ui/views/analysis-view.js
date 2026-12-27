@@ -313,6 +313,7 @@ const localState = {
   condT0: null,
   condDeltaT: null,
   invalidCellCoords: new Set(),
+  handoffNote: null,
   burnInWarranty: null,
   burnInAF: 1,
   burnInFixedCost: 0,
@@ -678,7 +679,7 @@ const ALL_BUFFER_KEYS = ['standard', 'interval', 'group', 'group_interval', 'com
 
 export function getSessionSnapshot() {
   flushGrid();
-  const { result, weibayesResult, groupResult, competingResult, rowsByType, invalidCellCoords, ...rest } = localState;
+  const { result, weibayesResult, groupResult, competingResult, rowsByType, invalidCellCoords, handoffNote, ...rest } = localState;
   const copiedByType = {};
   for (const k of ALL_BUFFER_KEYS) {
     const arr = rowsByType?.[k] || createEmptyRows(k);
@@ -694,9 +695,10 @@ export function getSessionSnapshot() {
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { result, weibayesResult, groupResult, competingResult, rawRows, rowsByType, invalidCellCoords, ...rest } = snap;
+  const { result, weibayesResult, groupResult, competingResult, rawRows, rowsByType, invalidCellCoords, handoffNote, ...rest } = snap;
   Object.assign(localState, rest);
   localState.invalidCellCoords = new Set();
+  localState.handoffNote = null;
   localState.confidence = clampConfidence(localState.confidence);
   localState.ciSided = localState.ciSided === 'one_lower' ? 'one_lower' : 'two';
   localState.groupFormat = localState.groupFormat === 'interval' ? 'interval' : 'standard';
@@ -845,6 +847,9 @@ export function mountAnalysisView(container, ctx, subTab = null, payload = null)
     localState.rowsByType.standard = copied;
     localState.rawRows = copied;
     localState.subTab = 'input';
+    localState.handoffNote = (handoff.isDestructive || /파괴 열화|분위수/.test(handoff.sourceLabel || ''))
+      ? '파괴 열화 분포에서 추출한 대표 분위수 10점(의사 고장) 기반 근사 분석입니다. 점추정 곡선 탐색 및 타 분포 비교 참고용으로 활용하시고, 모수·가속 불확실성이 반영된 보수적 신뢰구간(CI)은 원 「열화 / ADT > 3. 파괴 열화」 탭 결과를 기준으로 해석하세요.'
+      : null;
     setTimeout(() => showToast(`${handoff.sourceLabel || '열화 분석'}에서 추정 수명 ${handoff.rows.length}건을 불러왔습니다.`), 80);
   }
   renderShell(container, ctx);
@@ -1604,7 +1609,15 @@ function renderInputTab(body, shellContainer, ctx) {
       `적합 후보 분포: ${r.comparison.length}종`,
     ]);
 
+    const handoffNoteHtml = localState.handoffNote
+      ? `<div class="info-box warning" id="ana-handoff-note" style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.65rem;margin-bottom:0.65rem;font-size:0.8rem">
+          <span><strong>안내 · 근사 데이터:</strong> ${escHtml(localState.handoffNote)}</span>
+          <button type="button" id="ana-handoff-note-close" class="btn btn-secondary btn-xs" style="flex-shrink:0">닫기</button>
+        </div>`
+      : '';
+
     sumEl.innerHTML = `
+      ${handoffNoteHtml}
       <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('sum-res', localState.confidence)}</div>
       ${renderMetricStrip([
         { label: '선택 분포', value: DIST_LABELS_SHORT[r.distribution] || r.distribution, sub: DIST_LABELS_SUB[r.distribution] || '', tone: 'accent' },
@@ -1670,6 +1683,10 @@ function renderInputTab(body, shellContainer, ctx) {
       const cIn = body.querySelector('#ana-conf');
       if (cIn) cIn.value = String(localState.confidence);
       run(false);
+    });
+    sumEl.querySelector('#ana-handoff-note-close')?.addEventListener('click', () => {
+      localState.handoffNote = null;
+      sumEl.querySelector('#ana-handoff-note')?.remove();
     });
     bindCommonInteractions(sumEl);
     initSegmentTabs(sumEl, (paneId) => {
@@ -1852,6 +1869,7 @@ function renderInputTab(body, shellContainer, ctx) {
       if (nextType === localState.inputType) return;
       flushGrid();
       destroyGrid();
+      localState.handoffNote = null;
       syncInputType(nextType);
       renderShell(shellContainer, ctx);
     });
@@ -1871,6 +1889,7 @@ function renderInputTab(body, shellContainer, ctx) {
     localState.rowsByType[getBufferKey(localState.inputType)] = empty;
     localState.rawRows = empty;
     localState.selectedDist = 'auto';
+    localState.handoffNote = null;
     resetGroupViewState();
     resetCalcTimeState();
     localState.isDirty = false;
@@ -1936,6 +1955,7 @@ function renderInputTab(body, shellContainer, ctx) {
     const sample = SAMPLES[key];
     if (!sample) return;
     localState.sampleKey = key;
+    localState.handoffNote = null;
     const copied = sample.rows.map(r => r.slice());
     localState.rowsByType[getBufferKey(localState.inputType)] = copied;
     localState.rawRows = copied;
@@ -1984,12 +2004,14 @@ function renderInputTab(body, shellContainer, ctx) {
         if (localState.dataMode === 'interval') {
           destroyGrid();
           syncInputType('standard');
+          localState.handoffNote = null;
           localState.rowsByType.standard = copy;
           localState.rawRows = copy;
           showToast(`${loadedCount}개 날짜 행을 ${effectiveDateUnit} 단위로 변환해 일반 수명 탭에 분석했습니다.${res.skippedCount > 0 ? ` (${res.skippedCount}행 스킵)` : ''}`);
           renderShell(shellContainer, ctx);
           return;
         }
+        localState.handoffNote = null;
         localState.rowsByType[getBufferKey(localState.inputType)] = copy;
         localState.rawRows = copy;
         resetCalcTimeState();
@@ -2026,6 +2048,7 @@ function renderInputTab(body, shellContainer, ctx) {
             }
           });
           localState.invalidCellCoords = badCoords;
+          localState.handoffNote = null;
           localState.rowsByType[getBufferKey(localState.inputType)] = copy;
           localState.rawRows = copy;
           resetGroupViewState();
@@ -2062,6 +2085,7 @@ function renderInputTab(body, shellContainer, ctx) {
       const { single } = toObservationRows(copy, localState.dataMode, localState.useGroups);
       const validCount = single.length;
       const droppedCount = copy.length - validCount;
+      localState.handoffNote = null;
       localState.rowsByType[getBufferKey(localState.inputType)] = copy;
       localState.rawRows = copy;
       resetGroupViewState();
