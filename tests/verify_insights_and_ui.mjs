@@ -1131,6 +1131,21 @@ check('v3.4.2 checks: handoffWarning reset, ALT F/C width, A/B fmtPEq, destructi
   anaViewSrc.includes('id="ana-handoff-note-close"')
 );
 
+const allRowHeightHits = [accViewSrc, anaViewSrc, degSrc, sysViewSrc, warViewSrc]
+  .reduce((acc, s) => acc + (s.match(/rowHeights:\s*getGridRowHeight\(\)/g) || []).length, 0);
+check('v3.4.3 mobile QA checks: CSS v16, scroll shadows (table & katex), wide-table hint, inputmode on conf bar, 7 Handsontable rowHeights',
+  indexHtml.includes('css/main.css?v=16') &&
+  (cssSrc.match(/background-attachment:\s*local,\s*local,\s*scroll,\s*scroll;/g) || []).length >= 1 &&
+  cssSrc.includes('.table-wrapper,\n  .katex-display {') &&
+  cssSrc.includes('.table-scroll-hint.is-visible') &&
+  compSrc.includes('function syncTableScrollHints(') &&
+  compSrc.includes('export function getGridRowHeight()') &&
+  compSrc.includes('window.innerWidth <= 768) ? 36 : 24') &&
+  compSrc.includes('inputmode="decimal" id="${escHtml(idPrefix)}-conf"') &&
+  allRowHeightHits === 7,
+  JSON.stringify({ allRowHeightHits })
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

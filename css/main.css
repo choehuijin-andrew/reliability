@@ -1752,12 +1752,33 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
     text-align: center;
     padding: 0.45rem 0.5rem;
   }
-  .table-wrapper {
-    background-image: linear-gradient(to left, rgba(148, 163, 184, 0.16), transparent 18px);
-    background-position: right center;
+  .table-wrapper,
+  .katex-display {
+    background-image:
+      linear-gradient(to right, var(--bg-secondary), var(--bg-secondary)),
+      linear-gradient(to right, var(--bg-secondary), var(--bg-secondary)),
+      linear-gradient(to right, rgba(15, 23, 42, 0.14), rgba(15, 23, 42, 0)),
+      linear-gradient(to left, rgba(15, 23, 42, 0.22), rgba(15, 23, 42, 0));
+    background-position: left center, right center, left center, right center;
     background-repeat: no-repeat;
-    background-size: 18px 100%;
-    background-attachment: local;
+    background-size: 20px 100%, 20px 100%, 14px 100%, 18px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+  [data-theme="black"] .table-wrapper,
+  [data-theme="black"] .katex-display {
+    background-image:
+      linear-gradient(to right, var(--bg-secondary), var(--bg-secondary)),
+      linear-gradient(to right, var(--bg-secondary), var(--bg-secondary)),
+      linear-gradient(to right, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)),
+      linear-gradient(to left, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0));
+  }
+  .table-scroll-hint.is-visible {
+    display: flex;
+    justify-content: flex-end;
+    font-size: 0.72rem;
+    color: var(--text-tertiary);
+    margin-bottom: 0.2rem;
+    letter-spacing: -0.01em;
   }
   .war-sticky-first th:first-child,
   .war-sticky-first td:first-child,
@@ -1768,6 +1789,10 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
     background: var(--bg-secondary);
     z-index: 2;
   }
+}
+
+.table-scroll-hint {
+  display: none;
 }
 
 .ana-action-grid {
@@ -3169,5 +3194,9 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
 
   .table-wrapper {
     overflow: visible !important;
+  }
+
+  .table-scroll-hint {
+    display: none !important;
   }
 }

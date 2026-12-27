@@ -386,6 +386,7 @@ export function initSegmentTabs(root, onActivate = null) {
         scope.querySelectorAll(':scope > .seg-pane').forEach(p => {
           p.classList.toggle('active', p.dataset.pane === paneId);
         });
+        syncTableScrollHints(scope);
         if (typeof onActivate === 'function') onActivate(paneId);
       });
     });
@@ -553,6 +554,7 @@ export function bindCommonInteractions(root) {
     renderKaTeX(root);
   }
   attachTableExportTools(root);
+  syncTableScrollHints(root);
   root.querySelectorAll('.compact-menu .menu-item').forEach(item => {
     item.addEventListener('click', () => {
       const det = item.closest('.compact-menu');
@@ -650,6 +652,31 @@ export function openPasteModal({ title, placeholder, onApply }) {
   modal.querySelector('.paste-area').focus();
 }
 
+export function getGridRowHeight() {
+  return (typeof window !== 'undefined' && window.innerWidth <= 768) ? 36 : 24;
+}
+
+function syncTableScrollHints(root) {
+  if (!root || typeof window === 'undefined') return;
+  const update = () => {
+    root.querySelectorAll('.table-wrapper').forEach(wrap => {
+      const parent = wrap.parentElement;
+      if (!parent) return;
+      let hint = wrap.previousElementSibling;
+      if (!hint || !hint.classList.contains('table-scroll-hint')) {
+        hint = document.createElement('div');
+        hint.className = 'table-scroll-hint';
+        hint.textContent = '← 좌우로 밀어 보기 →';
+        parent.insertBefore(hint, wrap);
+      }
+      const isOverflowing = wrap.clientWidth > 0 && wrap.scrollWidth > wrap.clientWidth + 4;
+      hint.classList.toggle('is-visible', isOverflowing);
+    });
+  };
+  if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(update);
+  else update();
+}
+
 /**
  * 결과 카드 상단 공통 인라인 신뢰수준 빠른 전환 바
  */
@@ -660,7 +687,7 @@ export function renderConfidenceBar(idPrefix, currentConf) {
       ${[90, 95, 99].map(v => `<button type="button" class="btn btn-secondary btn-xs js-conf-preset${Math.abs(currentConf - v) < 0.01 ? ' active-preset' : ''}" data-conf="${v}">${v}%</button>`).join('')}
     </div>
     <div class="input-with-unit" style="width:82px">
-      <input type="number" id="${escHtml(idPrefix)}-conf" value="${currentConf}" min="50" max="99.9" step="0.5" style="height:30px;padding:0.2rem 1.7rem 0.2rem 0.45rem;font-size:0.8rem">
+      <input type="number" inputmode="decimal" id="${escHtml(idPrefix)}-conf" value="${currentConf}" min="50" max="99.9" step="0.5" style="height:30px;padding:0.2rem 1.7rem 0.2rem 0.45rem;font-size:0.8rem">
       <span class="input-unit" style="font-size:0.75rem;right:0.4rem">%</span>
     </div>
   </div>`;
