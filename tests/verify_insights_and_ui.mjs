@@ -1037,6 +1037,36 @@ check('Phase 2 (v3.1.0) UI static wiring checks across 5 views',
   planViewSrc.includes('ab_test') && planViewSrc.includes('compareTwoProportions') && planViewSrc.includes('compareTwoPoissonRates')
 );
 
+check('v3.2.0 P2 checks: CSV exports, Warranty badge & date modal, KPI units, 4 new handoffs, invalid cell highlight, CSS polish',
+  planViewSrc.includes('planning-success-run.csv') &&
+  planViewSrc.includes('planning-ltpd.csv') &&
+  planViewSrc.includes('planning-weibull-bx.csv') &&
+  planViewSrc.includes('planning-ltfr.csv') &&
+  planViewSrc.includes('planning-ab-test.csv') &&
+  planViewSrc.includes('sr-to-acc') &&
+  planViewSrc.includes('aql-multi-to-ltpd') &&
+  planViewSrc.includes('pct1kh.toPrecision(5)') &&
+  accViewSrc.includes('acceleration-design-summary.csv') &&
+  accViewSrc.includes('acc-to-burnin') &&
+  accViewSrc.includes('payload?.fromSuccessRun') &&
+  accViewSrc.includes('payload?.fromRbd') &&
+  accViewSrc.includes('종료 (*=중단)') &&
+  warViewSrc.includes('warranty-distribution-comparison.csv') &&
+  warViewSrc.includes('warranty-sensitivity.csv') &&
+  warViewSrc.includes('warranty-batch-heatmap.csv') &&
+  warViewSrc.includes('적용 분포:') &&
+  warViewSrc.includes('war-date-preview') &&
+  warViewSrc.includes('js-fill-sample') &&
+  anaViewSrc.includes('ht-invalid-cell') &&
+  anaViewSrc.includes('payload?.fromAcceleration?.af') &&
+  anaViewSrc.includes('fmtNum(r.mttf, 1)} ${unitShort}') &&
+  degSrc.includes('dest-to-rbd') &&
+  degSrc.includes('dest-to-analysis') &&
+  sysViewSrc.includes('js-rbd-to-acc') &&
+  cssSrc.includes('.handsontable td.ht-invalid-cell') &&
+  cssSrc.includes('white-space: nowrap;\n  flex-shrink: 0;')
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

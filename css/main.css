@@ -1556,6 +1556,8 @@ select {
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .chart-toolbar button:hover {
   border-color: var(--border-color-hover);
@@ -1716,6 +1718,10 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
   }
   #tab-content {
     padding-bottom: 76px;
+  }
+  .btn-group-inline,
+  .rbd-block-head {
+    flex-wrap: wrap;
   }
   .ana-action-grid {
     display: grid !important;
@@ -2943,6 +2949,11 @@ code {
 }
 
 /* ── v2.4: 입력표 넓게 보기 토글 & 감사 메타 바 & 표준 지표 바 ── */
+.handsontable td.ht-invalid-cell {
+  background: rgba(239, 68, 68, 0.16) !important;
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+
 .grid-cols-1-2.grid-expanded {
   grid-template-columns: 1fr;
 }

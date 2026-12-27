@@ -1125,7 +1125,10 @@ function renderRbdTab(body, shellContainer, ctx) {
                     <td class="nowrap-cell">${(s.targetStageR * 100).toFixed(2)}%</td>
                     <td class="nowrap-cell">${fmtInt(s.currentUnitB10)}</td>
                     <td class="nowrap-cell"><strong>${fmtInt(s.targetUnitB10)}</strong></td>
-                    <td class="nowrap-cell"><button type="button" class="btn btn-secondary btn-xs js-rbd-to-wbx" data-idx="${idx}">Bx 계획 →</button></td>
+                    <td class="nowrap-cell">
+                      <button type="button" class="btn btn-secondary btn-xs js-rbd-to-wbx" data-idx="${idx}">Bx 계획 →</button>
+                      <button type="button" class="btn btn-secondary btn-xs js-rbd-to-acc" data-idx="${idx}">가속 설계 →</button>
+                    </td>
                   </tr>`).join('')}
                 </tbody>
               </table>
@@ -1164,6 +1167,19 @@ function renderRbdTab(body, shellContainer, ctx) {
               beta: st.distribution === 'weibull' ? st.beta : 1.0,
               targetLife: st.targetUnitB10,
               bxPercent: 10,
+            },
+          });
+        });
+      });
+      resEl.querySelectorAll('.js-rbd-to-acc').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const st = res.stages[parseInt(btn.dataset.idx, 10)];
+          if (!st) return;
+          ctx.navigateTo('acceleration', 'design', {
+            fromRbd: {
+              name: st.name,
+              beta: st.distribution === 'weibull' ? st.beta : 1.0,
+              targetLife: st.targetUnitB10,
             },
           });
         });

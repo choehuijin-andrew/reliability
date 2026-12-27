@@ -121,7 +121,7 @@ const ALT_PRESETS = {
     label: 'Peck (온도 + 습도)',
     stresses: [
       { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
-      { name: '습도(%RH)', type: 'log', useVal: 60 },
+      { name: '습도(%)', type: 'log', useVal: 60 },
     ],
     rows: [
       [65, 70, 2800, 'F', 1], [65, 70, 3600, 'F', 1], [65, 70, 4400, 'F', 1],
@@ -147,7 +147,7 @@ const ALT_PRESETS = {
     label: 'GLL (3요인: 온도+습도+전압 · 커스텀)',
     stresses: [
       { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
-      { name: '습도(%RH)', type: 'log', useVal: 50 },
+      { name: '습도(%)', type: 'log', useVal: 50 },
       { name: '전압(V)', type: 'log', useVal: 5 },
     ],
     rows: [
@@ -283,6 +283,24 @@ export function restoreSessionSnapshot(snap) {
 export function mountAccelerationView(container, ctx, subTab = null, payload = null) {
   if (subTab === 'design' || subTab === 'analysis') localState.subTab = subTab;
   if (payload?.model) localState.model = payload.model;
+  if (payload?.fromSuccessRun) {
+    const f = payload.fromSuccessRun;
+    if (Number.isFinite(f.n) && f.n >= 1) localState.nSample = Math.round(f.n);
+    if (Number.isFinite(f.confidence) && f.confidence > 0 && f.confidence < 100) localState.confidence = f.confidence;
+    if (Number.isFinite(f.allowedFailures) && f.allowedFailures >= 0) localState.allowedFailures = Math.round(f.allowedFailures);
+    if (Number.isFinite(f.bxPercent) && f.bxPercent > 0 && f.bxPercent < 100) localState.bxPercent = f.bxPercent;
+    localState.goal = 'test_time';
+    localState.subTab = 'design';
+    setTimeout(() => showToast(`무고장 보증 조건(n=${localState.nSample}, C=${localState.confidence}%, c=${localState.allowedFailures})을 가속 시험 설계에 적용했습니다.`), 80);
+  }
+  if (payload?.fromRbd) {
+    const f = payload.fromRbd;
+    if (Number.isFinite(f.beta) && f.beta > 0) localState.beta = parseFloat(f.beta.toFixed(2));
+    if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.targetLife = formatHandoffLife(f.targetLife);
+    localState.bxPercent = 10;
+    localState.subTab = 'design';
+    setTimeout(() => showToast(`RBD 배분 목표('${f.name || '블록'}' B10=${fmtInt(localState.targetLife)})를 가속 시험 설계에 적용했습니다.`), 80);
+  }
   if (payload?.fromADT) {
     const f = payload.fromADT;
     localState.model = f.model || 'arrhenius';
@@ -916,11 +934,28 @@ function renderDesign(body, ctx) {
           })()}
         </div>
         <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
+          <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <table class="compact-ci-table" data-export-table="acceleration-design-summary.csv">
+              <thead><tr><th>모델</th><th>AF</th><th>목표 B${localState.bxPercent} (${escHtml(effUnit)})</th><th>β / C / c</th><th>시료 수 (n)</th><th>${isCycleModel ? '필요 사이클' : `필요 시간 (${escHtml(effUnit)})`}</th></tr></thead>
+              <tbody><tr>
+                <td>${escHtml(model)}</td>
+                <td>${fmtNum(af, 2)}×</td>
+                <td>${fmtInt(dRes.goal === 'life' ? dRes.certifiedBxLife : localState.targetLife)}</td>
+                <td>${localState.beta} / ${localState.confidence}% / c=${localState.allowedFailures}</td>
+                <td>${dRes.goal === 'sample_size' ? (dRes.requiredSampleSize > 0 ? fmtInt(dRes.requiredSampleSize) : '초과') : fmtInt(localState.nSample)}</td>
+                <td><strong>${dRes.goal === 'test_time' ? fmtNum(dRes.requiredTestTime, 1) : fmtNum(localState.testTime, 1)}</strong></td>
+              </tr></tbody>
+            </table>
+          </div>
           <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, effUnit)}</div>
         </div>
+        ${(!isCycleModel && af > 1) ? `<div style="margin-top:0.85rem;display:flex;justify-content:flex-end"><button type="button" id="acc-to-burnin" class="btn btn-secondary btn-sm">이 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →</button></div>` : ''}
       `;
 
       bindCommonInteractions(detailArea);
+      detailArea.querySelector('#acc-to-burnin')?.addEventListener('click', () => {
+        ctx.navigateTo('analysis', 'burnin', { fromAcceleration: { af } });
+      });
       initSegmentTabs(detailArea, (paneId) => {
         localState.designPane = paneId;
         if (paneId === 'charts') Charts.resizeAll();
@@ -1182,7 +1217,7 @@ function renderALTAnalysis(body, ctx) {
     if (_altHot) { _altHot.destroy(); _altHot = null; }
     const isInt = localState.altDataMode === 'interval';
     const colHeaders = isInt
-      ? [...localState.altStresses.map(s => s.name), 'Start', 'End(*=중단)', '수량', '제외']
+      ? [...localState.altStresses.map(s => s.name), 'Start', '종료 (*=중단)', '수량', '제외']
       : [...localState.altStresses.map(s => s.name), '시간', 'F/C', '수량', '제외'];
     const cols = isInt
       ? [

@@ -312,6 +312,7 @@ const localState = {
   calcTimeMetric: 'F',
   condT0: null,
   condDeltaT: null,
+  invalidCellCoords: new Set(),
   burnInWarranty: null,
   burnInAF: 1,
   burnInFixedCost: 0,
@@ -805,8 +806,14 @@ export function mountAnalysisView(container, ctx, subTab = null, payload = null)
   let hasAnyResult = Boolean(
     localState.result || localState.groupResult || localState.competingResult || localState.weibayesResult
   );
+  if (payload?.fromAcceleration?.af && Number.isFinite(payload.fromAcceleration.af) && payload.fromAcceleration.af > 1) {
+    localState.burnInAF = Number(payload.fromAcceleration.af.toFixed(2));
+    if (hasAnyResult) localState.subTab = 'burnin';
+    else localState.subTab = 'input';
+    setTimeout(() => showToast(`가속 시험 설계 AF(${localState.burnInAF}×)를 번인 가속계수에 반영했습니다.${hasAnyResult ? '' : ' (데이터 분석 후 번인 탭에서 확인)'}`), 80);
+  }
   if (subTab && SUB_TABS.some(t => t.id === subTab)) {
-    localState.subTab = subTab;
+    if (!payload?.fromAcceleration?.af) localState.subTab = subTab;
   } else if (!hasAnyResult) {
     localState.subTab = 'input';
   }
@@ -1129,6 +1136,10 @@ function renderInputTab(body, shellContainer, ctx) {
       cells(row, col) {
         const inst = this.instance;
         const val = inst.getDataAtCell(row, exCol);
+        const isInv = localState.invalidCellCoords?.has(`${row},${col}`);
+        if (isInv && col !== exCol) {
+          return { className: 'ht-invalid-cell' };
+        }
         if (val === true && col !== exCol) {
           return { className: 'excluded-cell' };
         }
@@ -1137,6 +1148,9 @@ function renderInputTab(body, shellContainer, ctx) {
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
         notifyDraftDirty();
+        if (localState.invalidCellCoords?.size) {
+          for (const [r, c] of changes) localState.invalidCellCoords.delete(`${r},${c}`);
+        }
         if (changes.some(([, col]) => col === exCol)) {
           this.render();
         }
@@ -1592,11 +1606,11 @@ function renderInputTab(body, shellContainer, ctx) {
         { label: '선택 분포', value: DIST_LABELS_SHORT[r.distribution] || r.distribution, sub: DIST_LABELS_SUB[r.distribution] || '', tone: 'accent' },
         {
           label: `B10 (${Math.round(r.confidence * 100)}% ${r.ciSided === 'one_lower' ? '단측 ' : ''}${ciTag}${r.ciSided === 'one_lower' ? ' LCB' : ''})`,
-          value: b10 ? fmtNum(b10.estimate, 1) : '—',
+          value: b10 ? `${fmtNum(b10.estimate, 1)} ${unitShort}` : '—',
           tone: 'success',
           sub: b10 ? fmtBoundCell(b10.lower, b10.upper, 1, r.ciSided) : '',
         },
-        { label: 'MTTF', value: fmtNum(r.mttf, 1), sub: `F(MTTF) = ${fmtPct(r.mttfF, 1)}` },
+        { label: 'MTTF', value: `${fmtNum(r.mttf, 1)} ${unitShort}`, sub: `F(MTTF) = ${fmtPct(r.mttfF, 1)}` },
         { label: '데이터 구성', value: `${r.dataSummary.nFailures}F / ${r.dataSummary.nCensored}C` },
       ])}
       ${badgesBar}
@@ -1686,6 +1700,8 @@ function renderInputTab(body, shellContainer, ctx) {
         fromLife: {
           beta: r.params?.beta,
           targetLife: b10?.estimate,
+          confidence: localState.confidence,
+          testTime: Number.isFinite(b10?.estimate) && b10.estimate > 0 ? Math.round(b10.estimate) : undefined,
         },
       });
     });
@@ -1995,6 +2011,17 @@ function renderInputTab(body, shellContainer, ctx) {
           const { single } = toObservationRows(copy, localState.dataMode, localState.useGroups);
           const validCount = single.length;
           const droppedCount = copy.length - validCount;
+          const badCoords = new Set();
+          copy.forEach((row, rIdx) => {
+            if (row[exIdx] === true) return;
+            const c0 = row[0];
+            if (c0 === '' || c0 === null || c0 === undefined) return;
+            const tVal = parseNumericCell(c0);
+            if (!Number.isFinite(tVal) || (localState.dataMode === 'interval' ? tVal < 0 : tVal <= 0)) {
+              badCoords.add(`${rIdx},0`);
+            }
+          });
+          localState.invalidCellCoords = badCoords;
           localState.rowsByType[getBufferKey(localState.inputType)] = copy;
           localState.rawRows = copy;
           resetGroupViewState();

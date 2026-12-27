@@ -140,6 +140,12 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
     if (Number.isFinite(f.targetLife) && f.targetLife > 0) {
       localState.wbx.life = f.targetLife >= 10 ? Math.round(f.targetLife) : Number(f.targetLife.toPrecision(3));
     }
+    if (Number.isFinite(f.confidence) && f.confidence > 0 && f.confidence < 100) {
+      localState.wbx.conf = parseFloat(f.confidence.toFixed(1));
+    }
+    if (Number.isFinite(f.testTime) && f.testTime > 0) {
+      localState.wbx.time = f.testTime >= 10 ? Math.round(f.testTime) : Number(f.testTime.toPrecision(3));
+    }
     localState.subTab = 'weibull_bx';
   }
   if (payload?.fromGrowth && Number.isFinite(payload.fromGrowth.mtbf) && payload.fromGrowth.mtbf > 0) {
@@ -150,14 +156,14 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
       const pct1kh = lambda * 1000 * 100;
       if (pct1kh >= 0.05 && pct1kh <= 500) {
         localState.ltfr.unit = 'pct1kh';
-        localState.ltfr.fr = Number(pct1kh.toPrecision(3));
+        localState.ltfr.fr = Number(pct1kh.toPrecision(5));
       } else {
         localState.ltfr.unit = 'FIT';
         localState.ltfr.fr = Math.max(1, Math.round(lambda * 1e9));
       }
     } else {
       localState.ltfr.unit = 'perHour';
-      localState.ltfr.fr = Number(lambda.toPrecision(4));
+      localState.ltfr.fr = Number(lambda.toPrecision(5));
     }
     localState.subTab = 'ltfr';
     setTimeout(() => showToast(`Crow-AMSAA 달성 MTBF(${Math.round(payload.fromGrowth.mtbf).toLocaleString('ko-KR')}${curUnit === '시간' ? 'h' : curUnit})를 LTFR 목표 고장률에 반영했습니다.`), 80);
@@ -277,7 +283,7 @@ function renderSuccessRun(body, ctx) {
         </div>
         <div class="seg-pane" data-pane="detail">
           <div class="table-wrapper" style="margin-bottom:0.85rem">
-            <table>
+            <table data-export-table="planning-success-run.csv">
               <thead><tr><th>허용 고장수 (c)</th><th>필요 시료수 (n)</th></tr></thead>
               <tbody>${ncMatrix.map(row => `<tr${row.c === c ? ' class="row-selected"' : ''}>
                 <td>${row.c}</td><td><strong>${row.n > 0 ? fmtInt(row.n) : '한도 초과'}</strong></td>
@@ -286,7 +292,20 @@ function renderSuccessRun(body, ctx) {
           </div>
           <div class="formula-section">${steps}</div>
         </div>
+        <div style="margin-top:0.85rem;display:flex;justify-content:flex-end">
+          <button type="button" id="sr-to-acc" class="btn btn-secondary btn-sm">이 조건(n·C·R)으로 가속 시험 설계 →</button>
+        </div>
       `;
+      resEl.querySelector('#sr-to-acc')?.addEventListener('click', () => {
+        ctx.navigateTo('acceleration', 'design', {
+          fromSuccessRun: {
+            n,
+            confidence: C,
+            allowedFailures: c,
+            bxPercent: Math.max(0.1, Math.min(50, Number((100 - R).toFixed(2)))),
+          },
+        });
+      });
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
         if (paneId === 'chart') Charts.resizeAll();
@@ -371,6 +390,14 @@ function renderLTPD(body, ctx) {
           <div class="chart-container" style="height:260px"><canvas id="ltpd-oc-chart"></canvas></div>
         </div>
         <div class="seg-pane" data-pane="formula">
+          <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <table class="compact-ci-table" data-export-table="planning-ltpd.csv">
+              <thead><tr><th>LTPD (%)</th><th>소비자 위험 β (%)</th><th>허용 불량 c</th><th>Exact n</th><th>Poisson n (참고)</th></tr></thead>
+              <tbody><tr>
+                <td>${p}%</td><td>${beta}%</td><td>${c}</td><td><strong>${fmtInt(res.n)}</strong></td><td>${fmtInt(res.nPoisson)}</td>
+              </tr></tbody>
+            </table>
+          </div>
           <div class="formula-section">${steps}</div>
         </div>
       `;
@@ -489,6 +516,15 @@ function renderWeibullBx(body, ctx) {
           <div class="chart-container" style="height:260px"><canvas id="wbx-chart"></canvas></div>
         </div>
         <div class="seg-pane" data-pane="formula">
+          <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <table class="compact-ci-table" data-export-table="planning-weibull-bx.csv">
+              <thead><tr><th>β</th><th>목표 B${inputs.bxPercent} (${escHtml(unit)})</th><th>시험 시간 (${escHtml(unit)})</th><th>신뢰수준 C</th><th>c</th><th>Type-I n</th><th>Type-II n</th></tr></thead>
+              <tbody><tr>
+                <td>${inputs.beta}</td><td>${fmtInt(inputs.targetBxLife)}</td><td>${fmtInt(inputs.testTime)}</td><td>${conf}%</td><td>${inputs.allowedFailures}</td>
+                <td><strong>${res.nExactBinomial > 0 ? fmtInt(res.nExactBinomial) : '초과'}</strong></td><td>${fmtInt(res.nChi2Approx)}</td>
+              </tr></tbody>
+            </table>
+          </div>
           <div class="formula-section">${steps}</div>
         </div>
       `;
@@ -593,7 +629,10 @@ function renderLTFR(body, ctx) {
 
       const resEl = body.querySelector('#ltfr-result');
       const totalSub = isCalendarUnit ? `약 ${(res.totalTime / hoursPerUnit).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}` : '';
-      const mtbfSub = isCalendarUnit ? `약 ${(res.mtbf / hoursPerUnit).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}` : '';
+      const fitVal = !useRawUnit ? res.lambda * 1e9 : null;
+      const mtbfSub = isCalendarUnit
+        ? `약 ${(res.mtbf / hoursPerUnit).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}${fitVal !== null ? ` · ${fmtInt(fitVal)} FIT` : ''}`
+        : (fitVal !== null ? `등가 ${fmtInt(fitVal)} FIT` : '');
       const growthWarn = (localState.lastGrowthLink && Number(localState.lastGrowthLink.beta) >= 1)
         ? `<div class="info-box danger" style="margin-bottom:0.75rem"><strong>악화 추세(Crow-AMSAA β = ${Number(localState.lastGrowthLink.beta).toFixed(2)} ≥ 1) 연계 경고:</strong> LTFR은 고장률 일정(지수분포 β = 1)을 전제하므로, 고장률이 정체·증가하는 상태에서 연계된 목표 MTBF 결과는 <strong>참고용</strong>이며 공식 보증 판정에 직접 사용할 수 없습니다.</div>`
         : '';
@@ -606,6 +645,20 @@ function renderLTFR(body, ctx) {
           { label: '목표 MTBF', value: `${fmtInt(res.mtbf)}${escHtml(dispUnitShort)}`, sub: mtbfSub, tone: 'success' },
         ])}
         ${renderInsightCard(insight, 'ltfr')}
+        <div class="table-wrapper" style="margin-top:0.85rem">
+          <table class="compact-ci-table" data-export-table="planning-ltfr.csv">
+            <thead><tr><th>목표 고장률</th><th>등가 FIT</th><th>목표 MTBF (${escHtml(dispUnitShort)})</th><th>총 누적시간 (${escHtml(dispUnitShort)})</th><th>시험시간 (${escHtml(dispUnitShort)})</th><th>C / c</th><th>필요 n</th></tr></thead>
+            <tbody><tr>
+              <td>${fr} (${escHtml(frUnit)})</td>
+              <td>${fitVal !== null ? fmtInt(fitVal) : '—'}</td>
+              <td>${fmtInt(res.mtbf)}</td>
+              <td>${fmtInt(res.totalTime)}</td>
+              <td>${fmtInt(inputs.testTime)}</td>
+              <td>${conf}% / c=${c}</td>
+              <td><strong>${fmtInt(res.n)}</strong></td>
+            </tr></tbody>
+          </table>
+        </div>
         <div class="formula-section" style="margin-top:0.85rem">${steps}</div>
       `;
       bindCommonInteractions(resEl);
@@ -841,6 +894,16 @@ function renderAQL(body, ctx) {
             run();
           });
         });
+        if (ltpdSlot && multi.plans.length > 0) {
+          const strictPlan = multi.plans.reduce((a, b) => (b.effectiveN > a.effectiveN || (b.effectiveN === a.effectiveN && b.ac < a.ac) ? b : a));
+          ltpdSlot.innerHTML = `<button type="button" id="aql-multi-to-ltpd" class="btn btn-secondary" style="width:100%;margin-top:0.9rem">
+            최대 시료수 기준 소비자 위험(LTPD, β=10%) 역산 검증 →
+          </button>`;
+          ltpdSlot.querySelector('#aql-multi-to-ltpd').addEventListener('click', () => {
+            const ltpdPct = findLTPDForNC(strictPlan.effectiveN, strictPlan.ac, 0.10);
+            ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: strictPlan.effectiveN, c: strictPlan.ac, ltpdPct } });
+          });
+        }
         masterEl.innerHTML = `
           <details class="glossary-drawer glass-card" style="margin-top:0" open>
             <summary>
@@ -1120,6 +1183,18 @@ function renderABTest(body, ctx) {
                 : { level: 'ok', title: '대표본 근사 조건 충족', detail: `최소 기대빈도(${r.minExpected.toFixed(2)}) ≥ 5로 Wald Z와 Fisher's Exact 결과가 일관됩니다.` }],
               reportText: `[A/B 불량률 유의성 검정] ${headline} | A=${r.x1}/${r.n1} (${(r.p1 * 100).toFixed(2)}%), B=${r.x2}/${r.n2} (${(r.p2 * 100).toFixed(2)}%), Fisher p=${fmtP(r.pFisher)}, Wald p=${fmtP(r.pWald)}`,
             }, 'ab-prop')}
+            <div class="table-wrapper" style="margin-top:0.8rem">
+              <table class="compact-ci-table" data-export-table="planning-ab-test.csv">
+                <thead><tr><th>구분</th><th>불량/표본</th><th>불량률</th><th>차이(B-A)</th><th>Fisher p</th><th>Wald p</th><th>판정</th></tr></thead>
+                <tbody><tr>
+                  <td>비교</td><td>${r.x1}/${r.n1} vs ${r.x2}/${r.n2}</td>
+                  <td>${(r.p1 * 100).toFixed(2)}% vs ${(r.p2 * 100).toFixed(2)}%</td>
+                  <td>${(r.diff * 100).toFixed(2)}%p</td>
+                  <td>${fmtP(r.pFisher)}</td><td>${fmtP(r.pWald)}</td>
+                  <td>${r.significant ? (r.diff < 0 ? '개선' : '악화') : '유의차 없음'}</td>
+                </tr></tbody>
+              </table>
+            </div>
             <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
               <summary class="accordion-summary">검정 수식 보기 (KaTeX)</summary>
               <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
@@ -1166,6 +1241,18 @@ function renderABTest(body, ctx) {
               risks: [{ level: 'info', title: '일정 고장률(지수분포) 가정', detail: '마모 또는 초기결함이 지배적인 제품은 시간 노출(T₁, T₂)만으로 비교하면 왜곡될 수 있습니다.' }],
               reportText: `[A/B 고장률(MTBF) 유의성 검정] ${headline} | A=${r.k1}F/${fmtInt(r.T1)}${unitShort}, B=${r.k2}F/${fmtInt(r.T2)}${unitShort}, Exact p=${fmtP(r.pExact)}, λ2/λ1=${fmtRatio(r.rateRatio)}`,
             }, 'ab-poisson')}
+            <div class="table-wrapper" style="margin-top:0.8rem">
+              <table class="compact-ci-table" data-export-table="planning-ab-test.csv">
+                <thead><tr><th>구분</th><th>고장/누적시간</th><th>MTBF (A vs B)</th><th>MTBF 배수 (B/A)</th><th>정확 p</th><th>Wald p</th><th>판정</th></tr></thead>
+                <tbody><tr>
+                  <td>비교</td><td>${r.k1}/${fmtInt(r.T1)} vs ${r.k2}/${fmtInt(r.T2)}</td>
+                  <td>${fmtMtbf(r.mtbf1)} vs ${fmtMtbf(r.mtbf2)}</td>
+                  <td>${fmtRatio(r.mtbfRatio)}</td>
+                  <td>${fmtP(r.pExact)}</td><td>${fmtP(r.pWald)}</td>
+                  <td>${r.significant ? (r.rate2 < r.rate1 ? '개선' : '악화') : '유의차 없음'}</td>
+                </tr></tbody>
+              </table>
+            </div>
             <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
               <summary class="accordion-summary">검정 수식 보기 (KaTeX)</summary>
               <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>

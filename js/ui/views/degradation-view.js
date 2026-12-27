@@ -1823,7 +1823,13 @@ function renderDestructive(body, ctx) {
           <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('dest-res', localState.destConfidence)}</div>
           ${renderMetricStrip(kpiCards)}
           ${renderInsightCard(insight, 'destructive')}
-          ${!isSingle ? `<div style="margin-top:0.65rem;display:flex;gap:0.5rem;flex-wrap:wrap"><button type="button" id="dest-to-acc" class="btn btn-secondary btn-xs">이 Ea·n으로 가속 시험 설계 →</button></div>` : ''}
+          <div style="margin-top:0.65rem;display:flex;gap:0.5rem;flex-wrap:wrap">
+            ${!isSingle ? `<button type="button" id="dest-to-acc" class="btn btn-secondary btn-xs">이 Ea·n으로 가속 시험 설계 →</button>` : ''}
+            ${(b10 && b50 && Number.isFinite(b10.estimate) && Number.isFinite(b50.estimate) && b10.estimate > 0 && b50.estimate > b10.estimate)
+              ? `<button type="button" id="dest-to-rbd" class="btn btn-secondary btn-xs">RBD 블록 추가 →</button>
+                 <button type="button" id="dest-to-analysis" class="btn btn-secondary btn-xs">대표 분위수 → 수명 분석 →</button>`
+              : ''}
+          </div>
 
           <div class="seg-tabs">
             <button type="button" class="seg-btn${activePane === 'charts' ? ' active' : ''}" data-pane="charts">파괴 열화 차트</button>
@@ -1969,6 +1975,28 @@ function renderDestructive(body, ctx) {
           payload.useVolt = res.stressSpecs[res.stressParams.indexOf(power)]?.useVal;
         }
         ctx.navigateTo('acceleration', 'design', { fromADT: payload });
+      });
+
+      const makeDestEquivWeibull = () => {
+        if (!b10 || !b50 || !Number.isFinite(b10.estimate) || !Number.isFinite(b50.estimate) || b10.estimate <= 0 || b50.estimate <= b10.estimate) return null;
+        const beta = Math.log(Math.log(0.5) / Math.log(0.9)) / Math.log(b50.estimate / b10.estimate);
+        const eta = b50.estimate / Math.pow(Math.log(2), 1 / beta);
+        if (!Number.isFinite(beta) || !Number.isFinite(eta) || beta <= 0 || eta <= 0) return null;
+        return { beta, eta };
+      };
+      resEl.querySelector('#dest-to-rbd')?.addEventListener('click', () => {
+        const w = makeDestEquivWeibull();
+        if (!w) { showToast('유효한 B10/B50 수명이 없어 RBD 블록을 추가할 수 없습니다.'); return; }
+        ctx.navigateTo('system', 'rbd', {
+          addBlock: { name: '파괴 열화 (등가 Weibull)', distribution: 'weibull', eta: w.eta, beta: w.beta },
+        });
+      });
+      resEl.querySelector('#dest-to-analysis')?.addEventListener('click', () => {
+        const w = makeDestEquivWeibull();
+        if (!w) { showToast('유효한 B10/B50 수명이 없어 수명 분석으로 보낼 수 없습니다.'); return; }
+        const probs = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95];
+        const rows = probs.map(p => [Number((w.eta * Math.pow(-Math.log(1 - p), 1 / w.beta)).toFixed(2)), 'F', 1, false]);
+        ctx.navigateTo('analysis', 'input', { fromDegradation: { rows, sourceLabel: '파괴 열화 대표 분위수(10점)' } });
       });
 
       const redrawPaths = () => Charts.drawDestructivePaths('dest-path-chart', res, unit, {

@@ -408,21 +408,40 @@ function renderInputStep(body, shellContainer, ctx) {
     modal.innerHTML = `<div class="modal-dialog" style="max-width:640px">
       <div class="modal-head">
         <h3>날짜 로그로 Nevada 차트 자동 생성</h3>
-        <button type="button" class="btn btn-secondary btn-xs js-close">닫기</button>
+        <button type="button" class="btn btn-secondary btn-xs js-close" aria-label="닫기">×</button>
       </div>
       <p class="muted-text" style="margin:0.45rem 0 0.65rem;font-size:0.8rem">출하 내역과 반품 로그(<code>YYYY-MM-DD</code> 또는 <code>YYYY-MM</code>)를 붙여넣으면 월별 Nevada 상삼각 표와 시작 연월이 자동 생성됩니다.</p>
       <label class="field-label">1. 월별 출하 내역 (출하연월/일자, 출하수량)</label>
       <textarea class="paste-area js-ship-txt" style="height:110px" placeholder="2024-01&#9;10000&#10;2024-02&#9;12000&#10;2024-03&#9;11000"></textarea>
       <label class="field-label" style="margin-top:0.65rem">2. 반품/고장 로그 (출하일, 고장/반품일, [수량=1])</label>
       <textarea class="paste-area js-ret-txt" style="height:125px" placeholder="2024-01-12&#9;2024-02-18&#9;5&#10;2024-01-20&#9;2024-03-04&#9;8&#10;2024-02-05&#9;2024-03-11&#9;7"></textarea>
+      <div id="war-date-preview" class="muted-text" style="font-size:0.76rem;margin-top:0.4rem">미리보기: 출하 0건 · 반품 로그 0건</div>
       <div id="war-date-err" style="display:none;margin-top:0.5rem"></div>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-secondary js-close">취소</button>
-        <button type="button" class="btn btn-primary js-build">Nevada 생성 및 적용</button>
+      <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:0.45rem">
+        <button type="button" class="btn btn-secondary btn-xs js-fill-sample">예시 데이터 채우기</button>
+        <div style="display:flex;gap:0.45rem">
+          <button type="button" class="btn btn-secondary js-close">취소</button>
+          <button type="button" class="btn btn-primary js-build">Nevada 생성 및 적용</button>
+        </div>
       </div>
     </div>`;
     document.body.appendChild(modal);
     const close = () => modal.remove();
+    const shipTa = modal.querySelector('.js-ship-txt');
+    const retTa = modal.querySelector('.js-ret-txt');
+    const previewEl = modal.querySelector('#war-date-preview');
+    const updatePreview = () => {
+      const sCnt = shipTa.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean).length;
+      const rCnt = retTa.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean).length;
+      previewEl.textContent = `미리보기: 출하 입력 ${sCnt}행 · 반품 로그 ${rCnt}행`;
+    };
+    shipTa.addEventListener('input', updatePreview);
+    retTa.addEventListener('input', updatePreview);
+    modal.querySelector('.js-fill-sample')?.addEventListener('click', () => {
+      shipTa.value = '2024-01\t10000\n2024-02\t12000\n2024-03\t11000\n2024-04\t13000';
+      retTa.value = '2024-01-12\t2024-02-18\t8\n2024-01-20\t2024-03-04\t12\n2024-01-25\t2024-04-10\t16\n2024-02-05\t2024-03-11\t10\n2024-02-14\t2024-04-20\t15\n2024-03-08\t2024-04-25\t9';
+      updatePreview();
+    });
     modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
     modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
     modal.querySelector('.js-build').addEventListener('click', () => {
@@ -640,7 +659,7 @@ function renderFittedStep(body, shellContainer, ctx) {
       <div class="glass-card">
         <h3 class="section-title">분포 적합도 비교 (${prep.ageMode === 'jmp_next_month' ? 'JMP 표준 Nevada' : '단순 기준'})</h3>
         <div class="table-wrapper">
-          <table class="compact-ci-table">
+          <table class="compact-ci-table" data-export-table="warranty-distribution-comparison.csv">
             <thead><tr><th class="nowrap-cell">분포</th><th class="nowrap-cell">${termHelp('AICc ↓', '표본 크기를 보정한 정보량 기준입니다. 값이 작을수록 데이터에 더 잘 적합합니다.')}</th><th class="nowrap-cell">MTTF</th><th class="nowrap-cell">B10</th></tr></thead>
             <tbody>${compRows}</tbody>
           </table>
@@ -871,7 +890,7 @@ function renderForecastStep(body) {
 
     const hm = localState.heatmap;
     const hmMaxRate = hm ? Math.max(0.01, ...hm.heatmapData.flatMap(c => c.rates.filter(r => r.isActive && r.rate !== null).map(r => r.rate))) : 1;
-    const hmHtml = hm ? `<div class="table-wrapper"><table class="heatmap-table"><thead><tr><th class="nowrap-cell">배치</th><th class="nowrap-cell">출하</th>${Array.from({ length: hm.maxServiceAge }, (_, i) => `<th>M${i + 1}</th>`).join('')}</tr></thead><tbody>${
+    const hmHtml = hm ? `<div class="table-wrapper"><table class="heatmap-table" data-export-table="warranty-batch-heatmap.csv"><thead><tr><th class="nowrap-cell">배치</th><th class="nowrap-cell">출하</th>${Array.from({ length: hm.maxServiceAge }, (_, i) => `<th>M${i + 1}</th>`).join('')}</tr></thead><tbody>${
       hm.heatmapData.map(c => `<tr><td class="nowrap-cell">${escHtml(c.cohortName)}</td><td class="nowrap-cell">${fmtInt(c.sales)}</td>${
         c.rates.map(rt => {
           if (!rt.isActive) return '<td class="hm-empty">—</td>';
@@ -895,6 +914,10 @@ function renderForecastStep(body) {
     const outEl = body.querySelector('#fc-output');
     outEl.innerHTML = `
       <div class="glass-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
+          <span class="info-pill"><strong>적용 분포:</strong> ${escHtml(activeFit.displayName)}</span>
+          <span class="muted-text" style="font-size:0.78rem">보증 ${localState.warrantyMonths ? `${localState.warrantyMonths}개월` : '전체'} · 예측 ${localState.forecastMonths}개월 · ${bandName} ${Math.round(fc.confidence * 100)}%</span>
+        </div>
         ${renderMetricStrip([
           { label: '예상 총 고장 (기대치)', value: `${fmtNum(fc.totalFailures, 1)}건`, tone: 'accent' },
           { label: `고장 ${bandName} 상한 (${Math.round(fc.confidence * 100)}%)`, value: `${fmtInt(activeF[1])}건`, tone: 'danger' },
@@ -982,7 +1005,7 @@ function renderForecastStep(body) {
             </div>
             <div>
               <h4 class="chart-title">보증 기간별 민감도</h4>
-              <div class="table-wrapper"><table><thead><tr><th>보증 기간</th><th>예상 고장</th><th>예상 비용</th></tr></thead><tbody>${
+              <div class="table-wrapper"><table data-export-table="warranty-sensitivity.csv"><thead><tr><th>보증 기간</th><th>예상 고장</th><th>예상 비용</th></tr></thead><tbody>${
                 sens.map(x => `<tr><td>${x.period}개월</td><td>${fmtNum(x.totalFailures, 1)}건</td><td>${fmtInt(x.totalCost)}원</td></tr>`).join('')
               }</tbody></table></div>
               <p class="muted-text" style="font-size:0.75rem;margin-top:0.5rem">※ 장기 보증(36~48개월) 차이를 정확히 비교하려면 상단 예측 기간을 함께 늘려 확인하세요.</p>
