@@ -45,6 +45,7 @@ import {
   showToast,
   notifyDraftDirty,
   scrollToResultOnMobile,
+  bindStaleResultGuard,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -1617,13 +1618,13 @@ function renderInputTab(body, shellContainer, ctx) {
       <div class="seg-pane" data-pane="formula">
         <div class="formula-section">${buildLifeDerivationLatex(r)}</div>
       </div>
-      <div style="display:flex;gap:0.5rem;margin-top:0.9rem;flex-wrap:wrap">
-        <button type="button" id="ana-go-charts" class="btn btn-primary btn-sm" style="flex:1">곡선 및 확률지 →</button>
-        <button type="button" id="ana-go-adv" class="btn btn-secondary btn-sm" style="flex:1">JMP CI · Contour →</button>
-        <button type="button" id="ana-go-calc" class="btn btn-secondary btn-sm" style="flex:1">Bx · 잔여수명 계산기 →</button>
-        ${(r.distribution === 'weibull' || r.distribution === 'weibull3p') ? `<button type="button" id="ana-to-wbx" class="btn btn-secondary btn-sm" style="flex:1">추정 β로 Bx 계획 →</button>` : ''}
-        ${((r.distribution === 'weibull' && r.params?.beta < 1) || r.distribution === 'weibull_mixture') ? `<button type="button" id="ana-go-burnin" class="btn btn-secondary btn-sm" style="flex:1">번인 최적 시간 계산 →</button>` : ''}
-        ${['weibull', 'exponential', 'lognormal'].includes(r.distribution) ? `<button type="button" id="ana-to-rbd" class="btn btn-secondary btn-sm" style="flex:1">RBD 블록 추가 →</button>` : ''}
+      <div class="ana-action-grid">
+        <button type="button" id="ana-go-charts" class="btn btn-primary btn-sm">곡선 및 확률지 →</button>
+        <button type="button" id="ana-go-adv" class="btn btn-secondary btn-sm">JMP CI · Contour →</button>
+        <button type="button" id="ana-go-calc" class="btn btn-secondary btn-sm">Bx · 잔여수명 계산기 →</button>
+        ${(r.distribution === 'weibull' || r.distribution === 'weibull3p') ? `<button type="button" id="ana-to-wbx" class="btn btn-secondary btn-sm">추정 β로 Bx 계획 →</button>` : ''}
+        ${((r.distribution === 'weibull' && r.params?.beta < 1) || r.distribution === 'weibull_mixture') ? `<button type="button" id="ana-go-burnin" class="btn btn-secondary btn-sm">번인 최적 시간 계산 →</button>` : ''}
+        ${['weibull', 'exponential', 'lognormal'].includes(r.distribution) ? `<button type="button" id="ana-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>` : ''}
       </div>
       ${auditHtml}
     `;
@@ -2032,6 +2033,9 @@ function renderInputTab(body, shellContainer, ctx) {
     resetCalcTimeState();
     run(true);
     scrollToResultOnMobile(body.querySelector('#ana-summary'));
+  });
+  bindStaleResultGuard(body, '#ana-run', '#ana-summary', {
+    onRun: () => { localState.selectedDist = 'auto'; resetCalcTimeState(); run(true); },
   });
   bindCommonInteractions(body);
   if (hasValidRows(localState.rawRows, localState.dataMode, localState.useGroups)) {
@@ -2826,8 +2830,15 @@ function renderBurnInTab(body, shellContainer, ctx) {
   const fmtCost = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')}원` : '—');
   const fmtPpm = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')} ppm` : '—');
 
+  const biGroupSwitchHtml = (localState.useGroups && localState.groupResult?.groups?.length >= 2)
+    ? `<div class="glass-card" style="padding:0.6rem 0.9rem;margin-bottom:0.75rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem">
+        <span class="badge-chip">번인 분석 대상 그룹</span>
+        ${renderGroupSwitcherHtml()}
+      </div>`
+    : '';
   body.innerHTML = `
     ${renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false })}
+    ${biGroupSwitchHtml}
     <div class="grid-cols-1-2">
       <div class="glass-card">
         <h3 class="section-title">번인(Burn-in) 공정 · 비용 설정</h3>
@@ -3115,6 +3126,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
   };
 
   bindContextBar(body, 'bi', () => renderBurnInTab(body, shellContainer, ctx));
+  bindGroupSwitcher(body, () => renderBurnInTab(body, shellContainer, ctx));
   body.querySelector('#bi-run').addEventListener('click', () => { runBurnIn(); scrollToResultOnMobile(body.querySelector('#bi-result')); });
   body.querySelector('#bi-preset-infant').addEventListener('click', () => loadPresetAndRun('infant', 'weibull', 2000));
   body.querySelector('#bi-preset-mix').addEventListener('click', () => loadPresetAndRun('mixture', 'weibull_mixture', 300));

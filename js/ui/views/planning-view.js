@@ -28,12 +28,14 @@ import {
   renderKaTeX,
   showToast,
   scrollToResultOnMobile,
+  bindStaleResultGuard,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
 const localState = {
   subTab: 'success_run',
   lastAqlLink: null,
+  lastGrowthLink: null,
   sr: { conf: 90, rel: 90, c: 0 },
   ltpd: { p: 2, beta: 5, c: 0 },
   wbx: { beta: 2, life: 20000, bx: 10, time: 10000, conf: 90, c: 0, type: 'type1_binomial' },
@@ -124,6 +126,7 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
     localState.subTab = 'weibull_bx';
   }
   if (payload?.fromGrowth && Number.isFinite(payload.fromGrowth.mtbf) && payload.fromGrowth.mtbf > 0) {
+    localState.lastGrowthLink = { ...payload.fromGrowth };
     const lambda = 1 / payload.fromGrowth.mtbf;
     const curUnit = ctx.state?.unit || '시간';
     if (curUnit === '시간') {
@@ -176,28 +179,12 @@ function renderShell(container, ctx) {
   else if (localState.subTab === 'ltfr') renderLTFR(body, ctx);
   else renderAQL(body, ctx);
 
-  // AQL 외 4개 하위 탭: 입력 변경 시 계산 버튼 강조 + 미계산 배지 + Enter 키 실행
+  // AQL 외 4개 하위 탭: 공통 Stale 결과 배지 + Enter 키 실행
   if (localState.subTab !== 'aql') {
     const runBtn = body.querySelector('#sr-run, #ltpd-run, #wbx-run, #ltfr-run');
-    const resCard = body.querySelector('#sr-result, #ltpd-result, #wbx-result, #ltfr-result');
-    const clearStale = () => {
-      if (runBtn) runBtn.classList.remove('btn-dirty');
-      if (resCard) resCard.querySelectorAll('.stale-badge').forEach(b => b.remove());
-    };
-    const markStale = () => {
-      if (runBtn) runBtn.classList.add('btn-dirty');
-      if (resCard && !resCard.querySelector('.stale-badge')) {
-        const badge = document.createElement('div');
-        badge.className = 'stale-badge';
-        badge.textContent = '입력값이 변경되었습니다 — 계산 버튼을 눌러 결과를 갱신하세요.';
-        resCard.prepend(badge);
-      }
-    };
+    bindStaleResultGuard(body, '#sr-run, #ltpd-run, #wbx-run, #ltfr-run', '#sr-result, #ltpd-result, #wbx-result, #ltfr-result');
     if (runBtn) {
-      runBtn.addEventListener('click', clearStale);
       body.querySelectorAll('input, select').forEach(el => {
-        el.addEventListener('input', markStale);
-        el.addEventListener('change', markStale);
         el.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
@@ -343,7 +330,7 @@ function renderLTPD(body, ctx) {
       assertPercentOpen(beta, '소비자 위험(β)');
       const res = calculateLTPD(p, beta, c);
       if (res.n < 0) throw new Error('탐색 한도(100,000개)를 초과했습니다.');
-      const ocData = generateOCCurve(res.n, c, Math.min(0.5, Math.max(0.15, (p / 100) * 3)));
+      const ocData = generateOCCurve(res.n, c, Math.min(0.5, Math.max((p / 100) * 3.5, 0.005)));
       const insight = explainSamplePlan('ltpd', { ltpdPercent: p, betaPercent: beta, allowedFailures: c }, res, ctx.state.unit);
 
       const steps =
@@ -589,7 +576,11 @@ function renderLTFR(body, ctx) {
       const resEl = body.querySelector('#ltfr-result');
       const totalSub = isCalendarUnit ? `약 ${(res.totalTime / hoursPerUnit).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}` : '';
       const mtbfSub = isCalendarUnit ? `약 ${(res.mtbf / hoursPerUnit).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}` : '';
+      const growthWarn = (localState.lastGrowthLink && Number(localState.lastGrowthLink.beta) >= 1)
+        ? `<div class="info-box danger" style="margin-bottom:0.75rem"><strong>악화 추세(Crow-AMSAA β = ${Number(localState.lastGrowthLink.beta).toFixed(2)} ≥ 1) 연계 경고:</strong> LTFR은 고장률 일정(지수분포 β = 1)을 전제하므로, 고장률이 정체·증가하는 상태에서 연계된 목표 MTBF 결과는 <strong>참고용</strong>이며 공식 보증 판정에 직접 사용할 수 없습니다.</div>`
+        : '';
       resEl.innerHTML = `
+        ${growthWarn}
         ${nonTimeWarn}
         ${renderMetricStrip([
           { label: '필요 시료수 (n)', value: `${fmtInt(res.n)}개`, tone: 'accent' },

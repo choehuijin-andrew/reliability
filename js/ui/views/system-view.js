@@ -31,6 +31,7 @@ import {
   showToast,
   notifyDraftDirty,
   scrollToResultOnMobile,
+  bindStaleResultGuard,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -503,8 +504,8 @@ function renderGrowthTab(body, shellContainer, ctx) {
           ])}
           <div style="margin:-0.3rem 0 0.65rem">${growthBadge}</div>
           ${renderInsightCard(insight, 'system-growth')}
-          <div style="margin-top:0.65rem;display:flex;gap:0.5rem;flex-wrap:wrap">
-            <button type="button" id="rg-to-ltfr" class="btn btn-secondary btn-xs">달성 MTBF로 LTFR 시료수 검증 →</button>
+          <div style="margin-top:0.65rem;display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center">
+            <button type="button" id="rg-to-ltfr" class="btn btn-secondary btn-xs"${res.betaMLE >= 1.0 ? ' style="border-color:var(--danger);color:var(--danger)" title="β ≥ 1 악화/정체 추세에서는 지수분포(β=1) 전제가 성립하지 않습니다."' : ''}>${res.betaMLE >= 1.0 ? '⚠ β ≥ 1 악화 추세 — LTFR 연계 주의 →' : '달성 MTBF로 LTFR 시료수 검증 →'}</button>
           </div>
 
           <div class="seg-tabs">
@@ -562,7 +563,12 @@ function renderGrowthTab(body, shellContainer, ctx) {
       Charts.drawGrowthCumulative('rg-cum-chart', res, unit);
 
       resEl.querySelector('#rg-to-ltfr')?.addEventListener('click', () => {
-        ctx.navigateTo('planning', 'ltfr', { fromGrowth: { mtbf: res.achievedMTBF } });
+        if (res.betaMLE >= 1.0) {
+          showToast(`주의: β = ${res.betaMLE.toFixed(2)} ≥ 1(고장률 정체/증가) 상태입니다. LTFR의 지수분포(β=1) 전제와 맞지 않아 참고용 경고와 함께 연계됩니다.`);
+        }
+        ctx.navigateTo('planning', 'ltfr', {
+          fromGrowth: { mtbf: res.achievedMTBF, beta: res.betaMLE, deteriorating: res.betaMLE >= 1.0 },
+        });
       });
     } catch (e) {
       Charts.destroyAll();
@@ -704,6 +710,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
     });
   });
   body.querySelector('#rg-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#rg-result')); });
+  bindStaleResultGuard(body, '#rg-run', '#rg-result', { onRun: run });
   bindCommonInteractions(body);
   run();
 }
@@ -1211,6 +1218,7 @@ function renderRbdTab(body, shellContainer, ctx) {
     });
   });
   body.querySelector('#rbd-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#rbd-result')); });
+  bindStaleResultGuard(body, '#rbd-run', '#rbd-result', { onRun: run });
   bindCommonInteractions(body);
   run();
 }

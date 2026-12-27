@@ -47,6 +47,40 @@ export function scrollToResultOnMobile(el) {
   }
 }
 
+export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null, inputRoot = null } = {}) {
+  if (!root) return;
+  const runBtn = root.querySelector(runBtnSel);
+  const resCard = root.querySelector(resCardSel);
+  const scope = inputRoot || root;
+  const clearStale = () => {
+    if (runBtn) runBtn.classList.remove('btn-dirty');
+    if (resCard) resCard.querySelectorAll('.stale-badge').forEach(b => b.remove());
+  };
+  const markStale = () => {
+    if (runBtn) runBtn.classList.add('btn-dirty');
+    const card = root.querySelector(resCardSel);
+    if (card && !card.querySelector('.stale-badge')) {
+      const badge = document.createElement('div');
+      badge.className = 'stale-badge stale-badge-action';
+      badge.innerHTML = '<span>입력값이 변경되었습니다.</span><button type="button" class="btn btn-secondary btn-xs js-stale-rerun">다시 계산</button>';
+      badge.querySelector('.js-stale-rerun')?.addEventListener('click', () => {
+        clearStale();
+        if (typeof onRun === 'function') onRun();
+        else if (runBtn) runBtn.click();
+      });
+      card.prepend(badge);
+    }
+  };
+  if (runBtn) runBtn.addEventListener('click', clearStale);
+  scope.querySelectorAll('input, select').forEach(el => {
+    if (el.closest(resCardSel)) return;
+    if (el.type === 'file') return;
+    el.addEventListener('input', markStale);
+    el.addEventListener('change', markStale);
+  });
+  return { markStale, clearStale };
+}
+
 export function positionTooltipPopup(popup) {
   if (!popup || typeof window === 'undefined') return;
   popup.classList.remove('tooltip-below');
@@ -527,6 +561,11 @@ export function bindCommonInteractions(root) {
         positionTooltipPopup(popup);
       }
     });
+  });
+  root.querySelectorAll('input[type="number"]').forEach(inp => {
+    if (!inp.getAttribute('inputmode')) {
+      inp.setAttribute('inputmode', inp.getAttribute('step') === '1' ? 'numeric' : 'decimal');
+    }
   });
   root.querySelectorAll('select').forEach(sel => {
     const syncTitle = () => {

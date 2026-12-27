@@ -33,6 +33,7 @@ import {
   showToast,
   notifyDraftDirty,
   scrollToResultOnMobile,
+  bindStaleResultGuard,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -889,6 +890,7 @@ function renderGeneral(body, ctx) {
     });
   });
   body.querySelector('#deg-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#deg-result')); });
+  bindStaleResultGuard(body, '#deg-run', '#deg-result', { onRun: run });
   bindCommonInteractions(body);
   run();
 }
@@ -1502,6 +1504,7 @@ function renderADT(body, ctx) {
     });
   });
   body.querySelector('#adt-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#adt-result')); });
+  bindStaleResultGuard(body, '#adt-run', '#adt-result', { onRun: run });
   bindCommonInteractions(body);
   run();
 }
@@ -2118,6 +2121,7 @@ function renderDestructive(body, ctx) {
     });
   });
   body.querySelector('#dest-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#dest-result')); });
+  bindStaleResultGuard(body, '#dest-run', '#dest-result', { onRun: run });
   bindCommonInteractions(body);
   run();
 }

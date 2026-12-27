@@ -136,6 +136,8 @@ function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
   currentSubTab = subTab || null;
   state.activeTab = tabId;
   updateActiveNav(tabId);
+  const headerMenuEl = document.getElementById('header-menu');
+  if (headerMenuEl) headerMenuEl.removeAttribute('open');
 
   const unitSelEl = document.getElementById('global-unit-select');
   const unitFixedEl = document.getElementById('global-unit-fixed');

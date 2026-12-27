@@ -41,6 +41,7 @@ import {
   showToast,
   notifyDraftDirty,
   scrollToResultOnMobile,
+  bindStaleResultGuard,
 } from '../components.js';
 import { Charts } from '../charts.js';
 
@@ -79,6 +80,7 @@ const localState = {
   testTime: 1000,
   allowedFailures: 0,
   useMissionProfile: false,
+  handoffWarning: null,
   missionProfile: [
     { label: '대기/상온', tempC: 25, sharePct: 60 },
     { label: '일반 부하', tempC: 55, sharePct: 30 },
@@ -767,7 +769,11 @@ function renderDesign(body, ctx) {
 
       const kpiArea = body.querySelector('#acc-kpi-area');
       const detailArea = body.querySelector('#acc-detail-area');
+      const handoffWarnBanner = localState.handoffWarning
+        ? `<div class="info-box warning stale-badge-action" id="acc-handoff-warn" style="margin-bottom:0.65rem"><span><strong>연계 축소 안내:</strong> ${escHtml(localState.handoffWarning)}</span><button type="button" class="btn btn-secondary btn-xs" id="acc-handoff-warn-close">닫기</button></div>`
+        : '';
       kpiArea.innerHTML = `
+        ${handoffWarnBanner}
         <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('acc-res', localState.confidence)}</div>
         ${renderMetricStrip([
           { label: isCycleModel ? '가속 계수 (AF_cycles)' : '가속 계수 (AF)', value: `${fmtNum(af, 2)}×`, tone: 'accent' },
@@ -775,6 +781,10 @@ function renderDesign(body, ctx) {
           { label: '사용조건 η', value: `${fmtInt(dRes.etaUse)}`, tone: 'success' },
         ])}
       `;
+      kpiArea.querySelector('#acc-handoff-warn-close')?.addEventListener('click', () => {
+        localState.handoffWarning = null;
+        kpiArea.querySelector('#acc-handoff-warn')?.remove();
+      });
       bindConfidenceBar(kpiArea, 'acc-res', (num) => {
         localState.confidence = num;
         run(false);
@@ -945,6 +955,7 @@ function renderDesign(body, ctx) {
       const resetToRef = () => {
         const ref = REFERENCE_DATA[localState.model] || REFERENCE_DATA.arrhenius;
         localState.useMissionProfile = false;
+        localState.handoffWarning = null;
         Object.assign(localState, ref.inputs);
         if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
         if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
@@ -975,6 +986,7 @@ function renderDesign(body, ctx) {
 
   body.querySelector('#acc-model').addEventListener('change', (e) => {
     localState.model = e.target.value;
+    localState.handoffWarning = null;
     renderDesign(body, ctx);
   });
   body.querySelector('#acc-goal').addEventListener('change', (e) => {
@@ -996,6 +1008,7 @@ function renderDesign(body, ctx) {
       const ref = REFERENCE_DATA[localState.model];
       if (!ref) return;
       localState.useMissionProfile = false;
+      localState.handoffWarning = null;
       Object.assign(localState, ref.inputs);
       if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
       if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
@@ -1040,6 +1053,7 @@ function renderDesign(body, ctx) {
     });
   });
   body.querySelector('#acc-run').addEventListener('click', () => { run(false); scrollToResultOnMobile(body.querySelector('#acc-result')); });
+  bindStaleResultGuard(body, '#acc-run', '#acc-result', { onRun: () => run(false) });
   body.querySelectorAll('#acc-beta, #acc-bx, #acc-c').forEach(el => {
     el.addEventListener('change', () => run(false));
   });
@@ -1486,6 +1500,9 @@ function renderALTAnalysis(body, ctx) {
         const notes = [];
         if (adjusted.length > 0) notes.push(`시험 조건 보정: ${adjusted.join(', ')}`);
         if (skipped.length > 0) notes.push(`참고: ${skipped.join(', ')} 제외`);
+        localState.handoffWarning = skipped.length > 0
+          ? `ALT MLE(${modelTitle})에서 설계 탭(${localState.model})으로 이동하면서 다음 항목이 반영되지 않았습니다: ${skipped.join(', ')}. 필요 시 보정 후 해석하세요.`
+          : null;
         showToast(notes.length > 0
           ? `추정 파라미터 적용 (B10 기준 · ${notes.join(' / ')})`
           : '추정 파라미터와 사용 조건을 가속 시험 설계(B10 기준)에 적용했습니다.');
@@ -1660,6 +1677,7 @@ function renderALTAnalysis(body, ctx) {
     });
   });
   body.querySelector('#alt-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#alt-result')); });
+  bindStaleResultGuard(body, '#alt-run', '#alt-result', { onRun: run });
   bindCommonInteractions(body);
   run();
 }

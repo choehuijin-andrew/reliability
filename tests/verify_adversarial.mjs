@@ -22,6 +22,7 @@ import {
 import {
   computeAF,
   designTest,
+  generateAFvsStress,
   REFERENCE_DATA,
   verifyReference,
   calcAcceleratedFIT,
@@ -1438,6 +1439,13 @@ check('UI27: 오류 7건 수정 및 단측 LCB / KM / Weibayes / MRL / Weibull 3
     destLogT.scatterGroups.every(g => Number.isFinite(g.afTime) && g.afTime > 1) &&
     Number.isFinite(destSqrt.linearR2) && destSqrt.linearR2 >= 0 && destSqrt.linearR2 <= 1,
     `log1p_time B10=${destLogT.bxLife?.B10?.estimate}, sqrt linearR2=${destSqrt.linearR2}`
+  );
+
+  // Phase 1 (v3.0.7) 회귀 테스트: Norris-Landzberg 문헌 기본값 스윕 무오류 & 전 점 AF > 1
+  const nlCurve = generateAFvsStress('norris_landzberg', REFERENCE_DATA.norris_landzberg.inputs);
+  check('P1-01: Norris-Landzberg generateAFvsStress 감속(AF ≤ 1) 예외 없이 유효 곡선 생성',
+    nlCurve.length >= 10 && nlCurve.every(pt => Number.isFinite(pt.af) && pt.af > 1),
+    `len=${nlCurve.length}, firstAF=${nlCurve[0]?.af}`
   );
 }
 

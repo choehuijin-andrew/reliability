@@ -321,8 +321,12 @@ export function generateAFvsStress(model, params, steps = 25) {
     const tMax = Math.max(params.tStress * 1.15, params.tUse + 20);
     for (let i = 0; i <= steps; i++) {
       const t = tMin + ((tMax - tMin) * i) / steps;
-      const af = computeAF(model, { ...params, tStress: t });
-      data.push({ stress: t, af, label: `${t.toFixed(0)}°C` });
+      try {
+        const af = computeAF(model, { ...params, tStress: t });
+        data.push({ stress: t, af, label: `${t.toFixed(0)}°C` });
+      } catch {
+        // 감속(AF ≤ 1) 구간 스킵
+      }
     }
   } else if (model === 'peck') {
     const rhMin = Math.max(10, params.rhUse);
@@ -335,14 +339,28 @@ export function generateAFvsStress(model, params, steps = 25) {
       data.push({ stress: rh, af, label: `${rh.toFixed(0)}%RH` });
     }
   } else if (model === 'coffin_manson' || model === 'norris_landzberg') {
-    const dtMin = params.dtUse;
+    let dtMin = params.dtUse;
+    if (model === 'norris_landzberg') {
+      const tuMaxK = params.tMaxUse + K_OFF;
+      const tsMaxK = params.tMaxStress + K_OFF;
+      const nFreq = params.nFreq ?? 0.33;
+      const nonDtFactor = Math.pow(params.fUse / params.fStress, nFreq)
+        * Math.exp((params.ea / K_B) * (1 / tuMaxK - 1 / tsMaxK));
+      if (Number.isFinite(nonDtFactor) && nonDtFactor > 0 && params.m > 0) {
+        dtMin = Math.max(params.dtUse, params.dtUse * Math.pow(1 / nonDtFactor, 1 / params.m) * 1.02);
+      }
+    }
     const dtMax = Math.max(params.dtStress * 1.2, dtMin + 10);
     for (let i = 0; i <= steps; i++) {
       const dt = dtMin + ((dtMax - dtMin) * i) / steps;
-      const af = (model === 'coffin_manson' && dt === params.dtUse)
-        ? 1.0
-        : computeAF(model, { ...params, dtStress: dt });
-      data.push({ stress: dt, af, label: `ΔT=${dt.toFixed(0)}°C` });
+      try {
+        const af = (model === 'coffin_manson' && dt === params.dtUse)
+          ? 1.0
+          : computeAF(model, { ...params, dtStress: dt });
+        data.push({ stress: dt, af, label: `ΔT=${dt.toFixed(0)}°C` });
+      } catch {
+        // 감속(AF ≤ 1) 구간 스킵
+      }
     }
   } else if (model === 'inverse_power') {
     const vMin = params.vUse;

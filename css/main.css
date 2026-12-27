@@ -1667,6 +1667,77 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
   select {
     min-height: 40px;
   }
+  .conf-inline-bar input,
+  .rbd-block-grid input,
+  .rbd-block-grid select,
+  .calc-inline-input {
+    min-height: 40px !important;
+    height: auto !important;
+  }
+  .handsontable td,
+  .handsontable th {
+    min-height: 34px;
+    line-height: 1.5;
+    padding: 6px 4px !important;
+  }
+  input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+    min-height: 20px;
+  }
+  #tab-content {
+    padding-bottom: 76px;
+  }
+  .ana-action-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+  .ana-action-grid .btn {
+    flex: none !important;
+    width: 100%;
+    white-space: normal;
+    word-break: keep-all;
+    text-align: center;
+    padding: 0.45rem 0.5rem;
+  }
+  .table-wrapper {
+    background-image: linear-gradient(to left, rgba(148, 163, 184, 0.16), transparent 18px);
+    background-position: right center;
+    background-repeat: no-repeat;
+    background-size: 18px 100%;
+    background-attachment: local;
+  }
+  .war-sticky-first th:first-child,
+  .war-sticky-first td:first-child,
+  .heatmap-table th:first-child,
+  .heatmap-table td:first-child {
+    position: sticky;
+    left: 0;
+    background: var(--bg-secondary);
+    z-index: 2;
+  }
+}
+
+.ana-action-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+.ana-action-grid .btn {
+  flex: 1 1 150px;
+  white-space: normal;
+  word-break: keep-all;
+  text-align: center;
+}
+.stale-badge-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
 /* ── Reference Guide Modal Table ── */
