@@ -534,6 +534,97 @@ export async function copyTextToClipboard(text) {
   }
 }
 
+const REPORT_META_KEY = 'rea_v3_report_meta';
+
+export function getReportMeta() {
+  try {
+    if (typeof localStorage === 'undefined') return { model: '', spec: '', lot: '' };
+    const raw = JSON.parse(localStorage.getItem(REPORT_META_KEY) || '{}');
+    return {
+      model: String(raw?.model || '').trim(),
+      spec: String(raw?.spec || '').trim(),
+      lot: String(raw?.lot || '').trim(),
+    };
+  } catch {
+    return { model: '', spec: '', lot: '' };
+  }
+}
+
+export function setReportMeta(meta) {
+  const clean = {
+    model: String(meta?.model || '').trim(),
+    spec: String(meta?.spec || '').trim(),
+    lot: String(meta?.lot || '').trim(),
+  };
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(REPORT_META_KEY, JSON.stringify(clean));
+  } catch { /* ignore storage errors */ }
+  return clean;
+}
+
+export function formatReportWithMeta(text) {
+  const m = getReportMeta();
+  const parts = [];
+  if (m.model) parts.push(`모델: ${m.model}`);
+  if (m.spec) parts.push(`규격: ${m.spec}`);
+  if (m.lot) parts.push(`로트: ${m.lot}`);
+  if (parts.length === 0) return text || '';
+  return `[${parts.join(' | ')}]\n${text || ''}`;
+}
+
+export function openReportMetaModal() {
+  if (typeof document === 'undefined') return;
+  const existing = document.getElementById('rea-report-meta-modal');
+  if (existing) existing.remove();
+  const cur = getReportMeta();
+  const modal = document.createElement('div');
+  modal.id = 'rea-report-meta-modal';
+  modal.className = 'modal-backdrop';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.innerHTML = `<div class="modal-dialog" style="max-width:440px">
+    <div class="modal-head">
+      <h3>보고서 복사 메타 헤더 설정</h3>
+      <button type="button" class="btn btn-secondary btn-xs js-close">닫기</button>
+    </div>
+    <p class="muted-text" style="margin:0.4rem 0 0.7rem;font-size:0.8rem">입력한 항목은 모든 분석 탭의 <strong>보고서 요약 복사</strong> 최상단에 자동으로 포함됩니다. 비워두면 생략됩니다.</p>
+    <div style="display:flex;flex-direction:column;gap:0.55rem">
+      <label style="font-size:0.82rem;display:flex;flex-direction:column;gap:0.25rem">모델명 / 품명
+        <input type="text" id="rm-model" value="${escHtml(cur.model)}" placeholder="예: EV-INV-2026A">
+      </label>
+      <label style="font-size:0.82rem;display:flex;flex-direction:column;gap:0.25rem">시험 규격
+        <input type="text" id="rm-spec" value="${escHtml(cur.spec)}" placeholder="예: AEC-Q100 / JEDEC JESD22-A108">
+      </label>
+      <label style="font-size:0.82rem;display:flex;flex-direction:column;gap:0.25rem">로트 / 시료 번호
+        <input type="text" id="rm-lot" value="${escHtml(cur.lot)}" placeholder="예: LOT-2612-01 (n=30)">
+      </label>
+    </div>
+    <div class="modal-actions" style="margin-top:0.9rem">
+      <button type="button" class="btn btn-secondary js-clear">비우기</button>
+      <button type="button" class="btn btn-primary js-save">저장</button>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+  const close = () => modal.remove();
+  modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
+  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  modal.querySelector('.js-clear').addEventListener('click', () => {
+    setReportMeta({ model: '', spec: '', lot: '' });
+    showToast('보고서 메타 헤더를 비웠습니다.');
+    close();
+  });
+  modal.querySelector('.js-save').addEventListener('click', () => {
+    const saved = setReportMeta({
+      model: modal.querySelector('#rm-model').value,
+      spec: modal.querySelector('#rm-spec').value,
+      lot: modal.querySelector('#rm-lot').value,
+    });
+    const hasAny = saved.model || saved.spec || saved.lot;
+    showToast(hasAny ? '보고서 메타 헤더를 저장했습니다.' : '보고서 메타 헤더를 비웠습니다.');
+    close();
+  });
+}
+
 /**
  * 컨테이너 내 공통 인터랙션 바인딩 (툴팁 터치 토글, 보고서 복사 버튼)
  */
@@ -541,7 +632,7 @@ export function bindCommonInteractions(root) {
   if (!root) return;
   root.querySelectorAll('.js-copy-report').forEach(btn => {
     btn.addEventListener('click', () => {
-      copyTextToClipboard(btn.getAttribute('data-copy-text') || '');
+      copyTextToClipboard(formatReportWithMeta(btn.getAttribute('data-copy-text') || ''));
     });
   });
   root.querySelectorAll('.js-katex-accordion').forEach(det => {

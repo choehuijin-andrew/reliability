@@ -15,6 +15,7 @@ import {
   computeCompetingConditional,
   analyzeWeibayes,
   computeConditionalReliability,
+  predictSurvivingFailures,
   optimizeBurnIn,
 } from '../../engines/life-analysis.js';
 import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js';
@@ -298,6 +299,7 @@ const localState = {
   confidence: 95,
   ciMethod: 'wald',
   ciSided: 'two',
+  estimationMethod: 'mle',
   selectedDist: 'auto',
   targetB10: '',
   weibayesBeta: 2.0,
@@ -313,6 +315,7 @@ const localState = {
   calcTimeMetric: 'F',
   condT0: null,
   condDeltaT: null,
+  condNSurv: 20,
   invalidCellCoords: new Set(),
   handoffNote: null,
   burnInWarranty: null,
@@ -434,6 +437,7 @@ function recomputeFromState() {
       confidence: localState.confidence / 100,
       ciMethod: localState.ciMethod,
       ciSided: localState.ciSided,
+      estimationMethod: localState.estimationMethod,
     });
   }
 }
@@ -1005,8 +1009,9 @@ function renderInputTab(body, shellContainer, ctx) {
   const advSummaryText = () => {
     const cTxt = localState.ciMethod === 'likelihood' ? 'Profile LR' : 'Wald';
     const sTxt = localState.ciSided === 'one_lower' ? '단측 LCB' : '양측';
+    const eTxt = localState.estimationMethod === 'unbiased_mle' ? ' · 비편향 MLE' : (localState.estimationMethod === 'rry' ? ' · RRY' : '');
     const tTxt = localState.targetB10 ? ` · 목표 B10=${localState.targetB10}` : '';
-    return `${localState.confidence}% · ${sTxt} · ${cTxt}${tTxt}`;
+    return `${localState.confidence}% · ${sTxt} · ${cTxt}${eTxt}${tTxt}`;
   };
 
   body.innerHTML = `<div class="grid-cols-1-2">
@@ -1076,6 +1081,14 @@ function renderInputTab(body, shellContainer, ctx) {
               ${labelWithHelp('목표 B10 수명 (선택 판정)', '값을 입력하면 추정 B10 및 하한 기준으로 충족/주의/미달 배지를 표시합니다.', 'ana-target-b10')}
               <div class="input-with-unit"><input type="number" id="ana-target-b10" value="${escHtml(localState.targetB10)}" min="0.01" step="10" placeholder="미입력 시 생략"><span class="input-unit">${escHtml(unitShort)}</span></div>
             </div>
+          </div>
+          <div style="margin-top:0.65rem">
+            ${labelWithHelp('추정 방법 (소표본 대응)', '표준 MLE(JMP 기본), 비편향 MLE(Ross 소표본 β 보정), RRY(Benard Median Ranks 회귀) 중 선택하세요.', 'ana-estmethod')}
+            <select id="ana-estmethod">
+              <option value="mle"${localState.estimationMethod === 'mle' ? ' selected' : ''}>표준 MLE (JMP 기본)</option>
+              <option value="unbiased_mle"${localState.estimationMethod === 'unbiased_mle' ? ' selected' : ''}>비편향 MLE (소표본 보정)</option>
+              <option value="rry"${localState.estimationMethod === 'rry' ? ' selected' : ''}>RRY (Benard Median Rank)</option>
+            </select>
           </div>
         </div>
       </details>
@@ -1603,10 +1616,14 @@ function renderInputTab(body, shellContainer, ctx) {
         <span>${fmtNum(rateRes.horizon, 0)}${escHtml(unitShort)} 누적: <strong>${fmtNum(rateRes.ppm, 0)} ppm</strong></span>
         ${rateRes.hasHourBasis ? `<span>연간 AFR: <strong>${rateRes.afrPct.toFixed(3)}%</strong></span>` : ''}
         ${rateRes.avgFit !== null ? `<span>등가 평균 FIT: <strong>${fmtNum(rateRes.avgFit, 1)} FIT</strong></span>` : ''}
-        <span class="rate-note">${r.distribution === 'exponential' ? '일정 고장률' : '기준 구간 평균 등가'}</span>
+        <span class="rate-note">${rateRes.hasHourBasis ? (r.distribution === 'exponential' ? '일정 고장률' : '기준 구간 평균 등가') : '연간 사용량 미지정 — AFR·FIT 생략 (시간·일·월 단위 전환 시 표시)'}</span>
       </div>` : '';
+    const estBadgeHtml = r.estimationMethod && r.estimationMethod !== 'mle'
+      ? `<div class="info-box info" style="margin:-0.25rem 0 0.6rem;font-size:0.78rem"><strong>추정법:</strong> ${escHtml(r.estimationLabel || r.estimationMethod)}${r.estimationNote ? ` — ${escHtml(r.estimationNote)}` : ''}</div>`
+      : '';
     const auditHtml = renderAuditMeta([
       `제외 체크 행: ${localState.lastExcludedCount || 0}건`,
+      `추정법: ${r.estimationLabel || '표준 MLE'}`,
       `적용 CI: ${Math.round(r.confidence * 100)}% ${r.ciSided === 'one_lower' ? '단측 LCB' : '양측'} (${ciTag === 'LR' ? 'Profile LR' : 'Wald'})`,
       `적합 후보 분포: ${r.comparison.length}종`,
     ]);
@@ -1633,6 +1650,7 @@ function renderInputTab(body, shellContainer, ctx) {
         { label: '데이터 구성', value: `${r.dataSummary.nFailures}F / ${r.dataSummary.nCensored}C` },
       ])}
       ${badgesBar}
+      ${estBadgeHtml}
       ${rateStripHtml}
       ${renderInsightCard(insight, 'life')}
       <div class="seg-tabs">
@@ -1757,7 +1775,8 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.confidence = clampConfidence(confIn.value);
       confIn.value = String(localState.confidence);
       localState.ciMethod = body.querySelector('#ana-cimethod').value;
-      localState.ciSided = body.querySelector('#ana-cisided').value === 'one_lower' ? 'one_lower' : 'two';
+      localState.ciSided = body.querySelector('#ana-cisided')?.value === 'one_lower' ? 'one_lower' : localState.ciSided;
+      localState.estimationMethod = body.querySelector('#ana-estmethod')?.value || localState.estimationMethod;
       localState.targetB10 = (body.querySelector('#ana-target-b10')?.value ?? '').trim();
       const advSumPre = body.querySelector('#ana-adv-sum');
       if (advSumPre) advSumPre.textContent = advSummaryText();
@@ -1807,6 +1826,7 @@ function renderInputTab(body, shellContainer, ctx) {
             confidence: localState.confidence / 100,
             ciMethod: localState.ciMethod,
             ciSided: localState.ciSided,
+            estimationMethod: localState.estimationMethod,
           });
         }
       }
@@ -1925,6 +1945,11 @@ function renderInputTab(body, shellContainer, ctx) {
     const confIn = body.querySelector('#ana-conf');
     localState.confidence = clampConfidence(confIn.value);
     confIn.value = String(localState.confidence);
+    if (hasValidRows(readRowsFromGrid(), localState.dataMode, localState.useGroups)) run(true);
+    else syncAdvHeader();
+  });
+  body.querySelector('#ana-estmethod')?.addEventListener('change', (e) => {
+    localState.estimationMethod = e.target.value;
     if (hasValidRows(readRowsFromGrid(), localState.dataMode, localState.useGroups)) run(true);
     else syncAdvHeader();
   });
@@ -2678,16 +2703,20 @@ function renderCalculatorTab(body, ctx) {
   const renderConditionalHtml = () => {
     const t0 = localState.condT0;
     const dt = localState.condDeltaT;
+    const nSurv = Math.max(1, Math.floor(Number(localState.condNSurv) || 20));
     if (isCRSys) {
       try {
         const crCond = computeCompetingConditional(localState.competingResult.modes, crActiveNames, t0, dt);
+        const pf = predictSurvivingFailures(crCond, nSurv, localState.confidence / 100);
         return `<div class="table-wrapper"><table class="compact-ci-table" data-export-table="life-conditional-mrl.csv">
-          <thead><tr><th>대상</th><th>추가 생존 확률 R_sys(t₀+Δt | t₀)</th><th>추가 고장 확률</th><th>기대 잔여수명 MRL_sys(t₀)</th></tr></thead>
+          <thead><tr><th>대상</th><th>추가 생존 확률 R_sys(t₀+Δt | t₀)</th><th>추가 고장 확률</th><th>기대 잔여수명 MRL_sys(t₀)</th><th>기대 추가 고장 (N=${nSurv})</th><th>${Math.round(localState.confidence)}% 예측 상한</th></tr></thead>
           <tbody><tr>
             <td class="nowrap-cell"><strong>전체 시스템 R_sys</strong><div class="muted-text" style="font-size:0.72rem">활성 ${crActiveNames.length}개 모드</div></td>
             <td class="nowrap-cell"><strong style="color:var(--success)">${fmtPct(crCond.rCond, 2)}</strong><div class="muted-text" style="font-size:0.72rem">경쟁위험 시스템 (점추정)</div></td>
             <td class="nowrap-cell"><strong style="color:var(--danger)">${fmtPct(crCond.fCond, 2)}</strong></td>
             <td class="nowrap-cell"><strong>${Number.isFinite(crCond.mrl) ? `${fmtNum(crCond.mrl, 1)} ${escHtml(unitShort)}` : '—'}</strong></td>
+            <td class="nowrap-cell"><strong>${pf ? fmtNum(pf.expectedFailures, 2) : '—'}건</strong></td>
+            <td class="nowrap-cell"><strong>${pf ? `≤ ${pf.predUpper}건` : '—'}</strong></td>
           </tr></tbody>
         </table></div>`;
       } catch (e) {
@@ -2699,6 +2728,7 @@ function renderCalculatorTab(body, ctx) {
       const cRows = targets.map(g => {
         try {
           const cr = computeConditionalReliability(g.result, t0, dt, { ciSided: localState.ciSided });
+          const pf = predictSurvivingFailures(cr, nSurv, localState.confidence / 100);
           const rCiTxt = cr.rLower !== null
             ? (isOneLower ? `≥ ${fmtPct(cr.rLower, 2)}` : `[${fmtPct(cr.rLower, 2)} ~ ${fmtPct(cr.rUpper, 2)}]`)
             : '—';
@@ -2707,13 +2737,15 @@ function renderCalculatorTab(body, ctx) {
             <td class="nowrap-cell"><strong style="color:var(--success)">${fmtPct(cr.rCond, 2)}</strong><div class="muted-text" style="font-size:0.72rem">${rCiTxt}</div></td>
             <td class="nowrap-cell"><strong style="color:var(--danger)">${fmtPct(cr.fCond, 2)}</strong></td>
             <td class="nowrap-cell"><strong>${Number.isFinite(cr.mrl) ? `${fmtNum(cr.mrl, 1)} ${escHtml(unitShort)}` : '—'}</strong></td>
+            <td class="nowrap-cell"><strong>${pf ? fmtNum(pf.expectedFailures, 2) : '—'}건</strong>${pf?.expectedUpper !== null ? `<div class="muted-text" style="font-size:0.7rem">상한 ${fmtNum(pf.expectedUpper, 2)}건</div>` : ''}</td>
+            <td class="nowrap-cell"><strong>${pf ? `≤ ${pf.predUpper}건` : '—'}</strong>${pf?.predUpperConservative !== null ? `<div class="muted-text" style="font-size:0.7rem">보수적 ≤ ${pf.predUpperConservative}건</div>` : ''}</td>
           </tr>`;
         } catch (err) {
-          return `<tr><td class="nowrap-cell"><strong>${escHtml(g.name)}</strong></td><td colspan="3" class="muted-text">${escHtml(err.message)}</td></tr>`;
+          return `<tr><td class="nowrap-cell"><strong>${escHtml(g.name)}</strong></td><td colspan="5" class="muted-text">${escHtml(err.message)}</td></tr>`;
         }
       }).join('');
       return `<div class="table-wrapper"><table class="compact-ci-table" data-export-table="life-conditional-mrl.csv">
-        <thead><tr><th>대상</th><th>추가 생존 확률 R(t₀+Δt | t₀) (${tag()})</th><th>추가 고장 확률</th><th>기대 잔여수명 MRL(t₀)</th></tr></thead>
+        <thead><tr><th>대상</th><th>추가 생존 확률 R(t₀+Δt | t₀) (${tag()})</th><th>추가 고장 확률</th><th>기대 잔여수명 MRL(t₀)</th><th>기대 추가 고장 (N=${nSurv})</th><th>${Math.round(localState.confidence)}% 예측 상한</th></tr></thead>
         <tbody>${cRows}</tbody>
       </table></div>`;
     } catch (e) {
@@ -2762,6 +2794,8 @@ function renderCalculatorTab(body, ctx) {
           <div class="input-with-unit" style="width:110px"><input type="number" id="cond-t0-in" class="calc-inline-input" value="${localState.condT0}" min="0" step="10"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">${escHtml(unitShort)}</span></div>
           <label for="cond-dt-in" style="margin:0;white-space:nowrap">추가 운용 Δt:</label>
           <div class="input-with-unit" style="width:110px"><input type="number" id="cond-dt-in" class="calc-inline-input" value="${localState.condDeltaT}" min="0.01" step="10"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">${escHtml(unitShort)}</span></div>
+          <label for="cond-nsurv-in" style="margin:0;white-space:nowrap">생존 시료 N:</label>
+          <div class="input-with-unit" style="width:86px"><input type="number" inputmode="numeric" id="cond-nsurv-in" class="calc-inline-input" value="${localState.condNSurv}" min="1" step="1"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">개</span></div>
         </div>
       </div>
       <div id="calc-cond-wrap">${renderConditionalHtml()}</div>
@@ -2775,13 +2809,16 @@ function renderCalculatorTab(body, ctx) {
   const updateCond = () => {
     const t0 = parseFloat(body.querySelector('#cond-t0-in')?.value);
     const dt = parseFloat(body.querySelector('#cond-dt-in')?.value);
+    const ns = parseInt(body.querySelector('#cond-nsurv-in')?.value, 10);
     if (Number.isFinite(t0) && t0 >= 0) localState.condT0 = t0;
     if (Number.isFinite(dt) && dt > 0) localState.condDeltaT = dt;
+    if (Number.isFinite(ns) && ns >= 1) localState.condNSurv = ns;
     const wrap = body.querySelector('#calc-cond-wrap');
     if (wrap) wrap.innerHTML = renderConditionalHtml();
   };
   body.querySelector('#cond-t0-in')?.addEventListener('change', updateCond);
   body.querySelector('#cond-dt-in')?.addEventListener('change', updateCond);
+  body.querySelector('#cond-nsurv-in')?.addEventListener('change', updateCond);
   body.querySelectorAll('.js-bx-preset').forEach(btn => {
     btn.addEventListener('click', () => {
       localState.calcBxRows = btn.dataset.vals.split(',').map(Number);

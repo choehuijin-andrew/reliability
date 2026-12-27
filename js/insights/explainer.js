@@ -451,6 +451,13 @@ export function explainALT(result, unit = '시간') {
         });
       } else {
         implications.push(`형상모수 평행성 검정(Common ${result.distribution === 'weibull' ? 'β' : 'σ'} vs 개별): LRT ${pExpr} (가속 메커니즘 일관성 충족).`);
+        if (sig.parallelism.lowPower) {
+          risks.push({
+            level: 'warning',
+            title: `평행성 검정력 낮음 (조건당 최소 ${sig.parallelism.minGroupFailures}건)`,
+            detail: '일부 스트레스 수준의 고장 수가 3건 미만이어서 LRT 평행성 검정의 검정력이 낮습니다. p ≥ 0.05라도 과가속에 의한 기울기 변화를 완전히 배제하기 어려우므로 확률지 기울기를 함께 육안 확인하세요.',
+          });
+        }
       }
     }
     if (sig.lackOfFit?.available) {

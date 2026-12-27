@@ -7,7 +7,7 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { normalPPF, normalCDF, chi2CDF, logGamma } from '../core/special-math.js';
+import { normalPPF, normalCDF, chi2CDF, binomialCDF, logGamma } from '../core/special-math.js';
 import { multiStartMinimize, brentq } from '../core/optimizer.js';
 import {
   normalizeObservations,
@@ -329,6 +329,113 @@ export function fitDistribution(distName, obs) {
 }
 
 /**
+ * 단순 선형회귀 OLS (y = slope * x + intercept) 및 R²
+ */
+function simpleOLS(xs, ys) {
+  const n = xs.length;
+  if (n < 2) return null;
+  const mx = xs.reduce((a, b) => a + b, 0) / n;
+  const my = ys.reduce((a, b) => a + b, 0) / n;
+  let sxx = 0, sxy = 0, syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - mx;
+    const dy = ys[i] - my;
+    sxx += dx * dx;
+    sxy += dx * dy;
+    syy += dy * dy;
+  }
+  if (sxx <= 1e-18) return null;
+  const slope = sxy / sxx;
+  const intercept = my - slope * mx;
+  const r2 = syy > 1e-18 ? Math.max(0, Math.min(1, (sxy * sxy) / (sxx * syy))) : 1;
+  return { slope, intercept, r2 };
+}
+
+/**
+ * Benard Median Ranks 기반 RRY (Rank Regression on Y) 적합
+ */
+function fitDistributionRRY(distName, obs) {
+  const mr = computeMedianRanks(obs);
+  if (!mr || mr.times.length < 2) return null;
+  const times = mr.times;
+  const fVals = mr.fValues;
+  if (distName === 'weibull') {
+    const xs = [];
+    const ys = [];
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] > 0 && fVals[i] > 0 && fVals[i] < 1) {
+        xs.push(Math.log(times[i]));
+        ys.push(Math.log(-Math.log1p(-fVals[i])));
+      }
+    }
+    const ols = simpleOLS(xs, ys);
+    if (!ols || !Number.isFinite(ols.slope) || ols.slope <= 0) return null;
+    const beta = ols.slope;
+    const alpha = Math.exp(-ols.intercept / beta);
+    if (!Number.isFinite(alpha) || alpha <= 0) return null;
+    const ll = Weibull.logLikelihood(obs, alpha, beta);
+    const w = makeWrapper('weibull', { alpha, beta }, Number.isFinite(ll) ? ll : NaN);
+    if (w) w.r2 = ols.r2;
+    return w;
+  }
+  if (distName === 'lognormal') {
+    const xs = [];
+    const ys = [];
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] > 0 && fVals[i] > 0 && fVals[i] < 1) {
+        xs.push(Math.log(times[i]));
+        ys.push(normalPPF(fVals[i]));
+      }
+    }
+    const ols = simpleOLS(xs, ys);
+    if (!ols || !Number.isFinite(ols.slope) || ols.slope <= 0) return null;
+    const sigma = 1 / ols.slope;
+    const mu = -ols.intercept * sigma;
+    if (!Number.isFinite(sigma) || sigma <= 0 || !Number.isFinite(mu)) return null;
+    const ll = Lognormal.logLikelihood(obs, mu, sigma);
+    const w = makeWrapper('lognormal', { mu, sigma }, Number.isFinite(ll) ? ll : NaN);
+    if (w) w.r2 = ols.r2;
+    return w;
+  }
+  if (distName === 'normal') {
+    const xs = [];
+    const ys = [];
+    for (let i = 0; i < times.length; i++) {
+      if (fVals[i] > 0 && fVals[i] < 1) {
+        xs.push(times[i]);
+        ys.push(normalPPF(fVals[i]));
+      }
+    }
+    const ols = simpleOLS(xs, ys);
+    if (!ols || !Number.isFinite(ols.slope) || ols.slope <= 0) return null;
+    const sigma = 1 / ols.slope;
+    const mu = -ols.intercept * sigma;
+    if (!Number.isFinite(sigma) || sigma <= 0 || !Number.isFinite(mu)) return null;
+    const ll = Normal.logLikelihood(obs, mu, sigma);
+    const w = makeWrapper('normal', { mu, sigma }, Number.isFinite(ll) ? ll : NaN);
+    if (w) w.r2 = ols.r2;
+    return w;
+  }
+  if (distName === 'exponential') {
+    let sxx = 0, sxy = 0;
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] > 0 && fVals[i] > 0 && fVals[i] < 1) {
+        const x = times[i];
+        const y = -Math.log1p(-fVals[i]);
+        sxx += x * x;
+        sxy += x * y;
+      }
+    }
+    if (sxx <= 1e-18 || sxy <= 0) return null;
+    const lambda = sxy / sxx;
+    const ll = Exponential.logLikelihood(obs, lambda);
+    const w = makeWrapper('exponential', { lambda }, Number.isFinite(ll) ? ll : NaN);
+    return w;
+  }
+  return null;
+}
+
+/**
  * 전체 수명 분석 파이프라인
  */
 export function analyze(dataRows, options = {}) {
@@ -336,6 +443,7 @@ export function analyze(dataRows, options = {}) {
   const ciSided = options.ciSided === 'one_lower' ? 'one_lower' : 'two';
   const ciConf = getEffectiveConf(confidence, ciSided);
   const ciMethod = options.ciMethod === 'likelihood' ? 'likelihood' : 'wald';
+  const estimationMethod = ['unbiased_mle', 'rry'].includes(options.estimationMethod) ? options.estimationMethod : 'mle';
   const distChoice = options.distribution ?? 'auto';
   const includeMixture = options.includeMixture ?? true;
   const includeWeibull3P = options.includeWeibull3P ?? true;
@@ -402,9 +510,70 @@ export function analyze(dataRows, options = {}) {
     ? fits[1].aic_c - fits[0].aic_c
     : null;
 
-  const selectedFit = distChoice === 'auto'
+  let selectedFit = distChoice === 'auto'
     ? fits[0]
     : (fits.find(f => f.dist === distChoice) || fits[0]);
+
+  let estimationLabel = '표준 MLE';
+  let estimationNote = null;
+  let estimationFallback = false;
+  let rryR2 = null;
+
+  if (estimationMethod === 'unbiased_mle') {
+    estimationLabel = '비편향 MLE';
+    if (selectedFit.dist === 'weibull') {
+      if (nFailuresEffective >= 3) {
+        const cBias = (nFailuresEffective - 2) / (nFailuresEffective - 0.68);
+        const betaU = Math.max(0.05, selectedFit.params.beta * cBias);
+        let alphaU = selectedFit.params.alpha;
+        if (nInterval === 0 && nLeft === 0) {
+          let sumTB = 0;
+          for (const o of obs) sumTB += o.count * Math.pow(o.start, betaU);
+          if (sumTB > 0) alphaU = Math.pow(sumTB / nFailuresEffective, 1 / betaU);
+        }
+        const llU = Weibull.logLikelihood(obs, alphaU, betaU);
+        const wU = makeWrapper('weibull', { alpha: alphaU, beta: betaU }, Number.isFinite(llU) ? llU : selectedFit.ll);
+        if (wU) {
+          selectedFit = { ...selectedFit, ...wU };
+          estimationNote = `Ross(1996) 소표본 보정 계수 c_u = ${cBias.toFixed(4)} (r=${nFailuresEffective}) 적용 (CI는 표준 MLE 관측 피셔 근사).`;
+        }
+      } else {
+        estimationFallback = true;
+        estimationNote = `고장 수(r=${nFailuresEffective})가 3건 미만이어서 비편향 β 보정을 생략하고 표준 MLE를 유지했습니다.`;
+      }
+    } else if (selectedFit.dist === 'lognormal' || selectedFit.dist === 'normal') {
+      if (nFailuresEffective >= 2) {
+        const cSig = Math.sqrt(nFailuresEffective / (nFailuresEffective - 1));
+        const pU = { mu: selectedFit.params.mu, sigma: selectedFit.params.sigma * cSig };
+        const llU = selectedFit.dist === 'lognormal'
+          ? Lognormal.logLikelihood(obs, pU.mu, pU.sigma)
+          : Normal.logLikelihood(obs, pU.mu, pU.sigma);
+        const wU = makeWrapper(selectedFit.dist, pU, Number.isFinite(llU) ? llU : selectedFit.ll);
+        if (wU) {
+          selectedFit = { ...selectedFit, ...wU };
+          estimationNote = `소표본 σ 보정 계수 √(r/(r-1)) = ${cSig.toFixed(4)} (r=${nFailuresEffective}) 적용.`;
+        }
+      }
+    } else {
+      estimationNote = '선택된 분포는 표준 MLE로 적합했습니다 (비편향 보정은 Weibull 2P·Lognormal·Normal 지원).';
+    }
+  } else if (estimationMethod === 'rry') {
+    estimationLabel = 'RRY (Benard Median Rank)';
+    if (['weibull', 'lognormal', 'normal', 'exponential'].includes(selectedFit.dist)) {
+      const rryFit = fitDistributionRRY(selectedFit.dist, obs);
+      if (rryFit) {
+        rryR2 = rryFit.r2 ?? null;
+        selectedFit = { ...selectedFit, ...rryFit };
+        estimationNote = `Benard Median Ranks 기반 Y-회귀 추정${rryR2 !== null ? ` (R² = ${rryR2.toFixed(4)})` : ''} 적용. 구간 전용/중단 다수 데이터는 MLE가 더 정확합니다.`;
+      } else {
+        estimationFallback = true;
+        estimationNote = 'RRY 회귀에 필요한 고유 고장 시점(2점 이상)이 부족하여 표준 MLE로 폴백했습니다.';
+      }
+    } else {
+      estimationFallback = true;
+      estimationNote = 'Weibull 3P/Mixture는 RRY 회귀를 지원하지 않아 표준 MLE로 적합했습니다.';
+    }
+  }
 
   const is3P = selectedFit.dist === 'weibull3p';
   const isSingleOrTwoParam = !['weibull_mixture', 'weibull3p'].includes(selectedFit.dist);
@@ -626,6 +795,11 @@ export function analyze(dataRows, options = {}) {
     confidence,
     ciMethod,
     ciSided,
+    estimationMethod,
+    estimationLabel,
+    estimationNote,
+    estimationFallback,
+    rryR2,
   };
 }
 
@@ -1633,6 +1807,56 @@ export function computeConditionalReliability(analysisResult, t0, deltaT, option
     mrl,
     ciSided,
     confidence,
+  };
+}
+
+/**
+ * 진행 중 시험의 생존 시료(N_surv)에 대한 추가 구간 [t0, t0+Δt] 기대 고장수 및 이항분포 예측 상한
+ */
+export function predictSurvivingFailures(condRes, nSurviving, confidence = 0.95) {
+  const n = Math.floor(Number(nSurviving));
+  if (!condRes || !Number.isFinite(n) || n < 1) return null;
+  const conf = clampConf(confidence);
+  const p = Math.max(0, Math.min(1, Number(condRes.fCond) || 0));
+  const expectedFailures = n * p;
+  let predUpper = n;
+  if (p <= 0) {
+    predUpper = 0;
+  } else if (p >= 1) {
+    predUpper = n;
+  } else {
+    for (let k = 0; k <= n; k++) {
+      if (binomialCDF(k, n, p) >= conf) {
+        predUpper = k;
+        break;
+      }
+    }
+  }
+  let expectedUpper = null;
+  let predUpperConservative = null;
+  if (Number.isFinite(condRes.fUpper) && condRes.fUpper >= 0) {
+    const pHi = Math.max(0, Math.min(1, condRes.fUpper));
+    expectedUpper = n * pHi;
+    if (pHi <= 0) predUpperConservative = 0;
+    else if (pHi >= 1) predUpperConservative = n;
+    else {
+      predUpperConservative = n;
+      for (let k = 0; k <= n; k++) {
+        if (binomialCDF(k, n, pHi) >= conf) {
+          predUpperConservative = k;
+          break;
+        }
+      }
+    }
+  }
+  return {
+    nSurviving: n,
+    confidence: conf,
+    pCondFail: p,
+    expectedFailures,
+    predUpper,
+    expectedUpper,
+    predUpperConservative,
   };
 }
 

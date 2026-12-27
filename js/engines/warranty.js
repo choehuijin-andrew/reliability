@@ -170,11 +170,13 @@ function findMaxReturnCol(salesByPeriod, returnsMatrix) {
  */
 export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = null, options = {}) {
   const ageMode = options.ageMode === 'jmp_next_month' ? 'jmp_next_month' : 'same_month_age1';
+  const salesLagMonths = Math.max(0, Number(options.salesLagMonths) || 0);
   const obsMap = new Map();
   const cohorts = [];
   let totalUnits = 0;
   let totalFailures = 0;
   let totalCensored = 0;
+  let earlyLagReturns = 0;
   let globalMaxService = 0;
 
   const addObs = (type, start, end, count) => {
@@ -194,10 +196,11 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
     const returns = returnsMatrix[i] || [];
     totalUnits += sales;
 
-    const actualAge = ageMode === 'jmp_next_month'
+    const rawActualAge = ageMode === 'jmp_next_month'
       ? Math.max(0, maxJ - 1 - i)
       : Math.max(0, maxJ - i);
-    let maxObs = actualAge;
+    const effectiveAge = Math.max(0, rawActualAge - salesLagMonths);
+    let maxObs = effectiveAge;
     if (warrantyMonths && warrantyMonths > 0) {
       maxObs = Math.min(maxObs, warrantyMonths);
     }
@@ -205,30 +208,42 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
 
     let cohortFailures = 0;
     let hasSameMonthReturn = false;
-    const startCol = ageMode === 'jmp_next_month' ? i + 1 : i + 1;
+    const startCol = i + 1;
     for (let j = startCol; j <= maxJ; j++) {
       const count = Number(returns[j]) || 0;
       if (count <= 0) continue;
 
       if (ageMode === 'jmp_next_month') {
-        const serviceAge = j - (i + 1);
-        if (serviceAge === 0) {
-          // 출하 당월 반품: (0, 0.5] 좌측 관측중단 처리 (데이터 손실 방지)
+        const rawAge = j - (i + 1);
+        const serviceAge = rawAge - salesLagMonths;
+        if (serviceAge <= 0) {
+          // 출하 당월 또는 Sales Lag 대기 구간 내 반품: (0, 0.5] 좌측 관측중단 처리 (데이터 손실 방지)
           if (!warrantyMonths || 0.5 <= warrantyMonths) {
             addObs('left', 0, 0.5, count);
             cohortFailures += count;
             hasSameMonthReturn = true;
+            if (rawAge > 0 && salesLagMonths > 0) earlyLagReturns += count;
           }
           continue;
         }
         if (warrantyMonths && serviceAge > warrantyMonths) continue;
-        if (serviceAge === 1) addObs('left', 0, 1, count);
+        if (serviceAge <= 1) addObs('left', 0, serviceAge, count);
         else addObs('interval', serviceAge - 1, serviceAge, count);
         cohortFailures += count;
       } else {
-        const serviceAge = j - i;
+        const rawAge = j - i;
+        const serviceAge = rawAge - salesLagMonths;
+        if (serviceAge <= 0) {
+          if (!warrantyMonths || 0.5 <= warrantyMonths) {
+            addObs('left', 0, 0.5, count);
+            cohortFailures += count;
+            hasSameMonthReturn = true;
+            if (salesLagMonths > 0) earlyLagReturns += count;
+          }
+          continue;
+        }
         if (warrantyMonths && serviceAge > warrantyMonths) continue;
-        if (serviceAge === 1) addObs('left', 0, 1, count);
+        if (serviceAge <= 1) addObs('left', 0, serviceAge, count);
         else addObs('interval', serviceAge - 1, serviceAge, count);
         cohortFailures += count;
       }
@@ -251,7 +266,8 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
       failures: cohortFailures,
       survived,
       age: maxObs,
-      actualAge,
+      actualAge: rawActualAge,
+      effectiveAge,
     });
 
     totalFailures += cohortFailures;
@@ -290,6 +306,7 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
     empiricalCDF,
     maxJ,
     ageMode,
+    salesLagMonths,
     fittedWarrantyMonths: warrantyMonths ?? null,
     summary: {
       totalUnits,
@@ -298,6 +315,8 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
       failureRatePct: totalUnits > 0 ? (totalFailures / totalUnits) * 100 : 0,
       nCohorts: cohorts.length,
       maxServicePeriod: globalMaxService,
+      salesLagMonths,
+      earlyLagReturns,
     },
   };
 }
@@ -445,11 +464,13 @@ export function forecast(
   seasonalIndices = null,
   lastCalendarCol = null,
   futureStartNextMonth = false,
-  startYearMonth = null
+  startYearMonth = null,
+  salesLagMonths = 0
 ) {
   const monthly = [];
   let cumF = 0;
   let cumC = 0;
+  const lag = Math.max(0, Number(salesLagMonths) || 0);
 
   const maxAgeExisting = cohortsData && cohortsData.length > 0
     ? Math.max(...cohortsData.map(c => c.age))
@@ -494,17 +515,18 @@ export function forecast(
       }
     }
 
-    // 향후 생산분의 고장 (futureStartNextMonth=true면 익월=1개월 노출, false면 월초 출하 당월 노출)
+    // 향후 생산분의 고장 (futureStartNextMonth=true면 익월=1개월 노출, false면 월초 출하 당월 노출, salesLagMonths 반영)
     for (let k = 0; k < futureProductionMonthly.length; k++) {
       const prod = Number(futureProductionMonthly[k]) || 0;
       if (prod <= 0) continue;
-      const serviceAge = futureStartNextMonth ? (month - k - 1) : (month - k);
+      const rawAge = futureStartNextMonth ? (month - k - 1) : (month - k);
+      const serviceAge = rawAge - lag;
       if (serviceAge <= 0) continue;
       let inc = 0;
       if (!warrantyMonths || serviceAge <= warrantyMonths) {
-        inc = evalCDF(dist, params, serviceAge) - evalCDF(dist, params, serviceAge - 1);
+        inc = evalCDF(dist, params, serviceAge) - evalCDF(dist, params, Math.max(0, serviceAge - 1));
       } else if (serviceAge - 1 < warrantyMonths) {
-        inc = evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, serviceAge - 1);
+        inc = evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, Math.max(0, serviceAge - 1));
       }
       monthlyF += prod * Math.max(0, inc);
     }
@@ -563,9 +585,10 @@ function quantileSorted(sorted, p) {
 function buildCohortProbVectors(
   dist, params, existingProduction, futureProductionMonthly, forecastMonths,
   warrantyMonths, averageAge, cohortsData, seasonalIndices = null, lastCalendarCol = null,
-  futureStartNextMonth = false, startYearMonth = null
+  futureStartNextMonth = false, startYearMonth = null, salesLagMonths = 0
 ) {
   const vectors = [];
+  const lag = Math.max(0, Number(salesLagMonths) || 0);
   const maxAgeExisting = cohortsData && cohortsData.length > 0
     ? Math.max(...cohortsData.map(c => c.age))
     : 0;
@@ -634,13 +657,14 @@ function buildCohortProbVectors(
     if (prod <= 0) continue;
     const probs = new Array(forecastMonths).fill(0);
     for (let m = 1; m <= forecastMonths; m++) {
-      const serviceAge = futureStartNextMonth ? (m - k - 1) : (m - k);
+      const rawAge = futureStartNextMonth ? (m - k - 1) : (m - k);
+      const serviceAge = rawAge - lag;
       if (serviceAge <= 0) continue;
       let inc = 0;
       if (!warrantyMonths || serviceAge <= warrantyMonths) {
-        inc = evalCDF(dist, params, serviceAge) - evalCDF(dist, params, serviceAge - 1);
+        inc = evalCDF(dist, params, serviceAge) - evalCDF(dist, params, Math.max(0, serviceAge - 1));
       } else if (serviceAge - 1 < warrantyMonths) {
-        inc = evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, serviceAge - 1);
+        inc = evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, Math.max(0, serviceAge - 1));
       }
       probs[m - 1] = applySeason(Math.max(0, inc), m);
     }
@@ -674,6 +698,7 @@ export function forecastWithCI(
     lastCalendarCol = null,
     futureStartNextMonth = false,
     startYearMonth = null,
+    salesLagMonths = 0,
     nSims = 2000,
     seed = null,
   } = {}
@@ -681,7 +706,7 @@ export function forecastWithCI(
   const dist = fitObj.name;
   const base = forecast(
     dist, fitObj.params, existingProduction, futureProductionMonthly,
-    forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
+    forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth, salesLagMonths
   );
 
   const cov = fitObj.analysisResult?.fisherCI?.covMatrix ?? null;
@@ -698,7 +723,7 @@ export function forecastWithCI(
   // Plug-in용 고정 분포 확률 벡터 (사전 1회 계산, 계절성은 확률 단계에 내장)
   const fixedVectors = buildCohortProbVectors(
     dist, fitObj.params, existingProduction, futureProductionMonthly,
-    forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
+    forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth, salesLagMonths
   );
 
   for (let s = 0; s < nSims; s++) {
@@ -757,7 +782,7 @@ export function forecastWithCI(
 
     const simRes = forecast(
       dist, simParams, existingProduction, futureProductionMonthly,
-      forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
+      forecastMonths, unitCost, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth, salesLagMonths
     );
 
     const rMonthly = new Array(forecastMonths).fill(0);
@@ -768,7 +793,7 @@ export function forecastWithCI(
     } else {
       const simVectors = buildCohortProbVectors(
         dist, simParams, existingProduction, futureProductionMonthly,
-        forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
+        forecastMonths, warrantyMonths, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth, salesLagMonths
       );
       for (const vec of simVectors) {
         const draws = sampleCohortMultinomial(vec.nUnits, vec.probs, rng);
@@ -1137,12 +1162,13 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
 export function analyzeWarrantySensitivity(
   dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
   averageAge = null, cohortsData = null, periods = [6, 12, 18, 24, 36, 48],
-  seasonalIndices = null, lastCalendarCol = null, futureStartNextMonth = false, startYearMonth = null
+  seasonalIndices = null, lastCalendarCol = null, futureStartNextMonth = false, startYearMonth = null,
+  salesLagMonths = 0
 ) {
   return periods.map(p => {
     const res = forecast(
       dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
-      p, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth
+      p, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth, salesLagMonths
     );
     return { period: p, totalFailures: res.totalFailures, totalCost: res.totalCost };
   });

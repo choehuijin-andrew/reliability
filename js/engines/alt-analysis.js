@@ -702,6 +702,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
       const dfPar = eligGroups.length - 1;
       const statPar = Math.max(0, 2 * (llFree - commonElig.ll));
       const pPar = Math.max(0, Math.min(1, 1 - chi2CDF(statPar, dfPar)));
+      const minGroupFailures = Math.min(...groupShapes.map(gs => gs.nFailures));
       parallelism = {
         available: true,
         stat: statPar,
@@ -711,6 +712,8 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
         llFree,
         commonShape: commonElig.shape,
         suspectMechanismShift: pPar < 0.05,
+        minGroupFailures,
+        lowPower: minGroupFailures < 3,
         groupShapes,
       };
     } else {

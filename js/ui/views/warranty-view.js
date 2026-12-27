@@ -90,6 +90,7 @@ function makeSeasonalSampleNevada() {
 const localState = {
   step: 'input',
   ageMode: 'jmp_next_month',
+  salesLagMonths: 0,
   confidence: 95,
   warrantyMonths: 24,
   forecastMonths: 12,
@@ -132,6 +133,7 @@ export function getSessionSnapshot() {
   return {
     step: localState.step,
     ageMode: localState.ageMode,
+    salesLagMonths: localState.salesLagMonths,
     confidence: localState.confidence,
     warrantyMonths: localState.warrantyMonths,
     forecastMonths: localState.forecastMonths,
@@ -255,9 +257,9 @@ function renderInputStep(body, shellContainer, ctx) {
       </div>
 
       <details class="adv-panel" style="margin-bottom:0.75rem">
-        <summary>전처리 옵션 (<span id="war-adv-sum">${ageTxt} · 신뢰수준 ${localState.confidence}%</span>)</summary>
+        <summary>전처리 옵션 (<span id="war-adv-sum">${ageTxt}${localState.salesLagMonths > 0 ? ` · Lag ${localState.salesLagMonths}개월` : ''} · 신뢰수준 ${localState.confidence}%</span>)</summary>
         <div class="adv-panel-body">
-          <div class="grid-2">
+          <div class="grid-3">
             <div>
               ${labelWithHelp('Nevada 경과월 기준', 'JMP Reliability Forecast 기본은 출하 익월을 1개월([0,1])로 계산합니다.', 'war-agemode')}
               <select id="war-agemode">
@@ -265,6 +267,7 @@ function renderInputStep(body, shellContainer, ctx) {
                 <option value="same_month_age1"${localState.ageMode === 'same_month_age1' ? ' selected' : ''}>단순 기준 (j - i)</option>
               </select>
             </div>
+            <div>${labelWithHelp('출하~실사용 지연 (Lag)', '출하 후 고객 설치/판매까지 걸리는 평균 개월 수 (0 = 즉시 사용)', 'war-lag')}<div class="input-with-unit"><input type="number" inputmode="numeric" id="war-lag" value="${localState.salesLagMonths ?? 0}" min="0" max="24" step="1"><span class="input-unit">개월</span></div></div>
             <div>${labelWithHelp('신뢰수준 (JMP 기본 95%)', '예측 구간 수준', 'war-conf')}<div class="input-with-unit"><input type="number" id="war-conf" value="${localState.confidence}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div></div>
           </div>
         </div>
@@ -349,8 +352,15 @@ function renderInputStep(body, shellContainer, ctx) {
     const mTxt = (modeEl?.value || localState.ageMode) === 'jmp_next_month' ? 'JMP 표준' : '단순 기준';
     const cVal = parseFloat(confEl?.value);
     const cTxt = Number.isFinite(cVal) ? cVal : localState.confidence;
-    sumEl.textContent = `${mTxt} · 신뢰수준 ${cTxt}%`;
+    const lagVal = Math.max(0, parseInt(body.querySelector('#war-lag')?.value, 10) || 0);
+    sumEl.textContent = `${mTxt}${lagVal > 0 ? ` · Lag ${lagVal}개월` : ''} · 신뢰수준 ${cTxt}%`;
   };
+  body.querySelector('#war-lag')?.addEventListener('change', (e) => {
+    const lv = Math.max(0, Math.min(24, parseInt(e.target.value, 10) || 0));
+    localState.salesLagMonths = lv;
+    e.target.value = String(lv);
+    syncWarAdvSummary();
+  });
   body.querySelector('#war-agemode').addEventListener('change', (e) => {
     localState.ageMode = e.target.value;
     syncWarAdvSummary();
@@ -582,7 +592,9 @@ function renderInputStep(body, shellContainer, ctx) {
         }));
       }
 
-      const prep = preprocessNevada(sales, returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode });
+      const lagIn = body.querySelector('#war-lag');
+      if (lagIn) localState.salesLagMonths = Math.max(0, Math.min(24, parseInt(lagIn.value, 10) || 0));
+      const prep = preprocessNevada(sales, returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode, salesLagMonths: localState.salesLagMonths });
       const fits = fitDistributions(prep, localState.confidence / 100);
       localState.sales = sales;
       localState.returnsMatrix = returnsMatrix;
@@ -849,7 +861,7 @@ function renderForecastStep(body) {
     if ((wmChanged || confChanged) && localState.sales && localState.returnsMatrix) {
       // 보증기간 변경 시 절단된 cohorts.age 재전처리 + 분포 재적합으로 과거 기간 이중 예측 차단
       const newPrep = wmChanged
-        ? preprocessNevada(localState.sales, localState.returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode })
+        ? preprocessNevada(localState.sales, localState.returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode, salesLagMonths: localState.salesLagMonths })
         : prep;
       const refitted = fitDistributions(newPrep, localState.confidence / 100);
       localState.preprocessed = newPrep;
@@ -880,6 +892,7 @@ function renderForecastStep(body) {
       lastCalendarCol: activePrep.maxJ,
       futureStartNextMonth,
       startYearMonth: localState.startYearMonth || null,
+      salesLagMonths: localState.salesLagMonths || 0,
       nSims: localState.nSims,
       seed: Number.isFinite(seedVal) ? seedVal : null,
     });
@@ -897,7 +910,8 @@ function renderForecastStep(body) {
       activeSeason,
       activePrep.maxJ,
       futureStartNextMonth,
-      localState.startYearMonth || null
+      localState.startYearMonth || null,
+      localState.salesLagMonths || 0
     );
     const insight = explainWarranty(activePrep, activeFit, fc, localState.seasonality, localState.heatmap);
 
@@ -935,7 +949,7 @@ function renderForecastStep(body) {
       <div class="glass-card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
           <span class="info-pill"><strong>적용 분포:</strong> ${escHtml(activeFit.displayName)}</span>
-          <span class="muted-text" style="font-size:0.78rem">보증 ${localState.warrantyMonths ? `${localState.warrantyMonths}개월` : '전체'} · 예측 ${localState.forecastMonths}개월 · ${bandName} ${Math.round(fc.confidence * 100)}%</span>
+          <span class="muted-text" style="font-size:0.78rem">보증 ${localState.warrantyMonths ? `${localState.warrantyMonths}개월` : '전체'} · 예측 ${localState.forecastMonths}개월${localState.salesLagMonths > 0 ? ` · Sales Lag ${localState.salesLagMonths}개월` : ''} · ${bandName} ${Math.round(fc.confidence * 100)}%</span>
         </div>
         ${renderMetricStrip([
           { label: '예상 총 고장 (기대치)', value: `${fmtNum(fc.totalFailures, 1)}건`, tone: 'accent' },

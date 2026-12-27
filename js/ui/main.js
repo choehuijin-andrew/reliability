@@ -3,7 +3,7 @@
  */
 
 import { Charts } from './charts.js';
-import { downloadJSON, readJSONFile, showToast } from './components.js';
+import { downloadJSON, readJSONFile, showToast, openReportMetaModal } from './components.js';
 import { mountGuideView, unmountGuideView } from './views/guide-view.js';
 import {
   mountPlanningView,
@@ -266,6 +266,13 @@ function init() {
     });
   }
 
+  const reportMetaBtn = document.getElementById('report-meta-btn');
+  if (reportMetaBtn) {
+    reportMetaBtn.addEventListener('click', () => {
+      closeHeaderMenu();
+      openReportMetaModal();
+    });
+  }
   const saveBtn = document.getElementById('session-save-btn');
   if (saveBtn) {
     saveBtn.addEventListener('click', () => {

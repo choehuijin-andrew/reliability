@@ -1102,12 +1102,23 @@ function renderRbdTab(body, shellContainer, ctx) {
               tone: bn.criticalityStage > 0.5 ? 'danger' : 'warning',
             },
           ])}
-          ${unit === '시간' ? `
-          <div class="std-rate-strip">
-            <span class="std-rate-item">임무시간(@${fmtInt(res.missionTime)}h) 불량률: <strong>${fmtInt(res.ppmMission)} ppm</strong></span>
-            <span class="std-rate-item">${termHelp('등가 평균 FIT', '임무시간(t_M) 구간 평균 등가 고장률: -ln(R(t_M))/t_M × 10⁹ (마모형 β>1은 구간 평균치로 해석)')}: <strong>${fmtInt(res.equivFitMission)} FIT</strong></span>
-            <span class="std-rate-item">연환산 AFR: <strong>${res.afrMission.toFixed(2)}%</strong></span>
-          </div>` : ''}
+          ${(() => {
+            const uToHours = unit === '시간' ? 1 : (unit === '일' ? 24 : (unit === '월' ? 730 : null));
+            if (uToHours === null) {
+              return `<div class="std-rate-strip">
+                <span class="std-rate-item">임무시간(@${fmtInt(res.missionTime)}${escHtml(unitShort)}) 불량률: <strong>${fmtInt(res.ppmMission)} ppm</strong></span>
+                <span class="rate-note">연간 사용량 미지정 — AFR·FIT 생략 (시간·일·월 단위 전환 시 표시)</span>
+              </div>`;
+            }
+            const tHrs = res.missionTime * uToHours;
+            const fitVal = tHrs > 0 ? (-Math.log(Math.max(1e-12, res.rSysMission)) / tHrs) * 1e9 : 0;
+            const afrVal = (1 - Math.pow(Math.max(1e-12, res.rSysMission), 8760 / Math.max(1e-9, tHrs))) * 100;
+            return `<div class="std-rate-strip">
+              <span class="std-rate-item">임무시간(@${fmtInt(res.missionTime)}${escHtml(unitShort)}) 불량률: <strong>${fmtInt(res.ppmMission)} ppm</strong></span>
+              <span class="std-rate-item">${termHelp('등가 평균 FIT', '임무시간(t_M) 구간 평균 등가 고장률: -ln(R(t_M))/t_M × 10⁹ (마모형 β>1은 구간 평균치로 해석)')}: <strong>${fmtInt(fitVal)} FIT</strong></span>
+              <span class="std-rate-item">연환산 AFR: <strong>${afrVal.toFixed(2)}%</strong></span>
+            </div>`;
+          })()}
           ${renderInsightCard(insight, 'system-rbd')}
           ${renderRbdSvg(res)}
 

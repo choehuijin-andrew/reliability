@@ -24,11 +24,14 @@ import {
   explainReliabilityGrowth,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
-import { optimizeBurnIn, analyze as analyzeLife } from '../js/engines/life-analysis.js';
+import { optimizeBurnIn, analyze as analyzeLife, computeConditionalReliability, predictSurvivingFailures } from '../js/engines/life-analysis.js';
+import { computeAF, designTest, invertRequiredStress, calcMissionProfileAF } from '../js/engines/acceleration.js';
+import { fitALT } from '../js/engines/alt-analysis.js';
+import { parseNumericCell } from '../js/core/parser.js';
 import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
-import { evalCDF, preprocessNevada, fitDistributions, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
+import { evalCDF, preprocessNevada, fitDistributions, forecast, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
 import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci } from '../js/ui/components.js';
 import { getSessionSnapshot as getAnaSnap, restoreSessionSnapshot as restoreAnaSnap } from '../js/ui/views/analysis-view.js';
 import { getSessionSnapshot as getPlanSnap, restoreSessionSnapshot as restorePlanSnap } from '../js/ui/views/planning-view.js';
@@ -1144,6 +1147,110 @@ check('v3.4.3 mobile QA checks: CSS v16, scroll shadows (table & katex), wide-ta
   compSrc.includes('inputmode="decimal" id="${escHtml(idPrefix)}-conf"') &&
   allRowHeightHits === 7,
   JSON.stringify({ allRowHeightHits })
+);
+
+// v3.5.0 실무자 보완 1~3단계 단위 & 정적 검증
+check('v3.5.0 parser strips engineering units safely without breaking dates or F/C codes',
+  parseNumericCell('1,200 h') === 1200 &&
+  parseNumericCell(' 85℃ ') === 85 &&
+  parseNumericCell('85%RH') === 85 &&
+  parseNumericCell('12.5V') === 12.5 &&
+  parseNumericCell('2000 사이클') === 2000 &&
+  Number.isNaN(parseNumericCell('2024-01-10')) &&
+  Number.isNaN(parseNumericCell('F')) &&
+  Number.isNaN(parseNumericCell('C'))
+);
+
+const mpFull = calcMissionProfileAF(0.7, [{ label: 'A', tempC: 30, sharePct: 70 }, { label: 'B', tempC: 60, sharePct: 30 }], 125, 100);
+const mpHalf = calcMissionProfileAF(0.7, [{ label: 'A', tempC: 30, sharePct: 70 }, { label: 'B', tempC: 60, sharePct: 30 }], 125, 50);
+check('v3.5.0 mission profile dutyCyclePct=50 doubles calendar AF while preserving T_eq',
+  Math.abs(mpHalf.afEffective / mpFull.afEffective - 2) < 1e-9 &&
+  Math.abs(mpHalf.equivUseTempC - mpFull.equivUseTempC) < 1e-9
+);
+
+const reqAfRes = designTest({ af: 1, beta: 1.5, targetLife: 20000, bxPercent: 10, confidence: 0.9, n: 10, testTime: 1000, allowedFailures: 0, goal: 'required_af' });
+const invArr = invertRequiredStress('arrhenius', { ea: 0.7, tUse: 55 }, reqAfRes.requiredAF);
+const invPeck = invertRequiredStress('peck', { ea: 0.9, nPeck: 2.66, tUse: 30, rhUse: 60, rhStress: 85 }, 200);
+const invEyr = invertRequiredStress('eyring', { ea: 0.7, tUse: 55, b: 1.2, sUse: 1.0, sStress: 1.5 }, 171.659);
+const invIpl = invertRequiredStress('inverse_power', { n: 5, vUse: 3.3 }, 32);
+const invCm = invertRequiredStress('coffin_manson', { m: 2, dtUse: 20 }, 25);
+check('v3.5.0 invertRequiredStress roundtrips accurately across 5 acceleration models',
+  Math.abs(computeAF('arrhenius', { ea: 0.7, tUse: 55, tStress: invArr.requiredValue }) - reqAfRes.requiredAF) < 1e-4 &&
+  Math.abs(computeAF('peck', { ea: 0.9, nPeck: 2.66, tUse: 30, rhUse: 60, tStress: invPeck.requiredValue, rhStress: 85 }) - 200) < 1e-4 &&
+  Math.abs(computeAF('eyring', { ea: 0.7, tUse: 55, tStress: invEyr.requiredValue, b: 1.2, sUse: 1.0, sStress: 1.5 }) - 171.659) < 1e-3 &&
+  Math.abs(invIpl.requiredValue - 6.6) < 1e-6 &&
+  Math.abs(invCm.requiredValue - 100) < 1e-6
+);
+
+const smallObs = [
+  { time: 120, event: 'F', count: 1 }, { time: 190, event: 'F', count: 1 },
+  { time: 260, event: 'F', count: 1 }, { time: 340, event: 'F', count: 1 },
+  { time: 420, event: 'F', count: 1 }, { time: 510, event: 'F', count: 1 },
+];
+const fitMle = analyzeLife(smallObs, { distribution: 'weibull', estimationMethod: 'mle' });
+const fitUnb = analyzeLife(smallObs, { distribution: 'weibull', estimationMethod: 'unbiased_mle' });
+const fitRry = analyzeLife(smallObs, { distribution: 'weibull', estimationMethod: 'rry' });
+const expectedCBias = (6 - 2) / (6 - 0.68);
+check('v3.5.0 unbiased_mle & RRY estimation methods match theory',
+  Math.abs(fitUnb.params.beta / fitMle.params.beta - expectedCBias) < 1e-6 &&
+  fitRry.estimationMethod === 'rry' &&
+  fitRry.rryR2 > 0.9 &&
+  Number.isFinite(fitRry.bxLife.B10.estimate)
+);
+
+const condSample = computeConditionalReliability(fitMle, 200, 100);
+const pfSample = predictSurvivingFailures(condSample, 20, 0.95);
+check('v3.5.0 predictSurvivingFailures computes expected failures and binomial upper bound',
+  pfSample &&
+  Math.abs(pfSample.expectedFailures - 20 * condSample.fCond) < 1e-9 &&
+  pfSample.predUpper >= Math.floor(pfSample.expectedFailures) &&
+  pfSample.predUpper <= 20
+);
+
+const wSales = [1000, 1000, 1000, 1000];
+const wRet = [
+  [0, 2, 3, 4],
+  [0, 0, 2, 3],
+  [0, 0, 0, 2],
+  [0, 0, 0, 0],
+];
+const prepLag0 = preprocessNevada(wSales, wRet, 24, { ageMode: 'jmp_next_month', salesLagMonths: 0 });
+const prepLag2 = preprocessNevada(wSales, wRet, 24, { ageMode: 'jmp_next_month', salesLagMonths: 2 });
+const fcLag0 = forecast('weibull', { eta: 40, beta: 1.5 }, 0, [1000, 1000, 1000, 1000], 4, 1000, 24, null, null, null, null, true, null, 0);
+const fcLag2 = forecast('weibull', { eta: 40, beta: 1.5 }, 0, [1000, 1000, 1000, 1000], 4, 1000, 24, null, null, null, null, true, null, 2);
+check('v3.5.0 warranty salesLagMonths reduces cohort age & delays future shipment exposure',
+  prepLag2.cohorts[0].effectiveAge === Math.max(0, prepLag0.cohorts[0].actualAge - 2) &&
+  fcLag2.totalFailures < fcLag0.totalFailures
+);
+
+const altLowGroups = [
+  { stressValues: [85], failures: [400, 650], censored: [], intervals: [], lefts: [] },
+  { stressValues: [125], failures: [110, 190], censored: [], intervals: [], lefts: [] },
+];
+const altLowRes = fitALT(
+  altLowGroups,
+  [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  { distribution: 'weibull', confidence: 0.95 }
+);
+const altLowIns = explainALT(altLowRes, '시간');
+check('v3.5.0 ALT flags lowPower parallelism when group failures < 3',
+  altLowRes.significance.parallelism.available &&
+  altLowRes.significance.parallelism.lowPower === true &&
+  altLowIns.risks.some(r => r.title.includes('검정력 낮음'))
+);
+
+check('v3.5.0 UI wiring: std presets, duty cycle, invert stress, estmethod, N_surv, report meta, sales lag, cycle rate note',
+  indexHtml.includes('id="report-meta-btn"') &&
+  mainSrc.includes('openReportMetaModal') &&
+  compSrc.includes('formatReportWithMeta(') &&
+  accViewSrc.includes('STD_TEST_PRESETS') &&
+  accViewSrc.includes('acc-mp-duty') &&
+  accViewSrc.includes('value="required_stress"') &&
+  accViewSrc.includes('검정력 낮음') &&
+  anaViewSrc.includes('id="ana-estmethod"') &&
+  anaViewSrc.includes('id="cond-nsurv-in"') &&
+  warViewSrc.includes('id="war-lag"') &&
+  sysViewSrc.includes('연간 사용량 미지정 — AFR·FIT 생략')
 );
 
 console.log('\n==========================================');

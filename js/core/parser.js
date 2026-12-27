@@ -53,8 +53,11 @@ function splitDelimitedLine(line, delim) {
 }
 
 /**
- * 천 단위 콤마가 포함된 문자열/숫자를 안전하게 number로 파싱 (그리드/CSV 공용)
+ * 천 단위 콤마·공학 단위 문자·앞뒤 공백을 안전하게 정제하여 number로 파싱 (그리드/CSV 공용)
+ * 날짜 형식(2024-01-10, 2024.01.10)이나 단독 이벤트 문자(F, C)는 NaN 반환
  */
+const NUMERIC_UNIT_RE = /^([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:e[+-]?\d+)?)\s*(?:%rh|°c|℃|hrs?|시간|days?|일|months?|월|cycles?|cyc|사이클|km|khz|hz|mpa|gpa|kgf|gf|kn|mv|kv|ma|mw|ppm|fit|[hdkvawn%]|개|대|건|원)?$/i;
+
 export function parseNumericCell(cell) {
   if (typeof cell === 'number') return Number.isFinite(cell) ? cell : NaN;
   if (cell === '' || cell === null || cell === undefined) return NaN;
@@ -63,7 +66,14 @@ export function parseNumericCell(cell) {
   if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) {
     return Number(s.replace(/,/g, ''));
   }
-  return Number(s);
+  const direct = Number(s);
+  if (Number.isFinite(direct)) return direct;
+  const m = s.match(NUMERIC_UNIT_RE);
+  if (m) {
+    const cleaned = Number(m[1].replace(/,/g, ''));
+    if (Number.isFinite(cleaned)) return cleaned;
+  }
+  return NaN;
 }
 
 /**

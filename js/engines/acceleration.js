@@ -295,7 +295,239 @@ export function designTest({
     };
   }
 
+  if (goal === 'required_af') {
+    assertPositive(testTime, '시험 시간');
+    if (!Number.isInteger(n) || n <= allowedFailures) {
+      throw new Error(`시료수(n)는 허용 고장수(c=${allowedFailures})보다 커야 합니다.`);
+    }
+    const eqReq = designTest({ af: 1, beta, targetLife, bxPercent, confidence, n, allowedFailures, goal: 'test_time' });
+    const requiredAF = eqReq.requiredTestTime / testTime;
+    return {
+      goal,
+      af: requiredAF,
+      requiredAF,
+      requiredEqUseTime: eqReq.requiredTestTime,
+      testTime,
+      etaUse: eqReq.etaUse,
+      certifiedBxLife: targetLife,
+      n,
+      allowedFailures,
+      confidence,
+      bxPercent,
+    };
+  }
+
   throw new Error(`알 수 없는 설계 목표: ${goal}`);
+}
+
+/**
+ * 필요 가속계수(AF_req) 달성을 위한 시험 스트레스(온도/전압/ΔT) 역산
+ */
+export function invertRequiredStress(model, params, requiredAF) {
+  assertPositive(requiredAF, '필요 가속계수(AF)');
+  if (requiredAF <= 1.0) {
+    return {
+      alreadyMet: true,
+      requiredAF,
+      stressLabel: '가속 불필요',
+      requiredValue: null,
+      unit: '',
+      physicalWarning: null,
+      note: 'AF ≤ 1 조건이므로 가속 없이도 사용 조건 시험시간만으로 목표 보증이 가능합니다.',
+    };
+  }
+
+  const checkTempWarning = (tC, mName) => {
+    if (mName === 'peck' && tC > 100) return `역산 온도(${tC.toFixed(1)}°C)가 100°C를 초과합니다. THB 대신 HAST 챔버가 필요하거나 시료수/시험시간 증가가 권장됩니다.`;
+    if (tC > 150) return `역산 온도(${tC.toFixed(1)}°C)가 150°C를 초과합니다. 수지 Tg 초과·납땜 용융 등 고장 메커니즘 변질 위험이 높습니다.`;
+    return null;
+  };
+
+  if (model === 'arrhenius') {
+    assertPositive(params.ea, '활성화 에너지(Ea)');
+    const tuK = toKelvin(params.tUse, '사용 온도');
+    const invTsK = 1 / tuK - (K_B / params.ea) * Math.log(requiredAF);
+    if (!Number.isFinite(invTsK) || invTsK <= 0) {
+      throw new Error(`필요 AF(${requiredAF.toFixed(1)}×)는 Arrhenius 모델로 도달 가능한 온도 범위를 초과합니다. 시료수(n) 또는 시험시간을 늘려 주세요.`);
+    }
+    const tTest = 1 / invTsK - K_OFF;
+    return {
+      alreadyMet: false,
+      requiredAF,
+      stressName: 'tStress',
+      stressLabel: '필요 시험 온도 (T_test)',
+      requiredValue: tTest,
+      unit: '°C',
+      physicalWarning: checkTempWarning(tTest, model),
+    };
+  }
+
+  if (model === 'peck') {
+    assertPositive(params.ea, '활성화 에너지(Ea)');
+    assertPositive(params.nPeck, '습도 지수(n)');
+    assertPositive(params.rhUse, '사용 습도');
+    assertPositive(params.rhStress, '시험 습도');
+    const afRH = Math.pow(params.rhStress / params.rhUse, params.nPeck);
+    const afThermal = requiredAF / afRH;
+    if (afThermal <= 1.0) {
+      return {
+        alreadyMet: true,
+        requiredAF,
+        stressName: 'tStress',
+        stressLabel: '필요 시험 온도 (T_test)',
+        requiredValue: params.tUse,
+        unit: '°C',
+        physicalWarning: null,
+        note: `현재 습도 가속(${afRH.toFixed(2)}×)만으로 필요 AF(${requiredAF.toFixed(2)}×)를 충족합니다.`,
+      };
+    }
+    const tuK = toKelvin(params.tUse, '사용 온도');
+    const invTsK = 1 / tuK - (K_B / params.ea) * Math.log(afThermal);
+    if (!Number.isFinite(invTsK) || invTsK <= 0) {
+      throw new Error(`현재 습도 조건(${params.rhStress}%RH)에서 필요 AF(${requiredAF.toFixed(1)}×) 도달이 물리적으로 불가능합니다.`);
+    }
+    const tTest = 1 / invTsK - K_OFF;
+    return {
+      alreadyMet: false,
+      requiredAF,
+      stressName: 'tStress',
+      stressLabel: '필요 시험 온도 (T_test)',
+      requiredValue: tTest,
+      unit: '°C',
+      fixedContext: `습도 ${params.rhStress}%RH 고정 (습도 AF ${afRH.toFixed(2)}×)`,
+      physicalWarning: checkTempWarning(tTest, model),
+    };
+  }
+
+  if (model === 'arrhenius_power') {
+    assertPositive(params.ea, '활성화 에너지(Ea)');
+    assertPositive(params.n, '전압 지수(n)');
+    assertPositive(params.vUse, '사용 전압');
+    assertPositive(params.vStress, '시험 전압');
+    const afVolt = Math.pow(params.vStress / params.vUse, params.n);
+    const afThermal = requiredAF / afVolt;
+    if (afThermal <= 1.0) {
+      return {
+        alreadyMet: true,
+        requiredAF,
+        stressName: 'tStress',
+        stressLabel: '필요 시험 온도 (T_test)',
+        requiredValue: params.tUse,
+        unit: '°C',
+        physicalWarning: null,
+        note: `현재 전압 가속(${afVolt.toFixed(2)}×)만으로 필요 AF(${requiredAF.toFixed(2)}×)를 충족합니다.`,
+      };
+    }
+    const tuK = toKelvin(params.tUse, '사용 온도');
+    const invTsK = 1 / tuK - (K_B / params.ea) * Math.log(afThermal);
+    if (!Number.isFinite(invTsK) || invTsK <= 0) {
+      throw new Error(`현재 전압 조건(${params.vStress})에서 필요 AF(${requiredAF.toFixed(1)}×) 도달이 물리적으로 불가능합니다.`);
+    }
+    const tTest = 1 / invTsK - K_OFF;
+    return {
+      alreadyMet: false,
+      requiredAF,
+      stressName: 'tStress',
+      stressLabel: '필요 시험 온도 (T_test)',
+      requiredValue: tTest,
+      unit: '°C',
+      fixedContext: `전압/하중 ${params.vStress} 고정 (IPL AF ${afVolt.toFixed(2)}×)`,
+      physicalWarning: checkTempWarning(tTest, model),
+    };
+  }
+
+  if (model === 'eyring') {
+    assertPositive(params.ea, '활성화 에너지(Ea)');
+    const b = params.b ?? 0;
+    const sUse = params.sUse ?? 0;
+    const sStress = params.sStress ?? 0;
+    const fn = (t) => calcEyring(params.ea, params.tUse, t, b, sUse, sStress) - requiredAF;
+    const tLow = params.tUse + 0.1;
+    if (fn(tLow) >= 0) {
+      return {
+        alreadyMet: true,
+        requiredAF,
+        stressName: 'tStress',
+        stressLabel: '필요 시험 온도 (T_test)',
+        requiredValue: params.tUse,
+        unit: '°C',
+        physicalWarning: null,
+        note: '현재 비열 스트레스 조건만으로 필요 AF를 충족합니다.',
+      };
+    }
+    let tHigh = Math.max(params.tUse + 20, params.tStress || params.tUse + 50);
+    while (fn(tHigh) < 0 && tHigh < 1000) tHigh += 50;
+    if (fn(tHigh) < 0) {
+      throw new Error(`필요 AF(${requiredAF.toFixed(1)}×)는 Eyring 모델로 도달 가능한 온도 범위를 초과합니다.`);
+    }
+    const tTest = brentq(fn, tLow, tHigh, 1e-6, 120);
+    if (!Number.isFinite(tTest)) {
+      throw new Error('Eyring 시험 온도 역산에 실패했습니다.');
+    }
+    return {
+      alreadyMet: false,
+      requiredAF,
+      stressName: 'tStress',
+      stressLabel: '필요 시험 온도 (T_test)',
+      requiredValue: tTest,
+      unit: '°C',
+      physicalWarning: checkTempWarning(tTest, model),
+    };
+  }
+
+  if (model === 'inverse_power') {
+    assertPositive(params.n, '가속 지수(n)');
+    assertPositive(params.vUse, '사용 전압/하중');
+    const vTest = params.vUse * Math.pow(requiredAF, 1 / params.n);
+    return {
+      alreadyMet: false,
+      requiredAF,
+      stressName: 'vStress',
+      stressLabel: '필요 시험 전압/하중 (S_test)',
+      requiredValue: vTest,
+      unit: '',
+      physicalWarning: vTest > params.vUse * 3 ? `역산 스트레스(${vTest.toFixed(2)})가 사용 조건의 3배를 초과합니다. 절연 파괴/과부하 여부를 확인하세요.` : null,
+    };
+  }
+
+  if (model === 'coffin_manson') {
+    assertPositive(params.m, '피로 지수(m)');
+    assertPositive(params.dtUse, '사용 온도폭(ΔTu)');
+    const dtTest = params.dtUse * Math.pow(requiredAF, 1 / params.m);
+    return {
+      alreadyMet: false,
+      requiredAF,
+      stressName: 'dtStress',
+      stressLabel: '필요 시험 온도폭 (ΔT_test)',
+      requiredValue: dtTest,
+      unit: '°C',
+      physicalWarning: dtTest > 200 ? `역산 온도폭(${dtTest.toFixed(1)}°C)이 200°C를 초과합니다. 현실적인 열사이클 챔버 범위를 벗어날 수 있습니다.` : null,
+    };
+  }
+
+  if (model === 'norris_landzberg') {
+    assertPositive(params.m, '피로 지수(m)');
+    assertPositive(params.fUse, '사용 주파수');
+    assertPositive(params.fStress, '시험 주파수');
+    assertPositive(params.dtUse, '사용 온도폭');
+    const nFreq = params.nFreq ?? 0.33;
+    const ea = params.ea ?? 0.123;
+    const other = Math.pow(params.fUse / params.fStress, nFreq)
+      * Math.exp((ea / K_B) * (1 / toKelvin(params.tMaxUse, '사용 최고온도') - 1 / toKelvin(params.tMaxStress, '시험 최고온도')));
+    const dtTest = params.dtUse * Math.pow(requiredAF / other, 1 / params.m);
+    return {
+      alreadyMet: false,
+      requiredAF,
+      stressName: 'dtStress',
+      stressLabel: '필요 시험 온도폭 (ΔT_test)',
+      requiredValue: dtTest,
+      unit: '°C',
+      fixedContext: `주파수 ${params.fStress}/일 · 최고온도 ${params.tMaxStress}°C 고정`,
+      physicalWarning: dtTest > 200 ? `역산 온도폭(${dtTest.toFixed(1)}°C)이 200°C를 초과합니다.` : null,
+    };
+  }
+
+  throw new Error(`알 수 없는 가속 모델: ${model}`);
 }
 
 /**
@@ -508,9 +740,13 @@ export function calcAcceleratedFIT({
  * Ref: Miner 누적 손상 법칙 / JEDEC JESD91A
  * AF_eff = ( Σ w_i / AF(T_i → T_s) )^(-1)
  */
-export function calcMissionProfileAF(ea, profileRows, tStress) {
+export function calcMissionProfileAF(ea, profileRows, tStress, dutyCyclePct = 100) {
   assertPositive(ea, '활성화 에너지(Ea)');
   const tsK = toKelvin(tStress, '스트레스 온도');
+  const duty = Number(dutyCyclePct);
+  if (!Number.isFinite(duty) || duty <= 0 || duty > 100) {
+    throw new Error('가동률(Duty Cycle)은 0% 초과 100% 이하이어야 합니다.');
+  }
   if (!Array.isArray(profileRows) || profileRows.length === 0) {
     throw new Error('최소 1개 이상의 사용 온도 프로파일 조건이 필요합니다.');
   }
@@ -550,9 +786,10 @@ export function calcMissionProfileAF(ea, profileRows, tStress) {
     };
   });
 
-  const afEffective = 1 / sumInvAF;
-  const invTeqK = 1 / tsK + (K_B / ea) * Math.log(afEffective);
+  const afThermal = 1 / sumInvAF;
+  const invTeqK = 1 / tsK + (K_B / ea) * Math.log(afThermal);
   const equivUseTempC = 1 / invTeqK - K_OFF;
+  const afEffective = afThermal / (duty / 100);
 
   const finalized = items.map(it => ({
     label: it.label,
@@ -564,7 +801,9 @@ export function calcMissionProfileAF(ea, profileRows, tStress) {
   }));
 
   return {
+    afThermal,
     afEffective,
+    dutyCyclePct: duty,
     equivUseTempC,
     tStress,
     ea,
