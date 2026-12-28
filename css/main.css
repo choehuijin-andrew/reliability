@@ -1532,6 +1532,10 @@ select {
 }
 .modal-dialog {
   width: 100%; max-width: 560px;
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 14px;
@@ -1780,6 +1784,17 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
     margin-bottom: 0.2rem;
     letter-spacing: -0.01em;
   }
+  .modal-backdrop {
+    align-items: flex-start;
+    padding-top: 1rem;
+    overflow-y: auto;
+  }
+  .acc-mp-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .acc-mp-row .js-mp-lbl {
+    grid-column: 1 / -1;
+  }
   .war-sticky-first th:first-child,
   .war-sticky-first td:first-child,
   .heatmap-table th:first-child,
@@ -1789,6 +1804,14 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
     background: var(--bg-secondary);
     z-index: 2;
   }
+}
+
+.acc-mp-row {
+  display: grid;
+  grid-template-columns: 1.1fr 0.85fr 0.8fr;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+  align-items: center;
 }
 
 .table-scroll-hint {

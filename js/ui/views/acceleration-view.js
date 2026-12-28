@@ -621,10 +621,10 @@ function renderDesign(body, ctx) {
         <div class="adv-panel-body">
           <div id="acc-mp-rows">
             ${localState.missionProfile.map((mp, idx) => `
-              <div style="display:grid;grid-template-columns:1.1fr 0.85fr 0.8fr;gap:0.3rem;margin-top:0.35rem;align-items:center">
+              <div class="acc-mp-row">
                 <input type="text" class="js-mp-lbl" data-idx="${idx}" value="${escHtml(mp.label)}" placeholder="구간명">
-                <div class="input-with-unit"><input type="number" class="js-mp-t" data-idx="${idx}" value="${mp.tempC}" step="1"><span class="input-unit">°C</span></div>
-                <div class="input-with-unit"><input type="number" class="js-mp-w" data-idx="${idx}" value="${mp.sharePct}" min="0" step="5"><span class="input-unit">%</span></div>
+                <div class="input-with-unit"><input type="number" inputmode="decimal" class="js-mp-t" data-idx="${idx}" value="${mp.tempC}" step="0.5"><span class="input-unit">°C</span></div>
+                <div class="input-with-unit"><input type="number" inputmode="decimal" class="js-mp-w" data-idx="${idx}" value="${mp.sharePct}" min="0" step="5"><span class="input-unit">%</span></div>
               </div>`).join('')}
           </div>
           <div class="btn-group-inline" style="margin-top:0.45rem;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.35rem">
@@ -814,7 +814,11 @@ function renderDesign(body, ctx) {
       const afCurveParams = (isInvStressGoal && invRes && !invRes.alreadyMet && invRes.stressName && Number.isFinite(invRes.requiredValue))
         ? { ...afParams, [invRes.stressName]: Math.max(afParams[invRes.stressName] ?? 0, invRes.requiredValue) }
         : afParams;
-      const afCurve = generateAFvsStress(model, afCurveParams);
+      const hasDutyScale = Boolean(model === 'arrhenius' && localState.useMissionProfile && mpRes && mpRes.dutyCyclePct < 100);
+      const rawAfCurve = generateAFvsStress(model, afCurveParams);
+      const afCurve = hasDutyScale
+        ? rawAfCurve.map(d => ({ ...d, af: d.af / (mpRes.dutyCyclePct / 100) }))
+        : rawAfCurve;
       const tradeoff = generateTradeoff({
         af,
         beta: localState.beta,
@@ -1029,7 +1033,7 @@ function renderDesign(body, ctx) {
         <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
           <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, effUnit)}</div>
         </div>
-        ${(!isCycleModel && af > 1) ? `<div style="margin-top:0.85rem;display:flex;justify-content:flex-end"><button type="button" id="acc-to-burnin" class="btn btn-secondary btn-sm">이 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →</button></div>` : ''}
+        ${(!isCycleModel && af > 1) ? `<div style="margin-top:0.85rem;display:flex;justify-content:flex-end"><button type="button" id="acc-to-burnin" class="btn btn-secondary btn-sm">${isInvStressGoal ? `현재 설정 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →` : `이 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →`}</button></div>` : ''}
       `;
 
       bindCommonInteractions(detailArea);
@@ -1067,6 +1071,8 @@ function renderDesign(body, ctx) {
         : (Number.isFinite(curAfStress) && Number.isFinite(af) ? { x: curAfStress, y: af } : null);
       Charts.drawAFvsStress('acc-af-chart', afCurve, afXLabel, {
         currentPoint: plotPoint,
+        seriesLabel: hasDutyScale ? '유효 가속계수 (AF_eff)' : '가속계수 (AF)',
+        yTitle: hasDutyScale ? '유효 가속계수 AF_eff (×)' : '가속계수 AF (×)',
       });
       Charts.drawTradeoff('acc-trade-chart', tradeoff, {
         xLabel: '시료 수 (n)',
@@ -1202,8 +1208,9 @@ function renderDesign(body, ctx) {
       run(false);
     });
   });
-  body.querySelector('#acc-run').addEventListener('click', () => { run(false); scrollToResultOnMobile(body.querySelector('#acc-result')); });
-  bindStaleResultGuard(body, '#acc-run', '#acc-result', { onRun: () => run(false) });
+  let accStaleGuard = null;
+  body.querySelector('#acc-run').addEventListener('click', () => { run(false); accStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#acc-result')); });
+  accStaleGuard = bindStaleResultGuard(body, '#acc-run', '#acc-result', { onRun: () => { run(false); accStaleGuard?.clearStale(); } });
   body.querySelectorAll('#acc-beta, #acc-bx, #acc-c').forEach(el => {
     el.addEventListener('change', () => run(false));
   });
@@ -2068,8 +2075,10 @@ function renderALTAnalysis(body, ctx) {
       },
     });
   });
-  body.querySelector('#alt-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#alt-result')); });
-  bindStaleResultGuard(body, '#alt-run', '#alt-result', { onRun: run });
+  let altStaleGuard = null;
+  body.querySelector('#alt-run').addEventListener('click', () => { run(); altStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#alt-result')); });
+  altStaleGuard = bindStaleResultGuard(body, '#alt-run', '#alt-result', { onRun: () => { run(); altStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);
   run();
+  altStaleGuard?.clearStale();
 }

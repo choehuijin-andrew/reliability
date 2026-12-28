@@ -56,7 +56,9 @@ export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null
     if (runBtn) runBtn.classList.remove('btn-dirty');
     if (resCard) resCard.querySelectorAll('.stale-badge').forEach(b => b.remove());
   };
-  const markStale = () => {
+  const markStale = (e) => {
+    if (!root.isConnected) return;
+    if (e?.target && !e.target.isConnected) return;
     if (runBtn) runBtn.classList.add('btn-dirty');
     const card = root.querySelector(resCardSel);
     if (card && !card.querySelector('.stale-badge')) {
@@ -778,14 +780,15 @@ function syncTableScrollHints(root) {
 /**
  * 결과 카드 상단 공통 인라인 신뢰수준 빠른 전환 바
  */
-export function renderConfidenceBar(idPrefix, currentConf) {
-  return `<div class="conf-inline-bar">
+export function renderConfidenceBar(idPrefix, currentConf, { disabled = false, disabledTitle = '' } = {}) {
+  const disAttr = disabled ? ` disabled${disabledTitle ? ` title="${escHtml(disabledTitle)}"` : ''}` : '';
+  return `<div class="conf-inline-bar"${disabled ? ` style="opacity:0.6"${disabledTitle ? ` title="${escHtml(disabledTitle)}"` : ''}` : ''}>
     <span class="muted-text" style="font-size:0.78rem">신뢰수준:</span>
     <div class="btn-group-inline">
-      ${[90, 95, 99].map(v => `<button type="button" class="btn btn-secondary btn-xs js-conf-preset${Math.abs(currentConf - v) < 0.01 ? ' active-preset' : ''}" data-conf="${v}">${v}%</button>`).join('')}
+      ${[90, 95, 99].map(v => `<button type="button" class="btn btn-secondary btn-xs js-conf-preset${Math.abs(currentConf - v) < 0.01 ? ' active-preset' : ''}" data-conf="${v}"${disAttr}>${v}%</button>`).join('')}
     </div>
     <div class="input-with-unit" style="width:82px">
-      <input type="number" inputmode="decimal" id="${escHtml(idPrefix)}-conf" value="${currentConf}" min="50" max="99.9" step="0.5" style="height:30px;padding:0.2rem 1.7rem 0.2rem 0.45rem;font-size:0.8rem">
+      <input type="number" inputmode="decimal" id="${escHtml(idPrefix)}-conf" value="${currentConf}" min="50" max="99.9" step="0.5" style="height:30px;padding:0.2rem 1.7rem 0.2rem 0.45rem;font-size:0.8rem"${disAttr}>
       <span class="input-unit" style="font-size:0.75rem;right:0.4rem">%</span>
     </div>
   </div>`;

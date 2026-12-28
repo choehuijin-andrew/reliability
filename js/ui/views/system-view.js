@@ -334,7 +334,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
       data: padded,
       colHeaders: isGrouped ? [`시작 (${unitShort})`, `종료 (${unitShort})`, '고장 건수'] : [`누적 고장 시점 (${unitShort})`],
       columns: isGrouped ? [{ type: 'numeric' }, { type: 'numeric' }, { type: 'numeric' }] : [{ type: 'numeric' }],
-      colWidths: isGrouped ? [74, 74, 68] : [180],
+      colWidths: isGrouped ? [72, 72, 78] : [180],
       rowHeaders: true,
       rowHeights: getGridRowHeight(),
       width: '100%',
@@ -736,10 +736,12 @@ function renderGrowthTab(body, shellContainer, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#rg-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#rg-result')); });
-  bindStaleResultGuard(body, '#rg-run', '#rg-result', { onRun: run });
+  let rgStaleGuard = null;
+  body.querySelector('#rg-run').addEventListener('click', () => { run(); rgStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#rg-result')); });
+  rgStaleGuard = bindStaleResultGuard(body, '#rg-run', '#rg-result', { onRun: () => { run(); rgStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);
   run();
+  rgStaleGuard?.clearStale();
 }
 
 function renderRbdSvg(res) {
@@ -1273,8 +1275,10 @@ function renderRbdTab(body, shellContainer, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#rbd-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#rbd-result')); });
-  bindStaleResultGuard(body, '#rbd-run', '#rbd-result', { onRun: run });
+  let rbdStaleGuard = null;
+  body.querySelector('#rbd-run').addEventListener('click', () => { run(); rbdStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#rbd-result')); });
+  rbdStaleGuard = bindStaleResultGuard(body, '#rbd-run', '#rbd-result', { onRun: () => { run(); rbdStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);
   run();
+  rbdStaleGuard?.clearStale();
 }

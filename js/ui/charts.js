@@ -474,10 +474,10 @@ export const Charts = {
     });
   },
 
-  drawAFvsStress(canvasId, data, xLabel, { currentPoint = null } = {}) {
+  drawAFvsStress(canvasId, data, xLabel, { currentPoint = null, seriesLabel = '가속계수 (AF)', yTitle = '가속계수 AF (×)' } = {}) {
     const p = themePalette();
     const datasets = [{
-      label: '가속계수 (AF)',
+      label: seriesLabel,
       data: data.map(d => ({ x: d.stress, y: d.af })),
       borderColor: p.amber,
       backgroundColor: `${p.amber}22`,
@@ -501,7 +501,7 @@ export const Charts = {
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
-      options: baseOptions(xLabel, '가속계수 AF (×)', {
+      options: baseOptions(xLabel, yTitle, {
         plugins: { legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } } },
       }),
     });
@@ -1057,7 +1057,7 @@ export const Charts = {
     });
   },
 
-  drawContourPlot(canvasId, contourData, { color = null, groupName = null } = {}) {
+  drawContourPlot(canvasId, contourData, { color = null, groupName = null, pointLabel = null } = {}) {
     if (!contourData) return;
     const p = themePalette();
     const stroke = color || p.accent;
@@ -1075,7 +1075,7 @@ export const Charts = {
         borderWidth: 2.2,
       },
       {
-        label: groupName ? `${groupName} MLE` : `MLE 추정치`,
+        label: pointLabel || (groupName ? `${groupName} MLE` : 'MLE 추정치'),
         data: [{ x: contourData.mleX, y: contourData.mleY }],
         borderColor: star,
         backgroundColor: star,
@@ -2411,9 +2411,22 @@ export const Charts = {
     if (!growthResult?.duaneCurve?.length) return;
     const p = themePalette();
     const uShort = unit === '시간' ? 'h' : unit;
-    const curve = growthResult.duaneCurve;
-    const tMin = curve[0].t;
-    const tMax = curve[curve.length - 1].t;
+    const rawCurve = growthResult.duaneCurve;
+    const tMin = rawCurve[0].t;
+    let tMax = rawCurve[rawCurve.length - 1].t;
+    const proj = growthResult.projection;
+    const hasReachableGoal = proj?.status === 'projected' && Number.isFinite(proj.tGoal) && proj.tGoal > tMin;
+    if (hasReachableGoal && proj.tGoal > tMax && proj.tGoal <= Math.max(growthResult.totalTime, tMax) * 50) {
+      tMax = proj.tGoal * 1.15;
+    }
+    const curve = (tMax > rawCurve[rawCurve.length - 1].t && growthResult.lambdaMLE > 0 && growthResult.betaMLE > 0)
+      ? Array.from({ length: 60 }, (_, i) => {
+          const t = tMin * Math.pow(tMax / tMin, i / 59);
+          const cumMTBF = Math.pow(t, 1 - growthResult.betaMLE) / growthResult.lambdaMLE;
+          const instMTBF = cumMTBF / growthResult.betaMLE;
+          return { t, cumMTBF, instMTBF };
+        })
+      : rawCurve;
 
     const datasets = [
       {
@@ -2529,7 +2542,7 @@ export const Charts = {
         backgroundColor: p.red,
         borderWidth: 2,
         pointRadius: isGrouped ? 3.5 : 2.5,
-        stepped: isGrouped ? false : 'after',
+        stepped: 'after',
         showLine: true,
         fill: false,
       },

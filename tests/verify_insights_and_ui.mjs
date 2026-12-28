@@ -1137,7 +1137,7 @@ check('v3.4.2 checks: handoffWarning reset, ALT F/C width, A/B fmtPEq, destructi
 const allRowHeightHits = [accViewSrc, anaViewSrc, degSrc, sysViewSrc, warViewSrc]
   .reduce((acc, s) => acc + (s.match(/rowHeights:\s*getGridRowHeight\(\)/g) || []).length, 0);
 check('v3.4.3 mobile QA checks: CSS v16, scroll shadows (table & katex), wide-table hint, inputmode on conf bar, 7 Handsontable rowHeights',
-  indexHtml.includes('css/main.css?v=16') &&
+  /css\/main\.css\?v=(?:1[6-9]|[2-9]\d)/.test(indexHtml) &&
   (cssSrc.match(/background-attachment:\s*local,\s*local,\s*scroll,\s*scroll;/g) || []).length >= 1 &&
   cssSrc.includes('.table-wrapper,\n  .katex-display {') &&
   cssSrc.includes('.table-scroll-hint.is-visible') &&
@@ -1274,6 +1274,28 @@ check('v3.5.1 checks: required_af headline/metrics/summary table, MP stopPropaga
   warViewSrc.includes('보정 후 최적 분포 및 모수가 적절한지 함께 확인하세요.') &&
   compSrc.includes('id="rm-author"') &&
   compSrc.includes('작성자:')
+);
+
+check('v3.5.2 checks: Duty AF curve scaling, modal 90dvh, MP responsive row, estMethod adv header, stale isConnected guard, Duane tGoal, stepped N(t), external handoff select, CR CI disabled',
+  indexHtml.includes('css/main.css?v=17') &&
+  cssSrc.includes('max-height: 90dvh;') &&
+  cssSrc.includes('overflow-y: auto;') &&
+  cssSrc.includes('.acc-mp-row') &&
+  chartsSrc.includes("seriesLabel = '가속계수 (AF)'") &&
+  chartsSrc.includes('pointLabel = null') &&
+  chartsSrc.includes('hasReachableGoal && proj.tGoal > tMax') &&
+  chartsSrc.includes("stepped: 'after'") &&
+  compSrc.includes('if (!root.isConnected) return;') &&
+  compSrc.includes('if (e?.target && !e.target.isConnected) return;') &&
+  accViewSrc.includes('유효 가속계수 (AF_eff)') &&
+  accViewSrc.includes('inputmode="decimal" class="js-mp-t"') &&
+  accViewSrc.includes('현재 설정 AF(') &&
+  anaViewSrc.includes('— 외부 연계 / 직접 입력 —') &&
+  anaViewSrc.includes("'RRY 추정치'") &&
+  anaViewSrc.includes('MLE 우도면') &&
+  anaViewSrc.includes('disableConfidence: isCRSys') &&
+  sysViewSrc.includes('[72, 72, 78]') &&
+  sysViewSrc.includes('rgStaleGuard?.clearStale()')
 );
 
 console.log('\n==========================================');

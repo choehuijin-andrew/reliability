@@ -442,8 +442,8 @@ function recomputeFromState() {
   }
 }
 
-function renderConfControlHtml(idPrefix, currentConf) {
-  return renderConfidenceBar(idPrefix, currentConf);
+function renderConfControlHtml(idPrefix, currentConf, opts = {}) {
+  return renderConfidenceBar(idPrefix, currentConf, opts);
 }
 
 function bindConfControl(root, idPrefix, onUpdate) {
@@ -505,7 +505,7 @@ function findPairMetrics(gr, refName, targetName) {
   return null;
 }
 
-function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBar = true } = {}) {
+function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBar = true, disableConfidence = false, disableConfTitle = '' } = {}) {
   const gctx = getGroupContext();
   const hasMixture = !(localState.useGroups || localState.dataMode === 'competing')
     && r.comparison?.some(c => c.dist === 'weibull_mixture');
@@ -576,7 +576,7 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBa
       ${extraLeft}
     </div>
     <div class="context-bar-right">
-      ${renderConfControlHtml(idPrefix, localState.confidence)}
+      ${renderConfControlHtml(idPrefix, localState.confidence, { disabled: disableConfidence, disabledTitle: disableConfTitle })}
       ${!gctx.isMulti ? renderGroupSwitcherHtml() : ''}
     </div>
     ${groupBarHtml}
@@ -851,6 +851,7 @@ export function mountAnalysisView(container, ctx, subTab = null, payload = null)
     const copied = handoff.rows.map(r => r.slice());
     localState.rowsByType.standard = copied;
     localState.rawRows = copied;
+    localState.sampleKey = '';
     localState.subTab = 'input';
     localState.handoffNote = (handoff.isDestructive || /파괴 열화|분위수/.test(handoff.sourceLabel || ''))
       ? '파괴 열화 분포에서 추출한 대표 분위수 10점(의사 고장) 기반 근사 분석입니다. 점추정 곡선 탐색 및 타 분포 비교 참고용으로 활용하시고, 모수·가속 불확실성이 반영된 보수적 신뢰구간(CI)은 원 「열화 / ADT > 3. 파괴 열화」 탭 결과를 기준으로 해석하세요.'
@@ -1003,7 +1004,8 @@ function renderInputTab(body, shellContainer, ctx) {
   const unitShort = unit === '시간' ? 'h' : unit;
   const typeMeta = INPUT_TYPES[localState.inputType] || INPUT_TYPES.standard;
   const typeSamples = getSamplesForType(localState.inputType, localState.groupFormat);
-  if (!typeSamples.some(([k]) => k === localState.sampleKey) && typeSamples.length > 0) {
+  const hasSelectedSample = typeSamples.some(([k]) => k === localState.sampleKey);
+  if (!hasSelectedSample && localState.sampleKey !== '' && typeSamples.length > 0) {
     localState.sampleKey = typeSamples[0][0];
   }
   const advSummaryText = () => {
@@ -1033,7 +1035,8 @@ function renderInputTab(body, shellContainer, ctx) {
         <button type="button" class="btn btn-xs ${localState.groupFormat === 'interval' ? 'btn-primary' : 'btn-secondary'} js-gfmt-btn" data-gfmt="interval">구간 (Start~End)</button>
       </div>` : ''}
       <div class="toolbar-compact" style="margin-top:0.55rem">
-        <select id="ana-sample-sel" class="toolbar-select" title="${escHtml(typeSamples.find(([k]) => k === localState.sampleKey)?.[1]?.label || '현재 입력 유형에 맞는 예제 데이터')}">
+        <select id="ana-sample-sel" class="toolbar-select" title="${escHtml(typeSamples.find(([k]) => k === localState.sampleKey)?.[1]?.label || '외부 연계 또는 직접 입력 데이터')}">
+          ${localState.sampleKey === '' ? `<option value="" selected>— 외부 연계 / 직접 입력 —</option>` : ''}
           ${typeSamples.map(([k, s]) => `<option value="${k}"${k === localState.sampleKey ? ' selected' : ''}>${escHtml(s.label)}</option>`).join('')}
         </select>
         <button type="button" id="ana-load-sample" class="btn btn-secondary btn-xs">예제 불러오기</button>
@@ -1911,6 +1914,7 @@ function renderInputTab(body, shellContainer, ctx) {
     localState.rowsByType[getBufferKey(localState.inputType)] = empty;
     localState.rawRows = empty;
     localState.selectedDist = 'auto';
+    localState.sampleKey = '';
     localState.handoffNote = null;
     resetGroupViewState();
     resetCalcTimeState();
@@ -2032,6 +2036,7 @@ function renderInputTab(body, shellContainer, ctx) {
           destroyGrid();
           syncInputType('standard');
           localState.handoffNote = null;
+          localState.sampleKey = '';
           localState.rowsByType.standard = copy;
           localState.rawRows = copy;
           showToast(`${loadedCount}개 날짜 행을 ${effectiveDateUnit} 단위로 변환해 일반 수명 탭에 분석했습니다.${res.skippedCount > 0 ? ` (${res.skippedCount}행 스킵)` : ''}`);
@@ -2039,6 +2044,7 @@ function renderInputTab(body, shellContainer, ctx) {
           return;
         }
         localState.handoffNote = null;
+        localState.sampleKey = '';
         localState.rowsByType[getBufferKey(localState.inputType)] = copy;
         localState.rawRows = copy;
         resetCalcTimeState();
@@ -2076,6 +2082,7 @@ function renderInputTab(body, shellContainer, ctx) {
           });
           localState.invalidCellCoords = badCoords;
           localState.handoffNote = null;
+          localState.sampleKey = '';
           localState.rowsByType[getBufferKey(localState.inputType)] = copy;
           localState.rawRows = copy;
           resetGroupViewState();
@@ -2113,6 +2120,7 @@ function renderInputTab(body, shellContainer, ctx) {
       const validCount = single.length;
       const droppedCount = copy.length - validCount;
       localState.handoffNote = null;
+      localState.sampleKey = '';
       localState.rowsByType[getBufferKey(localState.inputType)] = copy;
       localState.rawRows = copy;
       resetGroupViewState();
@@ -2534,6 +2542,14 @@ function renderAdvancedTab(body, ctx) {
     rows = `<tr><td colspan="4" class="muted-text" style="white-space:normal">혼합 분포(5모수)는 단일 모수 신뢰구간 및 Contour 플롯 대상이 아닙니다.</td></tr>`;
   }
 
+  const estMethodKey = r.estimationMethod || localState.estimationMethod || 'mle';
+  const estColLabel = estMethodKey === 'rry'
+    ? 'RRY 추정치'
+    : (estMethodKey === 'unbiased_mle' ? '비편향 MLE 추정치' : 'MLE 추정치');
+  const contourNoteHtml = estMethodKey === 'rry'
+    ? `<p class="muted-text" style="font-size:0.74rem;margin-top:0.5rem">※ RRY(Benard Median Rank) 회귀 모수가 선택되었으나, 공동 신뢰영역 Contour는 우도비(Profile Likelihood) 기반이므로 <strong>MLE 우도면</strong>을 기준으로 표시됩니다.</p>`
+    : '';
+
   body.innerHTML = `
     ${renderContextBarHtml(r, { idPrefix: 'adv' })}
     <div class="grid-2">
@@ -2542,7 +2558,7 @@ function renderAdvancedTab(body, ctx) {
       <p class="muted-text" style="margin-bottom:0.75rem">표본이 적을수록(15건 이하) 대칭 근사(Wald)보다 우도비 기반 <strong>Profile LR CI</strong>가 정확합니다.</p>
       <div class="table-wrapper">
         <table class="compact-ci-table">
-          <thead><tr><th>모수</th><th>MLE 추정치</th><th>${termHelp(`Wald ${sidedTag}CI`, 'Fisher 정보행렬 기반 점근 정규 근사 신뢰구간(JMP 기본값).')}</th><th>${termHelp(`Profile LR ${sidedTag}CI`, '우도비(Likelihood Ratio) 기반 정밀 신뢰구간으로 소표본·고중단율에서 더 정확합니다.')}</th></tr></thead>
+          <thead><tr><th>모수</th><th>${estColLabel}</th><th>${termHelp(`Wald ${sidedTag}CI`, 'Fisher 정보행렬 기반 점근 정규 근사 신뢰구간(JMP 기본값).')}</th><th>${termHelp(`Profile LR ${sidedTag}CI`, '우도비(Likelihood Ratio) 기반 정밀 신뢰구간으로 소표본·고중단율에서 더 정확합니다.')}</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -2552,7 +2568,7 @@ function renderAdvancedTab(body, ctx) {
       <h3 class="section-title">공동 신뢰영역 Contour Plot (${escHtml(DIST_LABELS[r.distribution] || r.distribution)} · ${cPct}%)</h3>
       <p class="muted-text" style="margin-bottom:0.65rem;font-size:0.78rem">신뢰영역이 좁을수록 모수 추정이 정밀하며, 두 설계의 영역이 겹치지 않으면 유의차가 있습니다.</p>
       ${r.contourData
-        ? `<div class="chart-container" style="height:310px"><canvas id="ana-contour"></canvas></div>`
+        ? `<div class="chart-container" style="height:310px"><canvas id="ana-contour"></canvas></div>${contourNoteHtml}`
         : `<div class="empty-state">
             <div>현재 분포는 2모수 Contour Plot을 지원하지 않거나 데이터가 부족합니다.</div>
             ${canSwitchWeibull ? `<button type="button" id="ana-switch-weibull" class="btn btn-secondary btn-sm" style="margin-top:0.75rem">Weibull 2P로 전환하여 Contour 보기</button>` : ''}
@@ -2575,9 +2591,10 @@ function renderAdvancedTab(body, ctx) {
     });
   }
   if (r.contourData) {
-    Charts.drawContourPlot('ana-contour', r.contourData, gctx.isMulti
-      ? { color: Charts.getGroupColor(gctx.activeSingle.colorIndex), groupName: gctx.activeSingle.name }
-      : {});
+    Charts.drawContourPlot('ana-contour', r.contourData, {
+      ...(gctx.isMulti ? { color: Charts.getGroupColor(gctx.activeSingle.colorIndex), groupName: gctx.activeSingle.name } : {}),
+      pointLabel: estMethodKey === 'rry' ? 'MLE 기준점 (우도면)' : estColLabel,
+    });
   }
 }
 
@@ -2756,7 +2773,9 @@ function renderCalculatorTab(body, ctx) {
   body.innerHTML = `
     ${renderContextBarHtml(r, {
       idPrefix: 'calc',
-      extraLeft: `<select id="calc-method" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.8rem">
+      disableConfidence: isCRSys,
+      disableConfTitle: '경쟁 위험 전체 시스템(R_sys) 계산은 점추정 전용입니다. 개별 고장모드를 선택하면 CI 방식·신뢰수준을 변경할 수 있습니다.',
+      extraLeft: `<select id="calc-method" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.8rem"${isCRSys ? ' disabled title="경쟁 위험 전체 시스템(R_sys) 계산은 점추정 전용입니다. 개별 고장모드를 선택하면 CI 방식을 변경할 수 있습니다."' : ''}>
         <option value="wald"${localState.ciMethod === 'wald' ? ' selected' : ''}>Wald CI (JMP 기본)</option>
         <option value="likelihood"${localState.ciMethod === 'likelihood' ? ' selected' : ''}>Profile LR CI (정밀)</option>
       </select>`,
