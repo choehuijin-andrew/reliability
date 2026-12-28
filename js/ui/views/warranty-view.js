@@ -951,6 +951,7 @@ function renderForecastStep(body) {
           <span class="info-pill"><strong>적용 분포:</strong> ${escHtml(activeFit.displayName)}</span>
           <span class="muted-text" style="font-size:0.78rem">보증 ${localState.warrantyMonths ? `${localState.warrantyMonths}개월` : '전체'} · 예측 ${localState.forecastMonths}개월${localState.salesLagMonths > 0 ? ` · Sales Lag ${localState.salesLagMonths}개월` : ''} · ${bandName} ${Math.round(fc.confidence * 100)}%</span>
         </div>
+        ${localState.salesLagMonths > 0 ? `<div class="info-box info" style="margin-bottom:0.65rem;font-size:0.8rem"><strong>Sales Lag(${localState.salesLagMonths}개월) 보정 적용:</strong> 출하~실사용 지연 반영 시 초기 경과월이 단축되므로 2단계(분포 적합)에서 보정 후 최적 분포 및 모수가 적절한지 함께 확인하세요.</div>` : ''}
         ${renderMetricStrip([
           { label: '예상 총 고장 (기대치)', value: `${fmtNum(fc.totalFailures, 1)}건`, tone: 'accent' },
           { label: `고장 ${bandName} 상한 (${Math.round(fc.confidence * 100)}%)`, value: `${fmtInt(activeF[1])}건`, tone: 'danger' },

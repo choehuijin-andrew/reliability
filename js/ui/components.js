@@ -538,15 +538,16 @@ const REPORT_META_KEY = 'rea_v3_report_meta';
 
 export function getReportMeta() {
   try {
-    if (typeof localStorage === 'undefined') return { model: '', spec: '', lot: '' };
+    if (typeof localStorage === 'undefined') return { model: '', spec: '', lot: '', author: '' };
     const raw = JSON.parse(localStorage.getItem(REPORT_META_KEY) || '{}');
     return {
       model: String(raw?.model || '').trim(),
       spec: String(raw?.spec || '').trim(),
       lot: String(raw?.lot || '').trim(),
+      author: String(raw?.author || '').trim(),
     };
   } catch {
-    return { model: '', spec: '', lot: '' };
+    return { model: '', spec: '', lot: '', author: '' };
   }
 }
 
@@ -555,6 +556,7 @@ export function setReportMeta(meta) {
     model: String(meta?.model || '').trim(),
     spec: String(meta?.spec || '').trim(),
     lot: String(meta?.lot || '').trim(),
+    author: String(meta?.author || '').trim(),
   };
   try {
     if (typeof localStorage !== 'undefined') localStorage.setItem(REPORT_META_KEY, JSON.stringify(clean));
@@ -568,6 +570,7 @@ export function formatReportWithMeta(text) {
   if (m.model) parts.push(`모델: ${m.model}`);
   if (m.spec) parts.push(`규격: ${m.spec}`);
   if (m.lot) parts.push(`로트: ${m.lot}`);
+  if (m.author) parts.push(`작성자: ${m.author}`);
   if (parts.length === 0) return text || '';
   return `[${parts.join(' | ')}]\n${text || ''}`;
 }
@@ -598,6 +601,9 @@ export function openReportMetaModal() {
       <label style="font-size:0.82rem;display:flex;flex-direction:column;gap:0.25rem">로트 / 시료 번호
         <input type="text" id="rm-lot" value="${escHtml(cur.lot)}" placeholder="예: LOT-2612-01 (n=30)">
       </label>
+      <label style="font-size:0.82rem;display:flex;flex-direction:column;gap:0.25rem">작성자 (선택)
+        <input type="text" id="rm-author" value="${escHtml(cur.author)}" placeholder="예: 홍길동 (품질신뢰성팀)">
+      </label>
     </div>
     <div class="modal-actions" style="margin-top:0.9rem">
       <button type="button" class="btn btn-secondary js-clear">비우기</button>
@@ -609,7 +615,7 @@ export function openReportMetaModal() {
   modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
   modal.querySelector('.js-clear').addEventListener('click', () => {
-    setReportMeta({ model: '', spec: '', lot: '' });
+    setReportMeta({ model: '', spec: '', lot: '', author: '' });
     showToast('보고서 메타 헤더를 비웠습니다.');
     close();
   });
@@ -618,8 +624,9 @@ export function openReportMetaModal() {
       model: modal.querySelector('#rm-model').value,
       spec: modal.querySelector('#rm-spec').value,
       lot: modal.querySelector('#rm-lot').value,
+      author: modal.querySelector('#rm-author').value,
     });
-    const hasAny = saved.model || saved.spec || saved.lot;
+    const hasAny = saved.model || saved.spec || saved.lot || saved.author;
     showToast(hasAny ? '보고서 메타 헤더를 저장했습니다.' : '보고서 메타 헤더를 비웠습니다.');
     close();
   });

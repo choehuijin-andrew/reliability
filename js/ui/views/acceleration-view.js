@@ -611,9 +611,9 @@ function renderDesign(body, ctx) {
 
       <div id="acc-model-fields">${modelInputsHtml(localState.model)}</div>
       ${localState.model === 'arrhenius' ? `
-      <details class="adv-panel" style="margin-top:0.55rem"${localState.useMissionProfile ? ' open' : ''}>
+      <details id="acc-mp-details" class="adv-panel" style="margin-top:0.55rem"${localState.useMissionProfile ? ' open' : ''}>
         <summary>
-          <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;margin:0">
+          <label class="js-mp-toggle-wrap" style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;margin:0">
             <input type="checkbox" id="acc-use-mp"${localState.useMissionProfile ? ' checked' : ''} style="width:auto">
             미션 프로파일 (복합 사용온도 가중 AF)
           </label>
@@ -640,7 +640,7 @@ function renderDesign(body, ctx) {
           </div>
           <div id="acc-mp-out" class="muted-text" style="font-size:0.75rem;margin-top:0.45rem"></div>
         </div>
-      </details>` : ''}
+      </details>` : `<div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 복합 온도·가동률 미션 프로파일은 <strong>Arrhenius (온도)</strong> 모델에서 지원합니다.</div>`}
       ${isCycleModel ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem;color:var(--accent-color)">※ 열사이클 모델은 사이클(cycles) 기준으로 계산됩니다.</div>` : ''}
 
       <hr class="divider">
@@ -801,7 +801,8 @@ function renderDesign(body, ctx) {
         af,
         dRes,
         refCheck,
-        effUnit
+        effUnit,
+        invRes
       );
       if (invRes) {
         if (invRes.note) insight.implications.unshift(invRes.note);
@@ -810,7 +811,10 @@ function renderDesign(body, ctx) {
           insight.risks.unshift({ level: 'danger', title: '역산 시험 조건 물리 한계 주의', detail: invRes.physicalWarning });
         }
       }
-      const afCurve = generateAFvsStress(model, afParams);
+      const afCurveParams = (isInvStressGoal && invRes && !invRes.alreadyMet && invRes.stressName && Number.isFinite(invRes.requiredValue))
+        ? { ...afParams, [invRes.stressName]: Math.max(afParams[invRes.stressName] ?? 0, invRes.requiredValue) }
+        : afParams;
+      const afCurve = generateAFvsStress(model, afCurveParams);
       const tradeoff = generateTradeoff({
         af,
         beta: localState.beta,
@@ -892,7 +896,22 @@ function renderDesign(body, ctx) {
           <p class="muted-text" style="font-size:0.74rem;margin-top:0.35rem">등가 단일 사용온도: <strong>${mpRes.equivUseTempC.toFixed(1)}°C</strong> · 가중 등가 가속계수 AF_eff: <strong>${af.toFixed(2)}×</strong></p>
         </div>` : '';
 
-      const designSummaryTableHtml = `
+      const designSummaryTableHtml = isInvStressGoal
+        ? `
+        <div class="table-wrapper" style="margin-top:0.85rem">
+          <table class="compact-ci-table" data-export-table="acceleration-design-summary.csv">
+            <thead><tr><th>모델</th><th>필요 AF (AF_req)</th><th>${escHtml(invRes?.stressLabel || '필요 시험 조건')}</th><th>목표 B${localState.bxPercent} (${escHtml(effUnit)})</th><th>β / C / c</th><th>고정 n / ${isCycleModel ? '사이클' : `시간 (${escHtml(effUnit)})`}</th></tr></thead>
+            <tbody><tr>
+              <td>${escHtml(model)}</td>
+              <td><strong>${fmtNum(dRes.requiredAF, 2)}×</strong></td>
+              <td><strong>${invRes?.alreadyMet ? '가속 불필요' : `${fmtNum(invRes.requiredValue, 1)}${invRes.unit ? ` ${escHtml(invRes.unit)}` : ''}`}</strong></td>
+              <td>${fmtInt(localState.targetLife)}</td>
+              <td>${localState.beta} / ${localState.confidence}% / c=${localState.allowedFailures}</td>
+              <td>${fmtInt(localState.nSample)}개 / ${fmtNum(localState.testTime, 1)} ${escHtml(effUnit)}</td>
+            </tr></tbody>
+          </table>
+        </div>`
+        : `
         <div class="table-wrapper" style="margin-top:0.85rem">
           <table class="compact-ci-table" data-export-table="acceleration-design-summary.csv">
             <thead><tr><th>모델</th><th>AF</th><th>목표 B${localState.bxPercent} (${escHtml(effUnit)})</th><th>β / C / c</th><th>시료 수 (n)</th><th>${isCycleModel ? '필요 사이클' : `필요 시간 (${escHtml(effUnit)})`}</th></tr></thead>
@@ -1038,8 +1057,16 @@ function renderDesign(body, ctx) {
         : (model === 'coffin_manson' || model === 'norris_landzberg') ? afParams.dtStress
         : model === 'inverse_power' ? afParams.vStress
         : afParams.tStress;
+      const matchesAfAxis = isInvStressGoal && invRes && !invRes.alreadyMet && Number.isFinite(invRes.requiredValue) && (
+        (invRes.stressName === 'tStress' && ['arrhenius', 'eyring', 'arrhenius_power'].includes(model)) ||
+        (invRes.stressName === 'dtStress' && ['coffin_manson', 'norris_landzberg'].includes(model)) ||
+        (invRes.stressName === 'vStress' && model === 'inverse_power')
+      );
+      const plotPoint = matchesAfAxis
+        ? { x: invRes.requiredValue, y: dRes.requiredAF }
+        : (Number.isFinite(curAfStress) && Number.isFinite(af) ? { x: curAfStress, y: af } : null);
       Charts.drawAFvsStress('acc-af-chart', afCurve, afXLabel, {
-        currentPoint: Number.isFinite(curAfStress) && Number.isFinite(af) ? { x: curAfStress, y: af } : null,
+        currentPoint: plotPoint,
       });
       Charts.drawTradeoff('acc-trade-chart', tradeoff, {
         xLabel: '시료 수 (n)',
@@ -1114,8 +1141,16 @@ function renderDesign(body, ctx) {
       showToast(`${ref.source} 검증 조건을 불러왔습니다.`);
     });
   }
+  body.querySelector('.js-mp-toggle-wrap')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+  body.querySelector('#acc-use-mp')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
   body.querySelector('#acc-use-mp')?.addEventListener('change', (e) => {
     localState.useMissionProfile = Boolean(e.target.checked);
+    const mpDetails = body.querySelector('#acc-mp-details');
+    if (localState.useMissionProfile && mpDetails) mpDetails.open = true;
     const tuIn = body.querySelector('#acc-tu');
     if (tuIn) {
       tuIn.disabled = localState.useMissionProfile;

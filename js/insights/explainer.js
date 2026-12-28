@@ -240,7 +240,7 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
 // ──────────────────────────────────────────────────────────────
 // 2. 가속 시험 설계 해설
 // ──────────────────────────────────────────────────────────────
-export function explainAccelerationDesign(model, params, af, designRes, refCheck, unit = '시간') {
+export function explainAccelerationDesign(model, params, af, designRes, refCheck, unit = '시간', invRes = null) {
   const risks = [];
   const implications = [];
   const bx = params.bxPercent ?? 10;
@@ -271,6 +271,19 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
           : `허용 고장수(c=${c})를 설정해 우발 고장 리스크를 완화하는 대신 무고장(c=0) 대비 더 많은 시료가 필요합니다.`
       );
     }
+  } else if (designRes.goal === 'required_af') {
+    const reqAf = designRes.requiredAF ?? af;
+    if (invRes?.alreadyMet) {
+      headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 조건은 필요 가속계수 AF_req = ${fmtVal(reqAf, 2)}배(≤ 1)로 가속 없이도 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%, c=${c}) 보증이 가능합니다.`;
+    } else if (invRes && Number.isFinite(invRes.requiredValue)) {
+      const unitStr = invRes.unit ? ` ${invRes.unit}` : '';
+      headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 고정 조건으로 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%, c=${c})을 보증하려면 필요 가속계수 AF_req = ${fmtVal(reqAf, 2)}배, ${invRes.stressLabel} = ${fmtVal(invRes.requiredValue, 1)}${unitStr}가 필요합니다.`;
+    } else {
+      headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 고정 조건으로 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%, c=${c})을 보증하려면 필요 가속계수 AF_req = ${fmtVal(reqAf, 2)}배가 필요합니다.`;
+    }
+    implications.push(
+      `필요 등가 사용시간 t_eq = ${fmtVal(designRes.requiredEqUseTime, 0)}${unit} 기준 역산 결과입니다 (현재 설정 AF = ${fmtVal(af, 2)}배).`
+    );
   } else {
     headline = `가속계수 ${fmtVal(af, 2)}배로 시료 ${designRes.n}개를 ${fmtVal(designRes.testTime, 0)}${unit} 동안 통과(고장 ${c}개 이하)하면 B${bx} 수명 최대 ${fmtVal(designRes.certifiedBxLife, 0)}${unit}(신뢰수준 ${C}%)까지 인정됩니다.`;
     implications.push(
@@ -278,15 +291,18 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
     );
   }
 
-  implications.push(`가속 시험 1${unit}은 실제 사용 환경의 약 ${fmtVal(af, 2)}${unit}에 해당합니다.`);
+  const effAf = designRes.goal === 'required_af' ? (designRes.requiredAF ?? af) : af;
+  if (designRes.goal !== 'required_af') {
+    implications.push(`가속 시험 1${unit}은 실제 사용 환경의 약 ${fmtVal(af, 2)}${unit}에 해당합니다.`);
+  }
 
-  if (af > 100) {
+  if (effAf > 100) {
     risks.push({
       level: 'danger',
       title: '과가속 위험 (AF > 100배)',
-      detail: `가속계수(${fmtVal(af, 1)}배)가 지나치게 높습니다. 열폭주·상변화 등 현장에서 발생하지 않는 비정상 고장 메커니즘을 유발할 수 있으니 스트레스 수준을 낮추세요.`,
+      detail: `가속계수(${fmtVal(effAf, 1)}배)가 지나치게 높습니다. 열폭주·상변화 등 현장에서 발생하지 않는 비정상 고장 메커니즘을 유발할 수 있으니 스트레스 수준을 낮추세요.`,
     });
-  } else if (af < 2) {
+  } else if (effAf < 2) {
     risks.push({
       level: 'warning',
       title: '가속 효과 미미 (AF < 2배)',
@@ -296,7 +312,7 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
     risks.push({
       level: 'ok',
       title: '적정 가속 범위',
-      detail: `가속계수 ${fmtVal(af, 2)}배는 일반적으로 물리적 고장 메커니즘이 유지되는지 검토 가능한 합리적 수준입니다.`,
+      detail: `가속계수 ${fmtVal(effAf, 2)}배는 일반적으로 물리적 고장 메커니즘이 유지되는지 검토 가능한 합리적 수준입니다.`,
     });
   }
 
@@ -339,14 +355,29 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
   }
 
   const metrics = [
-    { label: '가속 모델 / AF', value: `${model} / ${fmtVal(af, 2)}×` },
+    {
+      label: designRes.goal === 'required_af' ? '가속 모델 / 필요 AF' : '가속 모델 / AF',
+      value: `${model} / ${fmtVal(designRes.goal === 'required_af' ? (designRes.requiredAF ?? af) : af, 2)}×`,
+    },
     { label: '신뢰수준 / 허용 고장', value: `${C}% / c = ${c}` },
     {
-      label: designRes.goal === 'test_time' ? '필요 시험시간' : designRes.goal === 'sample_size' ? '필요 시료수' : '보증 가능 수명',
+      label: designRes.goal === 'test_time'
+        ? '필요 시험시간'
+        : designRes.goal === 'sample_size'
+        ? '필요 시료수'
+        : designRes.goal === 'required_af'
+        ? (invRes?.stressLabel || '필요 시험 조건')
+        : '보증 가능 수명',
       value: designRes.goal === 'test_time'
         ? `${fmtVal(designRes.requiredTestTime, 1)}${unit}`
         : designRes.goal === 'sample_size'
         ? `${designRes.requiredSampleSize}개`
+        : designRes.goal === 'required_af'
+        ? (invRes?.alreadyMet
+          ? '가속 불필요 (AF ≤ 1)'
+          : (invRes && Number.isFinite(invRes.requiredValue)
+            ? `${fmtVal(invRes.requiredValue, 1)}${invRes.unit ? ` ${invRes.unit}` : ''}`
+            : `${fmtVal(designRes.requiredAF ?? af, 2)}×`))
         : `${fmtVal(designRes.certifiedBxLife, 0)}${unit}`,
     },
   ];

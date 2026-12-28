@@ -1253,6 +1253,29 @@ check('v3.5.0 UI wiring: std presets, duty cycle, invert stress, estmethod, N_su
   sysViewSrc.includes('연간 사용량 미지정 — AFR·FIT 생략')
 );
 
+const invIns = explainAccelerationDesign(
+  'arrhenius',
+  { ea: 0.7, tUse: 55, tStress: 125, beta: 1.5, targetLife: 20000, bxPercent: 10, confidence: 0.9 },
+  77.65,
+  reqAfRes,
+  null,
+  '시간',
+  invArr
+);
+check('v3.5.1 checks: required_af headline/metrics/summary table, MP stopPropagation & Arrhenius hint, Sales Lag note, report author',
+  invIns.headline.includes('필요 가속계수') &&
+  invIns.headline.includes('필요 시험 온도') &&
+  !invIns.headline.includes('까지 인정') &&
+  invIns.reportText.includes('필요 AF') &&
+  accViewSrc.includes('js-mp-toggle-wrap') &&
+  accViewSrc.includes('e.stopPropagation()') &&
+  accViewSrc.includes('Arrhenius (온도)</strong> 모델에서 지원합니다.') &&
+  accViewSrc.includes('필요 AF (AF_req)') &&
+  warViewSrc.includes('보정 후 최적 분포 및 모수가 적절한지 함께 확인하세요.') &&
+  compSrc.includes('id="rm-author"') &&
+  compSrc.includes('작성자:')
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');
