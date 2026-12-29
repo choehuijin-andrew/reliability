@@ -33,7 +33,7 @@ import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecast, forecastWithCI, analyzeSeasonality, generateBatchHeatmap, analyzeWarrantySensitivity } from '../js/engines/warranty.js';
-import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci } from '../js/ui/components.js';
+import { renderBetaBadge, termHelp, labelWithHelp, helpTooltip, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci } from '../js/ui/components.js';
 import { getSessionSnapshot as getAnaSnap, restoreSessionSnapshot as restoreAnaSnap } from '../js/ui/views/analysis-view.js';
 import { getSessionSnapshot as getPlanSnap, restoreSessionSnapshot as restorePlanSnap } from '../js/ui/views/planning-view.js';
 
@@ -1403,12 +1403,71 @@ check('v3.5.3 static checks: A/B layout, ALT altRate null, RBD svg max-width non
   cssSrc.includes('.rbd-svg-wrap svg { display: block; margin: 0 auto; max-width: none;') &&
   !cssSrc.includes('var(--text-tertiary)') &&
   cssSrc.includes('.toast-banner,') &&
-  indexHtml.includes('css/main.css?v=18') &&
+  /css\/main\.css\?v=(?:1[89]|[2-9]\d)/.test(indexHtml) &&
   mainSrc.includes('#ab-result') &&
   mainSrc.includes('#fc-output') &&
   anaViewSrc.includes('isCRSysAdv') &&
   degSrc.includes('preserveTextCols: [0]') &&
   degSrc.includes('solveDestQuantile')
+);
+
+// v3.6.0 Sprint B checks: UX, mobile/tablet, tooltips, Undo-safe grids, print/PDF, Escape modals
+const lwhHtml = labelWithHelp('시료 수', '투입 수량 설명', 'sample-n');
+const htHtml = helpTooltip('도움말 본문');
+const thHtml = termHelp('AICc', '정보량 기준');
+check('v3.6.0 tooltips remove tabindex=0 double-focus while adding mini ? button and preserving title',
+  !lwhHtml.includes('tabindex="0"') &&
+  !htHtml.includes('tabindex="0"') &&
+  !thHtml.includes('tabindex="0"') &&
+  lwhHtml.includes('help-btn-mini') &&
+  htHtml.includes('tabindex="-1"') &&
+  thHtml.includes('title="정보량 기준"')
+);
+
+check('v3.6.0 print/PDF, reportMeta session persistence, confirm reset modal, and PNG white export',
+  indexHtml.includes('css/main.css?v=19') &&
+  indexHtml.includes('id="print-report-btn"') &&
+  indexHtml.includes('id="print-report-header"') &&
+  mainSrc.includes('function prepareForPrint(') &&
+  mainSrc.includes("window.addEventListener('beforeprint'") &&
+  mainSrc.includes("window.addEventListener('afterprint'") &&
+  mainSrc.includes('openConfirmModal({') &&
+  mainSrc.includes('reportMeta: getReportMeta()') &&
+  mainSrc.includes('setReportMeta(data.reportMeta)') &&
+  chartsSrc.includes("ctx.fillStyle = '#ffffff';") &&
+  chartsSrc.includes('} finally {')
+);
+
+check('v3.6.0 Undo-safe row alter & afterChange stale wiring across all 5 grid views',
+  anaViewSrc.includes("alter('insert_row_below'") &&
+  anaViewSrc.includes("alter('remove_row'") &&
+  anaViewSrc.includes('anaStaleGuard?.markStale()') &&
+  accViewSrc.includes("_altHot.alter('insert_row_below'") &&
+  accViewSrc.includes('altStaleGuard?.markStale()') &&
+  degSrc.includes('degStaleGuard?.markStale()') &&
+  degSrc.includes('adtStaleGuard?.markStale()') &&
+  degSrc.includes('destStaleGuard?.markStale()') &&
+  (degSrc.match(/_hot\.alter\('insert_row_below'/g) || []).length === 3 &&
+  sysViewSrc.includes("_growthHot.alter('insert_row_below'") &&
+  sysViewSrc.includes('rgStaleGuard?.markStale()') &&
+  warViewSrc.includes("_hot.alter('insert_row_below'") &&
+  warViewSrc.includes("_hot.alter('remove_row'")
+);
+
+check('v3.6.0 Escape close on all modals, tablet <=1023px UX, AQL sticky col, and empty-lot debounce',
+  compSrc.includes('export function openConfirmModal(') &&
+  compSrc.includes('window.innerWidth > 1023') &&
+  compSrc.includes('.tooltip-container .term-tip-trigger') &&
+  (compSrc.match(/e\.key === 'Escape'/g) || []).length >= 4 &&
+  accViewSrc.includes("e.key === 'Escape'") &&
+  warViewSrc.includes("e.key === 'Escape'") &&
+  sysViewSrc.includes("ev.key === 'Escape'") &&
+  planViewSrc.includes("if (sel === '#aql-lot' && String(el.value ?? '').trim() === '') return;") &&
+  cssSrc.includes('.help-btn-mini') &&
+  cssSrc.includes('.print-report-header') &&
+  cssSrc.includes('@media (max-width: 1023px)') &&
+  cssSrc.includes('.aql-full-table td:first-child') &&
+  cssSrc.includes('mask-image: linear-gradient')
 );
 
 console.log('\n==========================================');

@@ -325,6 +325,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
     Charts.resizeAll();
   });
 
+  let rgStaleGuard = null;
   const initGrid = (rows) => {
     destroyGrowthGrid();
     const padded = isGrouped
@@ -342,6 +343,27 @@ function renderGrowthTab(body, shellContainer, ctx) {
       stretchH: 'all',
       minSpareRows: 0,
       licenseKey: 'non-commercial-and-evaluation',
+      afterChange(changes, source) {
+        if (source === 'loadData' || !changes) return;
+        notifyDraftDirty();
+        rgStaleGuard?.markStale();
+      },
+      afterCreateRow(index, amount, source) {
+        if (source === 'loadData' || !_growthHot) return;
+        const data = _growthHot.getData().map(r => r.slice());
+        if (isGrouped) localState.growthGroupedRows = data;
+        else localState.growthRows = data;
+        notifyDraftDirty();
+        rgStaleGuard?.markStale();
+      },
+      afterRemoveRow(index, amount, physicalRows, source) {
+        if (source === 'loadData' || !_growthHot) return;
+        const data = _growthHot.getData().map(r => r.slice());
+        if (isGrouped) localState.growthGroupedRows = data;
+        else localState.growthRows = data;
+        notifyDraftDirty();
+        rgStaleGuard?.markStale();
+      },
     });
   };
   initGrid(isGrouped ? localState.growthGroupedRows : localState.growthRows);
@@ -589,7 +611,14 @@ function renderGrowthTab(body, shellContainer, ctx) {
             </div>
           </div>`;
           document.body.appendChild(modal);
-          const close = () => modal.remove();
+          const onKeyDown = (ev) => {
+            if (ev.key === 'Escape') close();
+          };
+          const close = () => {
+            document.removeEventListener('keydown', onKeyDown);
+            modal.remove();
+          };
+          document.addEventListener('keydown', onKeyDown);
           modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
           modal.addEventListener('click', (ev) => { if (ev.target === modal) close(); });
           modal.querySelector('.js-proceed').addEventListener('click', () => { close(); go(); });
@@ -641,24 +670,27 @@ function renderGrowthTab(body, shellContainer, ctx) {
   });
   body.querySelector('#rg-add-row').addEventListener('click', () => {
     if (!_growthHot) return;
+    const lastIdx = Math.max(0, _growthHot.countRows() - 1);
     if (isGrouped) {
       const cur = _growthHot.getData();
       const lastEnd = cur.length > 0 ? parseNumericCell(cur[cur.length - 1][1]) : 0;
       const start = Number.isFinite(lastEnd) ? lastEnd : 0;
-      localState.growthGroupedRows = [...cur, [start, start + 500, 0]];
-      initGrid(localState.growthGroupedRows);
+      _growthHot.alter('insert_row_below', lastIdx, 1);
+      const newRow = _growthHot.countRows() - 1;
+      _growthHot.setDataAtCell([[newRow, 0, start], [newRow, 1, start + 500], [newRow, 2, 0]], 'loadData');
+      localState.growthGroupedRows = _growthHot.getData().map(r => r.slice());
     } else {
-      localState.growthRows = [..._growthHot.getData(), ['']];
-      initGrid(localState.growthRows);
+      _growthHot.alter('insert_row_below', lastIdx, 1);
+      localState.growthRows = _growthHot.getData().map(r => r.slice());
     }
     notifyDraftDirty();
   });
   body.querySelector('#rg-del-row').addEventListener('click', () => {
     if (!_growthHot || _growthHot.countRows() <= 1) return;
-    const sliced = _growthHot.getData().slice(0, -1);
+    _growthHot.alter('remove_row', _growthHot.countRows() - 1, 1);
+    const sliced = _growthHot.getData().map(r => r.slice());
     if (isGrouped) localState.growthGroupedRows = sliced;
     else localState.growthRows = sliced;
-    initGrid(sliced);
     notifyDraftDirty();
     run();
   });
@@ -736,7 +768,6 @@ function renderGrowthTab(body, shellContainer, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  let rgStaleGuard = null;
   body.querySelector('#rg-run').addEventListener('click', () => { run(); rgStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#rg-result')); });
   rgStaleGuard = bindStaleResultGuard(body, '#rg-run', '#rg-result', { onRun: () => { run(); rgStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);

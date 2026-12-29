@@ -41,7 +41,7 @@ export function notifyDraftDirty() {
 }
 
 export function scrollToResultOnMobile(el) {
-  if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+  if (typeof window === 'undefined' || window.innerWidth > 1023) return;
   if (el && typeof el.scrollIntoView === 'function') {
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -89,7 +89,10 @@ export function positionTooltipPopup(popup) {
   popup.style.setProperty('--tip-shift-x', '0px');
   popup.style.left = '';
   popup.style.top = '';
-  if (popup.closest('.table-wrapper, .table-wrap') && popup.parentElement) {
+  const isCompactTip = Boolean(
+    window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth <= 1023
+  );
+  if ((popup.closest('.table-wrapper, .table-wrap') || isCompactTip) && popup.parentElement) {
     popup.classList.add('tooltip-fixed');
     const wr = popup.parentElement.getBoundingClientRect();
     const w = popup.offsetWidth || 260;
@@ -117,16 +120,17 @@ export function positionTooltipPopup(popup) {
 }
 
 export function helpTooltip(text) {
-  return `<span class="tooltip-container" tabindex="0">
-    <button class="help-btn" type="button" aria-label="도움말">?</button>
+  return `<span class="tooltip-container">
+    <button class="help-btn" type="button" tabindex="-1" aria-label="도움말">?</button>
     <div class="tooltip-popup">${escHtml(text)}</div>
   </span>`;
 }
 
 export function labelWithHelp(labelText, helpText, forId = '') {
   return `<div class="label-row">
-    <span class="tooltip-container" tabindex="0">
+    <span class="tooltip-container">
       <label class="label-help-trigger"${forId ? ` for="${escHtml(forId)}"` : ''}>${escHtml(labelText)}</label>
+      <button type="button" class="help-btn help-btn-mini" tabindex="-1" aria-label="${escHtml(labelText)} 도움말">?</button>
       <div class="tooltip-popup">${escHtml(helpText)}</div>
     </span>
   </div>`;
@@ -136,7 +140,7 @@ export function labelWithHelp(labelText, helpText, forId = '') {
  * 인라인 용어 점선 밑줄 툴팁 (표 헤더/라벨 내부용, ? 아이콘 없이 미니멀 표시)
  */
 export function termHelp(labelText, tipText) {
-  return `<span class="tooltip-container term-tip-wrap" tabindex="0"><span class="term-tip-trigger" title="${escHtml(tipText)}">${escHtml(labelText)}</span><div class="tooltip-popup">${escHtml(tipText)}</div></span>`;
+  return `<span class="tooltip-container term-tip-wrap"><span class="term-tip-trigger" title="${escHtml(tipText)}">${escHtml(labelText)}</span><div class="tooltip-popup">${escHtml(tipText)}</div></span>`;
 }
 
 /**
@@ -613,7 +617,14 @@ export function openReportMetaModal() {
     </div>
   </div>`;
   document.body.appendChild(modal);
-  const close = () => modal.remove();
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    modal.remove();
+  };
+  document.addEventListener('keydown', onKeyDown);
   modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
   modal.querySelector('.js-clear').addEventListener('click', () => {
@@ -632,6 +643,55 @@ export function openReportMetaModal() {
     showToast(hasAny ? '보고서 메타 헤더를 저장했습니다.' : '보고서 메타 헤더를 비웠습니다.');
     close();
   });
+}
+
+/**
+ * 공통 확인 모달 (브라우저 confirm() 대체, Escape 닫기 지원)
+ */
+export function openConfirmModal({
+  title = '확인',
+  message = '',
+  confirmLabel = '확인',
+  cancelLabel = '취소',
+  danger = false,
+  onConfirm = null,
+} = {}) {
+  if (typeof document === 'undefined') return;
+  const existing = document.getElementById('rea-confirm-modal');
+  if (existing) existing.remove();
+  const modal = document.createElement('div');
+  modal.id = 'rea-confirm-modal';
+  modal.className = 'modal-backdrop';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  const confirmCls = danger ? 'btn btn-danger' : 'btn btn-primary';
+  modal.innerHTML = `<div class="modal-dialog" style="max-width:420px">
+    <div class="modal-head">
+      <h3>${escHtml(title)}</h3>
+      <button type="button" class="btn btn-secondary btn-xs js-close" aria-label="닫기">×</button>
+    </div>
+    <p class="muted-text" style="margin:0.65rem 0 0.85rem;font-size:0.86rem;line-height:1.55;white-space:pre-line">${escHtml(message)}</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary js-close">${escHtml(cancelLabel)}</button>
+      <button type="button" class="${confirmCls} js-confirm">${escHtml(confirmLabel)}</button>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    modal.remove();
+  };
+  document.addEventListener('keydown', onKeyDown);
+  modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
+  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  modal.querySelector('.js-confirm').addEventListener('click', () => {
+    close();
+    if (typeof onConfirm === 'function') onConfirm();
+  });
+  modal.querySelector('.js-confirm')?.focus();
 }
 
 /**
@@ -667,18 +727,22 @@ export function bindCommonInteractions(root) {
     wrap.addEventListener('mouseenter', () => positionTooltipPopup(popup));
     wrap.addEventListener('focusin', () => positionTooltipPopup(popup));
   });
+  const toggleTooltip = (trigger, e) => {
+    e.stopPropagation();
+    const popup = trigger.closest('.tooltip-container')?.querySelector('.tooltip-popup');
+    if (!popup) return;
+    const isOpen = popup.classList.contains('show');
+    document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
+    if (!isOpen) {
+      popup.classList.add('show');
+      positionTooltipPopup(popup);
+    }
+  };
   root.querySelectorAll('.tooltip-container .help-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const popup = btn.nextElementSibling;
-      if (!popup) return;
-      const isOpen = popup.classList.contains('show');
-      document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
-      if (!isOpen) {
-        popup.classList.add('show');
-        positionTooltipPopup(popup);
-      }
-    });
+    btn.addEventListener('click', (e) => toggleTooltip(btn, e));
+  });
+  root.querySelectorAll('.tooltip-container .term-tip-trigger').forEach(trig => {
+    trig.addEventListener('click', (e) => toggleTooltip(trig, e));
   });
   root.querySelectorAll('input[type="number"]').forEach(inp => {
     if (!inp.getAttribute('inputmode')) {
@@ -701,6 +765,11 @@ if (typeof document !== 'undefined') {
     document.querySelectorAll('.compact-menu[open], #header-menu[open]').forEach(det => {
       if (!det.contains(e.target)) det.removeAttribute('open');
     });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
+    }
   });
 }
 

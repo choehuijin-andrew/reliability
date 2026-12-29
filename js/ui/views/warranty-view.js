@@ -310,6 +310,18 @@ function renderInputStep(body, shellContainer, ctx) {
           setSampleBadge(false);
           notifyDraftDirty();
         },
+        afterCreateRow() {
+          if (!_hot) return;
+          localState.matrix = _hot.getData().map(r => r.slice());
+          setSampleBadge(false);
+          notifyDraftDirty();
+        },
+        afterRemoveRow() {
+          if (!_hot) return;
+          localState.matrix = _hot.getData().map(r => r.slice());
+          setSampleBadge(false);
+          notifyDraftDirty();
+        },
       });
     }
   };
@@ -388,15 +400,15 @@ function renderInputStep(body, shellContainer, ctx) {
   });
   body.querySelector('#war-add-row').addEventListener('click', () => {
     if (!_hot) return;
-    const cols = _hot.countCols();
-    localState.matrix = [..._hot.getData(), Array(cols).fill('')];
-    initGrid(localState.matrix);
+    const lastIdx = Math.max(0, _hot.countRows() - 1);
+    _hot.alter('insert_row_below', lastIdx, 1);
+    localState.matrix = _hot.getData().map(r => r.slice());
     notifyDraftDirty();
   });
   body.querySelector('#war-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 2) return;
-    localState.matrix = _hot.getData().slice(0, -1);
-    initGrid(localState.matrix);
+    _hot.alter('remove_row', _hot.countRows() - 1, 1);
+    localState.matrix = _hot.getData().map(r => r.slice());
     notifyDraftDirty();
   });
   body.querySelector('#war-add-col').addEventListener('click', () => {
@@ -444,7 +456,14 @@ function renderInputStep(body, shellContainer, ctx) {
       </div>
     </div>`;
     document.body.appendChild(modal);
-    const close = () => modal.remove();
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') close();
+    };
+    const close = () => {
+      document.removeEventListener('keydown', onKeyDown);
+      modal.remove();
+    };
+    document.addEventListener('keydown', onKeyDown);
     const shipTa = modal.querySelector('.js-ship-txt');
     const retTa = modal.querySelector('.js-ret-txt');
     const previewEl = modal.querySelector('#war-date-preview');

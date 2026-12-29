@@ -3,7 +3,7 @@
  */
 
 import { Charts } from './charts.js';
-import { downloadJSON, readJSONFile, showToast, openReportMetaModal } from './components.js';
+import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js';
 import { mountGuideView, unmountGuideView } from './views/guide-view.js';
 import {
   mountPlanningView,
@@ -171,6 +171,58 @@ let _draftTimer = null;
 let _skipSaveOnUnload = false;
 let _hasUserChanges = false;
 
+const TAB_LABELS = {
+  guide: '시작 가이드',
+  planning: '시료수 계획',
+  acceleration: '가속 시험',
+  analysis: '수명 분석',
+  warranty: 'Warranty',
+  degradation: '열화 / ADT',
+  system: '시스템 · 성장',
+};
+
+let _printRestoredFromBlack = false;
+
+function updatePrintHeader() {
+  const el = document.getElementById('print-report-header');
+  if (!el) return;
+  const tabLabel = TAB_LABELS[currentTab || state.activeTab] || '분석 리포트';
+  const unitLabel = (currentTab || state.activeTab) === 'warranty' ? '월 (month)' : state.unit;
+  const nowText = new Date().toLocaleString('ko-KR');
+  const m = getReportMeta();
+  const metaParts = [];
+  if (m.model) metaParts.push(`모델: ${m.model}`);
+  if (m.spec) metaParts.push(`규격: ${m.spec}`);
+  if (m.lot) metaParts.push(`로트: ${m.lot}`);
+  if (m.author) metaParts.push(`작성자: ${m.author}`);
+  el.innerHTML = `
+    <div class="print-report-title">REA — Reliability Engineering Analytics</div>
+    <div class="print-report-meta">
+      <span><strong>모듈:</strong> ${escHtml(tabLabel)}</span>
+      <span><strong>단위:</strong> ${escHtml(unitLabel)}</span>
+      <span><strong>출력일시:</strong> ${escHtml(nowText)}</span>
+    </div>
+    ${metaParts.length > 0 ? `<div class="print-report-meta">${metaParts.map(x => `<span>${escHtml(x)}</span>`).join('')}</div>` : ''}
+  `;
+}
+
+function prepareForPrint() {
+  updatePrintHeader();
+  if (state.theme === 'black' && !_printRestoredFromBlack) {
+    _printRestoredFromBlack = true;
+    document.body.setAttribute('data-theme', 'white');
+    Charts.applyTheme();
+  }
+}
+
+function restoreAfterPrint() {
+  if (_printRestoredFromBlack) {
+    _printRestoredFromBlack = false;
+    document.body.setAttribute('data-theme', 'black');
+    Charts.applyTheme();
+  }
+}
+
 function collectSessionData() {
   const views = {};
   for (const [key, def] of Object.entries(VIEWS)) {
@@ -181,6 +233,7 @@ function collectSessionData() {
   return {
     version: '3.0',
     state: { ...state },
+    reportMeta: getReportMeta(),
     hash: window.location.hash || `#${currentTab || 'guide'}`,
     views,
   };
@@ -207,6 +260,9 @@ function restoreAutoDraft() {
     if (!raw) return false;
     const data = JSON.parse(raw);
     if (!data || typeof data !== 'object') return false;
+    if (data.reportMeta && typeof data.reportMeta === 'object') {
+      setReportMeta(data.reportMeta);
+    }
     if (data.views && typeof data.views === 'object') {
       for (const [key, def] of Object.entries(VIEWS)) {
         if (typeof def.restoreSnap === 'function' && data.views[key]) {
@@ -253,16 +309,36 @@ function init() {
     });
   }
 
+  const printBtn = document.getElementById('print-report-btn');
+  if (printBtn) {
+    printBtn.addEventListener('click', () => {
+      closeHeaderMenu();
+      prepareForPrint();
+      setTimeout(() => { window.print(); }, 60);
+    });
+  }
+  window.addEventListener('beforeprint', prepareForPrint);
+  window.addEventListener('afterprint', restoreAfterPrint);
+
   const resetDraftBtn = document.getElementById('btn-reset-draft');
   if (resetDraftBtn) {
     resetDraftBtn.addEventListener('click', () => {
       closeHeaderMenu();
-      _skipSaveOnUnload = true;
-      _hasUserChanges = false;
-      clearTimeout(_draftTimer);
-      try { localStorage.removeItem(AUTO_DRAFT_KEY); } catch { /* 무시 */ }
-      try { window.history.replaceState(null, '', '#guide'); } catch { /* 무시 */ }
-      window.location.reload();
+      openConfirmModal({
+        title: '임시저장 초안 초기화',
+        message: '모든 탭(시료수·가속·수명·Warranty·열화·시스템)의 임시저장된 입력 데이터와 설정이 삭제되고 초기 화면으로 새로고침됩니다.\n계속하시겠습니까?',
+        confirmLabel: '초기화',
+        cancelLabel: '취소',
+        danger: true,
+        onConfirm: () => {
+          _skipSaveOnUnload = true;
+          _hasUserChanges = false;
+          clearTimeout(_draftTimer);
+          try { localStorage.removeItem(AUTO_DRAFT_KEY); } catch { /* 무시 */ }
+          try { window.history.replaceState(null, '', '#guide'); } catch { /* 무시 */ }
+          window.location.reload();
+        },
+      });
     });
   }
 
@@ -295,6 +371,9 @@ function init() {
           state.unit = data.state.unit;
           localStorage.setItem('rea-unit', state.unit);
           if (unitSel) unitSel.value = state.unit;
+        }
+        if (data?.reportMeta && typeof data.reportMeta === 'object') {
+          setReportMeta(data.reportMeta);
         }
         if (data?.views && typeof data.views === 'object') {
           for (const [key, def] of Object.entries(VIEWS)) {

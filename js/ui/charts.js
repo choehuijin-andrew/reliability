@@ -390,18 +390,29 @@ export const Charts = {
     if (!canvas) return;
     const isBlack = document.body.getAttribute('data-theme') === 'black';
     const tmp = document.createElement('canvas');
-    tmp.width = canvas.width;
-    tmp.height = canvas.height;
-    const ctx = tmp.getContext('2d');
-    ctx.fillStyle = isBlack ? '#1f2833' : '#ffffff';
-    ctx.fillRect(0, 0, tmp.width, tmp.height);
-    ctx.drawImage(canvas, 0, 0);
-    const a = document.createElement('a');
-    a.href = tmp.toDataURL('image/png');
-    a.download = `REA-${canvasId}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    try {
+      if (isBlack) {
+        document.body.setAttribute('data-theme', 'white');
+        this.applyTheme();
+      }
+      tmp.width = canvas.width;
+      tmp.height = canvas.height;
+      const ctx = tmp.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, tmp.width, tmp.height);
+      ctx.drawImage(canvas, 0, 0);
+      const a = document.createElement('a');
+      a.href = tmp.toDataURL('image/png');
+      a.download = `REA-${canvasId}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } finally {
+      if (isBlack) {
+        document.body.setAttribute('data-theme', 'black');
+        this.applyTheme();
+      }
+    }
   },
 
   drawOCCurve(canvasId, data, n, c, targetP = null, targetBeta = null) {

@@ -29,7 +29,7 @@
     <script src="https://cdn.jsdelivr.net/npm/handsontable@14.3.0/dist/handsontable.full.min.js"></script>
 
     <!-- Styles -->
-    <link rel="stylesheet" href="css/main.css?v=18">
+    <link rel="stylesheet" href="css/main.css?v=19">
 </head>
 <body data-theme="white">
     <div id="app">
@@ -65,6 +65,7 @@
                         <option value="km">km</option>
                     </select>
                     <span id="global-unit-fixed" class="unit-fixed-pill" style="display:none" title="Warranty 모듈은 월(month) 단위 고정입니다">월 (고정)</span>
+                    <button type="button" id="print-report-btn" class="btn btn-secondary btn-xs" title="현재 분석 결과를 인쇄하거나 PDF로 저장합니다 (Ctrl+P)">인쇄 / PDF</button>
                     <details class="header-menu" id="header-menu">
                         <summary class="btn btn-secondary btn-xs">설정</summary>
                         <div class="menu-popover">
@@ -85,6 +86,7 @@
         </header>
 
         <div class="container">
+            <div id="print-report-header" class="print-report-header" aria-hidden="true"></div>
             <main id="tab-content"></main>
         </div>
 

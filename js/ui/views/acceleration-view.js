@@ -527,7 +527,14 @@ function openPresetModal(model, onApply) {
     </div>
   </div>`;
   document.body.appendChild(modal);
-  const close = () => modal.remove();
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    modal.remove();
+  };
+  document.addEventListener('keydown', onKeyDown);
   modal.querySelectorAll('.js-close').forEach(b => b.addEventListener('click', close));
   modal.addEventListener('click', e => { if (e.target === modal) close(); });
   modal.querySelectorAll('.js-apply-preset').forEach(b => {
@@ -1343,6 +1350,7 @@ function renderALTAnalysis(body, ctx) {
     </div>
   </div>`;
 
+  let altStaleGuard = null;
   const initGrid = (rowsData) => {
     if (_altHot) { _altHot.destroy(); _altHot = null; }
     const isInt = localState.altDataMode === 'interval';
@@ -1407,7 +1415,20 @@ function renderALTAnalysis(body, ctx) {
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
         notifyDraftDirty();
+        altStaleGuard?.markStale();
         if (changes.some(([, col]) => col === exCol)) this.render();
+      },
+      afterCreateRow(index, amount, source) {
+        if (source === 'loadData' || !_altHot) return;
+        localState.altRows = _altHot.getData().map(r => r.slice());
+        notifyDraftDirty();
+        altStaleGuard?.markStale();
+      },
+      afterRemoveRow(index, amount, physicalRows, source) {
+        if (source === 'loadData' || !_altHot) return;
+        localState.altRows = _altHot.getData().map(r => r.slice());
+        notifyDraftDirty();
+        altStaleGuard?.markStale();
       },
     });
   };
@@ -2019,15 +2040,17 @@ function renderALTAnalysis(body, ctx) {
   body.querySelector('#alt-add-row').addEventListener('click', () => {
     if (!_altHot) return;
     const cols = _altHot.countCols();
-    const empty = Array(cols).fill('');
-    empty[cols - 1] = false;
-    localState.altRows = [..._altHot.getData(), empty];
-    initGrid(localState.altRows);
+    const lastIdx = Math.max(0, _altHot.countRows() - 1);
+    _altHot.alter('insert_row_below', lastIdx, 1);
+    _altHot.setDataAtCell(_altHot.countRows() - 1, cols - 1, false, 'loadData');
+    localState.altRows = _altHot.getData().map(r => r.slice());
+    notifyDraftDirty();
   });
   body.querySelector('#alt-del-row').addEventListener('click', () => {
     if (!_altHot || _altHot.countRows() <= 1) return;
-    localState.altRows = _altHot.getData().slice(0, -1);
-    initGrid(localState.altRows);
+    _altHot.alter('remove_row', _altHot.countRows() - 1, 1);
+    localState.altRows = _altHot.getData().map(r => r.slice());
+    notifyDraftDirty();
   });
   body.querySelector('#alt-file').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -2081,7 +2104,6 @@ function renderALTAnalysis(body, ctx) {
       },
     });
   });
-  let altStaleGuard = null;
   body.querySelector('#alt-run').addEventListener('click', () => { run(); altStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#alt-result')); });
   altStaleGuard = bindStaleResultGuard(body, '#alt-run', '#alt-result', { onRun: () => { run(); altStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);

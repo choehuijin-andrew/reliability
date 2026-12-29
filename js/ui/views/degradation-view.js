@@ -556,6 +556,7 @@ function renderGeneral(body, ctx) {
     <div id="deg-result" class="glass-card"></div>
   </div>`;
 
+  let degStaleGuard = null;
   const initGrid = (rows) => {
     if (_hot) { _hot.destroy(); _hot = null; _hotTab = null; }
     const el = body.querySelector('#deg-hot');
@@ -594,7 +595,22 @@ function renderGeneral(body, ctx) {
         if (source === 'loadData' || !changes) return;
         setGeneralSampleBadge(false);
         notifyDraftDirty();
+        degStaleGuard?.markStale();
         if (changes.some(([, col]) => col === 3)) this.render();
+      },
+      afterCreateRow(index, amount, source) {
+        if (source === 'loadData' || !_hot) return;
+        localState.generalRows = _hot.getData().map(r => r.slice());
+        setGeneralSampleBadge(false);
+        notifyDraftDirty();
+        degStaleGuard?.markStale();
+      },
+      afterRemoveRow(index, amount, physicalRows, source) {
+        if (source === 'loadData' || !_hot) return;
+        localState.generalRows = _hot.getData().map(r => r.slice());
+        setGeneralSampleBadge(false);
+        notifyDraftDirty();
+        degStaleGuard?.markStale();
       },
     });
     _hotTab = 'general';
@@ -744,6 +760,7 @@ function renderGeneral(body, ctx) {
           run();
         });
       });
+      degStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
       const resetDeg = () => {
@@ -830,13 +847,17 @@ function renderGeneral(body, ctx) {
   });
   body.querySelector('#deg-add-row').addEventListener('click', () => {
     if (!_hot) return;
-    localState.generalRows = [..._hot.getData(), ['', '', '', false]];
-    initGrid(localState.generalRows);
+    const lastIdx = Math.max(0, _hot.countRows() - 1);
+    _hot.alter('insert_row_below', lastIdx, 1);
+    _hot.setDataAtCell(_hot.countRows() - 1, 3, false, 'loadData');
+    localState.generalRows = _hot.getData().map(r => r.slice());
+    notifyDraftDirty();
   });
   body.querySelector('#deg-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 1) return;
-    localState.generalRows = _hot.getData().slice(0, -1);
-    initGrid(localState.generalRows);
+    _hot.alter('remove_row', _hot.countRows() - 1, 1);
+    localState.generalRows = _hot.getData().map(r => r.slice());
+    notifyDraftDirty();
   });
   body.querySelector('#deg-paste').addEventListener('click', () => {
     openPasteModal({
@@ -892,8 +913,8 @@ function renderGeneral(body, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#deg-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#deg-result')); });
-  bindStaleResultGuard(body, '#deg-run', '#deg-result', { onRun: run });
+  body.querySelector('#deg-run').addEventListener('click', () => { run(); degStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#deg-result')); });
+  degStaleGuard = bindStaleResultGuard(body, '#deg-run', '#deg-result', { onRun: () => { run(); degStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);
   run();
 }
@@ -1039,6 +1060,7 @@ function renderADT(body, ctx) {
     if (thermal && Number.isFinite(thermal.useVal)) localState.useTemp = thermal.useVal;
   };
 
+  let adtStaleGuard = null;
   const initGrid = (rowsData) => {
     if (_hot) { _hot.destroy(); _hot = null; _hotTab = null; }
     const p = localState.adtStresses.length;
@@ -1086,7 +1108,22 @@ function renderADT(body, ctx) {
           if (source === 'loadData' || !changes) return;
           setAdtSampleBadge(false);
           notifyDraftDirty();
+          adtStaleGuard?.markStale();
           if (changes.some(([, col]) => col === exCol)) this.render();
+        },
+        afterCreateRow(index, amount, source) {
+          if (source === 'loadData' || !_hot) return;
+          localState.adtRows = _hot.getData().map(r => r.slice());
+          setAdtSampleBadge(false);
+          notifyDraftDirty();
+          adtStaleGuard?.markStale();
+        },
+        afterRemoveRow(index, amount, physicalRows, source) {
+          if (source === 'loadData' || !_hot) return;
+          localState.adtRows = _hot.getData().map(r => r.slice());
+          setAdtSampleBadge(false);
+          notifyDraftDirty();
+          adtStaleGuard?.markStale();
         },
       });
       _hotTab = 'adt';
@@ -1372,6 +1409,7 @@ function renderADT(body, ctx) {
         const pd = res.distributionFit.plotData;
         Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.confidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)', showB10Line: true, clipTailByCdf: true, cdf: pd.cdf });
       }
+      adtStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
       const resetAdt = () => {
@@ -1475,15 +1513,17 @@ function renderADT(body, ctx) {
   body.querySelector('#adt-add-row').addEventListener('click', () => {
     if (!_hot) return;
     const cols = _hot.countCols();
-    const empty = Array(cols).fill('');
-    empty[cols - 1] = false;
-    localState.adtRows = [..._hot.getData(), empty];
-    initGrid(localState.adtRows);
+    const lastIdx = Math.max(0, _hot.countRows() - 1);
+    _hot.alter('insert_row_below', lastIdx, 1);
+    _hot.setDataAtCell(_hot.countRows() - 1, cols - 1, false, 'loadData');
+    localState.adtRows = _hot.getData().map(r => r.slice());
+    notifyDraftDirty();
   });
   body.querySelector('#adt-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 1) return;
-    localState.adtRows = _hot.getData().slice(0, -1);
-    initGrid(localState.adtRows);
+    _hot.alter('remove_row', _hot.countRows() - 1, 1);
+    localState.adtRows = _hot.getData().map(r => r.slice());
+    notifyDraftDirty();
   });
   body.querySelector('#adt-paste').addEventListener('click', () => {
     openPasteModal({
@@ -1542,8 +1582,8 @@ function renderADT(body, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#adt-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#adt-result')); });
-  bindStaleResultGuard(body, '#adt-run', '#adt-result', { onRun: run });
+  body.querySelector('#adt-run').addEventListener('click', () => { run(); adtStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#adt-result')); });
+  adtStaleGuard = bindStaleResultGuard(body, '#adt-run', '#adt-result', { onRun: () => { run(); adtStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);
   run();
 }
@@ -1671,6 +1711,7 @@ function renderDestructive(body, ctx) {
     Charts.resizeAll();
   });
 
+  let destStaleGuard = null;
   const initGrid = (rows) => {
     if (_hot) { _hot.destroy(); _hot = null; }
     _hotTab = 'destructive';
@@ -1709,6 +1750,21 @@ function renderDestructive(body, ctx) {
         if (source === 'loadData' || !changes) return;
         setDestSampleBadge(false);
         notifyDraftDirty();
+        destStaleGuard?.markStale();
+      },
+      afterCreateRow(index, amount, source) {
+        if (source === 'loadData' || !_hot) return;
+        localState.destRows = _hot.getData().map(r => r.slice());
+        setDestSampleBadge(false);
+        notifyDraftDirty();
+        destStaleGuard?.markStale();
+      },
+      afterRemoveRow(index, amount, physicalRows, source) {
+        if (source === 'loadData' || !_hot) return;
+        localState.destRows = _hot.getData().map(r => r.slice());
+        setDestSampleBadge(false);
+        notifyDraftDirty();
+        destStaleGuard?.markStale();
       },
     });
   };
@@ -2076,6 +2132,7 @@ function renderDestructive(body, ctx) {
           cdf: res.useCurve.cdf,
         });
       }
+      destStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
       if (resEl) {
@@ -2122,15 +2179,17 @@ function renderDestructive(body, ctx) {
   body.querySelector('#dest-add-row').addEventListener('click', () => {
     if (!_hot) return;
     const totalCols = localState.destStresses.length + 3;
-    const blank = Array(totalCols).fill('');
-    blank[totalCols - 1] = false;
-    localState.destRows = [..._hot.getData(), blank];
-    initGrid(localState.destRows);
+    const lastIdx = Math.max(0, _hot.countRows() - 1);
+    _hot.alter('insert_row_below', lastIdx, 1);
+    _hot.setDataAtCell(_hot.countRows() - 1, totalCols - 1, false, 'loadData');
+    localState.destRows = _hot.getData().map(r => r.slice());
+    notifyDraftDirty();
   });
   body.querySelector('#dest-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 1) return;
-    localState.destRows = _hot.getData().slice(0, -1);
-    initGrid(localState.destRows);
+    _hot.alter('remove_row', _hot.countRows() - 1, 1);
+    localState.destRows = _hot.getData().map(r => r.slice());
+    notifyDraftDirty();
   });
   body.querySelector('#dest-csv-tpl').addEventListener('click', () => {
     const pr = DEST_PRESETS[localState.destPreset] || DEST_PRESETS.shear_arrhenius;
@@ -2227,8 +2286,8 @@ function renderDestructive(body, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
-  body.querySelector('#dest-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#dest-result')); });
-  bindStaleResultGuard(body, '#dest-run', '#dest-result', { onRun: run });
+  body.querySelector('#dest-run').addEventListener('click', () => { run(); destStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#dest-result')); });
+  destStaleGuard = bindStaleResultGuard(body, '#dest-run', '#dest-result', { onRun: () => { run(); destStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);
   run();
 }

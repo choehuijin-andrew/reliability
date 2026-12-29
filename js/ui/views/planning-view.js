@@ -1056,8 +1056,12 @@ function renderAQL(body, ctx) {
   };
 
   ['#aql-lot', '#aql-level', '#aql-type', '#aql-standard'].forEach(sel => {
-    body.querySelector(sel).addEventListener('change', run);
-    body.querySelector(sel).addEventListener('input', run);
+    const el = body.querySelector(sel);
+    el.addEventListener('change', run);
+    el.addEventListener('input', () => {
+      if (sel === '#aql-lot' && String(el.value ?? '').trim() === '') return;
+      run();
+    });
   });
   const valSel = body.querySelector('#aql-val');
   if (valSel) {

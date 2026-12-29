@@ -1111,6 +1111,7 @@ function renderInputTab(body, shellContainer, ctx) {
     <div id="ana-summary" class="glass-card"></div>
   </div>`;
 
+  let anaStaleGuard = null;
   const initGrid = (rows) => {
     destroyGrid();
     const el = body.querySelector('#ana-hot');
@@ -1185,7 +1186,24 @@ function renderInputTab(body, shellContainer, ctx) {
           localState.isDirty = true;
           const badge = body.querySelector('#ana-dirty-badge');
           if (badge) badge.style.display = 'block';
+          anaStaleGuard?.markStale();
         }
+      },
+      afterCreateRow(index, amount, source) {
+        if (source === 'loadData' || !_hot) return;
+        const data = _hot.getData().map(r => r.slice());
+        localState.rawRows = data;
+        localState.rowsByType[getBufferKey(localState.inputType)] = data;
+        notifyDraftDirty();
+        anaStaleGuard?.markStale();
+      },
+      afterRemoveRow(index, amount, physicalRows, source) {
+        if (source === 'loadData' || !_hot) return;
+        const data = _hot.getData().map(r => r.slice());
+        localState.rawRows = data;
+        localState.rowsByType[getBufferKey(localState.inputType)] = data;
+        notifyDraftDirty();
+        anaStaleGuard?.markStale();
       },
     });
     _hotBufferKey = bKey;
@@ -1837,6 +1855,7 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.isDirty = false;
       const dirtyEl = body.querySelector('#ana-dirty-badge');
       if (dirtyEl) dirtyEl.style.display = 'none';
+      anaStaleGuard?.clearStale();
       if (excludedCount > 0) {
         showToast(`제외 체크된 ${excludedCount}개 행을 건너뛰고 분석했습니다.`);
       }
@@ -2000,19 +2019,22 @@ function renderInputTab(body, shellContainer, ctx) {
   body.querySelector('#ana-add-row').addEventListener('click', () => {
     if (!_hot) return;
     const cols = _hot.countCols();
-    const empty = Array(cols).fill('');
-    empty[cols - 1] = false;
-    const next = [..._hot.getData(), empty];
+    const lastIdx = Math.max(0, _hot.countRows() - 1);
+    _hot.alter('insert_row_below', lastIdx, 1);
+    const newRow = _hot.countRows() - 1;
+    _hot.setDataAtCell(newRow, cols - 1, false, 'loadData');
+    const next = _hot.getData().map(r => r.slice());
     localState.rowsByType[getBufferKey(localState.inputType)] = next;
     localState.rawRows = next;
-    initGrid(localState.rawRows);
+    notifyDraftDirty();
   });
   body.querySelector('#ana-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 1) return;
-    const next = _hot.getData().slice(0, -1);
+    _hot.alter('remove_row', _hot.countRows() - 1, 1);
+    const next = _hot.getData().map(r => r.slice());
     localState.rowsByType[getBufferKey(localState.inputType)] = next;
     localState.rawRows = next;
-    initGrid(localState.rawRows);
+    notifyDraftDirty();
   });
   body.querySelector('#ana-date-paste').addEventListener('click', () => {
     const effectiveDateUnit = ['시간', '일', '월'].includes(unit) ? unit : '일';
@@ -2144,7 +2166,7 @@ function renderInputTab(body, shellContainer, ctx) {
     run(true);
     scrollToResultOnMobile(body.querySelector('#ana-summary'));
   });
-  bindStaleResultGuard(body, '#ana-run', '#ana-summary', {
+  anaStaleGuard = bindStaleResultGuard(body, '#ana-run', '#ana-summary', {
     onRun: () => { localState.selectedDist = 'auto'; resetCalcTimeState(); run(true); },
   });
   bindCommonInteractions(body);
