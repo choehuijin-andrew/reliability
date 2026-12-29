@@ -27,11 +27,12 @@ import { formatReportSummary } from '../js/insights/report-text.js';
 import { optimizeBurnIn, analyze as analyzeLife, computeConditionalReliability, predictSurvivingFailures } from '../js/engines/life-analysis.js';
 import { computeAF, designTest, invertRequiredStress, calcMissionProfileAF } from '../js/engines/acceleration.js';
 import { fitALT } from '../js/engines/alt-analysis.js';
-import { parseNumericCell } from '../js/core/parser.js';
+import { parseNumericCell, parseTabularText } from '../js/core/parser.js';
+import { AQLStandards } from '../js/engines/sample-planning.js';
 import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
-import { evalCDF, preprocessNevada, fitDistributions, forecast, forecastWithCI, analyzeSeasonality } from '../js/engines/warranty.js';
+import { evalCDF, preprocessNevada, fitDistributions, forecast, forecastWithCI, analyzeSeasonality, generateBatchHeatmap, analyzeWarrantySensitivity } from '../js/engines/warranty.js';
 import { renderBetaBadge, termHelp, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci } from '../js/ui/components.js';
 import { getSessionSnapshot as getAnaSnap, restoreSessionSnapshot as restoreAnaSnap } from '../js/ui/views/analysis-view.js';
 import { getSessionSnapshot as getPlanSnap, restoreSessionSnapshot as restorePlanSnap } from '../js/ui/views/planning-view.js';
@@ -1277,7 +1278,7 @@ check('v3.5.1 checks: required_af headline/metrics/summary table, MP stopPropaga
 );
 
 check('v3.5.2 checks: Duty AF curve scaling, modal 90dvh, MP responsive row, estMethod adv header, stale isConnected guard, Duane tGoal, stepped N(t), external handoff select, CR CI disabled',
-  indexHtml.includes('css/main.css?v=17') &&
+  /css\/main\.css\?v=(?:1[7-9]|[2-9]\d)/.test(indexHtml) &&
   cssSrc.includes('max-height: 90dvh;') &&
   cssSrc.includes('overflow-y: auto;') &&
   cssSrc.includes('.acc-mp-row') &&
@@ -1292,10 +1293,122 @@ check('v3.5.2 checks: Duty AF curve scaling, modal 90dvh, MP responsive row, est
   accViewSrc.includes('현재 설정 AF(') &&
   anaViewSrc.includes('— 외부 연계 / 직접 입력 —') &&
   anaViewSrc.includes("'RRY 추정치'") &&
-  anaViewSrc.includes('MLE 우도면') &&
+  anaViewSrc.includes('MLE 기준') &&
   anaViewSrc.includes('disableConfidence: isCRSys') &&
   sysViewSrc.includes('[72, 72, 78]') &&
   sysViewSrc.includes('rgStaleGuard?.clearStale()')
+);
+
+// v3.5.3 Sprint A regression checks (P0 12건 + 핵심 P1 6건)
+const mdPlan = AQLStandards.getMultiDefectPlan(10, 'II', [
+  { name: 'Critical', aql: 0.1 },
+  { name: 'Major', aql: 6.5 },
+  { name: 'Minor', aql: 10 },
+], 'Normal', 'iso1999');
+check('v3.5.3 AQL multi-defect caps Ac < n when lotSize < maxPlan.sampleSize',
+  mdPlan.fullInspectionRequired &&
+  mdPlan.plans.every(p => p.unifiedPlan.unifiedAc < mdPlan.maxSampleSize && p.unifiedPlan.unifiedRe === p.unifiedPlan.unifiedAc + 1),
+  JSON.stringify(mdPlan.plans.map(p => ({ aql: p.aql, u: p.unifiedPlan, n: mdPlan.maxSampleSize })))
+);
+
+const parsedDeg = parseTabularText('S\t0\t10\nR\t100\t15\n1A\t200\t22', { preserveTextCols: [0] });
+check('v3.5.3 parser preserveTextCols keeps unit IDs S/R/1A intact',
+  parsedDeg.rows.length === 3 &&
+  parsedDeg.rows[0][0] === 'S' &&
+  parsedDeg.rows[1][0] === 'R' &&
+  parsedDeg.rows[2][0] === '1A',
+  JSON.stringify(parsedDeg.rows)
+);
+
+const adtDupRows = [];
+for (const [temp, slope] of [[85, 0.02], [105, 0.05], [125, 0.12]]) {
+  for (const rawId of ['U1', 'U2']) {
+    for (const t of [0, 50, 100]) {
+      adtDupRows.push({ id: rawId, stresses: [temp], time: t, value: 10 + slope * t + (rawId === 'U2' ? 0.5 : 0) });
+    }
+  }
+}
+const adtDupRes = analyzeADT(adtDupRows, {
+  threshold: 50, direction: 'increasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  pathModel: 'linear', bootstrapSims: 0,
+});
+check('v3.5.3 ADT splits identical raw unit IDs across stress conditions',
+  adtDupRes.unitsWithLifetimes.length === 6 &&
+  adtDupRes.unitsWithLifetimes.some(u => u.id.includes('(85)')),
+  JSON.stringify(adtDupRes.unitsWithLifetimes.map(u => u.id))
+);
+
+const identicalSales = [1000, 1000, 1000, 1000];
+const identicalRet = [
+  [0, 5, 10, 15],
+  [0, 0, 5, 10],
+  [0, 0, 0, 5],
+  [0, 0, 0, 0],
+];
+const hmIdentical = generateBatchHeatmap(identicalSales, identicalRet, { ageMode: 'jmp_next_month' });
+check('v3.5.3 Warranty homogeneityTest reports non-significant for identical cohort rates',
+  hmIdentical.homogeneityTest && hmIdentical.homogeneityTest.significant === false && hmIdentical.homogeneityTest.pValue > 0.9,
+  JSON.stringify(hmIdentical.homogeneityTest)
+);
+
+const sensPrep = preprocessNevada([1000, 1000, 1000], [[0, 2, 3], [0, 0, 2], [0, 0, 0]], 12, { ageMode: 'jmp_next_month', salesLagMonths: 0 });
+const sensRes = analyzeWarrantySensitivity(
+  'weibull', { eta: 40, beta: 1.5 }, 0, [500, 500, 500], 6, 10000, null, sensPrep.cohorts, [12, 24], null, null, true, null, 0
+);
+const fc24Direct = forecast('weibull', { eta: 40, beta: 1.5 }, 0, [500, 500, 500], 6, 10000, 24, null, sensPrep.cohorts, null, null, true, null, 0);
+check('v3.5.3 Warranty sensitivity avoids double-forecasting past ages when p > fittedWarrantyMonths',
+  sensRes.length === 2 &&
+  sensRes[1].totalFailures >= sensRes[0].totalFailures &&
+  Math.abs(sensRes[1].totalFailures - fc24Direct.totalFailures) < 1e-6,
+  JSON.stringify({ s12: sensRes[0]?.totalFailures, s24: sensRes[1]?.totalFailures, direct24: fc24Direct.totalFailures })
+);
+
+const rryCheckMle = analyzeLife(smallObs, { distribution: 'weibull', estimationMethod: 'mle', ciMethod: 'likelihood' });
+const rryCheckRry = analyzeLife(smallObs, { distribution: 'weibull', estimationMethod: 'rry', ciMethod: 'likelihood' });
+check('v3.5.3 analyzeLife RRY preserves MLE-based profileLRCI and sets ciBasis',
+  rryCheckRry.ciBasis === 'mle_reference' &&
+  Math.abs(rryCheckRry.profileLRCI.betaLower - rryCheckMle.profileLRCI.betaLower) < 1e-6 &&
+  Math.abs(rryCheckRry.profileLRCI.alphaUpper - rryCheckMle.profileLRCI.alphaUpper) < 1e-6
+);
+
+const genCheckRows = [
+  { id: 'U1', time: 0, value: 10 }, { id: 'U1', time: 100, value: 20 }, { id: 'U1', time: 200, value: 30 }, { id: 'U1', time: 300, value: 40 },
+  { id: 'U2', time: 0, value: 11 }, { id: 'U2', time: 100, value: 21 }, { id: 'U2', time: 200, value: 31 }, { id: 'U2', time: 300, value: 41 },
+  { id: 'U3', time: 0, value: 9 },  { id: 'U3', time: 100, value: 19 }, { id: 'U3', time: 200, value: 29 }, { id: 'U3', time: 300, value: 39 },
+];
+const genManual = analyzeGeneral(genCheckRows, { threshold: 60, direction: 'increasing', selectedModel: 'exponential', dist: 'weibull' });
+check('v3.5.3 analyzeGeneral preserves true best model badge when user selects a worse model',
+  genManual.globalModels.some(m => m.model === 'linear' && m.best === true) &&
+  genManual.globalModels.some(m => m.model === 'exponential' && m.selected === true && m.best === false)
+);
+
+const rgContraMock = {
+  ...rgUnitRes,
+  growthStatus: 'improving',
+  beta: 0.72,
+  statisticallySignificantGrowth: true,
+  laplace: { available: true, U: -1.1, pValue: 0.27, trend: 'stable' },
+};
+const rgContraIns = explainReliabilityGrowth(rgContraMock, '시간');
+check('v3.5.3 explainReliabilityGrowth Laplace verdict matches laplace.pValue independently',
+  rgContraIns.implications.some(l => l.includes('Laplace 추세 미확정')),
+  JSON.stringify(rgContraIns.implications.filter(l => l.includes('Laplace')))
+);
+
+check('v3.5.3 static checks: A/B layout, ALT altRate null, RBD svg max-width none, text-muted, toast-banner, CSS v18, mjump targets',
+  !planViewSrc.includes('split-layout') &&
+  accViewSrc.includes('computeReliabilityRates(altCdfFn, unit, null)') &&
+  accViewSrc.includes("const shapeSym = result.distribution === 'lognormal' ? 'σ' : 'β';") &&
+  cssSrc.includes('.rbd-svg-wrap svg { display: block; margin: 0 auto; max-width: none;') &&
+  !cssSrc.includes('var(--text-tertiary)') &&
+  cssSrc.includes('.toast-banner,') &&
+  indexHtml.includes('css/main.css?v=18') &&
+  mainSrc.includes('#ab-result') &&
+  mainSrc.includes('#fc-output') &&
+  anaViewSrc.includes('isCRSysAdv') &&
+  degSrc.includes('preserveTextCols: [0]') &&
+  degSrc.includes('solveDestQuantile')
 );
 
 console.log('\n==========================================');

@@ -1137,10 +1137,30 @@ export const Charts = {
       }
     }
 
-    const linePts = (altResult.useCondition?.groupAFs || []).map(g => ({
-      x: transform(g.rawStresses[0]),
-      y: Math.log(g.scale),
-    })).sort((a, b) => a.x - b.x);
+    const transformWithSpec = (spec, val) => {
+      if (spec.type === 'reciprocal_k') return 1000 / (val + 273.15);
+      if (spec.type === 'log') return Math.log(val);
+      if (spec.type === 'reciprocal') return 1 / val;
+      return val;
+    };
+
+    const rawGroupAFs = altResult.useCondition?.groupAFs || [];
+    const fallbackLinePts = (!rawGroupAFs.length && Number.isFinite(altResult.a0) && Array.isArray(altResult.aCoefs))
+      ? (altResult.groups || []).map(g => {
+          const loc = altResult.a0 + altResult.stressSpecs.reduce(
+            (sum, sp, i) => sum + altResult.aCoefs[i] * transformWithSpec(sp, g.rawStresses[i]),
+            0
+          );
+          return { x: transform(g.rawStresses[0]), y: loc, rawStresses: g.rawStresses };
+        }).filter(pt => Number.isFinite(pt.x) && Number.isFinite(pt.y))
+      : [];
+    const linePts = (rawGroupAFs.length > 0
+      ? rawGroupAFs.map(g => ({
+          x: transform(g.rawStresses[0]),
+          y: Math.log(g.scale),
+        }))
+      : fallbackLinePts.map(pt => ({ x: pt.x, y: pt.y }))
+    ).sort((a, b) => a.x - b.x);
 
     const datasets = [];
     if (failPts.length > 0) {
@@ -1164,13 +1184,9 @@ export const Charts = {
         showLine: false,
       });
     }
-    const transformWithSpec = (spec, val) => {
-      if (spec.type === 'reciprocal_k') return 1000 / (val + 273.15);
-      if (spec.type === 'log') return Math.log(val);
-      if (spec.type === 'reciprocal') return 1 / val;
-      return val;
-    };
-    const groupAFs = altResult.useCondition?.groupAFs || [];
+    const groupAFs = rawGroupAFs.length > 0
+      ? rawGroupAFs
+      : fallbackLinePts.map(pt => ({ rawStresses: pt.rawStresses, scale: Math.exp(pt.y) }));
     if (altResult.stressSpecs.length >= 2 && groupAFs.length >= 2) {
       const palette = altLinePalette(p.isBlack);
       const bySec = new Map();
@@ -1376,52 +1392,54 @@ export const Charts = {
       });
     }
 
-    this.createOrUpdate(canvasId, {
-      type: 'scatter',
-      data: { datasets },
-      options: {
-        ...baseOptions(`수명 (${unitShort}, 로그 눈금)`, '누적 고장률 F(t) (%)', {
-          xScale: {
-            ticks: {
-              color: p.muted,
-              maxRotation: 0,
-              autoSkip: true,
-              maxTicksLimit: 7,
-              callback: (v) => fmtNiceLogVal(Math.exp(v)),
-            },
-          },
-          yScale: {
-            min: toY(0.008),
-            max: toY(0.985),
-            afterBuildTicks: (axis) => {
-              const filtered = selectNonOverlappingProbTicks(tickObjs, axis.min, axis.max);
-              axis.ticks = filtered.map(t => ({ value: t.value }));
-            },
-            ticks: {
-              color: p.muted,
-              callback: (v) => {
-                const hit = tickObjs.find(t => Math.abs(t.value - v) < 1e-4);
-                return hit ? hit.label : '';
-              },
-            },
-          },
-        }),
-        plugins: {
-          legend: { labels: { color: p.text, font: { size: 10.5 }, boxWidth: 14, usePointStyle: false } },
-          tooltip: {
-            callbacks: {
-              label: (ctx) => {
-                const fPct = Math.max(0, Math.min(100, toF(ctx.parsed.y) * 100));
-                return `${ctx.dataset.label}: ${fmtNiceLogVal(Math.exp(ctx.parsed.x))}${unitShort} (${fPct.toFixed(2)}%)`;
-              },
-            },
-          },
-          zoom: {
-            pan: { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
-            zoom: { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: true }, mode: 'xy' },
+    const baseOpts = baseOptions(`수명 (${unitShort}, 로그 눈금)`, '누적 고장률 F(t) (%)', {
+      xScale: {
+        afterBuildTicks: (axis) => {
+          const nice = buildNiceLogTicks(axis.min, axis.max);
+          if (nice.length >= 2) axis.ticks = nice.map(t => ({ value: t.value }));
+        },
+        ticks: {
+          color: p.muted,
+          maxRotation: 0,
+          autoSkip: true,
+          maxTicksLimit: 7,
+          callback: (v) => fmtNiceLogVal(Math.exp(v)),
+        },
+      },
+      yScale: {
+        min: toY(0.008),
+        max: toY(0.985),
+        afterBuildTicks: (axis) => {
+          const filtered = selectNonOverlappingProbTicks(tickObjs, axis.min, axis.max);
+          axis.ticks = filtered.map(t => ({ value: t.value }));
+        },
+        ticks: {
+          color: p.muted,
+          callback: (v) => {
+            const hit = tickObjs.find(t => Math.abs(t.value - v) < 1e-4);
+            return hit ? hit.label : '';
           },
         },
       },
+    });
+    baseOpts.plugins.legend = {
+      ...baseOpts.plugins.legend,
+      labels: { ...baseOpts.plugins.legend.labels, font: { size: 10.5 }, boxWidth: 14, usePointStyle: false },
+    };
+    baseOpts.plugins.tooltip = {
+      ...baseOpts.plugins.tooltip,
+      callbacks: {
+        label: (ctx) => {
+          const fPct = Math.max(0, Math.min(100, toF(ctx.parsed.y) * 100));
+          return `${ctx.dataset.label}: ${fmtNiceLogVal(Math.exp(ctx.parsed.x))}${unitShort} (${fPct.toFixed(2)}%)`;
+        },
+      },
+    };
+
+    this.createOrUpdate(canvasId, {
+      type: 'scatter',
+      data: { datasets },
+      options: baseOpts,
     });
   },
 

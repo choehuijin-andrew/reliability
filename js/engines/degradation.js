@@ -442,6 +442,7 @@ export function analyzeGeneral(data, {
   }
 
   const allPoints = unitIds.flatMap(id => groups[id]);
+  const bestModelName = pooledList[0]?.model || commonModel;
   const globalModels = fitAllDegradationModels(allPoints).map(m => {
     const ps = pooledStats[m.model];
     return {
@@ -449,12 +450,13 @@ export function analyzeGeneral(data, {
       meanR2: ps?.meanR2 ?? m.r2,
       meanAdjR2: ps?.meanAdjR2 ?? m.adjR2,
       pooledAICc: ps?.pooledAICc ?? m.aicc,
-      best: m.model === commonModel,
+      best: m.model === bestModelName,
+      selected: m.model === commonModel,
     };
   });
   globalModels.sort((a, b) => {
-    if (a.model === commonModel) return -1;
-    if (b.model === commonModel) return 1;
+    if (a.model === bestModelName) return -1;
+    if (b.model === bestModelName) return 1;
     const finA = Number.isFinite(a.pooledAICc);
     const finB = Number.isFinite(b.pooledAICc);
     if (finA && finB) return a.pooledAICc - b.pooledAICc;
@@ -543,6 +545,7 @@ export function analyzeADT(data, {
   const xUse = effectiveSpecs.map(sp => transformStressValue(sp.useVal, sp.type));
 
   const units = {};
+  const idStressCounts = new Map();
   for (const d of data || []) {
     const time = Number(d.time);
     const value = Number(d.value);
@@ -558,15 +561,25 @@ export function analyzeADT(data, {
     }
     if (rawStresses.length < p || rawStresses.some(v => !Number.isFinite(v))) continue;
 
-    if (!units[d.id]) {
-      units[d.id] = {
-        id: d.id,
+    const stressKey = rawStresses.join('|');
+    const unitKey = `${d.id}@@${stressKey}`;
+    if (!units[unitKey]) {
+      if (!idStressCounts.has(d.id)) idStressCounts.set(d.id, new Set());
+      idStressCounts.get(d.id).add(stressKey);
+      units[unitKey] = {
+        id: String(d.id),
+        rawId: String(d.id),
         stress: rawStresses[0],
         rawStresses,
         points: [],
       };
     }
-    units[d.id].points.push({ time, value });
+    units[unitKey].points.push({ time, value });
+  }
+  for (const u of Object.values(units)) {
+    if ((idStressCounts.get(u.rawId)?.size || 0) > 1) {
+      u.id = `${u.rawId} (${u.rawStresses.join('/')})`;
+    }
   }
 
   const unitList = Object.values(units);

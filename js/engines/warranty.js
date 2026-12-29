@@ -268,6 +268,7 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
       age: maxObs,
       actualAge: rawActualAge,
       effectiveAge,
+      remainingLag: Math.max(0, salesLagMonths - rawActualAge),
     });
 
     totalFailures += cohortFailures;
@@ -285,12 +286,13 @@ export function preprocessNevada(salesByPeriod, returnsMatrix, warrantyMonths = 
       exposedSales += c.sales;
       const rowIdx = c.cohortIndex;
       const row = returnsMatrix[rowIdx] || [];
+      const lagInt = Math.floor(salesLagMonths);
       if (ageMode === 'jmp_next_month') {
-        for (let col = rowIdx + 1; col <= Math.min(maxJ, rowIdx + 1 + age); col++) {
+        for (let col = rowIdx + 1; col <= Math.min(maxJ, rowIdx + 1 + age + lagInt); col++) {
           cumFail += Number(row[col]) || 0;
         }
       } else {
-        for (let col = rowIdx + 1; col <= Math.min(maxJ, rowIdx + age); col++) {
+        for (let col = rowIdx + 1; col <= Math.min(maxJ, rowIdx + age + lagInt); col++) {
           cumFail += Number(row[col]) || 0;
         }
       }
@@ -488,10 +490,13 @@ export function forecast(
         const scale = totalSurv > 0 ? existingProduction / totalSurv : 1;
         for (const c of cohortsData) {
           if (c.survived <= 0) continue;
+          const remLag = Math.max(0, Number(c.remainingLag) || 0);
+          if (month <= remLag) continue;
+          const mEff = month - remLag;
           const Ti = c.age;
           const rTi = Math.max(1e-12, 1 - evalCDF(dist, params, Ti));
-          const ageNow = Ti + month;
-          const agePrev = Ti + month - 1;
+          const ageNow = Ti + mEff;
+          const agePrev = Math.max(0, Ti + mEff - 1);
           let inc = 0;
           if (!warrantyMonths || ageNow <= warrantyMonths) {
             inc = (evalCDF(dist, params, ageNow) - evalCDF(dist, params, agePrev)) / rTi;
@@ -621,8 +626,11 @@ function buildCohortProbVectors(
         const rTi = Math.max(1e-12, 1 - evalCDF(dist, params, Ti));
         const probs = new Array(forecastMonths).fill(0);
         for (let m = 1; m <= forecastMonths; m++) {
-          const ageNow = Ti + m;
-          const agePrev = Ti + m - 1;
+          const remLag = Math.max(0, Number(c.remainingLag) || 0);
+          if (m <= remLag) continue;
+          const mEff = m - remLag;
+          const ageNow = Ti + mEff;
+          const agePrev = Math.max(0, Ti + mEff - 1);
           let inc = 0;
           if (!warrantyMonths || ageNow <= warrantyMonths) {
             inc = (evalCDF(dist, params, ageNow) - evalCDF(dist, params, agePrev)) / rTi;
@@ -877,6 +885,8 @@ export function forecastWithCI(
  */
 export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = null, options = {}) {
   const ageMode = options.ageMode === 'jmp_next_month' ? 'jmp_next_month' : 'same_month_age1';
+  const salesLagMonths = Math.max(0, Number(options.salesLagMonths) || 0);
+  const warrantyMonths = options.warrantyMonths ?? null;
   const monthOffset = parseStartMonthOffset(options.startYearMonth);
   const nCohorts = salesByPeriod.length;
   if (nCohorts < 3) {
@@ -924,8 +934,10 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
       const sales = Number(salesByPeriod[i]) || 0;
       if (sales <= 0) continue;
       const row = returnsMatrix[i] || [];
-      const age = ageMode === 'jmp_next_month' ? (j - (i + 1)) : (j - i);
-      if (ageMode === 'jmp_next_month' && age <= 0 && !hasSameMonthReturns) {
+      const rawAge = ageMode === 'jmp_next_month' ? (j - (i + 1)) : (j - i);
+      const age = rawAge - salesLagMonths;
+      if (warrantyMonths && age > warrantyMonths) continue;
+      if (ageMode === 'jmp_next_month' && rawAge <= 0 && !hasSameMonthReturns && salesLagMonths === 0) {
         continue;
       }
 
@@ -934,6 +946,10 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
       const exposed = Math.max(0, sales - pastF);
       const curF = Number(row[j]) || 0;
 
+      if (salesLagMonths > 0 && age <= 0 && curF === 0) {
+        continue;
+      }
+
       O += curF;
       risk += exposed;
 
@@ -941,9 +957,14 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
         if (age <= 0) {
           const inc0 = evalCDF(fittedDist.name, fittedDist.params, 0.5);
           E += exposed * Math.max(0, inc0);
+        } else if (age === 1 && ageMode === 'jmp_next_month' && hasSameMonthReturns && salesLagMonths === 0) {
+          const rPrev = Math.max(1e-12, 1 - evalCDF(fittedDist.name, fittedDist.params, 0.5));
+          const inc = (evalCDF(fittedDist.name, fittedDist.params, 1) - evalCDF(fittedDist.name, fittedDist.params, 0.5)) / rPrev;
+          E += exposed * Math.max(0, inc);
         } else {
-          const rPrev = Math.max(1e-12, 1 - evalCDF(fittedDist.name, fittedDist.params, age - 1));
-          const inc = (evalCDF(fittedDist.name, fittedDist.params, age) - evalCDF(fittedDist.name, fittedDist.params, age - 1)) / rPrev;
+          const prevA = Math.max(0, age - 1);
+          const rPrev = Math.max(1e-12, 1 - evalCDF(fittedDist.name, fittedDist.params, prevA));
+          const inc = (evalCDF(fittedDist.name, fittedDist.params, age) - evalCDF(fittedDist.name, fittedDist.params, prevA)) / rPrev;
           E += exposed * Math.max(0, inc);
         }
       }
@@ -1057,21 +1078,29 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
 export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {}) {
   const ageMode = options.ageMode === 'jmp_next_month' ? 'jmp_next_month' : 'same_month_age1';
   const startYearMonth = options.startYearMonth || null;
+  const salesLagMonths = Math.max(0, Number(options.salesLagMonths) || 0);
+  const lagInt = Math.floor(salesLagMonths);
   const nCohorts = salesByPeriod.length;
   const maxJ = findMaxReturnCol(salesByPeriod, returnsMatrix);
-  const maxServiceAge = ageMode === 'jmp_next_month' ? Math.max(1, maxJ - 1) : maxJ;
+  const rawMaxServiceAge = ageMode === 'jmp_next_month' ? Math.max(1, maxJ - 1) : maxJ;
+  const maxServiceAge = Math.max(1, rawMaxServiceAge - lagInt);
   const heatmapData = [];
 
   for (let i = 0; i < nCohorts; i++) {
     const sales = Number(salesByPeriod[i]) || 0;
     const row = returnsMatrix[i] || [];
-    const maxAgeCohort = ageMode === 'jmp_next_month' ? Math.max(0, maxJ - 1 - i) : Math.max(0, maxJ - i);
-    let cumF = ageMode === 'jmp_next_month' ? (Number(row[i + 1]) || 0) : 0;
+    const rawMaxAgeCohort = ageMode === 'jmp_next_month' ? Math.max(0, maxJ - 1 - i) : Math.max(0, maxJ - i);
+    const maxAgeCohort = Math.max(0, rawMaxAgeCohort - lagInt);
+    let cumF = 0;
+    const preEnd = ageMode === 'jmp_next_month' ? (i + 1 + lagInt) : (i + lagInt);
+    for (let c0 = i + 1; c0 <= Math.min(maxJ, preEnd); c0++) {
+      cumF += Number(row[c0]) || 0;
+    }
     const rates = [];
 
     for (let age = 1; age <= maxServiceAge; age++) {
       if (age <= maxAgeCohort) {
-        const colIdx = ageMode === 'jmp_next_month' ? (i + 1 + age) : (i + age);
+        const colIdx = ageMode === 'jmp_next_month' ? (i + 1 + age + lagInt) : (i + age + lagInt);
         cumF += Number(row[colIdx]) || 0;
         rates.push({
           age,
@@ -1110,30 +1139,39 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
     }
   }
 
-  // 배치(출하 코호트) 간 이질성 Pearson χ² 검정 (연령별 통합 누적 고장률 기준 O_i vs E_i)
+  // 배치(출하 코호트) 간 이질성 Pearson χ² 검정 (전 활성 경과월 풀링 기반 동일 연령 누적 고장률 O_i vs E_i)
   let homogeneityTest = { available: false, stat: null, df: 0, pValue: null, significant: false };
   const pooledByAge = new Map();
+  for (let i = 0; i < nCohorts; i++) {
+    const sales = Number(salesByPeriod[i]) || 0;
+    if (sales <= 0) continue;
+    for (const r of heatmapData[i].rates) {
+      if (!r.isActive || r.failures === null) continue;
+      const entry = pooledByAge.get(r.age) || { sumF: 0, sumN: 0 };
+      entry.sumF += r.failures;
+      entry.sumN += sales;
+      pooledByAge.set(r.age, entry);
+    }
+  }
   const cohortObsExp = [];
   for (let i = 0; i < nCohorts; i++) {
     const sales = Number(salesByPeriod[i]) || 0;
     if (sales <= 0) continue;
-    const activeRates = heatmapData[i].rates.filter(r => r.isActive);
-    if (activeRates.length === 0) continue;
-    const lastActive = activeRates[activeRates.length - 1];
-    const entry = pooledByAge.get(lastActive.age) || { sumF: 0, sumN: 0 };
-    entry.sumF += lastActive.failures;
-    entry.sumN += sales;
-    pooledByAge.set(lastActive.age, entry);
-    cohortObsExp.push({ sales, obsF: lastActive.failures, maxAge: lastActive.age });
+    const comparable = heatmapData[i].rates.filter(r => {
+      if (!r.isActive || r.failures === null) return false;
+      const grp = pooledByAge.get(r.age);
+      return grp && grp.sumN > sales;
+    });
+    if (comparable.length === 0) continue;
+    const refCell = comparable[comparable.length - 1];
+    cohortObsExp.push({ sales, obsF: refCell.failures, refAge: refCell.age });
   }
   if (cohortObsExp.length >= 2) {
     const sumAllF = cohortObsExp.reduce((s, c) => s + c.obsF, 0);
-    const sumAllN = cohortObsExp.reduce((s, c) => s + c.sales, 0);
-    const overallRate = sumAllN > 0 ? sumAllF / sumAllN : 0;
     let chi2H = 0;
     const expList = cohortObsExp.map(c => {
-      const grp = pooledByAge.get(c.maxAge);
-      const pRef = (grp && grp.sumN > c.sales) ? (grp.sumF / grp.sumN) : overallRate;
+      const grp = pooledByAge.get(c.refAge);
+      const pRef = grp && grp.sumN > 0 ? (grp.sumF / grp.sumN) : 0;
       return { obs: c.obsF, exp: c.sales * pRef };
     });
     const sumExp = expList.reduce((s, x) => s + x.exp, 0);
@@ -1166,9 +1204,15 @@ export function analyzeWarrantySensitivity(
   salesLagMonths = 0
 ) {
   return periods.map(p => {
+    const adjCohorts = Array.isArray(cohortsData)
+      ? cohortsData.map(c => ({
+          ...c,
+          age: Math.min(c.effectiveAge ?? c.age, p),
+        }))
+      : cohortsData;
     const res = forecast(
       dist, params, existingProduction, futureProductionMonthly, forecastMonths, unitCost,
-      p, averageAge, cohortsData, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth, salesLagMonths
+      p, averageAge, adjCohorts, seasonalIndices, lastCalendarCol, futureStartNextMonth, startYearMonth, salesLagMonths
     );
     return { period: p, totalFailures: res.totalFailures, totalCost: res.totalCost };
   });

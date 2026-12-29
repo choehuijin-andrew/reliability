@@ -1446,7 +1446,7 @@ select {
   border-radius: 10px;
   background: var(--bg-tertiary);
 }
-.rbd-svg-wrap svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.rbd-svg-wrap svg { display: block; margin: 0 auto; max-width: none; height: auto; flex-shrink: 0; }
 .rbd-block-list {
   display: flex;
   flex-direction: column;
@@ -1780,7 +1780,7 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
     display: flex;
     justify-content: flex-end;
     font-size: 0.72rem;
-    color: var(--text-tertiary);
+    color: var(--text-muted);
     margin-bottom: 0.2rem;
     letter-spacing: -0.01em;
   }
@@ -3195,7 +3195,7 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
   .table-export-bar,
   .btn,
   .header-menu,
-  .toast-container,
+  .toast-banner,
   .js-expand-grid,
   .mobile-jump-bar {
     display: none !important;
@@ -3222,4 +3222,8 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
   .table-scroll-hint {
     display: none !important;
   }
+}
+
+@media (max-width: 768px) {
+  .glass-card { padding: 0.75rem; }
 }

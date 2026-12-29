@@ -340,7 +340,7 @@ function init() {
   });
   document.getElementById('mjump-result')?.addEventListener('click', () => {
     const target = document.querySelector(
-      '#sr-result, #ltpd-result, #wbx-result, #ltfr-result, #aql-output, #acc-result, #alt-result, #ana-summary, #bi-result, #deg-result, #adt-result, #dest-result, #rbd-result, #rg-result, #war-body'
+      '#sr-result, #ltpd-result, #wbx-result, #ltfr-result, #aql-output, #ab-result, #acc-result, #alt-result, #ana-summary, #bi-result, #deg-result, #adt-result, #dest-result, #rbd-result, #rg-result, #fc-output, #war-fit-res, #war-res'
     );
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });

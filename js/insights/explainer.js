@@ -159,13 +159,14 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
       { label: '필요 시료수(n)', value: `${n > 0 ? n.toLocaleString('ko-KR') + '개' : '100,000개 초과'}` },
     ];
   } else if (mode === 'ltfr') {
-    const { targetFR, frUnit, testTime, confidence, allowedFailures } = inputs;
+    const { targetFR, frUnit, testTime, confidence } = inputs;
     const { n, totalTime, mtbf } = result;
-    const unitMap = { pct1kh: '%/1,000h', pct1h: '%/h', FIT: 'FIT', perHour: '/h' };
+    const unitShort = unit === '시간' ? 'h' : unit;
+    const unitMap = { pct1kh: '%/1,000h', pct1h: '%/h', FIT: 'FIT', perHour: `/${unitShort}` };
     title = 'LTFR 고장률 보증 시료수';
-    headline = `목표 고장률 ${targetFR} ${unitMap[frUnit] || frUnit} 이하(MTBF ≥ ${fmtVal(mtbf, 0)}h)를 신뢰수준 ${Math.round(confidence * 100)}%로 입증하려면 총 누적 시험시간 ${fmtVal(totalTime, 0)} unit·h, 시료 최소 ${n.toLocaleString('ko-KR')}개가 필요합니다.`;
+    headline = `목표 고장률 ${targetFR} ${unitMap[frUnit] || frUnit} 이하(MTBF ≥ ${fmtVal(mtbf, 0)}${unitShort})를 신뢰수준 ${Math.round(confidence * 100)}%로 입증하려면 총 누적 시험시간 ${fmtVal(totalTime, 0)} unit·${unitShort}, 시료 최소 ${n.toLocaleString('ko-KR')}개가 필요합니다.`;
     implications.push(
-      `고장률이 일정하다는 전제 하에 시료수(n)와 시험시간(t)을 곱한 누적 시간(n × t ≥ ${fmtVal(totalTime, 0)}h)만 채우면 되므로 일정에 맞게 유연하게 조정할 수 있습니다.`
+      `고장률이 일정하다는 전제 하에 시료수(n)와 시험시간(t)을 곱한 누적 시간(n × t ≥ ${fmtVal(totalTime, 0)}${unitShort})만 채우면 되므로 일정에 맞게 유연하게 조정할 수 있습니다.`
     );
     risks.push({
       level: 'warning',
@@ -173,9 +174,9 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
       detail: 'LTFR 공식은 마모 고장(β > 1)이나 초기 고장(β < 1)이 없는 일정 고장률 구간에서만 유효합니다. 마모형 부품은 Weibull Bx를 사용하세요.',
     });
     metrics = [
-      { label: '목표 고장률 / MTBF', value: `${targetFR} ${unitMap[frUnit] || frUnit} / ${fmtVal(mtbf, 0)}h` },
-      { label: '총 필요 누적 시간', value: `${fmtVal(totalTime, 0)} unit·h` },
-      { label: '필요 시료수(n)', value: `${n.toLocaleString('ko-KR')}개 (${fmtVal(testTime, 0)}h 기준)` },
+      { label: '목표 고장률 / MTBF', value: `${targetFR} ${unitMap[frUnit] || frUnit} / ${fmtVal(mtbf, 0)}${unitShort}` },
+      { label: '총 필요 누적 시간', value: `${fmtVal(totalTime, 0)} unit·${unitShort}` },
+      { label: '필요 시료수(n)', value: `${n.toLocaleString('ko-KR')}개 (${fmtVal(testTime, 0)}${unitShort} 기준)` },
     ];
   } else if (mode === 'aql') {
     const { lotSize, level, aql, type } = inputs;
@@ -284,6 +285,11 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
     implications.push(
       `필요 등가 사용시간 t_eq = ${fmtVal(designRes.requiredEqUseTime, 0)}${unit} 기준 역산 결과입니다 (현재 설정 AF = ${fmtVal(af, 2)}배).`
     );
+    if (invRes?.note) implications.unshift(invRes.note);
+    if (invRes?.fixedContext) implications.unshift(invRes.fixedContext);
+    if (invRes?.physicalWarning) {
+      risks.unshift({ level: 'danger', title: '역산 시험 조건 물리 한계 주의', detail: invRes.physicalWarning });
+    }
   } else {
     headline = `가속계수 ${fmtVal(af, 2)}배로 시료 ${designRes.n}개를 ${fmtVal(designRes.testTime, 0)}${unit} 동안 통과(고장 ${c}개 이하)하면 B${bx} 수명 최대 ${fmtVal(designRes.certifiedBxLife, 0)}${unit}(신뢰수준 ${C}%)까지 인정됩니다.`;
     implications.push(
@@ -371,7 +377,7 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
       value: designRes.goal === 'test_time'
         ? `${fmtVal(designRes.requiredTestTime, 1)}${unit}`
         : designRes.goal === 'sample_size'
-        ? `${designRes.requiredSampleSize}개`
+        ? (designRes.requiredSampleSize > 0 ? `${designRes.requiredSampleSize}개` : '100,000개 초과')
         : designRes.goal === 'required_af'
         ? (invRes?.alreadyMet
           ? '가속 불필요 (AF ≤ 1)'
@@ -1513,8 +1519,10 @@ export function explainReliabilityGrowth(res, unit = '시간') {
       `Pearson χ² 적합도 검정: χ² = ${res.gof.stat.toFixed(3)} (df = ${res.gof.df}, ${res.gof.pValue < 0.0001 ? 'p < 0.0001' : `p = ${res.gof.pValue.toFixed(4)}`}) vs 임계값(α=5%) ${res.gof.crit05.toFixed(3)} → ${res.gof.passed ? 'NHPP 전력법칙 모형 적합 통과' : '적합 기각(구간별 모형 검토 필요)'}.`
     );
   } else {
+    const alphaLap = 1 - (res.confidence ?? 0.9);
+    const lapSig = Number.isFinite(res.laplace.pValue) && res.laplace.pValue < alphaLap;
     implications.push(
-      `Laplace 추세 검정: U = ${res.laplace.U.toFixed(3)}, ${res.laplace.pValue < 0.0001 ? 'p < 0.0001' : `p = ${res.laplace.pValue.toFixed(4)}`} (${res.statisticallySignificantGrowth ? '통계적으로 유의한 성장 확인' : '아직 유의한 성장 미확정'}).`
+      `Laplace 추세 검정: U = ${res.laplace.U.toFixed(3)}, ${res.laplace.pValue < 0.0001 ? 'p < 0.0001' : `p = ${res.laplace.pValue.toFixed(4)}`} (${lapSig ? (res.laplace.U < 0 ? '통계적으로 유의한 개선 추세' : '통계적으로 유의한 악화 추세') : 'Laplace 추세 미확정'}).`
     );
     implications.push(
       `Cramér–von Mises 적합도 검정: C_M² = ${res.cvm.stat.toFixed(4)} vs 임계값(α=5%) ${res.cvm.crit05.toFixed(4)} → ${res.cvm.passed ? 'NHPP 전력법칙 모형 적합 통과' : '적합 기각(구간별 모형 검토 필요)'}.`

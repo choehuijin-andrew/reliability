@@ -1778,7 +1778,8 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.confidence = clampConfidence(confIn.value);
       confIn.value = String(localState.confidence);
       localState.ciMethod = body.querySelector('#ana-cimethod').value;
-      localState.ciSided = body.querySelector('#ana-cisided')?.value === 'one_lower' ? 'one_lower' : localState.ciSided;
+      const sidedEl = body.querySelector('#ana-cisided');
+      localState.ciSided = sidedEl ? (sidedEl.value === 'one_lower' ? 'one_lower' : 'two') : localState.ciSided;
       localState.estimationMethod = body.querySelector('#ana-estmethod')?.value || localState.estimationMethod;
       localState.targetB10 = (body.querySelector('#ana-target-b10')?.value ?? '').trim();
       const advSumPre = body.querySelector('#ana-adv-sum');
@@ -2339,6 +2340,55 @@ function renderAdvancedTab(body, ctx) {
   const gctx = getGroupContext();
   const cPct = Math.round(r.confidence * 100);
   const canSwitchWeibull = !r.contourData && r.distribution !== 'weibull';
+  const isCRSysAdv = localState.dataMode === 'competing' && localState.competingResult?.modes?.length > 0 && localState.crViewScope !== 'mode';
+
+  if (isCRSysAdv) {
+    const cr = localState.competingResult;
+    const estModes = cr.modes.filter(m => m.estimable && m.result);
+    const activeSet = new Set(Array.isArray(localState.activeModes) && localState.activeModes.length > 0 ? localState.activeModes : cr.activeDefault);
+    const modeRows = estModes.map((m, i) => {
+      const mr = m.result;
+      const mp = mr.params || {};
+      const mci = localState.ciMethod === 'likelihood' ? mr.profileLRCI : mr.fisherCI;
+      const shapeTxt = mr.distribution === 'weibull' || mr.distribution === 'weibull3p'
+        ? `η=${fmtNum(mp.alpha, 1)}, β=${fmtNum(mp.beta, 2)}`
+        : mr.distribution === 'exponential'
+        ? `λ=${fmtNum(mp.lambda, 6)}`
+        : `μ=${fmtNum(mp.mu, 2)}, σ=${fmtNum(mp.sigma, 2)}`;
+      const ciTxt = mr.distribution === 'weibull' && mci
+        ? `β CI ${fmtBoundCell(mci.betaLower, mci.betaUpper, 2, mr.ciSided)}`
+        : mr.bxLife?.B10 ? `B10 ${fmtBoundCell(mr.bxLife.B10.lower, mr.bxLife.B10.upper, 1, mr.ciSided)}` : '—';
+      const isActive = activeSet.has(m.mode);
+      return `<tr>
+        <td class="nowrap-cell"><strong>${escHtml(m.mode)}</strong>${isActive ? ' <span class="badge-star">활성</span>' : ' <span class="muted-text">(제외됨)</span>'}</td>
+        <td class="nowrap-cell">${m.nFailures}건 (${m.sharePct.toFixed(0)}%)</td>
+        <td class="nowrap-cell">${escHtml(shapeTxt)}</td>
+        <td class="nowrap-cell">${ciTxt}</td>
+        <td class="nowrap-cell"><button type="button" class="btn btn-secondary btn-xs js-adv-pick-mode" data-midx="${i}">Contour 보기</button></td>
+      </tr>`;
+    }).join('');
+    body.innerHTML = `
+      ${renderContextBarHtml(r, { idPrefix: 'adv' })}
+      <div class="glass-card">
+        <h3 class="section-title">경쟁 위험 고장모드별 모수 · 신뢰구간 요약 (${cPct}%)</h3>
+        <p class="muted-text" style="margin-bottom:0.75rem;font-size:0.82rem">전체 시스템(R_sys = ∏ R_k)은 여러 모드의 결합이므로 단일 2모수 Contour가 정의되지 않습니다. 개별 고장모드의 Contour Plot과 Wald vs Profile LR 신뢰구간을 보려면 아래 <strong>Contour 보기</strong>를 클릭하세요.</p>
+        <div class="table-wrapper">
+          <table class="compact-ci-table">
+            <thead><tr><th>고장모드</th><th>고장 수(비중)</th><th>주요 모수</th><th>${cPct}% 신뢰구간</th><th>심화</th></tr></thead>
+            <tbody>${modeRows || '<tr><td colspan="5" class="muted-text">추정 가능한 고장모드가 없습니다.</td></tr>'}</tbody>
+          </table>
+        </div>
+      </div>`;
+    bindContextBar(body, 'adv', () => renderAdvancedTab(body, ctx));
+    body.querySelectorAll('.js-adv-pick-mode').forEach(btn => {
+      btn.addEventListener('click', () => {
+        localState.crViewScope = 'mode';
+        localState.activeModeIdx = Number(btn.dataset.midx) || 0;
+        renderAdvancedTab(body, ctx);
+      });
+    });
+    return;
+  }
 
   if (gctx.isOverlay) {
     const gr = localState.groupResult;
@@ -2546,9 +2596,11 @@ function renderAdvancedTab(body, ctx) {
   const estColLabel = estMethodKey === 'rry'
     ? 'RRY 추정치'
     : (estMethodKey === 'unbiased_mle' ? '비편향 MLE 추정치' : 'MLE 추정치');
-  const contourNoteHtml = estMethodKey === 'rry'
-    ? `<p class="muted-text" style="font-size:0.74rem;margin-top:0.5rem">※ RRY(Benard Median Rank) 회귀 모수가 선택되었으나, 공동 신뢰영역 Contour는 우도비(Profile Likelihood) 기반이므로 <strong>MLE 우도면</strong>을 기준으로 표시됩니다.</p>`
-    : '';
+  const contourNoteHtml = estMethodKey === 'mle'
+    ? ''
+    : estMethodKey === 'rry'
+    ? `<p class="muted-text" style="font-size:0.74rem;margin-top:0.5rem">※ 표의 점추정은 RRY(Benard Median Rank) 회귀 모수이며, 신뢰구간(Wald/Profile LR) 및 공동 신뢰영역 Contour는 우도비 기반이므로 <strong>MLE 기준</strong>으로 산출됩니다.</p>`
+    : `<p class="muted-text" style="font-size:0.74rem;margin-top:0.5rem">※ 표의 점추정은 소표본 보정 비편향 MLE이며, 신뢰구간(Wald/Profile LR) 및 공동 신뢰영역 Contour는 원 우도함수 기반 <strong>표준 MLE 기준</strong>으로 산출됩니다.</p>`;
 
   body.innerHTML = `
     ${renderContextBarHtml(r, { idPrefix: 'adv' })}
@@ -2905,7 +2957,9 @@ function renderCalculatorTab(body, ctx) {
 function renderBurnInTab(body, shellContainer, ctx) {
   const unit = ctx.state.unit;
   const unitShort = unit === '시간' ? 'h' : unit;
-  const r = getActiveResult();
+  const r = (localState.useGroups && localState.groupResult?.groups?.length >= 2)
+    ? localState.groupResult.groups[Math.max(0, Math.min(localState.activeGroupIdx, localState.groupResult.groups.length - 1))].result
+    : getActiveResult();
 
   const loadPresetAndRun = (sampleKey, distChoice, defaultW) => {
     const s = SAMPLES[sampleKey];

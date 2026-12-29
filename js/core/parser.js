@@ -140,11 +140,14 @@ export function parseRawTabularLines(text) {
 
 /**
  * 구분자 자동 감지 후 텍스트를 헤더 + 행 배열로 변환
+ * options.preserveTextCols: 원문 문자열을 그대로 보존할 0-based 열 인덱스 배열 (예: 열화 시료 ID [0])
  */
-export function parseTabularText(text) {
+export function parseTabularText(text, options = {}) {
+  const preserveSet = new Set(Array.isArray(options?.preserveTextCols) ? options.preserveTextCols : []);
   const { headers, rawRows } = parseRawTabularLines(text);
-  const rows = rawRows.map(tokens => tokens.map(cell => {
+  const rows = rawRows.map(tokens => tokens.map((cell, idx) => {
     if (cell === '') return null;
+    if (preserveSet.has(idx)) return String(cell).trim();
     const num = parseNumericCell(cell);
     if (!Number.isNaN(num)) return num;
     const lower = cell.toLowerCase();

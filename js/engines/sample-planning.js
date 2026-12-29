@@ -528,8 +528,13 @@ export const AQLStandards = {
     const hasDifferentN = new Set(plans.map(p => p.effectiveN)).size > 1;
     const maxPlan = plans.find(p => p.effectiveN === maxSampleSize) || plans[0];
     const maxUsedCode = maxPlan.usedCode;
+    let unifiedLookupCode = maxUsedCode;
+    if (maxPlan.sampleSize > lotSize) {
+      const validCodes = Object.keys(this.SAMPLE_SIZES).filter(c => this.SAMPLE_SIZES[c] <= lotSize);
+      unifiedLookupCode = validCodes.length > 0 ? validCodes[validCodes.length - 1] : 'A';
+    }
     const enrichedPlans = plans.map(p => {
-      if (p.effectiveN >= maxSampleSize) {
+      if (p.effectiveN >= maxSampleSize && p.ac < maxSampleSize) {
         return {
           ...p,
           unifiedPlan: {
@@ -541,15 +546,17 @@ export const AQLStandards = {
           },
         };
       }
-      const u = this.getSamplingPlan(maxUsedCode, p.aql, inspectionType, lotSize, normStd);
+      const u = this.getSamplingPlan(unifiedLookupCode, p.aql, inspectionType, lotSize, normStd);
+      const rawAc = u.ac < maxSampleSize ? u.ac : Math.max(0, maxSampleSize - 1);
+      const rawRe = rawAc + 1;
       return {
         ...p,
         unifiedPlan: {
           unifiedCode: u.usedCode,
           unifiedN: u.effectiveN,
-          unifiedAc: u.ac,
-          unifiedRe: u.re,
-          unifiedMatchesMaxN: u.effectiveN === maxSampleSize,
+          unifiedAc: rawAc,
+          unifiedRe: rawRe,
+          unifiedMatchesMaxN: u.effectiveN === maxSampleSize && u.ac < maxSampleSize,
         },
       };
     });

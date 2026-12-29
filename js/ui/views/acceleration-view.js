@@ -538,12 +538,18 @@ function openPresetModal(model, onApply) {
   });
 }
 
-function buildAccDerivationLatex(model, p, af, dRes, unit) {
+function buildAccDerivationLatex(model, p, af, dRes, unit, dutyCyclePct = null) {
   const K = '8.6173\\times 10^{-5}';
+  const hasDuty = model === 'arrhenius' && dutyCyclePct !== null && Number.isFinite(dutyCyclePct) && dutyCyclePct > 0 && dutyCyclePct < 100;
   let afStep = '';
   if (model === 'arrhenius') {
     const Tu = (p.tUse + 273.15).toFixed(2), Ts = (p.tStress + 273.15).toFixed(2);
-    afStep = formulaStep('1. Arrhenius 가속 계수', `AF = \\exp\\!\\left[\\frac{${p.ea}}{${K}}\\left(\\frac{1}{${Tu}}-\\frac{1}{${Ts}}\\right)\\right] = ${af.toFixed(4)}`);
+    if (hasDuty) {
+      const afTherm = af * (dutyCyclePct / 100);
+      afStep = formulaStep('1. Arrhenius 가속 계수 (가동률 Duty 반영)', `AF_{\\text{eff}} = \\frac{AF_{\\text{thermal}}}{\\text{Duty}/100} = \\frac{\\exp\\!\\left[\\frac{${p.ea}}{${K}}\\left(\\frac{1}{${Tu}}-\\frac{1}{${Ts}}\\right)\\right]}{${(dutyCyclePct / 100).toFixed(2)}} = \\frac{${afTherm.toFixed(4)}}{${(dutyCyclePct / 100).toFixed(2)}} = ${af.toFixed(4)}`);
+    } else {
+      afStep = formulaStep('1. Arrhenius 가속 계수', `AF = \\exp\\!\\left[\\frac{${p.ea}}{${K}}\\left(\\frac{1}{${Tu}}-\\frac{1}{${Ts}}\\right)\\right] = ${af.toFixed(4)}`);
+    }
   } else if (model === 'peck') {
     const Tu = (p.tUse + 273.15).toFixed(2), Ts = (p.tStress + 273.15).toFixed(2);
     afStep = formulaStep('1. Peck (온도+습도) 가속 계수', `AF = \\left(\\frac{${p.rhStress}}{${p.rhUse}}\\right)^{${p.nPeck}} \\exp\\!\\left[\\frac{${p.ea}}{${K}}\\left(\\frac{1}{${Tu}}-\\frac{1}{${Ts}}\\right)\\right] = ${af.toFixed(4)}`);
@@ -794,7 +800,10 @@ function renderDesign(body, ctx) {
         allowedFailures: localState.allowedFailures,
         goal: isInvStressGoal ? 'required_af' : localState.goal,
       });
-      const invRes = isInvStressGoal ? invertRequiredStress(model, afParams, dRes.requiredAF) : null;
+      const dutyFactor = (model === 'arrhenius' && localState.useMissionProfile && mpRes && mpRes.dutyCyclePct > 0 && mpRes.dutyCyclePct < 100)
+        ? (mpRes.dutyCyclePct / 100)
+        : 1;
+      const invRes = isInvStressGoal ? invertRequiredStress(model, afParams, dRes.requiredAF * dutyFactor) : null;
       const insight = explainAccelerationDesign(
         model,
         { ...afParams, beta: localState.beta, targetLife: localState.targetLife, bxPercent: localState.bxPercent, confidence: localState.confidence / 100 },
@@ -804,25 +813,20 @@ function renderDesign(body, ctx) {
         effUnit,
         invRes
       );
-      if (invRes) {
-        if (invRes.note) insight.implications.unshift(invRes.note);
-        if (invRes.fixedContext) insight.implications.unshift(invRes.fixedContext);
-        if (invRes.physicalWarning) {
-          insight.risks.unshift({ level: 'danger', title: '역산 시험 조건 물리 한계 주의', detail: invRes.physicalWarning });
-        }
-      }
       const afCurveParams = (isInvStressGoal && invRes && !invRes.alreadyMet && invRes.stressName && Number.isFinite(invRes.requiredValue))
         ? { ...afParams, [invRes.stressName]: Math.max(afParams[invRes.stressName] ?? 0, invRes.requiredValue) }
         : afParams;
-      const hasDutyScale = Boolean(model === 'arrhenius' && localState.useMissionProfile && mpRes && mpRes.dutyCyclePct < 100);
+      const hasDutyScale = dutyFactor < 1;
       const rawAfCurve = generateAFvsStress(model, afCurveParams);
       const afCurve = hasDutyScale
-        ? rawAfCurve.map(d => ({ ...d, af: d.af / (mpRes.dutyCyclePct / 100) }))
+        ? rawAfCurve.map(d => ({ ...d, af: d.af / dutyFactor }))
         : rawAfCurve;
+      const tradeoffAF = isInvStressGoal ? dRes.requiredAF : af;
+      const tradeoffTargetLife = dRes.goal === 'life' ? dRes.certifiedBxLife : localState.targetLife;
       const tradeoff = generateTradeoff({
-        af,
+        af: tradeoffAF,
         beta: localState.beta,
-        targetLife: localState.targetLife,
+        targetLife: tradeoffTargetLife,
         bxPercent: localState.bxPercent,
         confidence: localState.confidence / 100,
         allowedFailures: localState.allowedFailures,
@@ -969,7 +973,7 @@ function renderDesign(body, ctx) {
             try {
               const rawMission = localState.fitMissionHours || 1000;
               const fitRes = calcAcceleratedFIT({
-                af,
+                af: isInvStressGoal ? dRes.requiredAF : af,
                 n: Math.max(1, nFit),
                 testTime: isCalendarUnit ? Math.max(0.01, tFit * hoursPerUnit) : Math.max(0.01, tFit),
                 failures: localState.allowedFailures,
@@ -1031,7 +1035,7 @@ function renderDesign(body, ctx) {
           })()}
         </div>
         <div class="seg-pane${activePane === 'formula' ? ' active' : ''}" data-pane="formula">
-          <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, effUnit)}</div>
+          <div class="formula-section">${buildAccDerivationLatex(model, afParams, af, dRes, effUnit, hasDutyScale ? mpRes.dutyCyclePct : null)}</div>
         </div>
         ${(!isCycleModel && af > 1) ? `<div style="margin-top:0.85rem;display:flex;justify-content:flex-end"><button type="button" id="acc-to-burnin" class="btn btn-secondary btn-sm">${isInvStressGoal ? `현재 설정 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →` : `이 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →`}</button></div>` : ''}
       `;
@@ -1068,6 +1072,8 @@ function renderDesign(body, ctx) {
       );
       const plotPoint = matchesAfAxis
         ? { x: invRes.requiredValue, y: dRes.requiredAF }
+        : (isInvStressGoal && model === 'peck' && Number.isFinite(afParams.rhStress) && Number.isFinite(dRes.requiredAF))
+        ? { x: afParams.rhStress, y: dRes.requiredAF }
         : (Number.isFinite(curAfStress) && Number.isFinite(af) ? { x: curAfStress, y: af } : null);
       Charts.drawAFvsStress('acc-af-chart', afCurve, afXLabel, {
         currentPoint: plotPoint,
@@ -1554,7 +1560,7 @@ function renderALTAnalysis(body, ctx) {
               return NaN;
             }
           : null);
-      const altRate = altCdfFn ? computeReliabilityRates(altCdfFn, unit, b10?.estimate > 0 ? Math.max(1, Math.round(b10.estimate)) : null) : null;
+      const altRate = altCdfFn ? computeReliabilityRates(altCdfFn, unit, null) : null;
       const altRateHtml = altRate ? `
         <div class="std-rate-strip">
           <span>${fmtNum(altRate.horizon, 0)}${escHtml(altUnitShort)} 누적: <strong>${fmtNum(altRate.ppm, 0)} ppm</strong></span>
@@ -1572,7 +1578,7 @@ function renderALTAnalysis(body, ctx) {
       const sigObj = result.significance || {};
       const par = sigObj.parallelism;
       const lof = sigObj.lackOfFit;
-      const shapeSym = result.distribution === 'weibull' ? 'β' : 'σ';
+      const shapeSym = result.distribution === 'lognormal' ? 'σ' : 'β';
       const alphaNum = 1 - result.confidence;
       const alphaStr = alphaNum.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
       const fTests = sigObj.factorTests || [];
@@ -1864,7 +1870,7 @@ function renderALTAnalysis(body, ctx) {
         if (result.stressParameters.filter(s => s.type === 'log').length > 1) {
           skipped.push('3번째 요인');
         }
-        if (result.distribution !== 'weibull') {
+        if (result.distribution === 'lognormal') {
           skipped.push('Lognormal 분포(기존 β 유지)');
         }
         if (thermal && Number.isFinite(thermal.value) && thermal.value > 0) {

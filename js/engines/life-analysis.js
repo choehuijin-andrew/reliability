@@ -513,6 +513,8 @@ export function analyze(dataRows, options = {}) {
   let selectedFit = distChoice === 'auto'
     ? fits[0]
     : (fits.find(f => f.dist === distChoice) || fits[0]);
+  const mleFit = selectedFit;
+  const ciBasis = estimationMethod === 'mle' ? 'mle' : 'mle_reference';
 
   let estimationLabel = '표준 MLE';
   let estimationNote = null;
@@ -575,38 +577,38 @@ export function analyze(dataRows, options = {}) {
     }
   }
 
-  const is3P = selectedFit.dist === 'weibull3p';
-  const isSingleOrTwoParam = !['weibull_mixture', 'weibull3p'].includes(selectedFit.dist);
-  const minFailForCI = selectedFit.dist === 'exponential' ? 1 : 2;
-  const shifted3PObs = is3P ? Weibull3P.shiftObs(obs, selectedFit.params.gamma) : null;
+  const is3P = mleFit.dist === 'weibull3p';
+  const isSingleOrTwoParam = !['weibull_mixture', 'weibull3p'].includes(mleFit.dist);
+  const minFailForCI = mleFit.dist === 'exponential' ? 1 : 2;
+  const shifted3PObs = is3P ? Weibull3P.shiftObs(obs, mleFit.params.gamma) : null;
   const fisherCI = is3P
     ? ((nFailuresEffective >= 2 && shifted3PObs)
       ? (() => {
-        const ci = computeFisherCI(shifted3PObs, 'weibull', { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta }, ciConf);
+        const ci = computeFisherCI(shifted3PObs, 'weibull', { alpha: mleFit.params.alpha, beta: mleFit.params.beta }, ciConf);
         if (ci) ci.conditionalOnGamma = true;
         return ci;
       })()
       : null)
     : ((nFailuresEffective >= minFailForCI && isSingleOrTwoParam)
-      ? computeFisherCI(obs, selectedFit.dist, selectedFit.params, ciConf)
+      ? computeFisherCI(obs, mleFit.dist, mleFit.params, ciConf)
       : null);
 
   const profileLRCI = is3P
     ? ((computeProfileLR && fisherCI && shifted3PObs)
       ? (() => {
-        const lr = computeProfileLRCI(shifted3PObs, 'weibull', { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta }, selectedFit.ll, ciConf, fisherCI.covMatrix);
+        const lr = computeProfileLRCI(shifted3PObs, 'weibull', { alpha: mleFit.params.alpha, beta: mleFit.params.beta }, mleFit.ll, ciConf, fisherCI.covMatrix);
         if (lr) lr.conditionalOnGamma = true;
         return lr;
       })()
       : null)
     : ((computeProfileLR && fisherCI && isSingleOrTwoParam)
-      ? computeProfileLRCI(obs, selectedFit.dist, selectedFit.params, selectedFit.ll, ciConf, fisherCI.covMatrix)
+      ? computeProfileLRCI(obs, mleFit.dist, mleFit.params, mleFit.ll, ciConf, fisherCI.covMatrix)
       : null);
 
-  const contourData = (generatePlots && nFailuresEffective >= 3 && ['weibull', 'lognormal', 'normal'].includes(selectedFit.dist))
-    ? computeContourPlot(obs, selectedFit.dist, selectedFit.params, fisherCI?.covMatrix ?? null, confidence)
+  const contourData = (generatePlots && nFailuresEffective >= 3 && ['weibull', 'lognormal', 'normal'].includes(mleFit.dist))
+    ? computeContourPlot(obs, mleFit.dist, mleFit.params, fisherCI?.covMatrix ?? null, confidence)
     : (generatePlots && nFailuresEffective >= 3 && is3P && shifted3PObs
-      ? computeContourPlot(shifted3PObs, 'weibull', { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta }, fisherCI?.covMatrix ?? null, confidence)
+      ? computeContourPlot(shifted3PObs, 'weibull', { alpha: mleFit.params.alpha, beta: mleFit.params.beta }, fisherCI?.covMatrix ?? null, confidence)
       : null);
 
   // Bx Life (B1, B5, B10, B50) — Wald 및 Likelihood(Profile LR), 양측/단측 하한(LCB) 모두 지원
@@ -619,20 +621,20 @@ export function analyze(dataRows, options = {}) {
       let waldCI = null;
       let lrCI = null;
       if (is3P && shifted3PObs) {
-        const g = selectedFit.params.gamma;
-        const p2 = { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta };
+        const g = mleFit.params.gamma;
+        const p2 = { alpha: mleFit.params.alpha, beta: mleFit.params.beta };
         const w2 = fisherCI?.covMatrix ? computeDeltaBxCI('weibull', p2, fisherCI.covMatrix, frac, ciConf) : null;
         if (w2) waldCI = { lower: g + w2.lower, upper: g + w2.upper };
         if (ciMethod === 'likelihood' || (computeProfileLR && key === 'B10')) {
-          const l2 = computeProfileLRBxCI(shifted3PObs, 'weibull', p2, selectedFit.ll, frac, ciConf, fisherCI?.covMatrix ?? null);
+          const l2 = computeProfileLRBxCI(shifted3PObs, 'weibull', p2, mleFit.ll, frac, ciConf, fisherCI?.covMatrix ?? null);
           if (l2) lrCI = { lower: l2.lower !== null ? g + l2.lower : null, upper: l2.upper !== null ? g + l2.upper : null };
         }
       } else {
         waldCI = fisherCI?.covMatrix
-          ? computeDeltaBxCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, frac, ciConf)
+          ? computeDeltaBxCI(mleFit.dist, mleFit.params, fisherCI.covMatrix, frac, ciConf)
           : null;
         if (isSingleOrTwoParam && (ciMethod === 'likelihood' || (computeProfileLR && key === 'B10'))) {
-          lrCI = computeProfileLRBxCI(obs, selectedFit.dist, selectedFit.params, selectedFit.ll, frac, ciConf, fisherCI?.covMatrix ?? null);
+          lrCI = computeProfileLRBxCI(obs, mleFit.dist, mleFit.params, mleFit.ll, frac, ciConf, fisherCI?.covMatrix ?? null);
         }
       }
       const primaryLo = ciMethod === 'likelihood' ? (lrCI?.lower ?? waldCI?.lower ?? null) : (waldCI?.lower ?? null);
@@ -800,6 +802,8 @@ export function analyze(dataRows, options = {}) {
     estimationNote,
     estimationFallback,
     rryR2,
+    ciBasis,
+    mleParams: mleFit.params,
   };
 }
 

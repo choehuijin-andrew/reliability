@@ -679,7 +679,7 @@ function renderGeneral(body, ctx) {
             <tbody>${res.globalModels.map(m => {
               const active = m.model === (localState.model === 'auto' ? res.selectedCommonModel : localState.model);
               return `<tr class="js-deg-model${active ? ' row-selected' : ''}" data-model="${escHtml(m.model)}" style="cursor:pointer">
-                <td><strong>${escHtml(m.label)}</strong>${m.best ? ' <span class="badge-star">최적</span>' : ''}</td>
+                <td><strong>${escHtml(m.label)}</strong>${m.best ? ' <span class="badge-star">최적</span>' : ''}${active ? ' <span class="badge-sel">선택</span>' : ''}</td>
                 <td>${fmtNum(m.a, 3)}</td>
                 <td>${fmtNum(m.b, 4)}</td>
                 <td>${(m.meanR2 ?? m.r2).toFixed(4)}</td>
@@ -843,7 +843,7 @@ function renderGeneral(body, ctx) {
       title: '열화 데이터 붙여넣기',
       placeholder: 'U1\t0\t10\nU1\t200\t26\nU2\t0\t11',
       onApply: (text) => {
-        const parsed = parseTabularText(text);
+        const parsed = parseTabularText(text, { preserveTextCols: [0] });
         if (parsed.rows.length > 0 && _hot) {
           const loadedCount = parsed.rows.length;
           const copy = parsed.rows.map(r => {
@@ -1379,6 +1379,8 @@ function renderADT(body, ctx) {
         localState.adtStresses = pr.stresses.map(s => ({ ...s }));
         localState.adtRows = pr.makeRows();
         localState.adtThreshold = pr.threshold;
+        localState.adtDirection = pr.direction || 'increasing';
+        localState.adtPath = pr.pathModel || 'linear';
         renderADT(body, ctx);
       };
       const resEl = body.querySelector('#adt-result');
@@ -1404,6 +1406,7 @@ function renderADT(body, ctx) {
     const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
     localState.adtStresses = pr.stresses.map(s => ({ ...s }));
     localState.adtThreshold = pr.threshold;
+    localState.adtDirection = pr.direction || 'increasing';
     localState.adtPath = pr.pathModel || 'linear';
     localState.adtRows = pr.makeRows();
     localState.adtBootstrap = true;
@@ -1447,6 +1450,7 @@ function renderADT(body, ctx) {
     const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
     localState.adtStresses = pr.stresses.map(s => ({ ...s }));
     localState.adtThreshold = pr.threshold;
+    localState.adtDirection = pr.direction || 'increasing';
     localState.adtPath = pr.pathModel || 'linear';
     localState.adtRows = pr.makeRows();
     localState.isAdtSample = true;
@@ -1486,7 +1490,7 @@ function renderADT(body, ctx) {
       title: 'ADT 가속 열화 데이터 붙여넣기',
       placeholder: localState.adtStresses.length >= 2 ? 'P1\t65\t70\t0\t10\nP1\t65\t70\t100\t12.5' : 'L1\t85\t0\t10\nL1\t85\t100\t12.5',
       onApply: (text) => {
-        const parsed = parseTabularText(text);
+        const parsed = parseTabularText(text, { preserveTextCols: [0] });
         if (parsed.rows.length > 0 && _hot) {
           const loadedCount = parsed.rows.length;
           const totalCols = localState.adtStresses.length + 4;
@@ -2012,11 +2016,34 @@ function renderDestructive(body, ctx) {
         });
       });
       resEl.querySelector('#dest-to-analysis')?.addEventListener('click', () => {
-        const w = makeDestEquivWeibull();
-        if (!w) { showToast('유효한 B10/B50 수명이 없어 수명 분석으로 보낼 수 없습니다.'); return; }
         const probs = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95];
-        const rows = probs.map(p => [Number((w.eta * Math.pow(-Math.log(1 - p), 1 / w.beta)).toFixed(2)), 'F', 1, false]);
-        ctx.navigateTo('analysis', 'input', { fromDegradation: { rows, sourceLabel: '파괴 열화 대표 분위수(10점)', isDestructive: true } });
+        const solveDestQuantile = (p) => {
+          if (typeof res.cdf !== 'function') return NaN;
+          let lo = 1e-6;
+          let hi = Math.max(10, Number.isFinite(b50?.estimate) ? b50.estimate * 4 : (Number.isFinite(b10?.estimate) ? b10.estimate * 10 : 1e5));
+          let fHi = res.cdf(hi);
+          let guard = 0;
+          while (Number.isFinite(fHi) && fHi < p && hi < 1e12 && guard++ < 40) {
+            hi *= 2;
+            fHi = res.cdf(hi);
+          }
+          if (!Number.isFinite(fHi) || fHi < p) return NaN;
+          for (let it = 0; it < 60; it++) {
+            const mid = 0.5 * (lo + hi);
+            const fm = res.cdf(mid);
+            if (!Number.isFinite(fm)) break;
+            if (fm < p) lo = mid; else hi = mid;
+          }
+          return 0.5 * (lo + hi);
+        };
+        let rows = probs.map(p => [Number(solveDestQuantile(p).toFixed(2)), 'F', 1, false])
+          .filter(row => Number.isFinite(row[0]) && row[0] > 0);
+        if (rows.length < 5) {
+          const w = makeDestEquivWeibull();
+          if (!w) { showToast('유효한 B10/B50 수명이 없어 수명 분석으로 보낼 수 없습니다.'); return; }
+          rows = probs.map(p => [Number((w.eta * Math.pow(-Math.log(1 - p), 1 / w.beta)).toFixed(2)), 'F', 1, false]);
+        }
+        ctx.navigateTo('analysis', 'input', { fromDegradation: { rows, sourceLabel: `파괴 열화 분포 분위수(${rows.length}점)`, isDestructive: true } });
       });
 
       const redrawPaths = () => Charts.drawDestructivePaths('dest-path-chart', res, unit, {

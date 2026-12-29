@@ -179,9 +179,12 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   }
   if (payload?.fromGrowth && Number.isFinite(payload.fromGrowth.mtbf) && payload.fromGrowth.mtbf > 0) {
     localState.lastGrowthLink = { ...payload.fromGrowth };
-    const lambda = 1 / payload.fromGrowth.mtbf;
     const curUnit = ctx.state?.unit || '시간';
-    if (curUnit === '시간') {
+    const TIME_UNIT_HOURS = { '시간': 1, '일': 24, '월': 730 };
+    const hpu = TIME_UNIT_HOURS[curUnit] ?? null;
+    const mtbfHours = hpu ? payload.fromGrowth.mtbf * hpu : payload.fromGrowth.mtbf;
+    const lambda = 1 / mtbfHours;
+    if (hpu !== null) {
       const pct1kh = lambda * 1000 * 100;
       if (pct1kh >= 0.05 && pct1kh <= 500) {
         localState.ltfr.unit = 'pct1kh';
@@ -663,7 +666,7 @@ function renderLTFR(body, ctx) {
         ? `약 ${(res.mtbf / hoursPerUnit).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}${fitVal !== null ? ` · ${fmtInt(fitVal)} FIT` : ''}`
         : (fitVal !== null ? `등가 ${fmtInt(fitVal)} FIT` : '');
       const growthWarn = (localState.lastGrowthLink && Number(localState.lastGrowthLink.beta) >= 1)
-        ? `<div class="info-box danger" style="margin-bottom:0.75rem"><strong>악화 추세(Crow-AMSAA β = ${Number(localState.lastGrowthLink.beta).toFixed(2)} ≥ 1) 연계 경고:</strong> LTFR은 고장률 일정(지수분포 β = 1)을 전제하므로, 고장률이 정체·증가하는 상태에서 연계된 목표 MTBF 결과는 <strong>참고용</strong>이며 공식 보증 판정에 직접 사용할 수 없습니다.</div>`
+        ? `<div class="info-box danger stale-badge-action" id="ltfr-growth-warn" style="margin-bottom:0.75rem"><span><strong>악화 추세(Crow-AMSAA β = ${Number(localState.lastGrowthLink.beta).toFixed(2)} ≥ 1) 연계 경고:</strong> LTFR은 고장률 일정(지수분포 β = 1)을 전제하므로, 고장률이 정체·증가하는 상태에서 연계된 목표 MTBF 결과는 <strong>참고용</strong>이며 공식 보증 판정에 직접 사용할 수 없습니다.</span><button type="button" class="btn btn-secondary btn-xs" id="ltfr-growth-warn-close">닫기</button></div>`
         : '';
       resEl.innerHTML = `
         ${growthWarn}
@@ -690,6 +693,10 @@ function renderLTFR(body, ctx) {
         </div>
         <div class="formula-section" style="margin-top:0.85rem">${steps}</div>
       `;
+      resEl.querySelector('#ltfr-growth-warn-close')?.addEventListener('click', () => {
+        localState.lastGrowthLink = null;
+        resEl.querySelector('#ltfr-growth-warn')?.remove();
+      });
       bindCommonInteractions(resEl);
       renderKaTeX(resEl);
     } catch (e) {
@@ -698,7 +705,7 @@ function renderLTFR(body, ctx) {
     }
   };
 
-  body.querySelector('#ltfr-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#ltfr-result')); });
+  body.querySelector('#ltfr-run').addEventListener('click', () => { localState.lastGrowthLink = null; run(); scrollToResultOnMobile(body.querySelector('#ltfr-result')); });
   body.querySelector('#ltfr-unit')?.addEventListener('change', run);
   bindCommonInteractions(body);
   run();
@@ -1083,70 +1090,66 @@ function renderABTest(body, ctx) {
   const isProp = s.mode !== 'poisson';
 
   body.innerHTML = `
-    <div class="split-layout">
-      <div class="panel-left">
-        <div class="glass-card">
-          <h3 class="section-title">A/B 개선 효과 유의성 검정</h3>
-          <div class="seg-tabs" style="margin:0 0 0.9rem">
-            <button type="button" class="seg-btn${isProp ? ' active' : ''}" data-abmode="prop">불량률 (Z / Fisher)</button>
-            <button type="button" class="seg-btn${!isProp ? ' active' : ''}" data-abmode="poisson">고장률 / MTBF (Poisson)</button>
-          </div>
-          ${isProp ? `
-            <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">기존(A)과 개선(B) 공정·설계의 불량 건수 차이를 검정합니다. 기대빈도 5 미만 소표본은 Fisher's Exact 검정을 자동 적용합니다.</p>
-            <div class="grid-2">
-              <div class="form-group">
-                ${labelWithHelp('기존(A) 불량 수 x₁', '기존 조건에서 발생한 불량/고장 개수', 'ab-x1')}
-                <input type="number" id="ab-x1" value="${s.x1}" min="0" step="1" inputmode="numeric">
-              </div>
-              <div class="form-group">
-                ${labelWithHelp('기존(A) 표본 수 n₁', '기존 조건 전체 검사/투입 수량', 'ab-n1')}
-                <input type="number" id="ab-n1" value="${s.n1}" min="1" step="1" inputmode="numeric">
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="form-group">
-                ${labelWithHelp('개선(B) 불량 수 x₂', '개선 조건에서 발생한 불량/고장 개수', 'ab-x2')}
-                <input type="number" id="ab-x2" value="${s.x2}" min="0" step="1" inputmode="numeric">
-              </div>
-              <div class="form-group">
-                ${labelWithHelp('개선(B) 표본 수 n₂', '개선 조건 전체 검사/투입 수량', 'ab-n2')}
-                <input type="number" id="ab-n2" value="${s.n2}" min="1" step="1" inputmode="numeric">
-              </div>
-            </div>
-          ` : `
-            <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">지수분포(일정 고장률) 가정 하에 기존(A)과 개선(B)의 누적 시험시간 대비 고장률/MTBF 개선 여부를 정확 이항 조건부 검정으로 판정합니다.</p>
-            <div class="grid-2">
-              <div class="form-group">
-                ${labelWithHelp('기존(A) 고장 수 k₁', '기존 조건 누적 고장 건수', 'ab-k1')}
-                <input type="number" id="ab-k1" value="${s.k1}" min="0" step="1" inputmode="numeric">
-              </div>
-              <div class="form-group">
-                ${labelWithHelp(`기존(A) 누적 시간 T₁ (${unitShort})`, '시료 수 × 시험시간 합계', 'ab-T1')}
-                <input type="number" id="ab-T1" value="${s.T1}" min="0.01" step="100" inputmode="decimal">
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="form-group">
-                ${labelWithHelp('개선(B) 고장 수 k₂', '개선 조건 누적 고장 건수', 'ab-k2')}
-                <input type="number" id="ab-k2" value="${s.k2}" min="0" step="1" inputmode="numeric">
-              </div>
-              <div class="form-group">
-                ${labelWithHelp(`개선(B) 누적 시간 T₂ (${unitShort})`, '시료 수 × 시험시간 합계', 'ab-T2')}
-                <input type="number" id="ab-T2" value="${s.T2}" min="0.01" step="100" inputmode="decimal">
-              </div>
-            </div>
-          `}
-          <div class="form-group">
-            ${labelWithHelp('신뢰수준 (C)', '양측 유의수준 α = 1 - C 기준으로 판정합니다.', 'ab-conf')}
-            <div class="input-with-unit"><input type="number" id="ab-conf" value="${s.conf}" min="50" max="99.9" step="1" inputmode="decimal"><span class="input-unit">%</span></div>
-          </div>
-          <div id="ab-error"></div>
-          <button type="button" id="ab-run" class="btn btn-primary btn-block">유의성 검정 실행</button>
+    <div class="grid-cols-1-2">
+      <div class="glass-card">
+        <h3 class="section-title">A/B 개선 효과 유의성 검정</h3>
+        <div class="seg-tabs" style="margin:0 0 0.9rem">
+          <button type="button" class="seg-btn${isProp ? ' active' : ''}" data-abmode="prop">불량률 (Z / Fisher)</button>
+          <button type="button" class="seg-btn${!isProp ? ' active' : ''}" data-abmode="poisson">고장률 / MTBF (Poisson)</button>
         </div>
+        ${isProp ? `
+          <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">기존(A)과 개선(B) 공정·설계의 불량 건수 차이를 검정합니다. 기대빈도 5 미만 소표본은 Fisher's Exact 검정을 자동 적용합니다.</p>
+          <div class="grid-2">
+            <div>
+              ${labelWithHelp('기존(A) 불량 수 x₁', '기존 조건에서 발생한 불량/고장 개수', 'ab-x1')}
+              <input type="number" id="ab-x1" value="${s.x1}" min="0" step="1" inputmode="numeric">
+            </div>
+            <div>
+              ${labelWithHelp('기존(A) 표본 수 n₁', '기존 조건 전체 검사/투입 수량', 'ab-n1')}
+              <input type="number" id="ab-n1" value="${s.n1}" min="1" step="1" inputmode="numeric">
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:0.65rem">
+            <div>
+              ${labelWithHelp('개선(B) 불량 수 x₂', '개선 조건에서 발생한 불량/고장 개수', 'ab-x2')}
+              <input type="number" id="ab-x2" value="${s.x2}" min="0" step="1" inputmode="numeric">
+            </div>
+            <div>
+              ${labelWithHelp('개선(B) 표본 수 n₂', '개선 조건 전체 검사/투입 수량', 'ab-n2')}
+              <input type="number" id="ab-n2" value="${s.n2}" min="1" step="1" inputmode="numeric">
+            </div>
+          </div>
+        ` : `
+          <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">지수분포(일정 고장률) 가정 하에 기존(A)과 개선(B)의 누적 시험시간 대비 고장률/MTBF 개선 여부를 정확 이항 조건부 검정으로 판정합니다.</p>
+          <div class="grid-2">
+            <div>
+              ${labelWithHelp('기존(A) 고장 수 k₁', '기존 조건 누적 고장 건수', 'ab-k1')}
+              <input type="number" id="ab-k1" value="${s.k1}" min="0" step="1" inputmode="numeric">
+            </div>
+            <div>
+              ${labelWithHelp(`기존(A) 누적 시간 T₁ (${unitShort})`, '시료 수 × 시험시간 합계', 'ab-T1')}
+              <input type="number" id="ab-T1" value="${s.T1}" min="0.01" step="100" inputmode="decimal">
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:0.65rem">
+            <div>
+              ${labelWithHelp('개선(B) 고장 수 k₂', '개선 조건 누적 고장 건수', 'ab-k2')}
+              <input type="number" id="ab-k2" value="${s.k2}" min="0" step="1" inputmode="numeric">
+            </div>
+            <div>
+              ${labelWithHelp(`개선(B) 누적 시간 T₂ (${unitShort})`, '시료 수 × 시험시간 합계', 'ab-T2')}
+              <input type="number" id="ab-T2" value="${s.T2}" min="0.01" step="100" inputmode="decimal">
+            </div>
+          </div>
+        `}
+        <div style="margin-top:0.75rem">
+          ${labelWithHelp('신뢰수준 (C)', '양측 유의수준 α = 1 - C 기준으로 판정합니다.', 'ab-conf')}
+          <div class="input-with-unit"><input type="number" id="ab-conf" value="${s.conf}" min="50" max="99.9" step="1" inputmode="decimal"><span class="input-unit">%</span></div>
+        </div>
+        <div id="ab-error" style="display:none;margin-top:0.75rem"></div>
+        <button type="button" id="ab-run" class="btn btn-primary" style="width:100%;margin-top:1rem">유의성 검정 실행</button>
       </div>
-      <div class="panel-right">
-        <div id="ab-result"></div>
-      </div>
+      <div id="ab-result"></div>
     </div>
   `;
 
@@ -1171,10 +1174,15 @@ function renderABTest(body, ctx) {
       const confidence = confPct / 100;
 
       if (localState.ab.mode !== 'poisson') {
-        const x1 = Number(body.querySelector('#ab-x1').value);
-        const n1 = Number(body.querySelector('#ab-n1').value);
-        const x2 = Number(body.querySelector('#ab-x2').value);
-        const n2 = Number(body.querySelector('#ab-n2').value);
+        const readReqInt = (sel, label) => {
+          const raw = body.querySelector(sel)?.value?.trim() ?? '';
+          if (raw === '') throw new Error(`${label} 값을 입력해 주세요.`);
+          return Number(raw);
+        };
+        const x1 = readReqInt('#ab-x1', '기존(A) 불량 수');
+        const n1 = readReqInt('#ab-n1', '기존(A) 표본 수');
+        const x2 = readReqInt('#ab-x2', '개선(B) 불량 수');
+        const n2 = readReqInt('#ab-n2', '개선(B) 표본 수');
         const r = compareTwoProportions({ x1, n1, x2, n2, confidence });
         Object.assign(localState.ab, { conf: confPct, x1, n1, x2, n2 });
         const verdictBadge = r.verdict === 'improved'
@@ -1231,10 +1239,15 @@ function renderABTest(body, ctx) {
           </div>
         `;
       } else {
-        const k1 = Number(body.querySelector('#ab-k1').value);
-        const T1 = Number(body.querySelector('#ab-T1').value);
-        const k2 = Number(body.querySelector('#ab-k2').value);
-        const T2 = Number(body.querySelector('#ab-T2').value);
+        const readReqNum = (sel, label) => {
+          const raw = body.querySelector(sel)?.value?.trim() ?? '';
+          if (raw === '') throw new Error(`${label} 값을 입력해 주세요.`);
+          return Number(raw);
+        };
+        const k1 = readReqNum('#ab-k1', '기존(A) 고장 수');
+        const T1 = readReqNum('#ab-T1', '기존(A) 누적 시간');
+        const k2 = readReqNum('#ab-k2', '개선(B) 고장 수');
+        const T2 = readReqNum('#ab-T2', '개선(B) 누적 시간');
         const r = compareTwoPoissonRates({ k1, T1, k2, T2, confidence });
         Object.assign(localState.ab, { conf: confPct, k1, T1, k2, T2 });
         const verdictBadge = r.verdict === 'improved'
@@ -1243,10 +1256,12 @@ function renderABTest(body, ctx) {
           ? '<span class="goal-badge goal-fail">고장률 악화 유의 (λ₂ &gt; λ₁)</span>'
           : '<span class="goal-badge goal-warn">유의차 미확정 (우연 범위)</span>';
         const fmtMtbf = (v) => (Number.isFinite(v) ? `${fmtInt(v)} ${unitShort}` : `∞ (0건)`);
+        const isHourUnit = unit === '시간';
+        const fmtRate = (lambda) => isHourUnit ? `${(lambda * 1e9).toFixed(0)} FIT` : `${(lambda * 1e6).toFixed(2)}건/10⁶${unitShort}`;
         const headline = r.verdict === 'improved'
-          ? `개선(B) 고장률(${(r.rate2 * 1e9).toFixed(0)} FIT)이 기존(A)(${(r.rate1 * 1e9).toFixed(0)} FIT) 대비 유의하게 낮습니다 (${fmtPEq(r.pExact, 'Exact p')}).`
+          ? `개선(B) 고장률(${fmtRate(r.rate2)})이 기존(A)(${fmtRate(r.rate1)}) 대비 유의하게 낮습니다 (${fmtPEq(r.pExact, 'Exact p')}).`
           : r.verdict === 'worsened'
-          ? `개선(B) 고장률(${(r.rate2 * 1e9).toFixed(0)} FIT)이 기존(A)(${(r.rate1 * 1e9).toFixed(0)} FIT)보다 유의하게 높습니다 (${fmtPEq(r.pExact, 'Exact p')}).`
+          ? `개선(B) 고장률(${fmtRate(r.rate2)})이 기존(A)(${fmtRate(r.rate1)})보다 유의하게 높습니다 (${fmtPEq(r.pExact, 'Exact p')}).`
           : `두 조건의 고장률/MTBF 차이는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (${fmtPEq(r.pExact, 'Exact p')}).`;
         const formulaHtml = formulaStep('2-표본 포아송 고장률 조건부 정확 이항 검정', `k_2 \\mid (k_1+k_2=K) \\sim \\text{Binomial}\\!\\left(K,\\; \\pi_0 = \\frac{T_2}{T_1+T_2}\\right)`);
         resEl.innerHTML = `

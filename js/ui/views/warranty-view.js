@@ -601,8 +601,8 @@ function renderInputStep(body, shellContainer, ctx) {
       localState.preprocessed = prep;
       localState.fits = fits;
       localState.selectedFit = fits[0];
-      localState.seasonality = analyzeSeasonality(sales, returnsMatrix, fits[0], { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
-      localState.heatmap = generateBatchHeatmap(sales, returnsMatrix, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
+      localState.seasonality = analyzeSeasonality(sales, returnsMatrix, fits[0], { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths, warrantyMonths: localState.warrantyMonths });
+      localState.heatmap = generateBatchHeatmap(sales, returnsMatrix, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths });
       localState.step = 'fitted';
       if (ctx.syncSubTab) ctx.syncSubTab('warranty', localState.step);
       renderShell(shellContainer, ctx);
@@ -700,6 +700,7 @@ function renderFittedStep(body, shellContainer, ctx) {
           ${(fit.name === 'weibull' || fit.name === 'weibull3p') ? renderBetaBadge(fit.params?.beta) : ''}
         </div>
         ${fit.name === 'normal' ? `<p class="muted-text" style="font-size:0.75rem;margin:0.35rem 0 0">※ 예측 시 음수 수명 꼬리를 제외한 양수 절단 정규분포 F₊(t) = P(T ≤ t | T &gt; 0)을 적용합니다.</p>` : ''}
+        ${s.earlyLagReturns > 0 ? `<div class="info-box warning" style="margin-top:0.65rem;font-size:0.78rem"><strong>Sales Lag 대기 구간 내 반품 감지 (${fmtInt(s.earlyLagReturns)}건):</strong> 출하 후 설치/판매 지연(${prep.salesLagMonths}개월) 이전 반품은 초기 구간 (0, 0.5] 좌측 관측중단으로 보존했습니다.</div>` : ''}
         ${stdRateHtml}
         ${auditHtml}
         <button type="button" id="war-go-fc" class="btn btn-primary" style="width:100%;margin-top:0.9rem">JMP 예측 시뮬레이션 →</button>
@@ -722,7 +723,7 @@ function renderFittedStep(body, shellContainer, ctx) {
     const fits = fitDistributions(prep, num / 100);
     localState.fits = fits;
     localState.selectedFit = fits.find(f => f.name === fit.name) || fits[0];
-    localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
+    localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths, warrantyMonths: localState.warrantyMonths });
     renderFittedStep(body, shellContainer, ctx);
   });
   bindCommonInteractions(body);
@@ -748,7 +749,7 @@ function renderFittedStep(body, shellContainer, ctx) {
   body.querySelectorAll('.js-war-dist').forEach(tr => {
     tr.addEventListener('click', () => {
       localState.selectedFit = localState.fits.find(f => f.name === tr.dataset.dist) || fit;
-      localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
+      localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths, warrantyMonths: localState.warrantyMonths });
       renderFittedStep(body, shellContainer, ctx);
     });
   });
@@ -870,7 +871,7 @@ function renderForecastStep(body) {
       if (hit) localState.selectedFit = hit;
       else localState.selectedFit = refitted[0];
       if (wmChanged) {
-        localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null });
+        localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths, warrantyMonths: localState.warrantyMonths });
       }
     }
     const activePrep = localState.preprocessed || prep;
