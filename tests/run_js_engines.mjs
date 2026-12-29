@@ -1028,4 +1028,26 @@ out.phase2Sig = {
   altSig: altW.significance,
 };
 
+// 17. Sprint C (v3.7.0): fCDF/fSF & Newcombe-Wilson zero-defect CI & Destructive LOF
+const ddLofRows = [
+  { stresses: [], time: 0, value: 99 }, { stresses: [], time: 0, value: 101 },
+  { stresses: [], time: 100, value: 89 }, { stresses: [], time: 100, value: 91 },
+  { stresses: [], time: 200, value: 79 }, { stresses: [], time: 200, value: 81 },
+  { stresses: [], time: 300, value: 49 }, { stresses: [], time: 300, value: 51 },
+];
+const ddLofRes = DEG.analyzeDestructiveDegradation(ddLofRows, {
+  threshold: 40, direction: 'decreasing', stressSpecs: [], pathModel: 'linear', responseDist: 'normal', confidence: 0.95,
+});
+out.sprintC = {
+  fCases: [
+    [1.0, 2, 10],
+    [3.5, 4, 20],
+    [6.2, 1, 5],
+    [0.4, 8, 12],
+  ].map(([x, d1, d2]) => ({ x, d1, d2, cdf: SM.fCDF(x, d1, d2), sf: SM.fSF(x, d1, d2) })),
+  propZero: SP.compareTwoProportions({ x1: 0, n1: 30, x2: 0, n2: 30, confidence: 0.95 }),
+  ddLof: ddLofRes.lofTest,
+  ddLofRows,
+};
+
 console.log(JSON.stringify(out));

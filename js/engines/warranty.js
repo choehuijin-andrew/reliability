@@ -472,6 +472,8 @@ export function forecast(
   const monthly = [];
   let cumF = 0;
   let cumC = 0;
+  let totalExistingF = 0;
+  let totalFutureF = 0;
   const lag = Math.max(0, Number(salesLagMonths) || 0);
 
   const maxAgeExisting = cohortsData && cohortsData.length > 0
@@ -481,7 +483,8 @@ export function forecast(
   const monthOffset = parseStartMonthOffset(startYearMonth);
 
   for (let month = 1; month <= forecastMonths; month++) {
-    let monthlyF = 0;
+    let existingF = 0;
+    let futureF = 0;
 
     // 기존 출하 생존분의 추가 고장
     if (existingProduction > 0) {
@@ -503,7 +506,7 @@ export function forecast(
           } else if (agePrev < warrantyMonths) {
             inc = (evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, agePrev)) / rTi;
           }
-          monthlyF += c.survived * scale * Math.max(0, inc);
+          existingF += c.survived * scale * Math.max(0, inc);
         }
       } else {
         const T = averageAge !== null && averageAge > 0 ? averageAge : 6;
@@ -516,7 +519,7 @@ export function forecast(
         } else if (agePrev < warrantyMonths) {
           inc = (evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, agePrev)) / rT;
         }
-        monthlyF += existingProduction * Math.max(0, inc);
+        existingF += existingProduction * Math.max(0, inc);
       }
     }
 
@@ -533,22 +536,29 @@ export function forecast(
       } else if (serviceAge - 1 < warrantyMonths) {
         inc = evalCDF(dist, params, warrantyMonths) - evalCDF(dist, params, Math.max(0, serviceAge - 1));
       }
-      monthlyF += prod * Math.max(0, inc);
+      futureF += prod * Math.max(0, inc);
     }
 
     // 계절성 지수 보정
     if (seasonalIndices && seasonalIndices.length === 12) {
       const monthIdx = (monthOffset + calBase + month - 1) % 12;
-      monthlyF *= seasonalIndices[monthIdx] ?? 1.0;
+      const sIdx = seasonalIndices[monthIdx] ?? 1.0;
+      existingF *= sIdx;
+      futureF *= sIdx;
     }
 
+    const monthlyF = existingF + futureF;
     const cost = monthlyF * unitCost;
+    totalExistingF += existingF;
+    totalFutureF += futureF;
     cumF += monthlyF;
     cumC += cost;
 
     monthly.push({
       month,
       calendarLabel: shiftYearMonth(startYearMonth, calBase + month - 1) || `예측 ${month}월`,
+      existingFailures: existingF,
+      futureFailures: futureF,
       failures: monthlyF,
       cost,
       cumulativeFailures: cumF,
@@ -567,6 +577,8 @@ export function forecast(
 
   return {
     monthly,
+    totalExistingFailures: totalExistingF,
+    totalFutureFailures: totalFutureF,
     totalFailures: cumF,
     totalCost: cumC,
     peakMonth,

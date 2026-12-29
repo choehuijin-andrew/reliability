@@ -24,12 +24,12 @@ import {
   explainReliabilityGrowth,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
-import { optimizeBurnIn, analyze as analyzeLife, computeConditionalReliability, predictSurvivingFailures } from '../js/engines/life-analysis.js';
+import { optimizeBurnIn, analyze as analyzeLife, computeConditionalReliability, predictSurvivingFailures, compareGroups, computeInfluenceB10 } from '../js/engines/life-analysis.js';
 import { computeAF, designTest, invertRequiredStress, calcMissionProfileAF } from '../js/engines/acceleration.js';
-import { fitALT } from '../js/engines/alt-analysis.js';
+import { fitALT, predictALTCondition } from '../js/engines/alt-analysis.js';
 import { parseNumericCell, parseTabularText } from '../js/core/parser.js';
-import { AQLStandards } from '../js/engines/sample-planning.js';
-import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation } from '../js/engines/degradation.js';
+import { AQLStandards, compareTwoProportions } from '../js/engines/sample-planning.js';
+import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation, compareDestructiveModels } from '../js/engines/degradation.js';
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecast, forecastWithCI, analyzeSeasonality, generateBatchHeatmap, analyzeWarrantySensitivity } from '../js/engines/warranty.js';
@@ -1425,7 +1425,7 @@ check('v3.6.0 tooltips remove tabindex=0 double-focus while adding mini ? button
 );
 
 check('v3.6.0 print/PDF, reportMeta session persistence, confirm reset modal, and PNG white export',
-  indexHtml.includes('css/main.css?v=19') &&
+  /css\/main\.css\?v=(?:19|[2-9]\d)/.test(indexHtml) &&
   indexHtml.includes('id="print-report-btn"') &&
   indexHtml.includes('id="print-report-header"') &&
   mainSrc.includes('function prepareForPrint(') &&
@@ -1468,6 +1468,85 @@ check('v3.6.0 Escape close on all modals, tablet <=1023px UX, AQL sticky col, an
   cssSrc.includes('@media (max-width: 1023px)') &&
   cssSrc.includes('.aql-full-table td:first-child') &&
   cssSrc.includes('mask-image: linear-gradient')
+);
+
+// v3.7.0 Sprint C checks: easy diagnostics, auto tests, What-if, LOF, parallelism, influence, stacked Warranty
+const abZero = compareTwoProportions({ x1: 0, n1: 30, x2: 0, n2: 30, confidence: 0.95 });
+const abPow = compareTwoProportions({ x1: 5, n1: 30, x2: 2, n2: 30, confidence: 0.95 });
+check('v3.7.0 compareTwoProportions returns Newcombe-Wilson CI and observedPower/n80',
+  abZero.diffCIMethod === 'newcombe_wilson' &&
+  abZero.diffCI[0] < 0 && abZero.diffCI[1] > 0 &&
+  Number.isFinite(abPow.observedPower) && abPow.observedPower > 0 && abPow.observedPower < 1 &&
+  Number.isFinite(abPow.nPerGroupFor80) && abPow.nPerGroupFor80 > 30
+);
+
+const altPredUse = predictALTCondition(altLowRes, [55], 1000);
+check('v3.7.0 fitALT returns standardized residuals and predictALTCondition matches useCondition',
+  altLowRes.residuals?.points?.length === 4 &&
+  altPredUse && Math.abs(altPredUse.afVsUse - 1) < 1e-6 &&
+  Math.abs(altPredUse.b10 - altLowRes.useCondition.bxLife.B10.estimate) < 1e-4 &&
+  altPredUse.fAtT >= 0 && altPredUse.fAtT <= 1
+);
+
+const ddCmpRows = compareDestructiveModels(ddUnitData, {
+  threshold: 70, direction: 'decreasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  pathModel: 'linear', responseDist: 'normal', confidence: 0.95,
+});
+check('v3.7.0 compareDestructiveModels ranks 4 path models with single best flag',
+  ddCmpRows.length === 4 && ddCmpRows.filter(r => r.best).length === 1 && ddCmpRows.some(r => r.selected)
+);
+
+const grpSameBeta = compareGroups({
+  A: [{ time: 100, event: 'F' }, { time: 150, event: 'F' }, { time: 200, event: 'F' }, { time: 250, event: 'F' }, { time: 300, event: 'F' }, { time: 360, event: 'F' }],
+  B: [{ time: 200, event: 'F' }, { time: 300, event: 'F' }, { time: 400, event: 'F' }, { time: 500, event: 'F' }, { time: 600, event: 'F' }, { time: 720, event: 'F' }],
+}, { distribution: 'weibull', confidence: 0.95 });
+const grpDiffBeta = compareGroups({
+  A: [{ time: 5, event: 'F' }, { time: 25, event: 'F' }, { time: 90, event: 'F' }, { time: 250, event: 'F' }, { time: 650, event: 'F' }, { time: 1800, event: 'F' }],
+  B: [{ time: 950, event: 'F' }, { time: 980, event: 'F' }, { time: 1000, event: 'F' }, { time: 1020, event: 'F' }, { time: 1050, event: 'F' }, { time: 1080, event: 'F' }],
+}, { distribution: 'weibull', confidence: 0.95 });
+check('v3.7.0 compareGroups parallelismLRT distinguishes equal vs different β',
+  grpSameBeta.parallelismLRT?.available && grpSameBeta.parallelismLRT.parallel === true &&
+  grpDiffBeta.parallelismLRT?.available && grpDiffBeta.parallelismLRT.parallel === false,
+  JSON.stringify({ same: grpSameBeta.parallelismLRT, diff: grpDiffBeta.parallelismLRT })
+);
+
+const outRows = [
+  { time: 5, event: 'F', count: 1 },
+  { time: 950, event: 'F', count: 1 }, { time: 980, event: 'F', count: 1 },
+  { time: 1010, event: 'F', count: 1 }, { time: 1040, event: 'F', count: 1 },
+  { time: 1080, event: 'F', count: 1 }, { time: 1120, event: 'F', count: 1 },
+];
+const outBase = analyzeLife(outRows, { distribution: 'weibull', includeMixture: false, computeProfileLR: false, generatePlots: false });
+const outInf = computeInfluenceB10(outRows, outBase);
+check('v3.7.0 computeInfluenceB10 flags extreme early outlier',
+  outInf.checked && outInf.hasSensitive && outInf.items[0].rowNo === 1 && outInf.items[0].deltaPct > 25,
+  JSON.stringify(outInf)
+);
+
+const fcSplit = forecast('weibull', { eta: 40, beta: 1.5 }, 1000, [500, 500, 500, 500], 4, 10000, 24, 6, null, null, null, true, null, 0);
+check('v3.7.0 Warranty forecast splits existingFailures + futureFailures === failures',
+  fcSplit.monthly.every(m => Math.abs((m.existingFailures + m.futureFailures) - m.failures) < 1e-9) &&
+  Math.abs((fcSplit.totalExistingFailures + fcSplit.totalFutureFailures) - fcSplit.totalFailures) < 1e-9 &&
+  fcSplit.totalFutureFailures > 0
+);
+
+check('v3.7.0 Sprint C UI static wiring intact',
+  indexHtml.includes('css/main.css?v=20') &&
+  planViewSrc.includes('Newcombe-Wilson') &&
+  planViewSrc.includes('observedPower') &&
+  accViewSrc.includes('alt-resid-diag') &&
+  accViewSrc.includes('alt-whatif-acc') &&
+  accViewSrc.includes('predictALTCondition') &&
+  degSrc.includes('adt-dist-diag') &&
+  degSrc.includes('compareDestructiveModels') &&
+  degSrc.includes('js-dest-pick-path') &&
+  anaViewSrc.includes('parallelismLRT') &&
+  anaViewSrc.includes('computeInfluenceB10') &&
+  warViewSrc.includes('안전재고 버퍼') &&
+  warViewSrc.includes('기출하(건)') &&
+  chartsSrc.includes('drawResidualPlot') &&
+  chartsSrc.includes('기출하 확정분')
 );
 
 console.log('\n==========================================');

@@ -1413,6 +1413,39 @@ def main():
           alts["lackOfFit"]["available"] is True,
           f"altSig={alts}")
 
+    # ── Group 17: Sprint C (v3.7.0) fCDF/fSF, Newcombe-Wilson CI, Destructive Pure Error LOF ──
+    sc = js["sprintC"]
+    for fc in sc["fCases"]:
+        py_fcdf = float(stats.f.cdf(fc["x"], fc["d1"], fc["d2"]))
+        py_fsf = float(stats.f.sf(fc["x"], fc["d1"], fc["d2"]))
+        check(f"fCDF/fSF({fc['x']}, {fc['d1']}, {fc['d2']}) vs scipy.stats.f",
+              abs(fc["cdf"] - py_fcdf) < 1e-8 and abs(fc["sf"] - py_fsf) < 1e-8,
+              f"js=({fc['cdf']}, {fc['sf']}), py=({py_fcdf}, {py_fsf})")
+
+    pz = sc["propZero"]
+    z95 = float(stats.norm.ppf(0.975))
+    u_zero = (z95 * z95) / (30.0 + z95 * z95)
+    check("Newcombe-Wilson Score CI on 0/30 vs 0/30 avoids [0,0] collapse",
+          abs(pz["diffCI"][0] + u_zero) < 1e-8 and abs(pz["diffCI"][1] - u_zero) < 1e-8,
+          f"js={pz['diffCI']}, py=[{-u_zero}, {u_zero}]")
+
+    ts = np.array([r["time"] for r in sc["ddLofRows"]], dtype=float)
+    ys = np.array([r["value"] for r in sc["ddLofRows"]], dtype=float)
+    slope, intercept = np.polyfit(ts, ys, 1)
+    ss_res = float(np.sum((ys - (intercept + slope * ts)) ** 2))
+    groups_y = {}
+    for r in sc["ddLofRows"]:
+        groups_y.setdefault(r["time"], []).append(r["value"])
+    ss_pe = float(sum(np.sum((np.array(arr) - np.mean(arr)) ** 2) for arr in groups_y.values()))
+    df_pe = len(ys) - len(groups_y)
+    df_lof = len(groups_y) - 2
+    f_py = ((ss_res - ss_pe) / df_lof) / (ss_pe / df_pe)
+    p_py = float(stats.f.sf(f_py, df_lof, df_pe))
+    ddl = sc["ddLof"]
+    check("Destructive Pure Error LOF F-test matches scipy.stats.f.sf",
+          ddl["available"] is True and abs(ddl["fStat"] - f_py) < 1e-4 and abs(ddl["pValue"] - p_py) < 1e-4 and ddl["significant"] is True,
+          f"js={ddl}, py=(F={f_py}, p={p_py})")
+
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
     print(f"==========================================")

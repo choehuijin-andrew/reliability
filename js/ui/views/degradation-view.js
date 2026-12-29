@@ -6,6 +6,7 @@ import {
   analyzeGeneral,
   analyzeADT,
   analyzeDestructiveDegradation,
+  compareDestructiveModels,
   predictDegradationPath,
 } from '../../engines/degradation.js';
 import { parseTabularText, parseNumericCell } from '../../core/parser.js';
@@ -1328,6 +1329,27 @@ function renderADT(body, ctx) {
             </table>
           </div>
           <div class="formula-section">${adtFormula}</div>
+          ${Array.isArray(res.distributionFit?.comparison) && res.distributionFit.comparison.length > 0 ? `
+          <details class="accordion-details" id="adt-dist-diag" style="margin-top:0.85rem">
+            <summary class="accordion-summary">추정 수명 분포 진단 (${escHtml(localState.adtDist)} · 4개 분포 AICc 비교 및 확률지 보기)</summary>
+            <div class="accordion-content">
+              <div class="table-wrapper" style="margin-bottom:0.75rem">
+                <table class="compact-ci-table">
+                  <thead><tr><th>분포 (행 클릭으로 전환)</th><th>AICc ↓</th><th>BIC</th><th>수정 AD</th></tr></thead>
+                  <tbody>${res.distributionFit.comparison.map(c => {
+                    const isSel = c.dist === localState.adtDist;
+                    return `<tr class="js-adt-pick-dist${isSel ? ' row-selected' : ''}" data-dist="${escHtml(c.dist)}" style="cursor:pointer">
+                      <td class="nowrap-cell"><strong>${escHtml(c.dist)}</strong>${c.best ? ' <span class="badge-star">최적</span>' : ''}${isSel ? ' <span class="badge-sel">선택</span>' : ''}</td>
+                      <td class="nowrap-cell">${Number.isFinite(c.aic_c) ? c.aic_c.toFixed(2) : '—'}</td>
+                      <td class="nowrap-cell">${Number.isFinite(c.bic) ? c.bic.toFixed(2) : '—'}</td>
+                      <td class="nowrap-cell">${Number.isFinite(c.ad) ? c.ad.toFixed(4) : '—'}</td>
+                    </tr>`;
+                  }).join('')}</tbody>
+                </table>
+              </div>
+              ${res.distributionFit.probPlot ? `<div class="chart-container" style="height:240px"><canvas id="adt-pseudo-prob"></canvas></div>` : ''}
+            </div>
+          </details>` : ''}
         </div>
         <div style="margin-top:0.85rem;display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap">
           <button type="button" id="adt-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>
@@ -1403,6 +1425,25 @@ function renderADT(body, ctx) {
       Charts.drawADTRawPaths('adt-raw-chart', res, unit, { showThreshold: defaultShowThr });
       resEl.querySelector('#adt-show-thr')?.addEventListener('change', (ev) => {
         Charts.drawADTRawPaths('adt-raw-chart', res, unit, { showThreshold: Boolean(ev.target.checked) });
+      });
+      resEl.querySelector('#adt-dist-diag')?.addEventListener('toggle', (ev) => {
+        if (ev.target.open && res.distributionFit?.probPlot) {
+          Charts.drawProbabilityPlot('adt-pseudo-prob', res.distributionFit.probPlot, localState.adtDist, unit, {
+            plotData: res.distributionFit.plotData,
+            showCI: true,
+            confidence: res.confidence,
+          });
+        }
+      });
+      resEl.querySelectorAll('.js-adt-pick-dist').forEach(tr => {
+        tr.addEventListener('click', () => {
+          const d = tr.dataset.dist;
+          if (!d || d === localState.adtDist) return;
+          localState.adtDist = d;
+          const sel = body.querySelector('#adt-dist');
+          if (sel) sel.value = d;
+          run();
+        });
       });
       Charts.drawADTArrhenius('adt-arr-chart', res);
       if (res.distributionFit?.plotData) {
@@ -1837,6 +1878,14 @@ function renderDestructive(body, ctx) {
         responseDist: localState.destResponseDist,
         confidence: localState.destConfidence / 100,
       });
+      const modelCmp = compareDestructiveModels(data, {
+        threshold: localState.destThreshold,
+        direction: localState.destDirection,
+        stressSpecs: localState.destStresses,
+        pathModel: localState.destPath,
+        responseDist: localState.destResponseDist,
+        confidence: localState.destConfidence / 100,
+      });
       const insight = explainDestructiveDegradation(res, unit);
       const b10 = res.bxLife?.B10;
       const b50 = res.bxLife?.B50;
@@ -1934,6 +1983,25 @@ function renderDestructive(body, ctx) {
           </div>
 
           <div class="seg-pane${activePane === 'params' ? ' active' : ''}" data-pane="params">
+            ${modelCmp.length > 0 ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
+              <h4 class="chart-title" style="margin:0">4개 시간 경로 모델 자동 비교 (행 클릭으로 전환)</h4>
+              ${res.lofTest?.available
+                ? `<span class="goal-badge ${res.lofTest.significant ? 'goal-warn' : 'goal-pass'}" style="padding:0.1rem 0.45rem;font-size:0.72rem">${res.lofTest.significant ? '⚠ 다른 경로 모델 추천' : '✓ 경로 모양 타당'} (LOF ${res.lofTest.pValue < 0.0001 ? 'p < 0.0001' : `p = ${res.lofTest.pValue.toFixed(4)}`})</span>`
+                : ''}
+            </div>
+            <div class="table-wrapper" style="margin-bottom:0.85rem">
+              <table class="compact-ci-table">
+                <thead><tr><th>시간 경로</th><th>AICc ↓</th><th>R²</th><th>LOF p</th><th>사용조건 B10 (${escHtml(unitShort)})</th></tr></thead>
+                <tbody>${modelCmp.map(m => `<tr class="js-dest-pick-path${m.selected ? ' row-selected' : ''}" data-path="${escHtml(m.pathModel)}" style="cursor:pointer">
+                  <td class="nowrap-cell"><strong>${escHtml(m.label)}</strong>${m.best ? ' <span class="badge-star">최적</span>' : ''}${m.selected ? ' <span class="badge-sel">선택</span>' : ''}</td>
+                  <td class="nowrap-cell">${Number.isFinite(m.aicc) ? m.aicc.toFixed(2) : '—'}</td>
+                  <td class="nowrap-cell">${Number.isFinite(m.r2) ? m.r2.toFixed(4) : '—'}</td>
+                  <td class="nowrap-cell">${m.lofP !== null ? (m.lofP < 0.0001 ? '< 0.0001' : m.lofP.toFixed(4)) : '—'}</td>
+                  <td class="nowrap-cell">${m.b10 !== null && Number.isFinite(m.b10) ? fmtLifeCompact(m.b10) : '—'}</td>
+                </tr>`).join('')}</tbody>
+              </table>
+            </div>` : ''}
             <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
               MLE 모수 추정치 · 유의성 검정 (Wald Z)
               ${helpTooltip('파괴 열화 직접 MLE로 추정한 각 가속 파라미터의 효과가 통계적으로 0과 다른지 Wald Z 검정으로 판정합니다.')}
@@ -2114,6 +2182,16 @@ function renderDestructive(body, ctx) {
       resEl.querySelector('#dest-show-thr')?.addEventListener('change', (ev) => {
         localState.destShowThr = Boolean(ev.target.checked);
         redrawPaths();
+      });
+      resEl.querySelectorAll('.js-dest-pick-path').forEach(tr => {
+        tr.addEventListener('click', () => {
+          const pm = tr.dataset.path;
+          if (!pm || pm === localState.destPath) return;
+          localState.destPath = pm;
+          const sel = body.querySelector('#dest-path');
+          if (sel) sel.value = pm;
+          run();
+        });
       });
 
       if (!res.directionMismatch && res.useCurve?.x?.length) {

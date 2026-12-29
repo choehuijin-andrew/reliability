@@ -1468,7 +1468,32 @@ export const Charts = {
     const bandKey = intervalType === 'plugin' ? cfg.pg : intervalType === 'expected_ci' ? cfg.ci : cfg.pi;
     const bandLabel = intervalType === 'plugin' ? 'Plug-in 구간 (분포고정)' : intervalType === 'expected_ci' ? '기대값 CI' : 'Prediction Interval (JMP)';
 
+    const hasSplitBars = mode === 'failures' && monthly.some(m => (m.futureFailures || 0) > 0);
     const datasets = [];
+    if (hasSplitBars) {
+      datasets.push(
+        {
+          type: 'bar',
+          label: '기출하 확정분',
+          data: monthly.map(m => Number((m.existingFailures ?? 0).toFixed(2))),
+          backgroundColor: `${p.accent}33`,
+          borderColor: `${p.accent}66`,
+          borderWidth: 1,
+          stack: 'fc',
+          order: 10,
+        },
+        {
+          type: 'bar',
+          label: '신규 출하분',
+          data: monthly.map(m => Number((m.futureFailures ?? 0).toFixed(2))),
+          backgroundColor: `${p.amber}55`,
+          borderColor: `${p.amber}99`,
+          borderWidth: 1,
+          stack: 'fc',
+          order: 10,
+        }
+      );
+    }
     if (intervalType !== 'expected_ci') {
       datasets.push({
         label: `${bandLabel} 상한`,
@@ -2596,6 +2621,65 @@ export const Charts = {
           legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } } },
         },
       }),
+    });
+  },
+
+  drawResidualPlot(canvasId, points = [], { xLabel = '예측값', yLabel = '표준화 잔차', bound = 3 } = {}) {
+    const p = themePalette();
+    if (!points.length) return;
+    const normalPts = points.filter(pt => !pt.isOutlier).map(pt => ({ x: pt.x, y: pt.y, label: pt.label }));
+    const outlierPts = points.filter(pt => pt.isOutlier).map(pt => ({ x: pt.x, y: pt.y, label: pt.label }));
+    const xs = points.map(pt => pt.x).filter(Number.isFinite);
+    const xMin = Math.min(...xs);
+    const xMax = Math.max(...xs);
+    const pad = xMax > xMin ? (xMax - xMin) * 0.08 : Math.max(1, Math.abs(xMin) * 0.1);
+    const loX = xMin - pad;
+    const hiX = xMax + pad;
+    const datasets = [
+      {
+        label: '정상 관측치',
+        data: normalPts,
+        borderColor: p.accent,
+        backgroundColor: `${p.accent}aa`,
+        pointRadius: 3.5,
+        showLine: false,
+      },
+      {
+        label: '기준선 (0)',
+        data: [{ x: loX, y: 0 }, { x: hiX, y: 0 }],
+        borderColor: `${p.muted}aa`,
+        borderWidth: 1.2,
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+      },
+      {
+        label: `±${bound} 경고선`,
+        data: [{ x: loX, y: bound }, { x: hiX, y: bound }, { x: NaN, y: NaN }, { x: loX, y: -bound }, { x: hiX, y: -bound }],
+        borderColor: `${p.red}99`,
+        borderDash: [5, 4],
+        borderWidth: 1.2,
+        pointRadius: 0,
+        showLine: true,
+        fill: false,
+        spanGaps: false,
+      },
+    ];
+    if (outlierPts.length > 0) {
+      datasets.push({
+        label: `이상치 의심 (${outlierPts.length}건)`,
+        data: outlierPts,
+        borderColor: p.red,
+        backgroundColor: p.red,
+        pointRadius: 5.5,
+        pointStyle: 'triangle',
+        showLine: false,
+      });
+    }
+    this.createOrUpdate(canvasId, {
+      type: 'scatter',
+      data: { datasets },
+      options: baseOptions(xLabel, yLabel),
     });
   },
 };

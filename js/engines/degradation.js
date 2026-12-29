@@ -13,7 +13,7 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { tPPF, tCDF, chi2CDF, normalCDF, normalSF, normalPPF } from '../core/special-math.js';
+import { tPPF, tCDF, chi2CDF, fSF, normalCDF, normalSF, normalPPF } from '../core/special-math.js';
 import { solveLinear, invMatrix, cholesky, multiStartMinimize, centralHessian } from '../core/optimizer.js';
 import { transformStressValue } from './alt-analysis.js';
 import { analyze as analyzeLife } from './life-analysis.js';
@@ -1393,6 +1393,38 @@ export function analyzeDestructiveDegradation(data, {
   const bpTest = computeBreuschPaganTest(residList, muList.map(m => [1, m]));
   const heteroscedasticWarning = Boolean(!isLogN && ((sdRatio !== null && sdRatio >= 4.0) || absCorrResidMu >= 0.45 || (n >= 12 && bpTest.significant)));
 
+  // 순수오차(Pure Error) 기반 Lack-of-Fit F-검정 (동일 조건·시간 반복 측정 활용)
+  const mCells = cellResids.size;
+  const dfPE = n - mCells;
+  const dfLOF = mCells - (p + 2);
+  let lofTest = { available: false, reason: '반복 측정 셀 또는 자유도 부족' };
+  if (dfPE >= 1 && dfLOF >= 1) {
+    let ssPE = 0;
+    for (const arr of cellResids.values()) {
+      if (arr.length < 2) continue;
+      const mCell = arr.reduce((s, v) => s + v, 0) / arr.length;
+      for (const v of arr) ssPE += (v - mCell) ** 2;
+    }
+    const ssLOF = Math.max(0, ssRes - ssPE);
+    if (ssPE > 1e-15) {
+      const msLOF = ssLOF / dfLOF;
+      const msPE = ssPE / dfPE;
+      const fStat = msLOF / msPE;
+      const pValue = Math.max(0, Math.min(1, fSF(fStat, dfLOF, dfPE)));
+      lofTest = {
+        available: true,
+        fStat,
+        dfLOF,
+        dfPE,
+        pValue,
+        significant: pValue < 0.05,
+        reason: null,
+      };
+    } else {
+      lofTest = { available: false, reason: '반복 측정 오차가 0에 가까워 F-검정 불가' };
+    }
+  }
+
   // √t 경로 모델 불일치 감지 (선형 t 모델 c_lin 재적합 R² 대비 0.025 이상 낮을 때)
   let linearR2 = null;
   let pathMismatchWarning = false;
@@ -1715,6 +1747,19 @@ export function analyzeDestructiveDegradation(data, {
     useUpper.push(res.upper);
   }
 
+  const destResidPoints = residList.map((rVal, i) => {
+    const stdResid = sigma > 0 ? rVal / sigma : 0;
+    return {
+      label: p > 0 ? obs[i].rawStresses.join(' / ') : '단일',
+      time: obs[i].time,
+      predicted: muList[i],
+      resid: rVal,
+      stdResid,
+      isOutlier: Math.abs(stdResid) > 3.0,
+    };
+  });
+  const destOutlierCount = destResidPoints.filter(pt => pt.isOutlier).length;
+
   const firstThermal = stressParams.find(sp => sp.type === 'reciprocal_k') || null;
   return {
     pathModel,
@@ -1741,6 +1786,8 @@ export function analyzeDestructiveDegradation(data, {
     pathMismatchWarning,
     heteroscedasticWarning,
     bpTest,
+    lofTest,
+    residuals: { points: destResidPoints, outlierCount: destOutlierCount },
     sdRatio,
     absCorrResidMu,
     ll,
@@ -1756,4 +1803,48 @@ export function analyzeDestructiveDegradation(data, {
     useCurve: { x: useX, cdf: useCDF, cdfLower: useLower, cdfUpper: useUpper },
     cdf: (t) => evalCDFWithCI(Math.max(0, t)).f,
   };
+}
+
+/**
+ * 파괴 열화 4개 시간 경로 자동 비교 (AICc 오름차순 정렬)
+ */
+export function compareDestructiveModels(data, options = {}) {
+  const candidates = [
+    { pathModel: 'linear', label: '선형 (t)' },
+    { pathModel: 'sqrt', label: '확산 (√t)' },
+    { pathModel: 'log1p', label: '로그 (ln(t+1))' },
+    { pathModel: 'log1p_time', label: '로그 시간가속 (ln(AF·t+1))' },
+  ];
+  const selectedModel = options.pathModel || 'linear';
+  const rows = [];
+  for (const c of candidates) {
+    try {
+      const r = analyzeDestructiveDegradation(data, {
+        ...options,
+        pathModel: c.pathModel,
+        responseDist: options.responseDist || 'normal',
+      });
+      rows.push({
+        pathModel: c.pathModel,
+        label: c.label,
+        aicc: r.aicc,
+        r2: r.r2,
+        b10: r.bxLife?.B10?.estimate ?? null,
+        lofP: r.lofTest?.available ? r.lofTest.pValue : null,
+        directionMismatch: r.directionMismatch,
+        best: false,
+        selected: c.pathModel === selectedModel,
+      });
+    } catch {
+      // 개별 경로 부적합/수렴 실패 시 제외
+    }
+  }
+  rows.sort((a, b) => {
+    const aOk = !a.directionMismatch && Number.isFinite(a.aicc);
+    const bOk = !b.directionMismatch && Number.isFinite(b.aicc);
+    if (aOk !== bOk) return aOk ? -1 : 1;
+    return (Number.isFinite(a.aicc) ? a.aicc : Infinity) - (Number.isFinite(b.aicc) ? b.aicc : Infinity);
+  });
+  if (rows.length > 0 && Number.isFinite(rows[0].aicc)) rows[0].best = true;
+  return rows;
 }

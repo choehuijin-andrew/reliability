@@ -8,6 +8,7 @@ import {
   analyze,
   customCalculate,
   compareGroups,
+  computeInfluenceB10,
   analyzeCompetingRisks,
   evaluateCompetingSystem,
   evaluateCompetingSystemAt,
@@ -1485,6 +1486,7 @@ function renderInputTab(body, shellContainer, ctx) {
               }).join('')}</tbody>
             </table>
           </div>
+          ${gr.parallelismLRT?.available ? `<div class="info-box ${gr.parallelismLRT.parallel ? 'success' : 'warning'}" style="margin-bottom:0.7rem;font-size:0.8rem"><span><strong>형상모수(${gr.parallelismLRT.shapeSymbol}) 평행성 검정:</strong> ${gr.parallelismLRT.parallel ? `✓ 고장 메커니즘 동일 확인 (공통 ${gr.parallelismLRT.shapeSymbol}=${gr.parallelismLRT.commonShape.toFixed(3)}, ` : `⚠ 그룹 간 기울기 차이 감지 (`}${gr.parallelismLRT.pValue < 0.0001 ? 'p < 0.0001' : `p = ${gr.parallelismLRT.pValue.toFixed(4)}`})</span></div>` : ''}
           ${gr.pairwise && gr.pairwise.length >= 1 ? `
           <h4 class="chart-title" style="margin-top:0.4rem">${gr.pairwise.length > 1 ? `전체 쌍별 비교 (${gr.pairwise.length}쌍)` : '쌍별 통계 검정 (모수 LRT · 비모수 Log-Rank · 우위 확률)'}</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
@@ -1717,6 +1719,19 @@ function renderInputTab(body, shellContainer, ctx) {
         ${((r.distribution === 'weibull' && r.params?.beta < 1) || r.distribution === 'weibull_mixture') ? `<button type="button" id="ana-go-burnin" class="btn btn-secondary btn-sm">번인 최적 시간 계산 →</button>` : ''}
         ${['weibull', 'exponential', 'lognormal'].includes(r.distribution) ? `<button type="button" id="ana-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>` : ''}
       </div>
+      ${(() => {
+        const obsForInf = toObservationRows(localState.rawRows, localState.dataMode, false).single;
+        const inf = computeInfluenceB10(obsForInf, r, { estimationMethod: localState.estimationMethod });
+        if (!inf.checked || !inf.hasSensitive) return '';
+        return `<details class="accordion-details" style="margin-top:0.75rem">
+          <summary class="accordion-summary">⚠ 결과에 큰 영향을 주는 데이터 ${inf.items.length}건 감지 — 펼치기</summary>
+          <div class="accordion-content">
+            <ul style="margin:0;padding-left:1.1rem;font-size:0.8rem;line-height:1.55">
+              ${inf.items.map(it => `<li>${it.rowNo}번 행(시간 ${fmtNum(it.time, 1)}${escHtml(unitShort)}) 제외 시 B10이 <strong>${it.deltaPct >= 0 ? '+' : ''}${it.deltaPct.toFixed(1)}%</strong> 변동 (${fmtNum(it.b10Without, 1)}${escHtml(unitShort)})</li>`).join('')}
+            </ul>
+          </div>
+        </details>`;
+      })()}
       ${auditHtml}
     `;
     bindConfidenceBar(sumEl, 'sum-res', (num) => {

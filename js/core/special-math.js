@@ -386,6 +386,28 @@ export function poissonCDF(k, lambda) {
 }
 
 /**
+ * Fisher-Snedecor F-분포 CDF F(x; df1, df2)
+ */
+export function fCDF(x, df1, df2) {
+  if (df1 <= 0 || df2 <= 0 || Number.isNaN(x)) return NaN;
+  if (x <= 0) return 0;
+  if (!Number.isFinite(x)) return 1;
+  const z = (df1 * x) / (df1 * x + df2);
+  return regularizedBeta(z, 0.5 * df1, 0.5 * df2);
+}
+
+/**
+ * Fisher-Snedecor F-분포 생존함수(우측 p-value) S(x; df1, df2) = P(F >= x)
+ */
+export function fSF(x, df1, df2) {
+  if (df1 <= 0 || df2 <= 0 || Number.isNaN(x)) return NaN;
+  if (x <= 0) return 1;
+  if (!Number.isFinite(x)) return 0;
+  const z = df2 / (df2 + df1 * x);
+  return regularizedBeta(z, 0.5 * df2, 0.5 * df1);
+}
+
+/**
  * Student-t 분포 CDF F(t; df)
  */
 export function tCDF(t, df) {

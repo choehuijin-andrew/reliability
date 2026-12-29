@@ -973,8 +973,8 @@ function renderForecastStep(body) {
         </div>
         ${localState.salesLagMonths > 0 ? `<div class="info-box info" style="margin-bottom:0.65rem;font-size:0.8rem"><strong>Sales Lag(${localState.salesLagMonths}개월) 보정 적용:</strong> 출하~실사용 지연 반영 시 초기 경과월이 단축되므로 2단계(분포 적합)에서 보정 후 최적 분포 및 모수가 적절한지 함께 확인하세요.</div>` : ''}
         ${renderMetricStrip([
-          { label: '예상 총 고장 (기대치)', value: `${fmtNum(fc.totalFailures, 1)}건`, tone: 'accent' },
-          { label: `고장 ${bandName} 상한 (${Math.round(fc.confidence * 100)}%)`, value: `${fmtInt(activeF[1])}건`, tone: 'danger' },
+          { label: '예상 총 고장 (기대치)', value: `${fmtNum(fc.totalFailures, 1)}건`, sub: (fc.totalFutureFailures || 0) > 0 ? `기출하 ${fmtNum(fc.totalExistingFailures, 1)}건(확정) + 신규 ${fmtNum(fc.totalFutureFailures, 1)}건` : '', tone: 'accent' },
+          { label: `고장 ${bandName} 상한 (${Math.round(fc.confidence * 100)}%)`, value: `${fmtInt(activeF[1])}건`, sub: `안전재고 버퍼 +${fmtInt(Math.max(0, activeF[1] - fc.totalFailures))}건`, tone: 'danger' },
           { label: '예상 총 비용', value: `${fmtInt(fc.totalCost)}원` },
           { label: `비용 ${bandName} 상한`, value: `${fmtInt(activeC[1])}원`, tone: 'warning' },
         ])}
@@ -1021,6 +1021,7 @@ function renderForecastStep(body) {
               <thead>
                 <tr>
                   <th class="nowrap-cell">월</th>
+                  ${(fc.totalFutureFailures || 0) > 0 ? '<th class="nowrap-cell">기출하(건)</th><th class="nowrap-cell">신규(건)</th>' : ''}
                   <th class="nowrap-cell">예상 고장</th>
                   <th class="nowrap-cell">${bandName} 하한~상한</th>
                   <th class="nowrap-cell">누적 고장</th>
@@ -1032,8 +1033,12 @@ function renderForecastStep(body) {
                 ${fc.monthly.map(m => {
                   const rngF = localState.intervalType === 'plugin' ? m.failures_Plugin
                     : localState.intervalType === 'expected_ci' ? m.failures_CI : m.failures_PI;
+                  const splitCols = (fc.totalFutureFailures || 0) > 0
+                    ? `<td class="nowrap-cell">${fmtNum(m.existingFailures ?? m.failures, 1)}</td><td class="nowrap-cell">${fmtNum(m.futureFailures ?? 0, 1)}</td>`
+                    : '';
                   return `<tr>
                     <td class="nowrap-cell"><strong>${escHtml(m.calendarLabel || `${m.month}개월`)}</strong></td>
+                    ${splitCols}
                     <td class="nowrap-cell">${fmtNum(m.failures, 1)}건</td>
                     <td class="nowrap-cell">${fmtInt(rngF[0])} ~ ${fmtInt(rngF[1])}건</td>
                     <td class="nowrap-cell">${fmtNum(m.cumulativeFailures, 1)}건</td>

@@ -796,6 +796,28 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
   const aicc = computeAICc(llFull, kParams, nTotalAll);
   const bic = computeBIC(llFull, kParams, nTotalAll);
 
+  // 표준화 잔차 진단 (정확 고장 시점 기준: Weibull/Exp=SEV 잔차, Lognormal=표준정규 잔차)
+  const residPoints = [];
+  let maxAbsResid = 0;
+  let outlierCount = 0;
+  for (const g of groups) {
+    let locG = c0Hat;
+    for (let j = 0; j < p; j++) locG += cHat[j] * g.zVals[j];
+    const predScale = Math.exp(locG);
+    const label = g.rawStresses.join(' / ');
+    for (const t of g.failures) {
+      if (!Number.isFinite(t) || t <= 0) continue;
+      const stdResid = isWeibFam ? shapeHat * (Math.log(t) - locG) : (Math.log(t) - locG) / shapeHat;
+      if (!Number.isFinite(stdResid)) continue;
+      const isOutlier = isWeibFam
+        ? (stdResid < -5.0 || stdResid > 3.0 || Math.abs(stdResid + 0.5772) > 3.5)
+        : Math.abs(stdResid) > 3.0;
+      if (isOutlier) outlierCount++;
+      maxAbsResid = Math.max(maxAbsResid, Math.abs(stdResid));
+      residPoints.push({ label, time: t, predictedScale: predScale, stdResid, isOutlier });
+    }
+  }
+
   return {
     distribution,
     stressSpecs,
@@ -811,6 +833,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     EaCI: firstThermal ? [firstThermal.lower, firstThermal.upper] : [null, null],
     stressParameters,
     significance: { factorTests, parallelism, lackOfFit },
+    residuals: { points: residPoints, outlierCount, maxAbsResid },
     probPlotGroups,
     covStd,
     covOrig,
@@ -833,6 +856,45 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     groups,
     // 표준화 정보 (재예측/차트용)
     scaling: { xMeans, xScales, c0: c0Hat, cCoefs: cHat },
+  };
+}
+
+/**
+ * 적합된 ALT 모델에서 임의 스트레스 조건의 수명·가속계수·고장확률 즉시 예측 (What-if)
+ */
+export function predictALTCondition(altResult, stressValues, evalTime = null) {
+  if (!altResult || !Array.isArray(altResult.stressSpecs) || !Array.isArray(stressValues)) return null;
+  const specs = altResult.stressSpecs;
+  if (stressValues.length !== specs.length) return null;
+  let loc = altResult.a0;
+  for (let j = 0; j < specs.length; j++) {
+    const val = Number(stressValues[j]);
+    if (!Number.isFinite(val)) return null;
+    const xVal = transformStressValue(val, specs[j].type);
+    if (!Number.isFinite(xVal)) return null;
+    loc += altResult.aCoefs[j] * xVal;
+  }
+  const scale = Math.exp(loc);
+  const isWeibFam = altResult.distribution === 'weibull' || altResult.distribution === 'exponential';
+  const shape = altResult.shape;
+  const qFn = (prob) => isWeibFam ? Weibull.quantile(prob, scale, shape) : Lognormal.quantile(prob, loc, shape);
+  const cdfFn = (t) => (t <= 0 ? 0 : (isWeibFam ? Weibull.cdf(t, scale, shape) : Lognormal.cdf(t, loc, shape)));
+  const afVsUse = altResult.useCondition && Number.isFinite(altResult.useCondition.locationLog)
+    ? Math.exp(altResult.useCondition.locationLog - loc)
+    : null;
+  const tEval = Number(evalTime);
+  const hasEval = Number.isFinite(tEval) && tEval > 0;
+  const fAtT = hasEval ? cdfFn(tEval) : null;
+  return {
+    stressValues: stressValues.map(Number),
+    locationLog: loc,
+    scale,
+    afVsUse,
+    b10: qFn(0.1),
+    b50: qFn(0.5),
+    evalTime: hasEval ? tEval : null,
+    fAtT,
+    rAtT: fAtT !== null ? 1 - fAtT : null,
   };
 }
 

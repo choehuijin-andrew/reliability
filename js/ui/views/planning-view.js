@@ -1201,6 +1201,26 @@ function renderABTest(body, ctx) {
           ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%)보다 유의하게 높습니다 (${fmtPEq(r.pValue)}).`
           : `불량률 차이(${(r.diff * 100).toFixed(2)}%p)는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (${fmtPEq(r.pValue)}).`;
         const formulaHtml = formulaStep('2-표본 불량률 Z-검정 & Fisher 초기하 정확 검정', `Z = \\frac{\\hat{p}_2 - \\hat{p}_1}{\\sqrt{\\hat{p}(1-\\hat{p})(\\frac{1}{n_1}+\\frac{1}{n_2})}}, \\quad \\hat{p} = \\frac{x_1+x_2}{n_1+n_2}`);
+        const powerLine = (!r.significant && Number.isFinite(r.observedPower))
+          ? `현재 표본의 검정력(차이를 잡아낼 힘)은 약 ${(r.observedPower * 100).toFixed(0)}%입니다.${r.nPerGroupFor80 ? ` 이 정도 차이를 확실히 입증(80% 검정력)하려면 그룹당 약 ${fmtInt(r.nPerGroupFor80)}개 이상이 필요합니다.` : ''}`
+          : '';
+        const abRisks = [r.methodUsed === 'fisher_exact'
+          ? { level: 'info', title: '소표본 정확 검정 적용', detail: `최소 기대빈도(${r.minExpected.toFixed(2)})가 5 미만이므로 대표본 근사 대신 Fisher's Exact p-value를 주 판정 기준으로 사용했습니다.` }
+          : { level: 'ok', title: '대표본 근사 조건 충족', detail: `최소 기대빈도(${r.minExpected.toFixed(2)}) ≥ 5로 Wald Z와 Fisher's Exact 결과가 일관됩니다.` }];
+        if (!r.significant && Number.isFinite(r.observedPower) && r.observedPower < 0.8) {
+          abRisks.push({
+            level: 'warning',
+            title: `표본 부족 가능성 — 검정력 ${(r.observedPower * 100).toFixed(0)}%`,
+            detail: r.nPerGroupFor80
+              ? `80% 검정력으로 현재 수준 차이를 검증하려면 그룹당 약 ${fmtInt(r.nPerGroupFor80)}개 이상을 권장합니다.`
+              : '표본을 늘리면 실제 개선 여부를 더 확실히 판정할 수 있습니다.',
+          });
+        }
+        const abImplications = [
+          `차이(B−A) = ${(r.diff * 100).toFixed(2)}%p (Newcombe-Wilson ${confPct}% Score CI: ${(r.diffCI[0] * 100).toFixed(2)}%p ~ ${(r.diffCI[1] * 100).toFixed(2)}%p).`,
+          `Fisher's Exact 양측 ${fmtPEq(r.pFisher)} / Wald Z = ${r.zStat.toFixed(3)} (${fmtPEq(r.pWald)}). 최소 기대빈도 = ${r.minExpected.toFixed(2)}.`,
+          ...(powerLine ? [powerLine] : []),
+        ];
         resEl.innerHTML = `
           <div class="glass-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
@@ -1215,13 +1235,8 @@ function renderABTest(body, ctx) {
             ])}
             ${renderInsightCard({
               headline,
-              implications: [
-                `차이(B−A) = ${(r.diff * 100).toFixed(2)}%p (${confPct}% CI: ${(r.diffCI[0] * 100).toFixed(2)}%p ~ ${(r.diffCI[1] * 100).toFixed(2)}%p).`,
-                `Fisher's Exact 양측 ${fmtPEq(r.pFisher)} / Wald Z = ${r.zStat.toFixed(3)} (${fmtPEq(r.pWald)}). 최소 기대빈도 = ${r.minExpected.toFixed(2)}.`,
-              ],
-              risks: [r.methodUsed === 'fisher_exact'
-                ? { level: 'info', title: '소표본 정확 검정 적용', detail: `최소 기대빈도(${r.minExpected.toFixed(2)})가 5 미만이므로 대표본 근사 대신 Fisher's Exact p-value를 주 판정 기준으로 사용했습니다.` }
-                : { level: 'ok', title: '대표본 근사 조건 충족', detail: `최소 기대빈도(${r.minExpected.toFixed(2)}) ≥ 5로 Wald Z와 Fisher's Exact 결과가 일관됩니다.` }],
+              implications: abImplications,
+              risks: abRisks,
               reportText: `[A/B 불량률 유의성 검정] ${headline} | A=${r.x1}/${r.n1} (${(r.p1 * 100).toFixed(2)}%), B=${r.x2}/${r.n2} (${(r.p2 * 100).toFixed(2)}%), ${fmtPEq(r.pFisher, 'Fisher p')}, ${fmtPEq(r.pWald, 'Wald p')}`,
             }, 'ab-prop')}
             <div class="table-wrapper" style="margin-top:0.8rem">

@@ -1073,6 +1073,20 @@ export function explainGroupComparison(compResult, unit = '시간') {
     }
   }
 
+  if (compResult.parallelismLRT?.available) {
+    const pr = compResult.parallelismLRT;
+    const pPrTxt = pr.pValue < 0.0001 ? 'p < 0.0001' : `p = ${pr.pValue.toFixed(4)}`;
+    if (pr.parallel) {
+      implications.push(`고장 메커니즘(형상모수 ${pr.shapeSymbol}) 동일 확인 (${pPrTxt}, 공통 ${pr.shapeSymbol} = ${pr.commonShape.toFixed(3)}) → 그룹 간 수명 차이(위치)를 직접 비교하기에 적합합니다.`);
+    } else {
+      risks.push({
+        level: 'warning',
+        title: `그룹 간 형상모수(${pr.shapeSymbol}) 차이 감지`,
+        detail: `평행성 LRT ${pPrTxt}. 단순 수명 연장 외에 고장 메커니즘 자체가 달라졌을 가능성이 있습니다.`,
+      });
+    }
+  }
+
   for (const g of compResult.groups) {
     const b10 = g.result.bxLife?.B10;
     implications.push(
@@ -1333,6 +1347,18 @@ export function explainDestructiveDegradation(res, unit = '시간') {
       title: '임계값 도달 불가 / 수명 미산출',
       detail: '현재 시간 변환 경로(예: ln(t+1))에서는 사용 조건 임계값 도달 시점이 수치 범위 밖이거나 이미 t=0에서 이탈했습니다. 선형(t)·확산(√t) 경로와 AICc를 비교하세요.',
     });
+  }
+  if (res.lofTest?.available) {
+    const pLofTxt = res.lofTest.pValue < 0.0001 ? 'p < 0.0001' : `p = ${res.lofTest.pValue.toFixed(4)}`;
+    if (res.lofTest.significant) {
+      risks.push({
+        level: 'warning',
+        title: `경로 모양 부적합 의심 (순수오차 LOF ${pLofTxt})`,
+        detail: '측정 산포가 큰 게 아니라 선택한 시간 곡선 모양이 실제 데이터 꺾임과 맞지 않을 수 있습니다. 경로 비교표에서 AICc 1위 모델로 바꿔 보세요.',
+      });
+    } else {
+      implications.push(`경로 적합도(Pure Error LOF): F = ${res.lofTest.fStat.toFixed(2)}, ${pLofTxt} → 선택한 시간 곡선 모양이 반복 측정 오차 대비 타당합니다.`);
+    }
   }
   if (res.r2 < 0.7) {
     risks.push({

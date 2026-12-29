@@ -8,7 +8,7 @@
  */
 
 import { CONSTANTS } from '../core/constants.js';
-import { binomialCDF, chi2PPF, logGamma, normalSF, normalPPF, regularizedBeta } from '../core/special-math.js';
+import { binomialCDF, chi2PPF, logGamma, normalCDF, normalSF, normalPPF, regularizedBeta } from '../core/special-math.js';
 import { brentq } from '../core/optimizer.js';
 
 const MAX_N = CONSTANTS.MAX_SAMPLE_SEARCH;
@@ -632,8 +632,38 @@ export function compareTwoProportions({ x1, n1, x2, n2, confidence = 0.95 }) {
   const useFisher = minExpected < 5;
   const pValue = useFisher ? pFisher : pWald;
   const zCrit = normalPPF((1 + confidence) / 2);
-  const seDiff = Math.sqrt(Math.max(0, (p1 * (1 - p1)) / m1 + (p2 * (1 - p2)) / m2));
-  const diffCI = [diff - zCrit * seDiff, diff + zCrit * seDiff];
+  // Newcombe-Wilson (1998, Method 10) Score CI — 무불량(0/n vs 0/n)에서도 [0,0] 붕괴 방지
+  const wilsonCI = (x, n) => {
+    const p = x / n;
+    const z2 = zCrit * zCrit;
+    const denom = 1 + z2 / n;
+    const center = (p + z2 / (2 * n)) / denom;
+    const half = (zCrit * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / denom;
+    return [Math.max(0, center - half), Math.min(1, center + half)];
+  };
+  const [l1, u1] = wilsonCI(c1, m1);
+  const [l2, u2] = wilsonCI(c2, m2);
+  const diffCI = [
+    Math.max(-1, diff - Math.hypot(p2 - l2, u1 - p1)),
+    Math.min(1, diff + Math.hypot(u2 - p2, p1 - l1)),
+  ];
+
+  // 사후 검정력(Observed Power) 및 80% 검정력 필요 시료수(n_80, 그룹당)
+  let observedPower = null;
+  let nPerGroupFor80 = null;
+  if (Math.abs(diff) > 1e-9) {
+    const seAlt = Math.sqrt(Math.max(0, (p1 * (1 - p1)) / m1 + (p2 * (1 - p2)) / m2));
+    observedPower = seAlt > 0
+      ? Math.max(0, Math.min(1, normalCDF((Math.abs(diff) - zCrit * sePool) / seAlt)))
+      : (pValue < (1 - confidence) ? 1 : 0);
+    const zBeta = normalPPF(0.8);
+    const pBar = 0.5 * (p1 + p2);
+    const term1 = zCrit * Math.sqrt(2 * pBar * (1 - pBar));
+    const term2 = zBeta * Math.sqrt(Math.max(0, p1 * (1 - p1) + p2 * (1 - p2)));
+    const rawN = Math.ceil(((term1 + term2) / Math.abs(diff)) ** 2);
+    nPerGroupFor80 = Number.isFinite(rawN) ? Math.min(1e7, Math.max(1, rawN)) : null;
+  }
+
   const relRisk = p1 > 0 ? p2 / p1 : null;
   const reductionPct = p1 > 0 ? ((p1 - p2) / p1) * 100 : null;
   const alpha = 1 - confidence;
@@ -642,7 +672,8 @@ export function compareTwoProportions({ x1, n1, x2, n2, confidence = 0.95 }) {
 
   return {
     x1: c1, n1: m1, x2: c2, n2: m2,
-    p1, p2, diff, diffCI,
+    p1, p2, diff, diffCI, diffCIMethod: 'newcombe_wilson',
+    observedPower, nPerGroupFor80,
     relRisk, reductionPct,
     zStat, pWald, pFisher,
     pValue, methodUsed: useFisher ? 'fisher_exact' : 'wald_z',

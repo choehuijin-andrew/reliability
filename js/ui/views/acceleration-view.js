@@ -13,7 +13,7 @@ import {
   REFERENCE_DATA,
   verifyReference,
 } from '../../engines/acceleration.js';
-import { fitALT, compareALTDistributions } from '../../engines/alt-analysis.js';
+import { fitALT, compareALTDistributions, predictALTCondition } from '../../engines/alt-analysis.js';
 import { parseTabularText, parseNumericCell, normalizeEventCode } from '../../core/parser.js';
 import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js';
 import {
@@ -1777,6 +1777,14 @@ function renderALTAnalysis(body, ctx) {
           <h4 class="chart-title">② 형상모수 평행성 검정 &amp; ③ 가속 모델 Lack-of-Fit</h4>
           ${parHtml}
           ${lofHtml}
+          ${result.residuals?.points?.length > 0 ? `
+          <details class="accordion-details" id="alt-resid-diag" style="margin-top:0.75rem">
+            <summary class="accordion-summary">${result.residuals.outlierCount > 0 ? `⚠ 표준화 잔차 진단 (이상치 의심 ${result.residuals.outlierCount}건 확인)` : `✓ 표준화 잔차 진단 (이상치 의심 0건 · 양호, 총 ${result.residuals.points.length}점)`}</summary>
+            <div class="accordion-content">
+              <p class="muted-text" style="font-size:0.75rem;margin:0 0 0.45rem">예측 수명 대비 각 고장점이 크게 벗어나는지 확인합니다. 삼각형 빨간 점은 이상치 의심 데이터입니다.</p>
+              <div class="chart-container" style="height:220px"><canvas id="alt-resid-chart"></canvas></div>
+            </div>
+          </details>` : ''}
         </div>
         <div class="seg-pane" data-pane="plot">
           <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
@@ -1784,6 +1792,51 @@ function renderALTAnalysis(body, ctx) {
             ${helpTooltip('각 스트레스 수준별 실측점과 직선 가속식, 사용 조건 외삽 삼각형을 보여줍니다. 고스트레스 점들이 직선에서 크게 벗어나 꺾이면 Lack-of-Fit 경고와 함께 확인하세요.')}
           </h4>
           <div class="chart-container" style="height:290px"><canvas id="alt-plot-chart"></canvas></div>
+          ${result.useCondition ? `
+          <div class="grid-2" style="margin-top:0.9rem">
+            <div>
+              <h4 class="chart-title">사용 조건 수명 분위수 (${escHtml(altUnitShort)})</h4>
+              <div class="table-wrapper">
+                <table class="compact-ci-table">
+                  <thead><tr><th>지표</th><th>추정 수명</th><th>${Math.round(result.confidence * 100)}% 신뢰구간</th></tr></thead>
+                  <tbody>${['B1', 'B5', 'B10', 'B50'].map(k => {
+                    const q = result.useCondition.bxLife?.[k];
+                    if (!q) return '';
+                    return `<tr><td class="nowrap-cell"><strong>${k}</strong></td><td class="nowrap-cell">${fmtInt(q.estimate)}</td><td class="nowrap-cell">${q.lower !== null ? fmtCI(q.lower, q.upper, 0) : '—'}</td></tr>`;
+                  }).join('')}</tbody>
+                </table>
+              </div>
+            </div>
+            <div>
+              <h4 class="chart-title">시험 조건별 가속계수 (AF)</h4>
+              <div class="table-wrapper">
+                <table class="compact-ci-table">
+                  <thead><tr><th>스트레스 수준</th><th>특성수명</th><th>AF (vs 사용조건)</th></tr></thead>
+                  <tbody>${(result.useCondition.groupAFs || []).map(g => `<tr>
+                    <td class="nowrap-cell">${escHtml(g.rawStresses.join(' / '))}</td>
+                    <td class="nowrap-cell">${fmtInt(g.scale)} ${escHtml(altUnitShort)}</td>
+                    <td class="nowrap-cell"><strong>${fmtNum(g.af, 2)}×</strong></td>
+                  </tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <details class="accordion-details" id="alt-whatif-acc" style="margin-top:0.85rem">
+            <summary class="accordion-summary">간편 What-if 예측기 (임의 스트레스 조건 · 시점별 고장률 즉시 조회)</summary>
+            <div class="accordion-content">
+              <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end">
+                ${result.stressSpecs.map((sp, i) => `
+                  <label style="font-size:0.78rem;display:flex;flex-direction:column;gap:0.2rem">${escHtml(sp.name)}
+                    <input type="number" class="js-alt-wi-s" data-idx="${i}" value="${sp.useVal}" step="any" inputmode="decimal" style="width:92px;height:32px">
+                  </label>`).join('')}
+                <label style="font-size:0.78rem;display:flex;flex-direction:column;gap:0.2rem">확인 시점 (${escHtml(altUnitShort)})
+                  <input type="number" id="alt-wi-t" value="${b10?.estimate > 0 ? Math.max(1, Math.round(b10.estimate)) : 1000}" min="0.1" step="any" inputmode="decimal" style="width:110px;height:32px">
+                </label>
+                <button type="button" id="alt-wi-calc" class="btn btn-secondary btn-xs" style="height:32px">계산</button>
+              </div>
+              <div id="alt-wi-out" class="muted-text" style="font-size:0.82rem;margin-top:0.6rem">조건을 입력하고 계산을 누르면 AF, B10, F(t)를 즉시 보여줍니다.</div>
+            </div>
+          </details>` : ''}
         </div>
         <div class="seg-pane" data-pane="formula">
           <div class="formula-section">${formulaHtml}</div>
@@ -1830,6 +1883,34 @@ function renderALTAnalysis(body, ctx) {
       resEl.querySelector('#alt-prob-use')?.addEventListener('change', (ev) => {
         localState.altShowUseLine = Boolean(ev.target.checked);
         redrawAltProb();
+      });
+      resEl.querySelector('#alt-resid-diag')?.addEventListener('toggle', (ev) => {
+        if (!ev.target.open || !result.residuals?.points?.length) return;
+        const pts = result.residuals.points.map(pt => ({
+          x: Math.log(Math.max(1e-12, pt.predictedScale)),
+          y: pt.stdResid,
+          label: `${pt.label} (t=${fmtNum(pt.time, 1)})`,
+          isOutlier: pt.isOutlier,
+        }));
+        Charts.drawResidualPlot('alt-resid-chart', pts, {
+          xLabel: `예측 위치모수 (${result.distribution === 'lognormal' ? 'μ' : 'ln η'})`,
+          yLabel: '표준화 잔차',
+          bound: 3,
+        });
+      });
+      const calcAltWhatIf = () => {
+        const out = resEl.querySelector('#alt-wi-out');
+        if (!out) return;
+        const sVals = Array.from(resEl.querySelectorAll('.js-alt-wi-s')).map(el => parseFloat(el.value));
+        const tVal = parseFloat(resEl.querySelector('#alt-wi-t')?.value);
+        const pred = predictALTCondition(result, sVals, tVal);
+        if (!pred) { out.textContent = '유효한 스트레스 값을 입력해 주세요.'; return; }
+        const fTxt = pred.fAtT !== null ? ` · F(${fmtInt(pred.evalTime)}${altUnitShort}) = <strong>${(pred.fAtT * 100).toFixed(2)}%</strong> (R=${(pred.rAtT * 100).toFixed(2)}%)` : '';
+        out.innerHTML = `AF(vs 사용조건): <strong>${pred.afVsUse !== null ? `${fmtNum(pred.afVsUse, 2)}×` : '—'}</strong> · B10: <strong>${fmtInt(pred.b10)} ${escHtml(altUnitShort)}</strong> · B50: <strong>${fmtInt(pred.b50)} ${escHtml(altUnitShort)}</strong>${fTxt}`;
+      };
+      resEl.querySelector('#alt-wi-calc')?.addEventListener('click', calcAltWhatIf);
+      resEl.querySelector('#alt-whatif-acc')?.addEventListener('toggle', (ev) => {
+        if (ev.target.open) calcAltWhatIf();
       });
       resEl.querySelectorAll('#alt-gate-bar .alt-gate-item').forEach(card => {
         card.addEventListener('click', (ev) => {

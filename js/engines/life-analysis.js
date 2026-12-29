@@ -1205,6 +1205,7 @@ export function compareGroups(groupRowsMap, options = {}) {
 
   // K그룹 전체 동질성 Omnibus LRT (H0: 모든 그룹 동일 모수 vs H1: 각 그룹 개별 모수)
   let overallLrt = null;
+  let parallelismLRT = { available: false, reason: '동일 분포(Weibull/Lognormal) 선택 시 검정 가능' };
   if (sameDistribution && groups.length >= 2) {
     try {
       const sharedDist = uniqueDists[0];
@@ -1225,6 +1226,56 @@ export function compareGroups(groupRowsMap, options = {}) {
         const df = (groups.length - 1) * pPerGroup;
         const pValue = Math.max(0, Math.min(1, 1 - chi2CDF(stat, df)));
         overallLrt = { stat, df, pValue, significant: pValue < (1 - confidence), llPooled: llPooledAll, llSeparate: llSepAll };
+      }
+
+      // 형상모수 평행성 LRT (H0: β_1=...=β_K 또는 σ_1=...=σ_K) & 공통 형상 하 위치 동일성 LRT
+      if (sharedDist === 'weibull' || sharedDist === 'lognormal') {
+        const normGroups = groups.map(g => g.result.dataSummary?.normalizedObs || []);
+        const initShape = sharedDist === 'weibull'
+          ? (pooledAll.params.beta || 1.5)
+          : (pooledAll.params.sigma || 0.5);
+        const initLocs = groups.map(g => sharedDist === 'weibull'
+          ? Math.log(Math.max(1e-12, g.result.params.alpha))
+          : g.result.params.mu);
+        const obj = (th) => {
+          const lnSh = th[0];
+          if (lnSh < -6 || lnSh > 6) return 1e30;
+          const sh = Math.exp(lnSh);
+          let nll = 0;
+          for (let gi = 0; gi < normGroups.length; gi++) {
+            const loc = th[1 + gi];
+            if (!Number.isFinite(loc) || Math.abs(loc) > 40) return 1e30;
+            const llG = sharedDist === 'weibull'
+              ? Weibull.logLikelihood(normGroups[gi], Math.exp(loc), sh)
+              : Lognormal.logLikelihood(normGroups[gi], loc, sh);
+            if (!Number.isFinite(llG)) return 1e30;
+            nll -= llG;
+          }
+          return nll;
+        };
+        const parOpt = multiStartMinimize(obj, [[Math.log(Math.max(0.05, initShape)), ...initLocs]], {
+          maxIter: 250,
+          nmMaxIter: Math.min(5000, 1600 + 600 * groups.length),
+        });
+        if (parOpt && Number.isFinite(parOpt.fval) && parOpt.fval < 1e20) {
+          const llCommon = -parOpt.fval;
+          const commonShape = Math.exp(parOpt.x[0]);
+          const dfPar = groups.length - 1;
+          const statPar = Math.max(0, 2 * (llSepAll - llCommon));
+          const pPar = Math.max(0, Math.min(1, 1 - chi2CDF(statPar, dfPar)));
+          const statScale = Math.max(0, 2 * (llCommon - llPooledAll));
+          const pScale = Math.max(0, Math.min(1, 1 - chi2CDF(statScale, dfPar)));
+          parallelismLRT = {
+            available: true,
+            shapeSymbol: sharedDist === 'weibull' ? 'β' : 'σ',
+            commonShape,
+            stat: statPar,
+            df: dfPar,
+            pValue: pPar,
+            parallel: pPar >= 0.05,
+            scaleLRT: { stat: statScale, df: dfPar, pValue: pScale, different: pScale < (1 - confidence) },
+          };
+        }
       }
     } catch {
       overallLrt = null;
@@ -1262,6 +1313,7 @@ export function compareGroups(groupRowsMap, options = {}) {
     sameDistribution,
     groupDistributions,
     overallLrt,
+    parallelismLRT,
     nonParametric,
     significantPairCount,
     confidence,
@@ -1274,6 +1326,55 @@ export function compareGroups(groupRowsMap, options = {}) {
     b10RatioCI,
     ratioSignificant,
   };
+}
+
+/**
+ * 단일 표본 소표본 영향점 진단 (Leave-One-Out ΔB10)
+ * - 고장 수 4~30건, Weibull/Lognormal일 때 개별 고장 행 제거 시 B10이 ±25% 이상 변동하는 민감 데이터 탐색
+ */
+export function computeInfluenceB10(rows, baseResult, options = {}) {
+  const b10Base = baseResult?.bxLife?.B10?.estimate;
+  const dist = baseResult?.distribution;
+  const nFail = baseResult?.dataSummary?.nFailures ?? 0;
+  if (!Number.isFinite(b10Base) || b10Base <= 0 || !['weibull', 'lognormal'].includes(dist)) {
+    return { checked: false, items: [], hasSensitive: false };
+  }
+  if (!Array.isArray(rows) || nFail < 4 || nFail > 30 || rows.length > 40) {
+    return { checked: false, items: [], hasSensitive: false };
+  }
+  const items = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || (row.type !== 'exact' && row.event !== 'F')) continue;
+    if ((Number(row.count) || 1) !== 1) continue;
+    const sub = rows.filter((_, idx) => idx !== i);
+    try {
+      const fit = analyze(sub, {
+        distribution: dist,
+        estimationMethod: options.estimationMethod || baseResult.estimationMethod || 'mle',
+        includeMixture: false,
+        includeWeibull3P: false,
+        computeProfileLR: false,
+        generatePlots: false,
+      });
+      const b10Sub = fit?.bxLife?.B10?.estimate;
+      if (!Number.isFinite(b10Sub) || b10Sub <= 0) continue;
+      const deltaPct = ((b10Sub - b10Base) / b10Base) * 100;
+      if (Math.abs(deltaPct) >= 25) {
+        items.push({
+          rowNo: i + 1,
+          time: row.time ?? row.start,
+          b10Without: b10Sub,
+          deltaPct,
+        });
+      }
+    } catch {
+      // 제외 후 수렴 실패 시 무시
+    }
+  }
+  items.sort((a, b) => Math.abs(b.deltaPct) - Math.abs(a.deltaPct));
+  const top = items.slice(0, 3);
+  return { checked: true, items: top, hasSensitive: top.length > 0 };
 }
 
 /**
