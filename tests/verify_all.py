@@ -1446,6 +1446,23 @@ def main():
           ddl["available"] is True and abs(ddl["fStat"] - f_py) < 1e-4 and abs(ddl["pValue"] - p_py) < 1e-4 and ddl["significant"] is True,
           f"js={ddl}, py=(F={f_py}, p={p_py})")
 
+    # ── Group 18: v3.7.1 AQL AOQ / AOQL cross-verification ──
+    v371 = js["v371"]
+    res_aoq = minimize_scalar(
+        lambda p: -(float(stats.binom.cdf(2, 50, p)) * p * ((1500.0 - 50.0) / 1500.0)),
+        bounds=(0.0, 0.3), method="bounded", options={"xatol": 1e-9},
+    )
+    py_p_aoql = float(res_aoq.x)
+    py_aoql = float(-res_aoq.fun)
+    aoq_std = v371["aoqStd"]
+    aoq_full = v371["aoqFull"]
+    check("AOQ/AOQL(n=50, c=2, N=1500) matches SciPy (< 1e-6)",
+          abs(aoq_std["aoql"] - py_aoql) < 1e-6 and abs(aoq_std["pAtAoql"] - py_p_aoql) < 1e-5,
+          f"js=({aoq_std['aoql']}, {aoq_std['pAtAoql']}), py=({py_aoql}, {py_p_aoql})")
+    check("AOQ/AOQL full inspection (n=10, c=0, N=10) equals 0",
+          aoq_full["aoql"] == 0.0 and aoq_full["finiteFactor"] == 0.0,
+          f"aoqFull={aoq_full}")
+
     print(f"\n==========================================")
     print(f"TOTAL: {PASS_COUNT} PASSED, {FAIL_COUNT} FAILED")
     print(f"==========================================")

@@ -215,6 +215,84 @@ export function generateOCCurve(n, c, maxP = 0.5, points = 100) {
 }
 
 /**
+ * AOQ (Average Outgoing Quality) 곡선 및 AOQL (최대 평균 유출 불량률) 산출
+ * - 불합격 로트 전수 선별 및 불량품 양품 교체(Rectifying Inspection) 전제
+ * - 유한 로트 보정: AOQ(p) = Pa(p) * p * ((N - n) / N)
+ */
+export function calculateAOQCurve(n, c, lotSize = null, maxP = null, points = 120) {
+  const nVal = Number(n);
+  const cVal = Number(c);
+  const hasLot = Number.isFinite(lotSize) && lotSize > 0;
+  const finiteFactor = hasLot ? Math.max(0, (lotSize - nVal) / lotSize) : 1;
+  const aoqFn = (p) => binomialCDF(cVal, nVal, p) * p * finiteFactor;
+
+  let aoql = 0;
+  let pAtAoql = 0;
+  if (finiteFactor > 0 && nVal > 0) {
+    const gridN = 500;
+    let bestIdx = 0;
+    let bestVal = -1;
+    for (let i = 0; i <= gridN; i++) {
+      const p = i / gridN;
+      const v = aoqFn(p);
+      if (v > bestVal) {
+        bestVal = v;
+        bestIdx = i;
+      }
+    }
+    // 황금분할 탐색으로 피크 정밀화
+    let a = Math.max(0, (bestIdx - 1) / gridN);
+    let b = Math.min(1, (bestIdx + 1) / gridN);
+    const phi = (Math.sqrt(5) - 1) / 2;
+    let x1 = b - phi * (b - a);
+    let x2 = a + phi * (b - a);
+    let f1 = aoqFn(x1);
+    let f2 = aoqFn(x2);
+    for (let iter = 0; iter < 40; iter++) {
+      if (f1 < f2) {
+        a = x1; x1 = x2; f1 = f2;
+        x2 = a + phi * (b - a); f2 = aoqFn(x2);
+      } else {
+        b = x2; x2 = x1; f2 = f1;
+        x1 = b - phi * (b - a); f1 = aoqFn(x1);
+      }
+    }
+    pAtAoql = 0.5 * (a + b);
+    aoql = aoqFn(pAtAoql);
+  }
+
+  let effMaxP = maxP;
+  if (!Number.isFinite(effMaxP) || effMaxP <= 0) {
+    let ltpdRef = 0;
+    try {
+      ltpdRef = (nVal > 0 && cVal >= 0 && cVal < nVal) ? (findLTPDForNC(nVal, cVal, 0.05) / 100) : 0;
+    } catch {
+      ltpdRef = 0;
+    }
+    effMaxP = Math.min(1, Math.max(0.05, pAtAoql * 3.5, ltpdRef * 1.2));
+  }
+
+  const curve = [];
+  for (let i = 0; i <= points; i++) {
+    const p = (effMaxP * i) / points;
+    const pa = binomialCDF(cVal, nVal, p);
+    curve.push({ p, pa, aoq: pa * p * finiteFactor });
+  }
+
+  return {
+    n: nVal,
+    c: cVal,
+    lotSize: hasLot ? lotSize : null,
+    finiteFactor,
+    aoql,
+    aoqlPct: aoql * 100,
+    pAtAoql,
+    pAtAoqlPct: pAtAoql * 100,
+    curve,
+  };
+}
+
+/**
  * n-c 매트릭스 생성
  */
 export function generateNCMatrix(confidence, reliability, maxC = 5) {

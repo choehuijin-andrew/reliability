@@ -665,67 +665,7 @@ export function analyze(dataRows, options = {}) {
     plotData = buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds, ciSided);
 
     const mr = computeMedianRanks(obs);
-    const pp = getProbPlotCoords(selectedFit.dist, mr.times, mr.fValues);
-    if (pp.x.length >= 2) {
-      const xMin = Math.min(...pp.x) - 0.3;
-      const xMax = Math.max(...pp.x) + 0.3;
-      let xLine, yLine, xLabel, yLabel;
-      xLine = Array.from({ length: 50 }, (_, i) => xMin + ((xMax - xMin) * i) / 49);
-      if (selectedFit.dist === 'weibull') {
-        const { alpha, beta } = selectedFit.params;
-        yLine = xLine.map(x => beta * (x - Math.log(alpha)));
-        xLabel = 'ln(t)'; yLabel = 'ln(-ln(1-F))';
-      } else if (selectedFit.dist === 'weibull3p') {
-        const { gamma, alpha } = selectedFit.params;
-        const tMaxPlot = Math.exp(xMax);
-        const xMin3P = Math.max(xMin, Math.log(gamma + Math.max(alpha * 1e-4, (tMaxPlot - gamma) * 1e-3)));
-        const validX = [];
-        const validY = [];
-        for (let i = 0; i < 60; i++) {
-          const xv = xMin3P + ((xMax - xMin3P) * i) / 59;
-          const f = selectedFit.cdfFn(Math.exp(xv));
-          if (f >= 1e-4 && f <= 1 - 1e-6) {
-            validX.push(xv);
-            validY.push(Math.log(-Math.log1p(-f)));
-          }
-        }
-        xLine = validX.length >= 2 ? validX : xLine;
-        yLine = validY.length >= 2 ? validY : xLine.map(x => {
-          const f = Math.max(1e-4, Math.min(1 - 1e-6, selectedFit.cdfFn(Math.exp(x))));
-          return Math.log(-Math.log1p(-f));
-        });
-        xLabel = 'ln(t)'; yLabel = 'ln(-ln(1-F))';
-      } else if (selectedFit.dist === 'lognormal') {
-        const { mu, sigma } = selectedFit.params;
-        yLine = xLine.map(x => (x - mu) / sigma);
-        xLabel = 'ln(t)'; yLabel = 'Φ⁻¹(F)';
-      } else if (selectedFit.dist === 'normal') {
-        const { mu, sigma } = selectedFit.params;
-        yLine = xLine.map(x => (x - mu) / sigma);
-        xLabel = '시간 (t)'; yLabel = 'Φ⁻¹(F)';
-      } else if (selectedFit.dist === 'exponential') {
-        const { lambda } = selectedFit.params;
-        yLine = xLine.map(x => lambda * x);
-        xLabel = '시간 (t)'; yLabel = '-ln(1-F)';
-      } else {
-        yLine = xLine.map(x => {
-          const t = Math.exp(x);
-          const f = Math.max(1e-12, Math.min(1 - 1e-12, selectedFit.cdfFn(t)));
-          return Math.log(-Math.log1p(-f));
-        });
-        xLabel = 'ln(t)'; yLabel = 'ln(-ln(1-F))';
-      }
-      probPlot = {
-        xPts: pp.x,
-        yPts: pp.y,
-        rawTimes: mr.times,
-        rawF: mr.fValues,
-        xLine,
-        yLine,
-        xLabel,
-        yLabel,
-      };
-    }
+    probPlot = buildProbPlotForDist(selectedFit.dist, selectedFit.params, mr, selectedFit.cdfFn);
   }
 
   const isCompleteData = nRight === 0 && nLeft === 0 && nInterval === 0;
@@ -767,6 +707,7 @@ export function analyze(dataRows, options = {}) {
     betaInterpretation: (selectedFit.dist === 'weibull' || selectedFit.dist === 'weibull3p') ? interpretBeta(selectedFit.params.beta) : null,
     comparison: fits.map(f => ({
       dist: f.dist,
+      params: f.params,
       aic_c: f.aic_c,
       bic: f.bic,
       ad: f.ad,
@@ -805,6 +746,102 @@ export function analyze(dataRows, options = {}) {
     ciBasis,
     mleParams: mleFit.params,
   };
+}
+
+function buildProbPlotForDist(distName, params, mr, cdfFn = null) {
+  if (!mr || !params) return null;
+  const pp = getProbPlotCoords(distName, mr.times, mr.fValues);
+  if (pp.x.length < 2) return null;
+  const xMin = Math.min(...pp.x) - 0.3;
+  const xMax = Math.max(...pp.x) + 0.3;
+  let xLine = Array.from({ length: 50 }, (_, i) => xMin + ((xMax - xMin) * i) / 49);
+  let yLine;
+  let xLabel;
+  let yLabel;
+  if (distName === 'weibull') {
+    const { alpha, beta } = params;
+    yLine = xLine.map(x => beta * (x - Math.log(alpha)));
+    xLabel = 'ln(t)'; yLabel = 'ln(-ln(1-F))';
+  } else if (distName === 'weibull3p' && typeof cdfFn === 'function') {
+    const { gamma, alpha } = params;
+    const tMaxPlot = Math.exp(xMax);
+    const xMin3P = Math.max(xMin, Math.log(gamma + Math.max(alpha * 1e-4, (tMaxPlot - gamma) * 1e-3)));
+    const validX = [];
+    const validY = [];
+    for (let i = 0; i < 60; i++) {
+      const xv = xMin3P + ((xMax - xMin3P) * i) / 59;
+      const f = cdfFn(Math.exp(xv));
+      if (f >= 1e-4 && f <= 1 - 1e-6) {
+        validX.push(xv);
+        validY.push(Math.log(-Math.log1p(-f)));
+      }
+    }
+    xLine = validX.length >= 2 ? validX : xLine;
+    yLine = validY.length >= 2 ? validY : xLine.map(x => {
+      const f = Math.max(1e-4, Math.min(1 - 1e-6, cdfFn(Math.exp(x))));
+      return Math.log(-Math.log1p(-f));
+    });
+    xLabel = 'ln(t)'; yLabel = 'ln(-ln(1-F))';
+  } else if (distName === 'lognormal') {
+    const { mu, sigma } = params;
+    yLine = xLine.map(x => (x - mu) / sigma);
+    xLabel = 'ln(t)'; yLabel = 'Φ⁻¹(F)';
+  } else if (distName === 'normal') {
+    const { mu, sigma } = params;
+    yLine = xLine.map(x => (x - mu) / sigma);
+    xLabel = '시간 (t)'; yLabel = 'Φ⁻¹(F)';
+  } else if (distName === 'exponential') {
+    const { lambda } = params;
+    yLine = xLine.map(x => lambda * x);
+    xLabel = '시간 (t)'; yLabel = '-ln(1-F)';
+  } else if (typeof cdfFn === 'function') {
+    yLine = xLine.map(x => {
+      const t = Math.exp(x);
+      const f = Math.max(1e-12, Math.min(1 - 1e-12, cdfFn(t)));
+      return Math.log(-Math.log1p(-f));
+    });
+    xLabel = 'ln(t)'; yLabel = 'ln(-ln(1-F))';
+  } else {
+    return null;
+  }
+  return {
+    xPts: pp.x,
+    yPts: pp.y,
+    rawTimes: mr.times,
+    rawF: mr.fValues,
+    xLine,
+    yLine,
+    xLabel,
+    yLabel,
+  };
+}
+
+/**
+ * 4-in-1 분포 확률지 비교 데이터 생성 (Weibull / Lognormal / Normal / Exponential)
+ * - 이미 적합된 comparison 모수를 재사용해 추가 MLE 연산 없이 즉시 반환
+ */
+export function buildFourInOneProbPlots(result) {
+  const obs = result?.dataSummary?.normalizedObs;
+  const cmp = result?.comparison;
+  if (!Array.isArray(obs) || obs.length === 0 || !Array.isArray(cmp)) return [];
+  const mr = computeMedianRanks(obs);
+  const targets = ['weibull', 'lognormal', 'normal', 'exponential'];
+  const items = [];
+  for (const dist of targets) {
+    const entry = cmp.find(c => c.dist === dist);
+    if (!entry || !entry.params) continue;
+    const pp = buildProbPlotForDist(dist, entry.params, mr);
+    if (!pp) continue;
+    items.push({
+      dist,
+      aicc: entry.aic_c,
+      ad: entry.ad,
+      best: Boolean(entry.best),
+      selected: dist === result.distribution,
+      probPlot: pp,
+    });
+  }
+  return items;
 }
 
 function buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds = null, ciSided = 'two') {

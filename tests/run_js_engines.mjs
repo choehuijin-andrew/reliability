@@ -1050,4 +1050,10 @@ out.sprintC = {
   ddLofRows,
 };
 
+// 18. v3.7.1: AOQ / AOQL curve cross-verification
+out.v371 = {
+  aoqStd: SP.calculateAOQCurve(50, 2, 1500),
+  aoqFull: SP.calculateAOQCurve(10, 0, 10),
+};
+
 console.log(JSON.stringify(out));

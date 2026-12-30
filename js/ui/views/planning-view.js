@@ -11,6 +11,7 @@ import {
   compareTwoProportions,
   compareTwoPoissonRates,
   generateOCCurve,
+  calculateAOQCurve,
   generateNCMatrix,
   generateBxTradeoff,
   AQLStandards,
@@ -968,6 +969,7 @@ function renderAQL(body, ctx) {
         `<div class="info-box ${r.level === 'danger' ? 'danger' : 'warning'}" style="margin-bottom:0.65rem"><strong>${escHtml(r.title)}:</strong> ${escHtml(r.detail)}</div>`
       ).join('');
 
+      const aoqRes = calculateAOQCurve(plan.effectiveN, plan.ac, lotSize);
       outEl.innerHTML = `
         ${renderMetricStrip([
           { label: '코드 문자', value: `${plan.code}${plan.arrowDir ? ` → ${plan.usedCode}` : ''}`, tone: 'accent', sub: `로트 ${range}` },
@@ -982,7 +984,17 @@ function renderAQL(body, ctx) {
         ${urgentHtml}
         <div class="aql-table-caption">표 1 — 샘플문자 (로트 크기 × 검사수준)</div>
         ${renderCodeLetterTableHtml(lotSize, level)}
+        <details class="accordion-details" id="aql-aoq-acc" style="margin-top:0.75rem">
+          <summary class="accordion-summary">출하 품질 보증(AOQL) · AOQ 곡선 보기 — 평균 유출 불량률 최대 <strong>${aoqRes.aoqlPct.toFixed(2)}%</strong>${aoqRes.finiteFactor === 0 ? ' (전수검사)' : ''}</summary>
+          <div class="accordion-content">
+            <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.5rem">불합격 로트를 전수 선별·교체(Rectifying Inspection)한다는 전제 하에, 어떤 불량 로트가 입고되어도 장기 평균 유출 불량률은 <strong>${aoqRes.aoqlPct.toFixed(2)}% 이하</strong>(피크 입고 불량률 ${aoqRes.pAtAoqlPct.toFixed(2)}%)로 통제됩니다.</p>
+            <div class="chart-container" style="height:220px"><canvas id="aql-aoq-chart"></canvas></div>
+          </div>
+        </details>
       `;
+      outEl.querySelector('#aql-aoq-acc')?.addEventListener('toggle', (ev) => {
+        if (ev.target.open) Charts.drawAOQCurve('aql-aoq-chart', aoqRes, aql);
+      });
 
       if (ltpdSlot) {
         ltpdSlot.innerHTML = `<button type="button" id="aql-to-ltpd" class="btn btn-secondary" style="width:100%;margin-top:0.9rem">

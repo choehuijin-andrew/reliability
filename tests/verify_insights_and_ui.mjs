@@ -24,11 +24,11 @@ import {
   explainReliabilityGrowth,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
-import { optimizeBurnIn, analyze as analyzeLife, computeConditionalReliability, predictSurvivingFailures, compareGroups, computeInfluenceB10 } from '../js/engines/life-analysis.js';
+import { optimizeBurnIn, analyze as analyzeLife, buildFourInOneProbPlots, computeConditionalReliability, predictSurvivingFailures, compareGroups, computeInfluenceB10 } from '../js/engines/life-analysis.js';
 import { computeAF, designTest, invertRequiredStress, calcMissionProfileAF } from '../js/engines/acceleration.js';
 import { fitALT, predictALTCondition } from '../js/engines/alt-analysis.js';
 import { parseNumericCell, parseTabularText } from '../js/core/parser.js';
-import { AQLStandards, compareTwoProportions } from '../js/engines/sample-planning.js';
+import { AQLStandards, compareTwoProportions, calculateAOQCurve } from '../js/engines/sample-planning.js';
 import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation, compareDestructiveModels } from '../js/engines/degradation.js';
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
@@ -1547,6 +1547,32 @@ check('v3.7.0 Sprint C UI static wiring intact',
   warViewSrc.includes('기출하(건)') &&
   chartsSrc.includes('drawResidualPlot') &&
   chartsSrc.includes('기출하 확정분')
+);
+
+// v3.7.1 (B안) checks: #calc-sided-sel disabled, 4-in-1 probability plot, AQL AOQ/AOQL
+const fourItemsCheck = buildFourInOneProbPlots(outBase);
+check('v3.7.1 buildFourInOneProbPlots returns 4 distributions with valid probPlot coords',
+  fourItemsCheck.length === 4 &&
+  ['weibull', 'lognormal', 'normal', 'exponential'].every(d => {
+    const it = fourItemsCheck.find(x => x.dist === d);
+    return it && it.probPlot && it.probPlot.xPts.length >= 2 && it.probPlot.xLine.length >= 2;
+  }),
+  JSON.stringify(fourItemsCheck.map(x => ({ dist: x.dist, pts: x.probPlot?.xPts?.length })))
+);
+
+const aoqFull = calculateAOQCurve(10, 0, 10);
+const aoqStd = calculateAOQCurve(50, 2, 1500);
+check('v3.7.1 calculateAOQCurve computes 0 for full inspection and bounded AOQL for sampling',
+  aoqFull.aoql === 0 && aoqStd.aoql > 0 && aoqStd.aoql < 0.05 && aoqStd.curve.length >= 100
+);
+
+check('v3.7.1 UI static wiring: calc-sided-sel disabled, 4-in-1 toggle, AQL AOQ accordion',
+  anaViewSrc.includes('(isMixSingle || disableConfidence)') &&
+  anaViewSrc.includes("localState.probViewMode === 'four_in_one'") &&
+  anaViewSrc.includes('buildFourInOneProbPlots') &&
+  planViewSrc.includes('id="aql-aoq-acc"') &&
+  planViewSrc.includes('calculateAOQCurve') &&
+  chartsSrc.includes('drawAOQCurve(')
 );
 
 console.log('\n==========================================');

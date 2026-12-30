@@ -6,6 +6,7 @@
 
 import {
   analyze,
+  buildFourInOneProbPlots,
   customCalculate,
   compareGroups,
   computeInfluenceB10,
@@ -305,6 +306,7 @@ const localState = {
   targetB10: '',
   weibayesBeta: 2.0,
   showProbCI: true,
+  probViewMode: 'single',
   showKM: true,
   selectedGroupNames: null,
   perGroupDistMode: false,
@@ -569,7 +571,7 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBa
       <select id="${idPrefix}-dist-sel" class="js-ctx-dist" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.82rem"${gctx.isMulti && localState.perGroupDistMode ? ' disabled title="그룹별 분포 선택 해제 시 공통 분포 적용"' : ''}>
         ${distKeys.map(k => `<option value="${k}"${r.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k] || k)}</option>`).join('')}
       </select>
-      <select id="${idPrefix}-sided-sel" style="width:auto;height:32px;padding:0.2rem 0.5rem;font-size:0.78rem"${isMixSingle ? ' disabled title="Mixture(혼합분포)는 신뢰구간을 지원하지 않습니다."' : ' title="양측 신뢰구간 vs 단측 신뢰하한(LCB)"'}>
+      <select id="${idPrefix}-sided-sel" style="width:auto;height:32px;padding:0.2rem 0.5rem;font-size:0.78rem"${(isMixSingle || disableConfidence) ? ` disabled title="${escHtml(isMixSingle ? 'Mixture(혼합분포)는 신뢰구간을 지원하지 않습니다.' : (disableConfTitle || '현재 모드에서는 신뢰구간을 지원하지 않습니다.'))}"` : ' title="양측 신뢰구간 vs 단측 신뢰하한(LCB)"'}>
         <option value="two"${localState.ciSided !== 'one_lower' ? ' selected' : ''}>양측 CI</option>
         <option value="one_lower"${localState.ciSided === 'one_lower' ? ' selected' : ''}>단측 하한(LCB)</option>
       </select>
@@ -2289,20 +2291,45 @@ function renderChartsTab(body, ctx) {
   const singleGroupName = gctx.isMulti && !gctx.isOverlay ? gctx.activeSingle.name : null;
   const singleGroupColor = gctx.isMulti && !gctx.isOverlay ? Charts.getGroupColor(gctx.activeSingle.colorIndex) : null;
 
+  const canFourInOne = !gctx.isOverlay && r.comparison?.length >= 2 && r.dataSummary?.normalizedObs?.length > 0;
+  const isFourInOne = canFourInOne && localState.probViewMode === 'four_in_one';
+  const fourItems = isFourInOne ? buildFourInOneProbPlots(r) : [];
+  const probToggleHtml = canFourInOne
+    ? `<div class="seg-tabs" style="margin:0">
+        <button type="button" class="seg-btn${!isFourInOne ? ' active' : ''}" data-probview="single">단일 확률지</button>
+        <button type="button" class="seg-btn${isFourInOne ? ' active' : ''}" data-probview="four_in_one">4분포 한눈에 비교</button>
+      </div>`
+    : '';
+
   body.innerHTML = `
     ${renderContextBarHtml(r, { idPrefix: 'charts', extraLeft: ciToggleHtml })}
     <div class="glass-card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem;margin-bottom:0.85rem">
         <h3 class="section-title" style="margin:0">${escHtml(headerDistTxt)} — ${gctx.isOverlay ? `다중 그룹(${gctx.activeGroups.length}개) 동시 오버레이` : `${singleGroupName ? `[${escHtml(singleGroupName)}] ` : ''}신뢰성 곡선 &amp; 확률지`}</h3>
+        ${probToggleHtml}
       </div>
       <div style="margin-bottom:1rem">
-        <h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${showCI ? ` · ${cPct}% CI` : (isMixtureSingle ? ' · 점추정' : '')})</h4>
-        ${canOverlayProb
-          ? `<div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>`
-          : `<div class="empty-state" style="padding:1.5rem">
-              <div>서로 다른 분포가 선택되어 확률지 축 눈금이 다릅니다. 아래 f(t)/h(t)/F(t)/R(t) 곡선은 정상 비교됩니다.</div>
-              <button type="button" id="charts-unify-dist" class="btn btn-secondary btn-sm" style="margin-top:0.65rem">공통 분포(Weibull 2P)로 맞추기</button>
-            </div>`}
+        ${isFourInOne
+          ? `<div class="grid-2" style="gap:0.9rem">
+              ${fourItems.map(it => `
+                <div class="glass-card-sm" style="padding:0.65rem 0.75rem;border:1px solid ${it.selected ? 'var(--accent-color)' : 'var(--border-color)'};border-radius:10px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;margin-bottom:0.35rem;flex-wrap:wrap">
+                    <span style="font-size:0.84rem;font-weight:600">${escHtml(DIST_LABELS[it.dist] || it.dist)}${it.best ? ' <span class="badge-star">최적</span>' : ''}${it.selected ? ' <span class="badge-sel">선택</span>' : ''}</span>
+                    <div style="display:flex;align-items:center;gap:0.4rem">
+                      <span class="muted-text" style="font-size:0.74rem">AICc ${Number.isFinite(it.aicc) ? it.aicc.toFixed(1) : '—'}</span>
+                      ${!it.selected ? `<button type="button" class="btn btn-secondary btn-xs js-pick-4in1" data-dist="${escHtml(it.dist)}">선택</button>` : ''}
+                    </div>
+                  </div>
+                  <div class="chart-container" style="height:210px"><canvas id="ana-prob-${escHtml(it.dist)}"></canvas></div>
+                </div>`).join('')}
+            </div>`
+          : `<h4 class="chart-title">확률지 (실제 수명 · 누적고장 % 눈금 — ${termHelp('Median Ranks', 'Benard 근사로 산출한 관측 고장점의 비모수 누적고장 확률 추정치입니다.')}${showCI ? ` · ${cPct}% CI` : (isMixtureSingle ? ' · 점추정' : '')})</h4>
+            ${canOverlayProb
+              ? `<div class="chart-container" style="height:290px"><canvas id="ana-prob"></canvas></div>`
+              : `<div class="empty-state" style="padding:1.5rem">
+                  <div>서로 다른 분포가 선택되어 확률지 축 눈금이 다릅니다. 아래 f(t)/h(t)/F(t)/R(t) 곡선은 정상 비교됩니다.</div>
+                  <button type="button" id="charts-unify-dist" class="btn btn-secondary btn-sm" style="margin-top:0.65rem">공통 분포(Weibull 2P)로 맞추기</button>
+                </div>`}`}
       </div>
       <div class="grid-2" style="margin-bottom:1rem">
         <div><h4 class="chart-title">고장밀도 f(t) <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-pdf"></canvas></div></div>
@@ -2334,6 +2361,21 @@ function renderChartsTab(body, ctx) {
     recomputeFromState();
     renderChartsTab(body, ctx);
   });
+  body.querySelectorAll('[data-probview]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localState.probViewMode = btn.dataset.probview === 'four_in_one' ? 'four_in_one' : 'single';
+      renderChartsTab(body, ctx);
+    });
+  });
+  body.querySelectorAll('.js-pick-4in1').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const picked = btn.dataset.dist;
+      if (!picked) return;
+      localState.selectedDist = picked;
+      recomputeFromState();
+      renderChartsTab(body, ctx);
+    });
+  });
   if (gctx.isOverlay) {
     if (canOverlayProb) {
       Charts.drawMultiGroupProbPlot('ana-prob', gctx.activeGroups, distName, unit, { showCI: effectiveMultiCI, targetB10 });
@@ -2356,14 +2398,25 @@ function renderChartsTab(body, ctx) {
     Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도${curveLabelTag}`, color: singleGroupColor || '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)', kmStep: kmR, showB10Line: true, targetB10 });
     Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: singleGroupColor || '#d97706', unit, yTitle: 'f(t)', clipTailByCdf: true, cdf: pd.cdf });
     Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률${curveLabelTag}`, color: singleGroupColor || '#7c3aed', unit, yTitle: 'h(t)', clipTailByCdf: true, cdf: pd.cdf });
-    Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit, {
-      plotData: pd,
-      showCI: showCI,
-      confidence: r.confidence,
-      accentColor: singleGroupColor,
-      groupName: singleGroupName,
-      targetB10,
-    });
+    if (isFourInOne && fourItems.length > 0) {
+      for (const it of fourItems) {
+        Charts.drawProbabilityPlot(`ana-prob-${it.dist}`, it.probPlot, DIST_LABELS[it.dist] || it.dist, unit, {
+          showCI: false,
+          confidence: r.confidence,
+          accentColor: it.selected ? (singleGroupColor || '#1e3a8a') : undefined,
+          targetB10,
+        });
+      }
+    } else {
+      Charts.drawProbabilityPlot('ana-prob', r.probPlot, distName, unit, {
+        plotData: pd,
+        showCI: showCI,
+        confidence: r.confidence,
+        accentColor: singleGroupColor,
+        groupName: singleGroupName,
+        targetB10,
+      });
+    }
   }
 }
 

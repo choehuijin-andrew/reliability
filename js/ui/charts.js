@@ -451,6 +451,67 @@ export const Charts = {
     });
   },
 
+  drawAOQCurve(canvasId, aoqResult, aqlPct = null) {
+    if (!aoqResult || !Array.isArray(aoqResult.curve) || aoqResult.curve.length === 0) return;
+    const p = themePalette();
+    const maxP = Number((aoqResult.curve[aoqResult.curve.length - 1].p * 100).toFixed(4));
+    const datasets = [
+      {
+        label: `AOQ 곡선 (n=${aoqResult.n}, Ac=${aoqResult.c})`,
+        data: aoqResult.curve.map(d => ({ x: d.p * 100, y: d.aoq * 100 })),
+        borderColor: p.accent,
+        backgroundColor: p.accentBg,
+        fill: true,
+        tension: 0.25,
+        pointRadius: 0,
+        pointStyle: 'line',
+        borderWidth: 2.2,
+      },
+      {
+        label: `AOQL 상한선 (${aoqResult.aoqlPct.toFixed(2)}%)`,
+        data: [{ x: 0, y: aoqResult.aoqlPct }, { x: maxP, y: aoqResult.aoqlPct }],
+        borderColor: p.amber,
+        borderDash: [5, 4],
+        borderWidth: 1.5,
+        pointRadius: 0,
+        pointStyle: 'line',
+        fill: false,
+      },
+      {
+        label: `AOQL 피크 (p=${aoqResult.pAtAoqlPct.toFixed(2)}%, ${aoqResult.aoqlPct.toFixed(2)}%)`,
+        data: [{ x: aoqResult.pAtAoqlPct, y: aoqResult.aoqlPct }],
+        borderColor: p.red,
+        backgroundColor: p.red,
+        pointRadius: 5.5,
+        pointStyle: 'circle',
+        showLine: false,
+      },
+    ];
+    if (Number.isFinite(aqlPct) && aqlPct > 0 && aqlPct <= maxP) {
+      const hit = aoqResult.curve.reduce((best, cur) =>
+        Math.abs(cur.p * 100 - aqlPct) < Math.abs(best.p * 100 - aqlPct) ? cur : best
+      );
+      datasets.push({
+        label: `AQL (${aqlPct}%, AOQ≈${(hit.aoq * 100).toFixed(2)}%)`,
+        data: [{ x: aqlPct, y: hit.aoq * 100 }],
+        borderColor: p.green,
+        backgroundColor: p.green,
+        pointRadius: 5,
+        pointStyle: 'rectRot',
+        showLine: false,
+      });
+    }
+    this.createOrUpdate(canvasId, {
+      type: 'line',
+      data: { datasets },
+      options: baseOptions('로트 불량률 (%)', '평균 유출 불량률 AOQ (%)', {
+        xScale: { min: 0, ...(Number.isFinite(maxP) && maxP > 0 ? { max: maxP } : {}) },
+        yScale: { beginAtZero: true },
+        plugins: { legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 }, usePointStyle: true } } },
+      }),
+    });
+  },
+
   drawTradeoff(canvasId, data, { xLabel, yLabel, highlightPoint = null } = {}) {
     const p = themePalette();
     const datasets = [{
