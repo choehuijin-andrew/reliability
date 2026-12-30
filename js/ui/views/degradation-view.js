@@ -25,6 +25,7 @@ import {
   bindExpandGridToggle,
   renderConfidenceBar,
   bindConfidenceBar,
+  formatLifeTranslation,
   getGridRowHeight,
   initSegmentTabs,
   renderKaTeX,
@@ -491,7 +492,7 @@ function renderGeneral(body, ctx) {
         <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
       </div>
       <div class="grid-2">
-        <div>${labelWithHelp('고장 임계값', '이 값에 도달하면 고장으로 판정합니다.', 'deg-thr')}<input type="number" id="deg-thr" value="${localState.threshold}" step="1"></div>
+        <div>${labelWithHelp('고장 임계값', '이 값에 도달하면 고장으로 판정합니다.', 'deg-thr')}<input type="number" inputmode="decimal" id="deg-thr" value="${localState.threshold}" step="1"></div>
         <div>${labelWithHelp('변화 방향', '증가 열화(저항 증가 등) 또는 감소 열화(출력 저하 등)', 'deg-dir')}
           <select id="deg-dir">
             <option value="increasing"${localState.direction === 'increasing' ? ' selected' : ''}>증가 열화 (↑)</option>
@@ -571,7 +572,7 @@ function renderGeneral(body, ctx) {
     });
     _hot = new window.Handsontable(el, {
       data: norm,
-      colHeaders: ['시료ID', unit === '시간' ? '시간 (h)' : `시간(${unit})`, '측정값', '제외'],
+      colHeaders: ['시료ID', `시간 (${unitShort})`, '측정값', '제외'],
       colWidths: [64, 78, 86, 48],
       rowHeaders: true,
       rowHeights: getGridRowHeight(),
@@ -668,8 +669,8 @@ function renderGeneral(body, ctx) {
         <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('deg-res', localState.confidence)}</div>
         ${renderMetricStrip([
           { label: '시료 / 추정 수', value: `${res.summary.nUnits} / ${res.summary.nLifetimesEstimated}` },
-          { label: '중앙 수명', value: Number.isFinite(res.summary.medianLifetime) ? fmtNum(res.summary.medianLifetime, 1) : '—', tone: 'accent' },
-          { label: 'B10 수명', value: b10 ? fmtNum(b10.estimate, 1) : '—', tone: 'success' },
+          { label: '중앙 수명', value: Number.isFinite(res.summary.medianLifetime) ? `${fmtNum(res.summary.medianLifetime, 1)} ${unitShort}` : '—', tone: 'accent' },
+          { label: 'B10 수명', value: b10 ? `${fmtNum(b10.estimate, 1)} ${unitShort}` : '—', sub: b10 ? formatLifeTranslation(b10.estimate, unit) : '', tone: 'success' },
           { label: '통합 R² (Pooled)', value: bestG ? bestG.r2.toFixed(4) : '—', sub: bestG ? `시료별 평균 ${(bestG.meanR2 ?? bestG.r2).toFixed(4)}` : '' },
         ])}
         ${renderInsightCard(insight, 'deg')}
@@ -984,7 +985,7 @@ function renderADT(body, ctx) {
             ${Object.entries(ADT_PRESETS).map(([k, v]) => `<option value="${k}"${localState.adtPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
           </select>
         </div>
-        <div>${labelWithHelp('고장 임계값', '성능이 이 값에 도달하면 고장으로 봅니다.', 'adt-thr')}<input type="number" id="adt-thr" value="${localState.adtThreshold}" step="1"></div>
+        <div>${labelWithHelp('고장 임계값', '성능이 이 값에 도달하면 고장으로 봅니다.', 'adt-thr')}<input type="number" inputmode="decimal" id="adt-thr" value="${localState.adtThreshold}" step="1"></div>
       </div>
       ${stressEditorHtml}
 
@@ -1067,7 +1068,7 @@ function renderADT(body, ctx) {
     const p = localState.adtStresses.length;
     const totalCols = p + 4; // [id, s1..sp, time, value, exclude]
     const exCol = totalCols - 1;
-    const colHeaders = ['시료ID', ...localState.adtStresses.map(s => s.name), unit === '시간' ? '시간 (h)' : `시간(${unit})`, '열화량', '제외'];
+    const colHeaders = ['시료ID', ...localState.adtStresses.map(s => s.name), `시간 (${unitShort})`, '열화량', '제외'];
     const cols = [
       { type: 'text' },
       ...localState.adtStresses.map(() => ({ type: 'numeric' })),
@@ -1217,7 +1218,7 @@ function renderADT(body, ctx) {
           label: 'B10 / B50 (사용 조건)',
           value: b10 ? `${fmtInt(b10.estimate)} ${unitShort}` : '—',
           tone: 'success',
-          sub: res.medianLifetime ? `중앙수명(B50): ${fmtInt(res.medianLifetime)} ${unitShort}` : '',
+          sub: `${res.medianLifetime ? `중앙수명(B50): ${fmtInt(res.medianLifetime)} ${unitShort}` : ''}${b10 && formatLifeTranslation(b10.estimate, unit) ? `${res.medianLifetime ? ' · ' : ''}${formatLifeTranslation(b10.estimate, unit)}` : ''}`,
         },
         ...(res.bootstrapB10CI?.[0] !== null
           ? [{
@@ -1263,7 +1264,7 @@ function renderADT(body, ctx) {
         <div class="seg-pane active" data-pane="charts">
           <div style="margin-bottom:1rem">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
-              <h4 class="chart-title" style="margin:0">① 스트레스 조건별 원본 열화 경로 (시간 vs 열화량)</h4>
+              <h4 class="chart-title" style="margin:0">① 스트레스 조건별 원본 열화 경로 (${escHtml(unit)} vs 열화량)</h4>
               <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.76rem;cursor:pointer;margin:0;white-space:nowrap">
                 <input type="checkbox" id="adt-show-thr"${defaultShowThr ? ' checked' : ''} style="width:auto;margin:0">
                 임계값(${escHtml(String(res.threshold))}) 기준선 표시
@@ -1900,7 +1901,7 @@ function renderDestructive(body, ctx) {
         {
           label: `사용조건 B10 (${confPct}% CI)`,
           value: b10 && Number.isFinite(b10.estimate) ? `${fmtLifeCompact(b10.estimate)} ${unitShort}` : '—',
-          sub: b10 && b10.lower !== null ? (Math.abs(b10.upper) >= 1e9 ? `[${b10.lower.toExponential(2)} ~ ${b10.upper.toExponential(2)}]` : fmtCI(b10.lower, b10.upper, 0)) : '',
+          sub: `${b10 && b10.lower !== null ? (Math.abs(b10.upper) >= 1e9 ? `[${b10.lower.toExponential(2)} ~ ${b10.upper.toExponential(2)}]` : fmtCI(b10.lower, b10.upper, 0)) : ''}${b10 && formatLifeTranslation(b10.estimate, unit) ? ` · ${formatLifeTranslation(b10.estimate, unit)}` : ''}`,
           tone: 'accent',
         },
         {

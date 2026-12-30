@@ -35,6 +35,8 @@ import {
   renderInsightCard,
   renderAuditMeta,
   computeReliabilityRates,
+  formatLifeTranslation,
+  formatFITTranslation,
   bindExpandGridToggle,
   renderConfidenceBar,
   bindConfidenceBar,
@@ -1102,6 +1104,7 @@ function renderInputTab(body, shellContainer, ctx) {
       ${localState.dataMode === 'interval'
         ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.55rem">※ <code>Start = 0</code> 입력 시 좌측 관측중단(<code>[0, End]</code>), <code>End = *</code> 또는 빈칸은 우측 관측중단으로 처리됩니다.</div>`
         : ''}
+      <div id="ana-health-bar" style="display:none;gap:0.4rem;flex-wrap:wrap;margin-top:0.5rem"></div>
       <div id="ana-hot" style="margin-top:0.55rem;max-width:100%;overflow:hidden"></div>
       <p class="muted-text" style="font-size:0.74rem;margin:0.35rem 0 0">※ 개수 미입력 시 기본값 1로 처리됩니다. 제외 체크 시 행을 삭제하지 않고 분석에서만 제외합니다.</p>
       <div id="ana-dirty-badge" class="ana-dirty-banner" style="display:${localState.isDirty ? 'block' : 'none'};margin-top:0.55rem">
@@ -1191,6 +1194,7 @@ function renderInputTab(body, shellContainer, ctx) {
           if (badge) badge.style.display = 'block';
           anaStaleGuard?.markStale();
         }
+        renderAnaHealth();
       },
       afterCreateRow(index, amount, source) {
         if (source === 'loadData' || !_hot) return;
@@ -1199,6 +1203,7 @@ function renderInputTab(body, shellContainer, ctx) {
         localState.rowsByType[getBufferKey(localState.inputType)] = data;
         notifyDraftDirty();
         anaStaleGuard?.markStale();
+        renderAnaHealth();
       },
       afterRemoveRow(index, amount, physicalRows, source) {
         if (source === 'loadData' || !_hot) return;
@@ -1207,9 +1212,77 @@ function renderInputTab(body, shellContainer, ctx) {
         localState.rowsByType[getBufferKey(localState.inputType)] = data;
         notifyDraftDirty();
         anaStaleGuard?.markStale();
+        renderAnaHealth();
       },
     });
     _hotBufferKey = bKey;
+    renderAnaHealth();
+  };
+
+  const renderAnaHealth = () => {
+    const bar = body.querySelector('#ana-health-bar');
+    if (!bar || !_hot) return;
+    const isInt = localState.dataMode === 'interval';
+    const exCol = getExcludeColIdx(localState.dataMode, localState.useGroups);
+    const rows = _hot.getData();
+    const badRows = [];
+    const posFailTimes = [];
+    let nF = 0, nC = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r[exCol] === true || r[exCol] === 'true') continue;
+      if (isInt) {
+        const sRaw = r[0], eRaw = r[1];
+        if ((sRaw === '' || sRaw === null) && (eRaw === '' || eRaw === null)) continue;
+        const sv = parseNumericCell(sRaw);
+        const eTrim = String(eRaw ?? '').trim();
+        const isR = eTrim === '*' || eTrim === '';
+        const ev = isR ? null : parseNumericCell(eRaw);
+        if ((Number.isFinite(sv) && sv < 0) || (!isR && Number.isFinite(ev) && (ev < sv || (sv === 0 && ev === 0)))) {
+          badRows.push(i);
+        }
+        const q = Math.max(1, Math.round(parseCountCell(r[2]) || 1));
+        if (isR) nC += q;
+        else {
+          nF += q;
+          if (Number.isFinite(ev) && ev > 0) posFailTimes.push(ev);
+        }
+      } else {
+        const tRaw = r[0];
+        if (tRaw === '' || tRaw === null) continue;
+        const tv = parseNumericCell(tRaw);
+        if (Number.isFinite(tv) && tv <= 0) badRows.push(i);
+        const ev = normalizeEventCode(r[1]);
+        const q = Math.max(1, Math.round(parseCountCell(r[2]) || 1));
+        if (ev === 'C') nC += q;
+        else if (ev === 'F') {
+          nF += q;
+          if (Number.isFinite(tv) && tv > 0) posFailTimes.push(tv);
+        }
+      }
+    }
+    const chips = [];
+    if (badRows.length > 0) {
+      chips.push(`<button type="button" class="btn btn-secondary btn-xs js-ana-jump-bad" data-row="${badRows[0]}" style="color:var(--danger);border-color:rgba(239,68,68,0.4)">⚠ 0/음수/역전 시간 ${badRows.length}행 (${badRows[0] + 1}번 행 이동)</button>`);
+    }
+    const tot = nF + nC;
+    if (tot > 0 && nC / tot > 0.8) {
+      chips.push(`<span class="goal-badge goal-warn" style="font-size:0.72rem">과다 중단 주의 (C=${nC}/${tot}, ${Math.round((nC / tot) * 100)}%)</span>`);
+    }
+    if (posFailTimes.length >= 4) {
+      const minT = Math.min(...posFailTimes);
+      const maxT = Math.max(...posFailTimes);
+      if (minT > 0 && maxT / minT > 100) {
+        chips.push(`<span class="goal-badge goal-warn" style="font-size:0.72rem">극단값 의심 (최대/최소 ${Math.round(maxT / minT)}×)</span>`);
+      }
+    }
+    bar.innerHTML = chips.join('');
+    bar.style.display = chips.length > 0 ? 'flex' : 'none';
+    bar.querySelector('.js-ana-jump-bad')?.addEventListener('click', (ev) => {
+      const rIdx = Number(ev.currentTarget.dataset.row);
+      _hot.selectCell(rIdx, 0);
+      _hot.scrollViewportTo(rIdx, 0);
+    });
   };
 
   initGrid(localState.rawRows);
@@ -1636,16 +1709,21 @@ function renderInputTab(body, shellContainer, ctx) {
       unit,
       rateHorizon
     );
+    const fitTrans = rateRes?.hasHourBasis ? formatFITTranslation(rateRes.afrPct) : '';
     const rateStripHtml = rateRes ? `
       <div class="std-rate-strip">
         <span>${fmtNum(rateRes.horizon, 0)}${escHtml(unitShort)} 누적: <strong>${fmtNum(rateRes.ppm, 0)} ppm</strong></span>
-        ${rateRes.hasHourBasis ? `<span>연간 AFR: <strong>${rateRes.afrPct.toFixed(3)}%</strong></span>` : ''}
+        ${rateRes.hasHourBasis ? `<span>연간 AFR: <strong>${rateRes.afrPct.toFixed(3)}%</strong>${fitTrans ? ` <span class="muted-text">(${escHtml(fitTrans)})</span>` : ''}</span>` : ''}
         ${rateRes.avgFit !== null ? `<span>등가 평균 FIT: <strong>${fmtNum(rateRes.avgFit, 1)} FIT</strong></span>` : ''}
         <span class="rate-note">${rateRes.hasHourBasis ? (r.distribution === 'exponential' ? '일정 고장률' : '기준 구간 평균 등가') : '연간 사용량 미지정 — AFR·FIT 생략 (시간·일·월 단위 전환 시 표시)'}</span>
       </div>` : '';
     const estBadgeHtml = r.estimationMethod && r.estimationMethod !== 'mle'
-      ? `<div class="info-box info" style="margin:-0.25rem 0 0.6rem;font-size:0.78rem"><strong>추정법:</strong> ${escHtml(r.estimationLabel || r.estimationMethod)}${r.estimationNote ? ` — ${escHtml(r.estimationNote)}` : ''}</div>`
+      ? `<div class="info-box info" style="margin:-0.25rem 0 0.6rem;font-size:0.78rem"><span><strong>추정법:</strong> ${escHtml(r.estimationLabel || r.estimationMethod)}${r.estimationNote ? ` — ${escHtml(r.estimationNote)}` : ''} · 신뢰구간(CI)·적합도(AICc)는 표준 MLE 기준입니다.</span></div>`
       : '';
+    const smallSampleLrHtml = (r.dataSummary.nFailures < 5 && r.ciMethod === 'wald' && ['weibull', 'lognormal', 'normal', 'exponential'].includes(r.distribution))
+      ? `<div style="margin:-0.2rem 0 0.6rem"><button type="button" id="ana-switch-lr" class="btn btn-secondary btn-xs" style="border-color:var(--accent-color);color:var(--accent-color)">소표본 (r=${r.dataSummary.nFailures}) → Profile LR CI로 전환 (권장)</button></div>`
+      : '';
+    const b10Trans = b10?.estimate ? formatLifeTranslation(b10.estimate, unit) : '';
     const auditHtml = renderAuditMeta([
       `제외 체크 행: ${localState.lastExcludedCount || 0}건`,
       `추정법: ${r.estimationLabel || '표준 MLE'}`,
@@ -1669,12 +1747,13 @@ function renderInputTab(body, shellContainer, ctx) {
           label: `B10 (${Math.round(r.confidence * 100)}% ${r.ciSided === 'one_lower' ? '단측 ' : ''}${ciTag}${r.ciSided === 'one_lower' ? ' LCB' : ''})`,
           value: b10 ? `${fmtNum(b10.estimate, 1)} ${unitShort}` : '—',
           tone: 'success',
-          sub: b10 ? fmtBoundCell(b10.lower, b10.upper, 1, r.ciSided) : '',
+          sub: b10 ? `${fmtBoundCell(b10.lower, b10.upper, 1, r.ciSided)}${b10Trans ? `<br><span class="muted-text">${escHtml(b10Trans)}</span>` : ''}` : '',
         },
         { label: 'MTTF', value: `${fmtNum(r.mttf, 1)} ${unitShort}`, sub: `F(MTTF) = ${fmtPct(r.mttfF, 1)}` },
         { label: '데이터 구성', value: `${r.dataSummary.nFailures}F / ${r.dataSummary.nCensored}C` },
       ])}
       ${badgesBar}
+      ${smallSampleLrHtml}
       ${estBadgeHtml}
       ${rateStripHtml}
       ${renderInsightCard(insight, 'life')}
@@ -1745,6 +1824,13 @@ function renderInputTab(body, shellContainer, ctx) {
     sumEl.querySelector('#ana-handoff-note-close')?.addEventListener('click', () => {
       localState.handoffNote = null;
       sumEl.querySelector('#ana-handoff-note')?.remove();
+    });
+    sumEl.querySelector('#ana-switch-lr')?.addEventListener('click', () => {
+      localState.ciMethod = 'likelihood';
+      const ciSel = body.querySelector('#ana-cimethod');
+      if (ciSel) ciSel.value = 'likelihood';
+      showToast('소표본 정확도 향상을 위해 Profile LR CI로 전환했습니다.');
+      run(false);
     });
     bindCommonInteractions(sumEl);
     initSegmentTabs(sumEl, (paneId) => {

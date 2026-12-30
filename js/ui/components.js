@@ -34,6 +34,33 @@ export function fmtCI(lo, hi, digits = 1, unit = '') {
   return `[${fmtNum(lo, digits)} ~ ${fmtNum(hi, digits)}]${unit}`;
 }
 
+/**
+ * 현업 체감 번역 헬퍼 — 비전공/임원 보고용 직관 환산 1줄
+ */
+export function formatLifeTranslation(hours, unit = '시간') {
+  if (unit !== '시간' || !Number.isFinite(hours) || hours < 48) return '';
+  const contYears = hours / 8760;
+  const dutyYears = hours / (8 * 365);
+  const contTxt = contYears >= 1
+    ? `연속 ${contYears.toFixed(1)}년`
+    : `연속 ${(hours / 730).toFixed(1)}개월`;
+  return `${contTxt} · 1일 8h 기준 ${dutyYears.toFixed(1)}년`;
+}
+
+export function formatAFTranslation(af, isCycle = false) {
+  if (isCycle || !Number.isFinite(af) || af <= 1) return '';
+  const eqMonths = af / 30;
+  return eqMonths >= 12
+    ? `시험 1일 ≈ 실사용 ${(eqMonths / 12).toFixed(1)}년`
+    : `시험 1일 ≈ 실사용 ${eqMonths.toFixed(1)}개월`;
+}
+
+export function formatFITTranslation(afrPct) {
+  if (!Number.isFinite(afrPct) || afrPct < 0) return '';
+  const per1k = afrPct * 10;
+  return `연간 1,000대당 약 ${per1k >= 10 ? Math.round(per1k) : per1k.toFixed(1)}대`;
+}
+
 export function notifyDraftDirty() {
   if (typeof document !== 'undefined') {
     document.dispatchEvent(new CustomEvent('rea:dirty'));
@@ -55,6 +82,9 @@ export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null
   const clearStale = () => {
     if (runBtn) runBtn.classList.remove('btn-dirty');
     if (resCard) resCard.querySelectorAll('.stale-badge').forEach(b => b.remove());
+    if (typeof document !== 'undefined') {
+      document.dispatchEvent(new CustomEvent('rea:stale', { detail: { dirty: false } }));
+    }
   };
   const markStale = (e) => {
     if (!root.isConnected) return;
@@ -71,6 +101,9 @@ export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null
         else if (runBtn) runBtn.click();
       });
       card.prepend(badge);
+    }
+    if (typeof document !== 'undefined') {
+      document.dispatchEvent(new CustomEvent('rea:stale', { detail: { dirty: true } }));
     }
   };
   if (runBtn) runBtn.addEventListener('click', clearStale);

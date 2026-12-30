@@ -21,6 +21,7 @@ import {
   bindExpandGridToggle,
   renderConfidenceBar,
   bindConfidenceBar,
+  formatLifeTranslation,
   getGridRowHeight,
   initSegmentTabs,
   renderKaTeX,
@@ -948,7 +949,7 @@ function renderRbdTab(body, shellContainer, ctx) {
         ${paramInputs}
         ${isDup ? `<label>총 수량 (n)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="n" value="${st.n ?? 2}" min="2" max="20" step="1"></label>` : ''}
         ${st.config === 'k_of_n' ? `<label>필요 수량 (k)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="k" value="${st.k ?? 2}" min="1" max="${st.n ?? 3}" step="1"></label>` : ''}
-        ${isDup ? `<label><span>CCF β<sub>ccf</sub> (%)</span><input type="number" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="1" title="공통원인고장(IEC 61508-6 β-factor, 0=독립 가정 · Weibull 형상모수 β와 별개)"></label>` : ''}
+        ${isDup ? `<label><span>CCF β<sub>ccf</sub> (%)</span><input type="number" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="1" title="공통원인고장(IEC 61508-6 β-factor, 0~50% · Weibull 형상모수 β와 별개)"></label>` : ''}
         ${localState.allocationMethod === 'weighted' ? `<label>배분 가중치<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="weight" value="${st.weight ?? 1}" min="0.01" step="any"></label>` : ''}
       </div>
     </div>`;
@@ -1025,7 +1026,9 @@ function renderRbdTab(body, shellContainer, ctx) {
           paintBlocks();
         } else if (f === 'ccfBetaPct') {
           const pct = parseFloat(el.value);
-          localState.stages[i].ccfBeta = Number.isFinite(pct) ? Math.max(0, Math.min(0.99, pct / 100)) : 0;
+          const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(0.50, pct / 100)) : 0;
+          localState.stages[i].ccfBeta = clamped;
+          el.value = String(Math.round(clamped * 1000) / 10);
         } else {
           localState.stages[i][f] = parseFloat(el.value);
         }
@@ -1035,6 +1038,13 @@ function renderRbdTab(body, shellContainer, ctx) {
         el.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') { e.preventDefault(); el.dispatchEvent(new Event('change')); }
         });
+        if (el.dataset.field === 'ccfBetaPct') {
+          el.addEventListener('blur', () => {
+            const pct = parseFloat(el.value);
+            const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(50, pct)) : 0;
+            el.value = String(Math.round(clamped * 10) / 10);
+          });
+        }
       }
     });
     blocksWrap.querySelectorAll('.js-rbd-move').forEach(btn => {
@@ -1118,7 +1128,7 @@ function renderRbdTab(body, shellContainer, ctx) {
             {
               label: '시스템 B10 수명',
               value: `${fmtInt(res.bxLife.B10)} ${unitShort}`,
-              sub: `B1 ${fmtInt(res.bxLife.B1)} · B50 ${fmtInt(res.bxLife.B50)}`,
+              sub: `B1 ${fmtInt(res.bxLife.B1)} · B50 ${fmtInt(res.bxLife.B50)}${formatLifeTranslation(res.bxLife.B10, unit) ? ` (${formatLifeTranslation(res.bxLife.B10, unit)})` : ''}`,
               tone: 'accent',
             },
             {

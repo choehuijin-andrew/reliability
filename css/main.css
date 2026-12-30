@@ -1541,7 +1541,26 @@ select {
   padding: 0.75rem 0.95rem;
   margin-bottom: 0.85rem;
 }
-.slider-box input[type="range"] { width: 100%; margin-top: 0.4rem; accent-color: var(--accent-color); }
+.slider-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+}
+.slider-controls .btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.slider-box input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent-color); }
+@media (pointer: coarse) {
+  .slider-controls { touch-action: pan-y; }
+  #acc-slider { pointer-events: none; touch-action: pan-y; }
+  #acc-slider::-webkit-slider-thumb { pointer-events: auto; }
+  #acc-slider::-moz-range-thumb { pointer-events: auto; }
+}
 
 /* ── Inline Error & Toast & Modal ── */
 .field-error {
@@ -1647,6 +1666,11 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
     touch-action: none !important;
   }
 }
+.chart-container.chart-zoom-active {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
 
 /* ── v3.0.6: 모바일 플로팅 점프 · 단위 고정 · 샘플 배지 · 가이드 퀵스타트 ── */
 .unit-fixed-pill {
@@ -1744,6 +1768,11 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
     font-weight: 600;
     box-shadow: var(--shadow-md);
     cursor: pointer;
+  }
+  .mobile-jump-bar button.is-dirty {
+    background: var(--warning-bg);
+    color: var(--warning);
+    border-color: var(--warning);
   }
   #tab-content {
     padding-bottom: 76px;

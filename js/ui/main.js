@@ -290,7 +290,13 @@ function init() {
       scheduleAutoDraft();
       if (state.activeTab === 'warranty') return;
       const { subTab } = parseHash();
-      navigateTo(state.activeTab, subTab || currentSubTab, null, false);
+      const activeSub = subTab || currentSubTab;
+      navigateTo(state.activeTab, activeSub, null, false);
+      const labelOnlyTabs = ['analysis', 'degradation', 'system'].includes(state.activeTab)
+        || (state.activeTab === 'acceleration' && activeSub === 'analysis');
+      if (labelOnlyTabs) {
+        showToast(`단위를 '${state.unit}'(으)로 변경했습니다. (단위 라벨만 변경되며 입력 수치는 자동 환산되지 않습니다)`);
+      }
     });
   }
 
@@ -414,10 +420,29 @@ function init() {
   document.addEventListener('rea:dirty', scheduleAutoDraft);
   window.addEventListener('beforeunload', saveAutoDraftNow);
 
+  const syncJumpDirtyUI = (dirty) => {
+    const jb = document.getElementById('mjump-result');
+    if (!jb) return;
+    jb.classList.toggle('is-dirty', Boolean(dirty));
+    jb.textContent = dirty ? '↻ 재계산 & 결과' : '↓ 결과';
+  };
+  document.addEventListener('rea:stale', (e) => {
+    syncJumpDirtyUI(Boolean(e?.detail?.dirty));
+  });
+  window.addEventListener('hashchange', () => syncJumpDirtyUI(false));
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => syncJumpDirtyUI(false));
+  });
+
   document.getElementById('mjump-input')?.addEventListener('click', () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
   document.getElementById('mjump-result')?.addEventListener('click', () => {
+    const rerunBtn = document.querySelector('.stale-badge .js-stale-rerun');
+    if (rerunBtn) {
+      rerunBtn.click();
+      syncJumpDirtyUI(false);
+    }
     const target = document.querySelector(
       '#sr-result, #ltpd-result, #wbx-result, #ltfr-result, #aql-output, #ab-result, #acc-result, #alt-result, #ana-summary, #bi-result, #deg-result, #adt-result, #dest-result, #rbd-result, #rg-result, #fc-output, #war-fit-res, #war-res'
     );

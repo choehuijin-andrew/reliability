@@ -218,12 +218,16 @@ function baseOptions(xTitle, yTitle, extra = {}) {
 }
 
 function syncZoomToggleUI(canvas, canvasId, active) {
-  if (canvas) canvas.classList.toggle('chart-touch-zoom-on', Boolean(active));
+  if (canvas) {
+    canvas.classList.toggle('chart-touch-zoom-on', Boolean(active));
+    canvas.parentElement?.classList.toggle('chart-zoom-active', Boolean(active));
+  }
   const parent = canvas?.parentElement?.parentElement;
   const btn = parent?.querySelector(`[data-toolbar="tb-${canvasId}"] .js-zoom-toggle`);
   if (btn) {
     btn.classList.toggle('active', Boolean(active));
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.textContent = active ? '🔍 확대/이동 ON (끄기)' : '🔍 차트 확대/이동';
   }
 }
 

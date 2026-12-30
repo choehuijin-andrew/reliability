@@ -966,7 +966,7 @@ function renderAQL(body, ctx) {
       const letters = AQLStandards.getLettersForType(type);
       const urgentRisks = (insight.risks || []).filter(r => r.level === 'warning' || r.level === 'danger');
       const urgentHtml = urgentRisks.map(r =>
-        `<div class="info-box ${r.level === 'danger' ? 'danger' : 'warning'}" style="margin-bottom:0.65rem"><strong>${escHtml(r.title)}:</strong> ${escHtml(r.detail)}</div>`
+        `<div class="info-box ${r.level === 'danger' ? 'danger' : 'warning'}" style="margin-bottom:0.65rem"><span><strong>${escHtml(r.title)}:</strong> ${escHtml(r.detail)}</span></div>`
       ).join('');
 
       const aoqRes = calculateAOQCurve(plan.effectiveN, plan.ac, lotSize);

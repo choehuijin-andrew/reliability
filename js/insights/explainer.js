@@ -162,9 +162,10 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     const { targetFR, frUnit, testTime, confidence } = inputs;
     const { n, totalTime, mtbf } = result;
     const unitShort = unit === '시간' ? 'h' : unit;
+    const cumUnit = `대·${unitShort === 'h' ? '시간' : unitShort}`;
     const unitMap = { pct1kh: '%/1,000h', pct1h: '%/h', FIT: 'FIT', perHour: `/${unitShort}` };
     title = 'LTFR 고장률 보증 시료수';
-    headline = `목표 고장률 ${targetFR} ${unitMap[frUnit] || frUnit} 이하(MTBF ≥ ${fmtVal(mtbf, 0)}${unitShort})를 신뢰수준 ${Math.round(confidence * 100)}%로 입증하려면 총 누적 시험시간 ${fmtVal(totalTime, 0)} unit·${unitShort}, 시료 최소 ${n.toLocaleString('ko-KR')}개가 필요합니다.`;
+    headline = `목표 고장률 ${targetFR} ${unitMap[frUnit] || frUnit} 이하(MTBF ≥ ${fmtVal(mtbf, 0)}${unitShort})를 신뢰수준 ${Math.round(confidence * 100)}%로 입증하려면 총 누적 시험시간 ${fmtVal(totalTime, 0)} ${cumUnit}, 시료 최소 ${n.toLocaleString('ko-KR')}개가 필요합니다.`;
     implications.push(
       `고장률이 일정하다는 전제 하에 시료수(n)와 시험시간(t)을 곱한 누적 시간(n × t ≥ ${fmtVal(totalTime, 0)}${unitShort})만 채우면 되므로 일정에 맞게 유연하게 조정할 수 있습니다.`
     );
@@ -175,7 +176,7 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     });
     metrics = [
       { label: '목표 고장률 / MTBF', value: `${targetFR} ${unitMap[frUnit] || frUnit} / ${fmtVal(mtbf, 0)}${unitShort}` },
-      { label: '총 필요 누적 시간', value: `${fmtVal(totalTime, 0)} unit·${unitShort}` },
+      { label: '총 필요 누적 시간', value: `${fmtVal(totalTime, 0)} ${cumUnit}` },
       { label: '필요 시료수(n)', value: `${n.toLocaleString('ko-KR')}개 (${fmtVal(testTime, 0)}${unitShort} 기준)` },
     ];
   } else if (mode === 'aql') {

@@ -33,7 +33,7 @@ import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation, compareDestr
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecast, forecastWithCI, analyzeSeasonality, generateBatchHeatmap, analyzeWarrantySensitivity } from '../js/engines/warranty.js';
-import { renderBetaBadge, termHelp, labelWithHelp, helpTooltip, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci } from '../js/ui/components.js';
+import { renderBetaBadge, termHelp, labelWithHelp, helpTooltip, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci, formatLifeTranslation, formatAFTranslation, formatFITTranslation } from '../js/ui/components.js';
 import { getSessionSnapshot as getAnaSnap, restoreSessionSnapshot as restoreAnaSnap } from '../js/ui/views/analysis-view.js';
 import { getSessionSnapshot as getPlanSnap, restoreSessionSnapshot as restorePlanSnap } from '../js/ui/views/planning-view.js';
 
@@ -1532,7 +1532,7 @@ check('v3.7.0 Warranty forecast splits existingFailures + futureFailures === fai
 );
 
 check('v3.7.0 Sprint C UI static wiring intact',
-  indexHtml.includes('css/main.css?v=20') &&
+  /css\/main\.css\?v=(?:2[0-9]|[3-9]\d)/.test(indexHtml) &&
   planViewSrc.includes('Newcombe-Wilson') &&
   planViewSrc.includes('observedPower') &&
   accViewSrc.includes('alt-resid-diag') &&
@@ -1573,6 +1573,45 @@ check('v3.7.1 UI static wiring: calc-sided-sel disabled, 4-in-1 toggle, AQL AOQ 
   planViewSrc.includes('id="aql-aoq-acc"') &&
   planViewSrc.includes('calculateAOQCurve') &&
   chartsSrc.includes('drawAOQCurve(')
+);
+
+// v3.8.0 checks: Phase 1 (mobile slider + unit sync), Phase 2 (6 minor fixes), Phase 3 (top 4 upgrades)
+const ltfrInsV38 = explainSamplePlan('ltfr', { targetFR: 0.001, frUnit: 'perHour', testTime: 2303, confidence: 0.9 }, { n: 10, totalTime: 23030, mtbf: 1000 });
+check('v3.8.0 Phase 3 translation helpers return human-readable Korean summaries',
+  formatLifeTranslation(17520, '시간').includes('연속 2.0년') &&
+  formatLifeTranslation(17520, '시간').includes('8h 기준 6.0년') &&
+  formatAFTranslation(60, false).includes('실사용 2.0개월') &&
+  formatAFTranslation(50, true) === '' &&
+  formatFITTranslation(0.5).includes('약 5.0대')
+);
+check('v3.8.0 Phase 2 LTFR wording uses 대·시간 instead of unit·h',
+  ltfrInsV38.headline.includes('대·시간') &&
+  !ltfrInsV38.headline.includes('unit·h')
+);
+check('v3.8.0 static wiring: Phase 1, 2, 3 complete across CSS/JS views',
+  /css\/main\.css\?v=(?:2[1-9]|[3-9]\d)/.test(indexHtml) &&
+  cssSrc.includes('.slider-controls') &&
+  cssSrc.includes('#acc-slider { pointer-events: none; touch-action: pan-y; }') &&
+  cssSrc.includes('.chart-container.chart-zoom-active') &&
+  cssSrc.includes('.mobile-jump-bar button.is-dirty') &&
+  accViewSrc.includes('id="acc-slider-dec"') &&
+  accViewSrc.includes('id="acc-slider-inc"') &&
+  accViewSrc.includes('Math.max(100, Math.ceil(nextN * 1.5))') &&
+  accViewSrc.includes('maxN: Math.max(50, Math.ceil((Number.isFinite(localState.nSample)') &&
+  accViewSrc.includes('id="acc-adv-conf"') &&
+  accViewSrc.includes('id="alt-health-bar"') &&
+  accViewSrc.includes('id="acc-handoff-src"') &&
+  mainSrc.includes('단위 라벨만 변경되며 입력 수치는 자동 환산되지 않습니다') &&
+  mainSrc.includes("addEventListener('rea:stale'") &&
+  mainSrc.includes('↻ 재계산 & 결과') &&
+  compSrc.includes("new CustomEvent('rea:stale'") &&
+  chartsSrc.includes('chart-zoom-active') &&
+  sysViewSrc.includes('0~50%') &&
+  degSrc.includes('inputmode="decimal"') &&
+  anaViewSrc.includes('id="ana-health-bar"') &&
+  anaViewSrc.includes('id="ana-switch-lr"') &&
+  anaViewSrc.includes('표준 MLE 기준입니다.') &&
+  planViewSrc.includes('<span><strong>')
 );
 
 console.log('\n==========================================');

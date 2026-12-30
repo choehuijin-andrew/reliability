@@ -33,6 +33,9 @@ import {
   bindExpandGridToggle,
   renderConfidenceBar,
   bindConfidenceBar,
+  formatLifeTranslation,
+  formatAFTranslation,
+  formatFITTranslation,
   getGridRowHeight,
   initSegmentTabs,
   renderKaTeX,
@@ -85,6 +88,7 @@ const localState = {
   useMissionProfile: false,
   dutyCyclePct: 100,
   handoffWarning: null,
+  handoffSource: null,
   missionProfile: [
     { label: '대기/상온', tempC: 25, sharePct: 60 },
     { label: '일반 부하', tempC: 55, sharePct: 30 },
@@ -297,6 +301,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   if (payload?.fromSuccessRun) {
     const f = payload.fromSuccessRun;
     localState.handoffWarning = null;
+    localState.handoffSource = '무고장 보증에서 연계됨';
     if (Number.isFinite(f.n) && f.n >= 1) localState.nSample = Math.round(f.n);
     if (Number.isFinite(f.confidence) && f.confidence > 0 && f.confidence < 100) localState.confidence = f.confidence;
     if (Number.isFinite(f.allowedFailures) && f.allowedFailures >= 0) localState.allowedFailures = Math.round(f.allowedFailures);
@@ -308,6 +313,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   if (payload?.fromRbd) {
     const f = payload.fromRbd;
     localState.handoffWarning = null;
+    localState.handoffSource = `시스템 RBD 목표 배분('${f.name || '블록'}')에서 연계됨`;
     if (Number.isFinite(f.beta) && f.beta > 0) localState.beta = parseFloat(f.beta.toFixed(2));
     if (Number.isFinite(f.targetLife) && f.targetLife > 0) localState.targetLife = formatHandoffLife(f.targetLife);
     localState.bxPercent = 10;
@@ -317,6 +323,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   if (payload?.fromADT) {
     const f = payload.fromADT;
     localState.handoffWarning = null;
+    localState.handoffSource = 'ADT 가속열화에서 연계됨';
     localState.model = f.model || 'arrhenius';
     if (Number.isFinite(f.ea) && f.ea > 0) localState.ea = parseFloat(f.ea.toFixed(4));
     if (Number.isFinite(f.nPower) && f.nPower > 0) localState.nPower = parseFloat(f.nPower.toFixed(4));
@@ -677,7 +684,7 @@ function renderDesign(body, ctx) {
             <div>${labelWithHelp('Bx 기준 (%)', 'B10 = 10%', 'acc-bx')}<div class="input-with-unit"><input type="number" id="acc-bx" value="${localState.bxPercent}" min="0.1" max="50" step="0.5"><span class="input-unit">%</span></div></div>
             <div>${labelWithHelp('허용 고장수 (c)', '0 = 무고장 보증', 'acc-c')}<input type="number" id="acc-c" value="${localState.allowedFailures}" min="0" max="20" step="1"></div>
           </div>
-          <div class="muted-text" style="font-size:0.74rem;margin-top:0.5rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 바로 변경할 수 있습니다.</div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.5rem">※ 신뢰수준(현재 <span id="acc-adv-conf">${localState.confidence}</span>%)은 우측 결과 상단 바에서 바로 변경할 수 있습니다.</div>
         </div>
       </details>
 
@@ -692,6 +699,7 @@ function renderDesign(body, ctx) {
     </div>
   </div>`;
 
+  let accStaleGuard = null;
   const syncSliderArea = () => {
     const sliderArea = body.querySelector('#acc-slider-area');
     if (!sliderArea) return;
@@ -701,9 +709,11 @@ function renderDesign(body, ctx) {
     }
     const existing = sliderArea.querySelector('#acc-slider');
     const minVal = localState.allowedFailures + 1;
+    const sliderMax = Math.max(100, Math.ceil((Number.isFinite(localState.nSample) ? localState.nSample : 10) * 1.5));
     if (existing) {
       existing.min = String(minVal);
-      const clamped = Math.max(minVal, Math.min(100, localState.nSample));
+      existing.max = String(sliderMax);
+      const clamped = Math.max(minVal, Math.min(sliderMax, localState.nSample));
       existing.value = String(clamped);
       const lbl = sliderArea.querySelector('#acc-slider-label');
       if (lbl) lbl.textContent = String(localState.nSample);
@@ -715,18 +725,30 @@ function renderDesign(body, ctx) {
           <span>실시간 시료수 트레이드오프 조정</span>
           <strong>n = <span id="acc-slider-label">${localState.nSample}</span>개</strong>
         </div>
-        <input type="range" id="acc-slider" min="${minVal}" max="100" value="${Math.max(minVal, Math.min(100, localState.nSample))}">
+        <div class="slider-controls">
+          <button type="button" id="acc-slider-dec" class="btn btn-secondary btn-xs" aria-label="시료수 1 감소">−</button>
+          <input type="range" id="acc-slider" min="${minVal}" max="${sliderMax}" value="${Math.max(minVal, Math.min(sliderMax, localState.nSample))}">
+          <button type="button" id="acc-slider-inc" class="btn btn-secondary btn-xs" aria-label="시료수 1 증가">+</button>
+        </div>
       </div>`;
     const slider = sliderArea.querySelector('#acc-slider');
-    slider.addEventListener('input', () => {
-      const val = parseInt(slider.value, 10);
-      localState.nSample = val;
+    const applyN = (val) => {
+      const mVal = localState.allowedFailures + 1;
+      const nextN = Math.max(mVal, val);
+      localState.nSample = nextN;
       const nInput = body.querySelector('#acc-n');
-      if (nInput) nInput.value = val;
+      if (nInput) nInput.value = nextN;
       const lbl = sliderArea.querySelector('#acc-slider-label');
-      if (lbl) lbl.textContent = val;
+      if (lbl) lbl.textContent = nextN;
+      const maxNow = Math.max(100, Math.ceil(nextN * 1.5));
+      slider.max = String(maxNow);
+      slider.value = String(Math.min(maxNow, nextN));
       run(true);
-    });
+      accStaleGuard?.clearStale();
+    };
+    slider.addEventListener('input', () => applyN(parseInt(slider.value, 10)));
+    sliderArea.querySelector('#acc-slider-dec')?.addEventListener('click', () => applyN((localState.nSample || 1) - 1));
+    sliderArea.querySelector('#acc-slider-inc')?.addEventListener('click', () => applyN((localState.nSample || 1) + 1));
   };
 
   const renderGoalFields = () => {
@@ -837,7 +859,7 @@ function renderDesign(body, ctx) {
         bxPercent: localState.bxPercent,
         confidence: localState.confidence / 100,
         allowedFailures: localState.allowedFailures,
-        maxN: 50,
+        maxN: Math.max(50, Math.ceil((Number.isFinite(localState.nSample) ? localState.nSample : 50) * 1.2)),
       }).map(d => ({ x: d.n, y: d.time }));
 
       const kpiLabel = isInvStressGoal
@@ -861,21 +883,34 @@ function renderDesign(body, ctx) {
 
       const advSum = body.querySelector('#acc-adv-sum');
       if (advSum) advSum.textContent = `β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}`;
+      const advConf = body.querySelector('#acc-adv-conf');
+      if (advConf) advConf.textContent = String(localState.confidence);
 
       const kpiArea = body.querySelector('#acc-kpi-area');
       const detailArea = body.querySelector('#acc-detail-area');
+      const handoffSourceTag = localState.handoffSource
+        ? `<div class="info-pill" id="acc-handoff-src" style="margin-bottom:0.55rem;display:inline-flex;align-items:center;gap:0.4rem"><span>연계 출처: <strong>${escHtml(localState.handoffSource)}</strong></span><button type="button" class="btn btn-secondary btn-xs" id="acc-handoff-src-close" style="min-height:22px;padding:0 0.35rem">×</button></div>`
+        : '';
       const handoffWarnBanner = localState.handoffWarning
         ? `<div class="info-box warning stale-badge-action" id="acc-handoff-warn" style="margin-bottom:0.65rem"><span><strong>연계 축소 안내:</strong> ${escHtml(localState.handoffWarning)}</span><button type="button" class="btn btn-secondary btn-xs" id="acc-handoff-warn-close">닫기</button></div>`
         : '';
+      const afSubTrans = isInvStressGoal
+        ? `현재 조건 AF=${fmtNum(af, 2)}×`
+        : formatAFTranslation(af, isCycleModel);
       kpiArea.innerHTML = `
+        ${handoffSourceTag}
         ${handoffWarnBanner}
         <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('acc-res', localState.confidence)}</div>
         ${renderMetricStrip([
-          { label: isInvStressGoal ? '필요 가속계수 (AF_req)' : (isCycleModel ? '가속 계수 (AF_cycles)' : '가속 계수 (AF)'), value: `${fmtNum(isInvStressGoal ? dRes.requiredAF : af, 2)}×`, tone: 'accent', sub: isInvStressGoal ? `현재 조건 AF=${fmtNum(af, 2)}×` : '' },
+          { label: isInvStressGoal ? '필요 가속계수 (AF_req)' : (isCycleModel ? '가속 계수 (AF_cycles)' : '가속 계수 (AF)'), value: `${fmtNum(isInvStressGoal ? dRes.requiredAF : af, 2)}×`, tone: 'accent', sub: afSubTrans },
           { label: kpiLabel, value: kpiValue, sub: nlDaysSub, tone: isInvStressGoal && invRes?.physicalWarning ? 'danger' : undefined },
           { label: '사용조건 η', value: `${fmtInt(dRes.etaUse)}`, tone: 'success' },
         ])}
       `;
+      kpiArea.querySelector('#acc-handoff-src-close')?.addEventListener('click', () => {
+        localState.handoffSource = null;
+        kpiArea.querySelector('#acc-handoff-src')?.remove();
+      });
       kpiArea.querySelector('#acc-handoff-warn-close')?.addEventListener('click', () => {
         localState.handoffWarning = null;
         kpiArea.querySelector('#acc-handoff-warn')?.remove();
@@ -1221,7 +1256,6 @@ function renderDesign(body, ctx) {
       run(false);
     });
   });
-  let accStaleGuard = null;
   body.querySelector('#acc-run').addEventListener('click', () => { run(false); accStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#acc-result')); });
   accStaleGuard = bindStaleResultGuard(body, '#acc-run', '#acc-result', { onRun: () => { run(false); accStaleGuard?.clearStale(); } });
   body.querySelectorAll('#acc-beta, #acc-bx, #acc-c').forEach(el => {
@@ -1339,7 +1373,8 @@ function renderALTAnalysis(body, ctx) {
           <button type="button" id="alt-del-row" class="btn btn-secondary btn-xs">행 −</button>
         </div>
       </div>
-      ${localState.altDataMode === 'interval' ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 모든 단일·다요인 GLL 모델 지원: <code>Start=0</code>은 좌측 중단, <code>End=*</code>는 우측 중단으로 처리됩니다.</div>` : ''}
+      ${localState.altDataMode === 'interval' ? `<div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 모든 단일·다요인 GLL 모델 지원 (단위: ${escHtml(unit === '시간' ? 'h' : unit)}): <code>Start=0</code>은 좌측 중단, <code>End=*</code>는 우측 중단으로 처리됩니다.</div>` : ''}
+      <div id="alt-health-bar" style="display:none;gap:0.4rem;flex-wrap:wrap;margin-top:0.5rem"></div>
       <div id="alt-hot" style="margin-top:0.65rem;max-width:100%;overflow:auto"></div>
       <div id="alt-err" style="display:none;margin-top:0.75rem"></div>
       <button type="button" id="alt-run" class="btn btn-primary" style="width:100%;margin-top:1rem">ALT 동시 MLE 분석 실행</button>
@@ -1354,9 +1389,10 @@ function renderALTAnalysis(body, ctx) {
   const initGrid = (rowsData) => {
     if (_altHot) { _altHot.destroy(); _altHot = null; }
     const isInt = localState.altDataMode === 'interval';
+    const altUShort = unit === '시간' ? 'h' : unit;
     const colHeaders = isInt
-      ? [...localState.altStresses.map(s => s.name), 'Start', '종료 (*=중단)', '수량', '제외']
-      : [...localState.altStresses.map(s => s.name), '시간', 'F/C', '수량', '제외'];
+      ? [...localState.altStresses.map(s => s.name), `Start (${altUShort})`, '종료 (*=중단)', '수량', '제외']
+      : [...localState.altStresses.map(s => s.name), `시간 (${altUShort})`, 'F/C', '수량', '제외'];
     const cols = isInt
       ? [
           ...localState.altStresses.map(() => ({ type: 'numeric' })),
@@ -1417,19 +1453,71 @@ function renderALTAnalysis(body, ctx) {
         notifyDraftDirty();
         altStaleGuard?.markStale();
         if (changes.some(([, col]) => col === exCol)) this.render();
+        renderAltHealth();
       },
       afterCreateRow(index, amount, source) {
         if (source === 'loadData' || !_altHot) return;
         localState.altRows = _altHot.getData().map(r => r.slice());
         notifyDraftDirty();
         altStaleGuard?.markStale();
+        renderAltHealth();
       },
       afterRemoveRow(index, amount, physicalRows, source) {
         if (source === 'loadData' || !_altHot) return;
         localState.altRows = _altHot.getData().map(r => r.slice());
         notifyDraftDirty();
         altStaleGuard?.markStale();
+        renderAltHealth();
       },
+    });
+    renderAltHealth();
+  };
+
+  const renderAltHealth = () => {
+    const bar = body.querySelector('#alt-health-bar');
+    if (!bar || !_altHot) return;
+    const isInt = localState.altDataMode === 'interval';
+    const pCnt = localState.altStresses.length;
+    const rows = _altHot.getData();
+    const exCol = pCnt + 3;
+    const badRows = [];
+    let nF = 0, nC = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r[exCol] === true) continue;
+      if (isInt) {
+        const s = r[pCnt], e = r[pCnt + 1];
+        if ((s === '' || s === null) && (e === '' || e === null)) continue;
+        const sv = parseNumericCell(s);
+        const isR = String(e ?? '').trim() === '*' || String(e ?? '').trim() === '';
+        const ev = isR ? null : parseNumericCell(e);
+        if ((Number.isFinite(sv) && sv < 0) || (!isR && Number.isFinite(ev) && ev <= sv)) badRows.push(i);
+        const q = Math.max(1, Math.round(parseNumericCell(r[pCnt + 2]) || 1));
+        if (isR) nC += q; else nF += q;
+      } else {
+        const tRaw = r[pCnt];
+        if (tRaw === '' || tRaw === null) continue;
+        const tv = parseNumericCell(tRaw);
+        if (Number.isFinite(tv) && tv <= 0) badRows.push(i);
+        const ev = normalizeEventCode(r[pCnt + 1]);
+        const q = Math.max(1, Math.round(parseNumericCell(r[pCnt + 2]) || 1));
+        if (ev === 'C') nC += q; else if (ev === 'F') nF += q;
+      }
+    }
+    const chips = [];
+    if (badRows.length > 0) {
+      chips.push(`<button type="button" class="btn btn-secondary btn-xs js-alt-jump-bad" data-row="${badRows[0]}" style="color:var(--danger);border-color:rgba(239,68,68,0.4)">⚠ 0/음수/역전 시간 ${badRows.length}행 (${badRows[0] + 1}번 행 이동)</button>`);
+    }
+    const tot = nF + nC;
+    if (tot > 0 && nC / tot > 0.8) {
+      chips.push(`<span class="goal-badge goal-warn" style="font-size:0.72rem">과다 중단 주의 (C=${nC}/${tot}, ${Math.round((nC / tot) * 100)}%)</span>`);
+    }
+    bar.innerHTML = chips.join('');
+    bar.style.display = chips.length > 0 ? 'flex' : 'none';
+    bar.querySelector('.js-alt-jump-bad')?.addEventListener('click', (ev) => {
+      const rIdx = Number(ev.currentTarget.dataset.row);
+      _altHot.selectCell(rIdx, pCnt);
+      _altHot.scrollViewportTo(rIdx, pCnt);
     });
   };
 
@@ -1585,7 +1673,7 @@ function renderALTAnalysis(body, ctx) {
       const altRateHtml = altRate ? `
         <div class="std-rate-strip">
           <span>${fmtNum(altRate.horizon, 0)}${escHtml(altUnitShort)} 누적: <strong>${fmtNum(altRate.ppm, 0)} ppm</strong></span>
-          ${altRate.hasHourBasis ? `<span>연간 AFR: <strong>${altRate.afrPct.toFixed(3)}%</strong></span>` : ''}
+          ${altRate.hasHourBasis ? `<span>연간 AFR: <strong>${altRate.afrPct.toFixed(3)}%</strong> (${escHtml(formatFITTranslation(altRate.afrPct))})</span>` : ''}
           ${altRate.avgFit !== null ? `<span>등가 평균 FIT: <strong>${fmtNum(altRate.avgFit, 1)} FIT</strong></span>` : ''}
           <span class="rate-note">${altRate.hasHourBasis ? '사용조건 기준 평균 등가' : '연간 사용량 미지정 — AFR·FIT 생략 (시간·일·월 단위 전환 시 표시)'}</span>
         </div>` : '';
