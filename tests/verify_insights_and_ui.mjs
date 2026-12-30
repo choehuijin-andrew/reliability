@@ -1788,6 +1788,13 @@ check('v3.8.3 main.js defines syncJumpDirtyUI at module scope before navigateTo 
   uiCrossFnBugs.join('; ')
 );
 
+check('v3.8.4 index.html cache-busts main.js and main.js guards localStorage + view mount errors',
+  /src="js\/ui\/main\.js\?v=\d+"/.test(indexHtml) &&
+  mainSrc.includes('function safeStorageGet(') &&
+  mainSrc.includes('function safeStorageSet(') &&
+  mainSrc.includes('View mount failed:')
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

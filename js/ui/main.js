@@ -82,10 +82,27 @@ const VIEWS = {
   },
 };
 
+function safeStorageGet(key, fallback = '') {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch {
+    // 모바일 사설 브라우징·인앱 WebView 등에서 저장소 접근 차단 시 무시
+  }
+}
+
 const state = {
   activeTab: 'guide',
-  theme: localStorage.getItem('rea-theme') || 'white',
-  unit: localStorage.getItem('rea-unit') || '시간',
+  theme: safeStorageGet('rea-theme', 'white'),
+  unit: safeStorageGet('rea-unit', '시간'),
 };
 
 let currentTab = null;
@@ -94,7 +111,7 @@ let _suppressHashEvent = false;
 
 function applyTheme(theme) {
   state.theme = theme;
-  localStorage.setItem('rea-theme', theme);
+  safeStorageSet('rea-theme', theme);
   document.body.setAttribute('data-theme', theme);
   const label = document.getElementById('theme-btn-text');
   if (label) label.textContent = theme === 'black' ? 'White 테마' : 'Black 테마';
@@ -170,7 +187,27 @@ function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
   if (!container) return;
   container.innerHTML = '';
 
-  VIEWS[tabId].mount(container, { state, navigateTo, syncSubTab }, subTab, payload);
+  try {
+    VIEWS[tabId].mount(container, { state, navigateTo, syncSubTab }, subTab, payload);
+  } catch (err) {
+    console.error('[REA] View mount failed:', tabId, subTab, err);
+    const msg = err?.message || String(err);
+    container.innerHTML = `<div class="glass-card" style="max-width:560px;margin:1.5rem auto">
+      <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">화면 로딩 오류</div>
+      <h3 class="section-title" style="margin:0.55rem 0 0.35rem">'${escHtml(TAB_LABELS[tabId] || tabId)}' 화면을 열지 못했습니다</h3>
+      <p class="muted-text" style="margin:0 0 0.85rem;font-size:0.84rem;word-break:break-word">${escHtml(msg)}</p>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+        <button type="button" id="rea-err-reload" class="btn btn-primary btn-sm">새로고침</button>
+        <button type="button" id="rea-err-clear-draft" class="btn btn-secondary btn-sm">임시저장 초기화 후 복구</button>
+      </div>
+    </div>`;
+    container.querySelector('#rea-err-reload')?.addEventListener('click', () => window.location.reload());
+    container.querySelector('#rea-err-clear-draft')?.addEventListener('click', () => {
+      try { localStorage.removeItem(AUTO_DRAFT_KEY); } catch { /* 무시 */ }
+      try { window.history.replaceState(null, '', '#guide'); } catch { /* 무시 */ }
+      window.location.reload();
+    });
+  }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -294,7 +331,7 @@ function init() {
     unitSel.value = state.unit;
     unitSel.addEventListener('change', (e) => {
       state.unit = e.target.value;
-      localStorage.setItem('rea-unit', state.unit);
+      safeStorageSet('rea-unit', state.unit);
       scheduleAutoDraft();
       if (state.activeTab === 'warranty') return;
       const { subTab } = parseHash();
@@ -383,7 +420,7 @@ function init() {
         if (data?.state?.theme) applyTheme(data.state.theme);
         if (data?.state?.unit) {
           state.unit = data.state.unit;
-          localStorage.setItem('rea-unit', state.unit);
+          safeStorageSet('rea-unit', state.unit);
           if (unitSel) unitSel.value = state.unit;
         }
         if (data?.reportMeta && typeof data.reportMeta === 'object') {
