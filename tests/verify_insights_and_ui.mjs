@@ -1614,6 +1614,53 @@ check('v3.8.0 static wiring: Phase 1, 2, 3 complete across CSS/JS views',
   planViewSrc.includes('<span><strong>')
 );
 
+// v3.8.1 hotfix regression checks: unitShort/altUShort scope + bare <strong> in flex .info-box
+const viewFiles = fs.readdirSync('js/ui/views').filter(n => n.endsWith('.js')).map(n => path.join('js/ui/views', n));
+const scopeViolations = [];
+const bareInfoBoxViolations = [];
+for (const vf of viewFiles) {
+  const src = fs.readFileSync(vf, 'utf8');
+  const fnRe = /^function\s+(render\w+)\s*\(/gm;
+  const fns = [];
+  let m;
+  while ((m = fnRe.exec(src)) !== null) fns.push({ name: m[1], idx: m.index });
+  for (let i = 0; i < fns.length; i++) {
+    const fnBody = src.slice(fns[i].idx, i + 1 < fns.length ? fns[i + 1].idx : src.length);
+    for (const vName of ['unitShort', 'altUShort']) {
+      const useRe = new RegExp(`\\b${vName}\\b`);
+      const declRe = new RegExp(`(?:const|let|var)\\s+${vName}\\b`);
+      const firstUse = fnBody.search(useRe);
+      if (firstUse !== -1) {
+        const firstDecl = fnBody.search(declRe);
+        if (firstDecl === -1 || firstUse < firstDecl) {
+          scopeViolations.push(`${vf}::${fns[i].name}(${vName})`);
+        }
+      }
+    }
+  }
+  const lines = src.split(/\r?\n/);
+  lines.forEach((l, idx) => {
+    const mOpen = l.match(/<div[^>]*class="[^"]*info-box[^"]*"[^>]*>/);
+    if (!mOpen) return;
+    const afterOpen = l.slice(mOpen.index + mOpen[0].length);
+    const firstChild = `${afterOpen} ${lines[idx + 1] || ''}`.trimStart();
+    if (!/^<(?:div|span|p)\b/.test(firstChild)) {
+      const chunk = `${afterOpen} ${lines[idx + 1] || ''} ${lines[idx + 2] || ''}`;
+      if (/<(?:strong|code)\b/.test(chunk)) {
+        bareInfoBoxViolations.push(`${vf}:${idx + 1}`);
+      }
+    }
+  });
+}
+check('v3.8.1 all render* functions declare unitShort/altUShort before first use',
+  scopeViolations.length === 0,
+  scopeViolations.join(', ')
+);
+check('v3.8.1 all flex .info-box banners wrap inline <strong>/text in a single block container',
+  bareInfoBoxViolations.length === 0,
+  bareInfoBoxViolations.join(', ')
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');

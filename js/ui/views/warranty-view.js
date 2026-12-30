@@ -719,7 +719,7 @@ function renderFittedStep(body, shellContainer, ctx) {
           ${(fit.name === 'weibull' || fit.name === 'weibull3p') ? renderBetaBadge(fit.params?.beta) : ''}
         </div>
         ${fit.name === 'normal' ? `<p class="muted-text" style="font-size:0.75rem;margin:0.35rem 0 0">※ 예측 시 음수 수명 꼬리를 제외한 양수 절단 정규분포 F₊(t) = P(T ≤ t | T &gt; 0)을 적용합니다.</p>` : ''}
-        ${s.earlyLagReturns > 0 ? `<div class="info-box warning" style="margin-top:0.65rem;font-size:0.78rem"><strong>Sales Lag 대기 구간 내 반품 감지 (${fmtInt(s.earlyLagReturns)}건):</strong> 출하 후 설치/판매 지연(${prep.salesLagMonths}개월) 이전 반품은 초기 구간 (0, 0.5] 좌측 관측중단으로 보존했습니다.</div>` : ''}
+        ${s.earlyLagReturns > 0 ? `<div class="info-box warning" style="margin-top:0.65rem;font-size:0.78rem"><div><strong>Sales Lag 대기 구간 내 반품 감지 (${fmtInt(s.earlyLagReturns)}건):</strong> 출하 후 설치/판매 지연(${prep.salesLagMonths}개월) 이전 반품은 초기 구간 (0, 0.5] 좌측 관측중단으로 보존했습니다.</div></div>` : ''}
         ${stdRateHtml}
         ${auditHtml}
         <button type="button" id="war-go-fc" class="btn btn-primary" style="width:100%;margin-top:0.9rem">JMP 예측 시뮬레이션 →</button>
@@ -971,7 +971,7 @@ function renderForecastStep(body) {
           <span class="info-pill"><strong>적용 분포:</strong> ${escHtml(activeFit.displayName)}</span>
           <span class="muted-text" style="font-size:0.78rem">보증 ${localState.warrantyMonths ? `${localState.warrantyMonths}개월` : '전체'} · 예측 ${localState.forecastMonths}개월${localState.salesLagMonths > 0 ? ` · Sales Lag ${localState.salesLagMonths}개월` : ''} · ${bandName} ${Math.round(fc.confidence * 100)}%</span>
         </div>
-        ${localState.salesLagMonths > 0 ? `<div class="info-box info" style="margin-bottom:0.65rem;font-size:0.8rem"><strong>Sales Lag(${localState.salesLagMonths}개월) 보정 적용:</strong> 출하~실사용 지연 반영 시 초기 경과월이 단축되므로 2단계(분포 적합)에서 보정 후 최적 분포 및 모수가 적절한지 함께 확인하세요.</div>` : ''}
+        ${localState.salesLagMonths > 0 ? `<div class="info-box info" style="margin-bottom:0.65rem;font-size:0.8rem"><div><strong>Sales Lag(${localState.salesLagMonths}개월) 보정 적용:</strong> 출하~실사용 지연 반영 시 초기 경과월이 단축되므로 2단계(분포 적합)에서 보정 후 최적 분포 및 모수가 적절한지 함께 확인하세요.</div></div>` : ''}
         ${renderMetricStrip([
           { label: '예상 총 고장 (기대치)', value: `${fmtNum(fc.totalFailures, 1)}건`, sub: (fc.totalFutureFailures || 0) > 0 ? `기출하 ${fmtNum(fc.totalExistingFailures, 1)}건(확정) + 신규 ${fmtNum(fc.totalFutureFailures, 1)}건` : '', tone: 'accent' },
           { label: `고장 ${bandName} 상한 (${Math.round(fc.confidence * 100)}%)`, value: `${fmtInt(activeF[1])}건`, sub: `안전재고 버퍼 +${fmtInt(Math.max(0, activeF[1] - fc.totalFailures))}건`, tone: 'danger' },

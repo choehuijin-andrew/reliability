@@ -480,6 +480,7 @@ function formatGeneralModelLatex(m) {
 
 function renderGeneral(body, ctx) {
   const unit = ctx.state.unit;
+  const unitShort = unit === '시간' ? 'h' : unit;
   const sample = GENERAL_SAMPLES[localState.sampleKey];
 
   body.innerHTML = `<div class="grid-cols-1-2">
@@ -800,7 +801,6 @@ function renderGeneral(body, ctx) {
   };
 
   body.querySelector('#deg-csv-tpl').addEventListener('click', () => {
-    const unitShort = unit === '시간' ? 'h' : unit;
     downloadCSV('rea-degradation-template.csv', ['시료ID', `시간(${unitShort})`, '측정값'], GENERAL_SAMPLES[localState.sampleKey].rows);
     showToast('일반 열화 CSV 샘플 양식을 다운로드했습니다.');
   });

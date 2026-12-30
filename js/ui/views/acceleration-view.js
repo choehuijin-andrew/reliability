@@ -1004,7 +1004,7 @@ function renderDesign(body, ctx) {
               return '<div class="info-box warning">필요 시료수가 탐색 한도(100,000개)를 초과하여 현장 FIT / PPM을 산출할 수 없습니다. 시험 시간이나 가속 스트레스를 높이세요.</div>';
             }
             const betaWarnHtml = Math.abs(localState.beta - 1) > 0.05
-              ? `<div class="info-box warning" style="margin-bottom:0.75rem"><strong>형상모수 주의 (현재 β = ${localState.beta}):</strong> JEDEC JESD85 단측 χ² 상한 FIT/PPM은 고장률 일정(지수분포 β = 1) 가정입니다. 현재 설계는 ${localState.beta > 1 ? '마모형(β &gt; 1)' : '초기고장형(β &lt; 1)'}이므로 트레이드오프(Weibull Bx) 결과와 함께 보수적으로 해석하세요.</div>`
+              ? `<div class="info-box warning" style="margin-bottom:0.75rem"><div><strong>형상모수 주의 (현재 β = ${localState.beta}):</strong> JEDEC JESD85 단측 χ² 상한 FIT/PPM은 고장률 일정(지수분포 β = 1) 가정입니다. 현재 설계는 ${localState.beta > 1 ? '마모형(β &gt; 1)' : '초기고장형(β &lt; 1)'}이므로 트레이드오프(Weibull Bx) 결과와 함께 보수적으로 해석하세요.</div></div>`
               : '';
             const nFit = dRes.goal === 'sample_size' ? dRes.requiredSampleSize : localState.nSample;
             const tFit = dRes.goal === 'test_time' ? dRes.requiredTestTime : localState.testTime;

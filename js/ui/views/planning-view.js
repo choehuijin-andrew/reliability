@@ -361,7 +361,7 @@ function renderLTPD(body, ctx) {
   localState.lastAqlLink = null;
   const s = localState.ltpd;
   const banner = prefill
-    ? `<div class="info-box info" style="margin-bottom:0.8rem">AQL 연계: n=${prefill.n}, Ac=${prefill.c} 조건의 LTPD(β=10%)는 약 <strong>${prefill.ltpdPct.toFixed(2)}%</strong>입니다.</div>`
+    ? `<div class="info-box info" style="margin-bottom:0.8rem"><div>AQL 연계: n=${prefill.n}, Ac=${prefill.c} 조건의 LTPD(β=10%)는 약 <strong>${prefill.ltpdPct.toFixed(2)}%</strong>입니다.</div></div>`
     : '';
 
   body.innerHTML = `<div class="grid-cols-1-2">
@@ -652,7 +652,7 @@ function renderLTFR(body, ctx) {
       localState.ltfr = { fr, unit: frUnit, time, conf, c };
       const insight = explainSamplePlan('ltfr', inputs, res, calcUnitText);
       const nonTimeWarn = (isNonTimeUnit && frUnit !== 'perHour')
-        ? `<div class="info-box warning" style="margin-bottom:0.75rem"><strong>단위 기준 안내:</strong> FIT·%/1,000h·%/h는 시간(h) 기준 지표이므로 입력 시험시간(${fmtInt(time)})과 결과는 <strong>시간(h)</strong> 기준으로 계산됩니다. ${escHtml(unit)} 단위를 직접 쓰려면 고장률 단위를 <code>/ ${escHtml(unit)}</code>로 변경하세요.</div>`
+        ? `<div class="info-box warning" style="margin-bottom:0.75rem"><div><strong>단위 기준 안내:</strong> FIT·%/1,000h·%/h는 시간(h) 기준 지표이므로 입력 시험시간(${fmtInt(time)})과 결과는 <strong>시간(h)</strong> 기준으로 계산됩니다. ${escHtml(unit)} 단위를 직접 쓰려면 고장률 단위를 <code>/ ${escHtml(unit)}</code>로 변경하세요.</div></div>`
         : (isCalendarUnit
           ? `<div class="info-box" style="margin-bottom:0.75rem">1${escHtml(unit)} = ${hoursPerUnit}h 기준으로 자동 환산되었습니다 (1대당 ${fmtInt(time)}${escHtml(unit)} = ${fmtInt(testTimeForCalc)}h).</div>`
           : '');
@@ -863,7 +863,7 @@ function renderAQL(body, ctx) {
         const stdTitle = standard === 'z14' ? 'ANSI/ASQ Z1.4 / MIL-STD-105E' : 'ISO 2859-1:1999 / KS Q ISO 2859-1';
         const evalMode = localState.aql.multiEvalMode === 'unified' ? 'unified' : 'separate';
         const multiAlert = multi.fullInspectionRequired
-          ? `<div class="info-box warning" style="margin:0.75rem 0">일부 결점 등급의 권장 시료수가 로트 크기(${fmtInt(lotSize)}) 이상이므로 <strong>전수검사(100%)</strong>가 필요합니다.</div>`
+          ? `<div class="info-box warning" style="margin:0.75rem 0"><div>일부 결점 등급의 권장 시료수가 로트 크기(${fmtInt(lotSize)}) 이상이므로 <strong>전수검사(100%)</strong>가 필요합니다.</div></div>`
           : '';
         const diffNToggleHtml = multi.hasDifferentN ? `
           <div class="seg-tabs" style="margin:0.65rem 0 0.5rem">
@@ -871,9 +871,9 @@ function renderAQL(body, ctx) {
             <button type="button" class="seg-btn${evalMode === 'unified' ? ' active' : ''}" data-multi-eval="unified">max(n) 일괄 검사 (Ac/Re 상향)</button>
           </div>
           <div class="info-box warning" style="margin:0 0 0.65rem;font-size:0.8rem">
-            ${evalMode === 'separate'
+            <div>${evalMode === 'separate'
               ? `<strong>판정 주의:</strong> 발취는 max(n)=<strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 수행하되, 각 결점 등급은 <strong>지정 시료수(n)만큼만 검사</strong>해 개별 Ac/Re를 적용합니다 (원래 Ac/Re를 더 큰 max(n) 전체에 그대로 적용하면 과잉 불합격이 발생합니다).`
-              : `<strong>일괄 검사 기준:</strong> 발취한 <strong>${fmtInt(multi.maxSampleSize)}개</strong>(코드 ${escHtml(multi.maxUsedCode)}) 전체에서 모든 결점 등급을 판정할 수 있도록 각 등급의 Ac/Re를 코드 ${escHtml(multi.maxUsedCode)} 기준으로 재조회했습니다.`}
+              : `<strong>일괄 검사 기준:</strong> 발취한 <strong>${fmtInt(multi.maxSampleSize)}개</strong>(코드 ${escHtml(multi.maxUsedCode)}) 전체에서 모든 결점 등급을 판정할 수 있도록 각 등급의 Ac/Re를 코드 ${escHtml(multi.maxUsedCode)} 기준으로 재조회했습니다.`}</div>
           </div>` : '';
         outEl.innerHTML = `
           ${renderMetricStrip([
