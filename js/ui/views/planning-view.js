@@ -605,8 +605,8 @@ function renderLTFR(body, ctx) {
       </div>
 
       <div style="margin-top:0.75rem">
-      ${labelWithHelp(`1대당 시험 ${isCalendarUnit ? '기간' : '시간'} (${unitLabel})`, isCalendarUnit ? `1${unit} = ${hoursPerUnit}h 기준으로 자동 환산하여 시료수를 계산합니다.` : '총 누적 시험시간을 이 시간으로 나누어 시료수를 구합니다.', 'ltfr-time')}
-      <div class="input-with-unit"><input type="number" id="ltfr-time" value="${s.time}" min="1" step="100"><span class="input-unit">${escHtml(unitLabel)}</span></div>
+      <div id="ltfr-time-lbl">${labelWithHelp(`1대당 시험 ${(isNonTimeUnit && s.unit !== 'perHour') ? '시간' : (isCalendarUnit ? '기간' : '시간')} (${(isNonTimeUnit && s.unit !== 'perHour') ? 'h' : unitLabel})`, isCalendarUnit ? `1${unit} = ${hoursPerUnit}h 기준으로 자동 환산하여 시료수를 계산합니다.` : '총 누적 시험시간을 이 시간으로 나누어 시료수를 구합니다.', 'ltfr-time')}</div>
+      <div class="input-with-unit"><input type="number" id="ltfr-time" value="${s.time}" min="1" step="100"><span class="input-unit" id="ltfr-time-unit">${escHtml((isNonTimeUnit && s.unit !== 'perHour') ? 'h' : unitLabel)}</span></div>
       </div>
 
       <div class="grid-2" style="margin-top:0.75rem">
@@ -700,6 +700,7 @@ function renderLTFR(body, ctx) {
       });
       bindCommonInteractions(resEl);
       renderKaTeX(resEl);
+      body.__reaClearStale?.();
     } catch (e) {
       renderInlineError(errEl, e.message);
       renderErrorPlaceholder(body.querySelector('#ltfr-result'), e.message);
@@ -707,7 +708,15 @@ function renderLTFR(body, ctx) {
   };
 
   body.querySelector('#ltfr-run').addEventListener('click', () => { localState.lastGrowthLink = null; run(); scrollToResultOnMobile(body.querySelector('#ltfr-result')); });
-  body.querySelector('#ltfr-unit')?.addEventListener('change', run);
+  body.querySelector('#ltfr-unit')?.addEventListener('change', (e) => {
+    const isRaw = isNonTimeUnit && e.target.value === 'perHour';
+    const nextUnitTxt = isNonTimeUnit ? (isRaw ? unit : 'h') : unitLabel;
+    const uSpan = body.querySelector('#ltfr-time-unit');
+    if (uSpan) uSpan.textContent = nextUnitTxt;
+    const lblTrig = body.querySelector('#ltfr-time-lbl .label-help-trigger');
+    if (lblTrig) lblTrig.textContent = `1대당 시험 ${isCalendarUnit ? '기간' : '시간'} (${nextUnitTxt})`;
+    run();
+  });
   bindCommonInteractions(body);
   run();
 }
@@ -873,7 +882,7 @@ function renderAQL(body, ctx) {
           <div class="info-box warning" style="margin:0 0 0.65rem;font-size:0.8rem">
             <div>${evalMode === 'separate'
               ? `<strong>판정 주의:</strong> 발취는 max(n)=<strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 수행하되, 각 결점 등급은 <strong>지정 시료수(n)만큼만 검사</strong>해 개별 Ac/Re를 적용합니다 (원래 Ac/Re를 더 큰 max(n) 전체에 그대로 적용하면 과잉 불합격이 발생합니다).`
-              : `<strong>일괄 검사 기준:</strong> 발취한 <strong>${fmtInt(multi.maxSampleSize)}개</strong>(코드 ${escHtml(multi.maxUsedCode)}) 전체에서 모든 결점 등급을 판정할 수 있도록 각 등급의 Ac/Re를 코드 ${escHtml(multi.maxUsedCode)} 기준으로 재조회했습니다.`}</div>
+              : `<strong>일괄 검사 기준:</strong> 발취한 <strong>${fmtInt(multi.maxSampleSize)}개</strong>(코드 ${escHtml(multi.unifiedLookupCode || multi.maxUsedCode)}) 전체에서 모든 결점 등급을 판정할 수 있도록 각 등급의 Ac/Re를 코드 ${escHtml(multi.unifiedLookupCode || multi.maxUsedCode)} 기준으로 재조회했습니다.`}</div>
           </div>` : '';
         outEl.innerHTML = `
           ${renderMetricStrip([
@@ -1354,5 +1363,6 @@ function renderABTest(body, ctx) {
       }
     });
   });
+  bindCommonInteractions(body);
   run(false);
 }

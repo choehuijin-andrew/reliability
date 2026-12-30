@@ -148,6 +148,7 @@ function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
   }
   const jumpBar = document.getElementById('mobile-jump-bar');
   if (jumpBar) jumpBar.classList.toggle('is-hidden', tabId === 'guide');
+  syncJumpDirtyUI(false);
 
   if (updateHash) {
     const targetHash = subTab ? `#${tabId}/${subTab}` : `#${tabId}`;

@@ -79,9 +79,13 @@ export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null
   const runBtn = root.querySelector(runBtnSel);
   const resCard = root.querySelector(resCardSel);
   const scope = inputRoot || root;
+  if (typeof scope.__reaStaleCleanup === 'function') {
+    scope.__reaStaleCleanup();
+  }
   const clearStale = () => {
     if (runBtn) runBtn.classList.remove('btn-dirty');
-    if (resCard) resCard.querySelectorAll('.stale-badge').forEach(b => b.remove());
+    const card = root.querySelector(resCardSel);
+    if (card) card.querySelectorAll('.stale-badge').forEach(b => b.remove());
     if (typeof document !== 'undefined') {
       document.dispatchEvent(new CustomEvent('rea:stale', { detail: { dirty: false } }));
     }
@@ -106,13 +110,22 @@ export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null
       document.dispatchEvent(new CustomEvent('rea:stale', { detail: { dirty: true } }));
     }
   };
+  const onFieldEvent = (e) => {
+    const t = e.target;
+    if (!t || typeof t.matches !== 'function' || !t.matches('input, select')) return;
+    if (t.type === 'file') return;
+    if (resCardSel && t.closest(resCardSel)) return;
+    markStale(e);
+  };
   if (runBtn) runBtn.addEventListener('click', clearStale);
-  scope.querySelectorAll('input, select').forEach(el => {
-    if (el.closest(resCardSel)) return;
-    if (el.type === 'file') return;
-    el.addEventListener('input', markStale);
-    el.addEventListener('change', markStale);
-  });
+  scope.addEventListener('input', onFieldEvent, true);
+  scope.addEventListener('change', onFieldEvent, true);
+  scope.__reaStaleCleanup = () => {
+    if (runBtn) runBtn.removeEventListener('click', clearStale);
+    scope.removeEventListener('input', onFieldEvent, true);
+    scope.removeEventListener('change', onFieldEvent, true);
+  };
+  scope.__reaClearStale = clearStale;
   return { markStale, clearStale };
 }
 
@@ -301,6 +314,7 @@ export function renderMetricStrip(items = []) {
         <div class="metric-label" title="${escHtml(it.label)}">${escHtml(it.label)}</div>
         <div class="metric-value${it.tone ? ` ${escHtml(it.tone)}` : ''}${isRange ? ' metric-value-range' : ''}" title="${escHtml(it.value)}">${escHtml(it.value)}</div>
         ${it.sub ? `<div class="metric-sub">${escHtml(it.sub)}</div>` : ''}
+        ${it.sub2 ? `<div class="metric-sub">${escHtml(it.sub2)}</div>` : ''}
       </div>`;
     }).join('')}
   </div>`;

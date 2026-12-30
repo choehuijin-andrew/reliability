@@ -607,8 +607,8 @@ export const AQLStandards = {
     const maxPlan = plans.find(p => p.effectiveN === maxSampleSize) || plans[0];
     const maxUsedCode = maxPlan.usedCode;
     let unifiedLookupCode = maxUsedCode;
-    if (maxPlan.sampleSize > lotSize) {
-      const validCodes = Object.keys(this.SAMPLE_SIZES).filter(c => this.SAMPLE_SIZES[c] <= lotSize);
+    if (maxPlan.n > lotSize) {
+      const validCodes = this.getLettersForType(inspectionType).filter(c => this.getSampleSize(c, inspectionType) <= lotSize);
       unifiedLookupCode = validCodes.length > 0 ? validCodes[validCodes.length - 1] : 'A';
     }
     const enrichedPlans = plans.map(p => {
@@ -626,7 +626,7 @@ export const AQLStandards = {
       }
       const u = this.getSamplingPlan(unifiedLookupCode, p.aql, inspectionType, lotSize, normStd);
       const rawAc = u.ac < maxSampleSize ? u.ac : Math.max(0, maxSampleSize - 1);
-      const rawRe = rawAc + 1;
+      const rawRe = u.ac < maxSampleSize ? Math.max(rawAc + 1, Math.min(u.re, maxSampleSize)) : rawAc + 1;
       return {
         ...p,
         unifiedPlan: {
@@ -650,6 +650,7 @@ export const AQLStandards = {
       plans: enrichedPlans,
       maxSampleSize,
       maxUsedCode,
+      unifiedLookupCode,
       hasDifferentN,
       fullInspectionRequired,
       hasArrowShift,

@@ -400,6 +400,7 @@ function recomputeFromState() {
   localState.confidence = clampConfidence(localState.confidence);
   localState.weibayesResult = null;
   if (localState.dataMode === 'competing') {
+    const prevActive = new Set(localState.activeModes || []);
     const { single } = toObservationRows(localState.rawRows, 'competing', false);
     localState.competingResult = analyzeCompetingRisks(single, {
       distribution: localState.selectedDist === 'auto' ? 'weibull' : localState.selectedDist,
@@ -407,9 +408,12 @@ function recomputeFromState() {
       ciMethod: localState.ciMethod,
       ciSided: localState.ciSided,
     });
-    localState.activeModes = localState.competingResult.activeDefault.slice();
+    const validDefaults = localState.competingResult.activeDefault;
+    const kept = validDefaults.filter(m => prevActive.has(m));
+    localState.activeModes = kept.length > 0 ? kept : validDefaults.slice();
     localState.groupResult = null;
     localState.result = localState.competingResult.modes.find(m => m.estimable)?.result || null;
+    localState.isDirty = false;
     return;
   }
   localState.competingResult = null;
@@ -532,6 +536,7 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBa
     : isCRSys
     ? `[경쟁 위험 전체 시스템 R_sys · 활성 ${crActiveCount}/${estModes.length}개 모드]`
     : `${activeModeObj ? `[고장모드: ${activeModeObj.mode} 단독] ` : (gctx.isMulti ? `[${gctx.activeSingle.name}] ` : '')}${formatParamSummary(r)}`;
+  const lockCommonDist = showGroupBar && gctx.isMulti && localState.perGroupDistMode;
 
   const grpDistOptions = ['auto', 'weibull', 'lognormal', 'normal', 'exponential'];
   const groupBarHtml = (showGroupBar && gctx.isMulti) ? `
@@ -570,7 +575,7 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBa
   return `${dirtyBanner}<div class="glass-card context-bar">
     <div class="context-bar-left">
       <label for="${idPrefix}-dist-sel" class="muted-text" style="margin:0;font-size:0.78rem;white-space:nowrap">분포:</label>
-      <select id="${idPrefix}-dist-sel" class="js-ctx-dist" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.82rem"${gctx.isMulti && localState.perGroupDistMode ? ' disabled title="그룹별 분포 선택 해제 시 공통 분포 적용"' : ''}>
+      <select id="${idPrefix}-dist-sel" class="js-ctx-dist" style="width:auto;height:32px;padding:0.2rem 0.6rem;font-size:0.82rem"${lockCommonDist ? ' disabled title="그룹별 분포 선택 해제 시 공통 분포 적용"' : ''}>
         ${distKeys.map(k => `<option value="${k}"${r.distribution === k ? ' selected' : ''}>${escHtml(DIST_LABELS[k] || k)}</option>`).join('')}
       </select>
       <select id="${idPrefix}-sided-sel" style="width:auto;height:32px;padding:0.2rem 0.5rem;font-size:0.78rem"${(isMixSingle || disableConfidence) ? ` disabled title="${escHtml(isMixSingle ? 'Mixture(혼합분포)는 신뢰구간을 지원하지 않습니다.' : (disableConfTitle || '현재 모드에서는 신뢰구간을 지원하지 않습니다.'))}"` : ' title="양측 신뢰구간 vs 단측 신뢰하한(LCB)"'}>
@@ -925,7 +930,8 @@ function toObservationRows(gridRows, mode, useGroups) {
   let excludedCount = 0;
   const exIdx = getExcludeColIdx(mode, useGroups);
 
-  for (const r of gridRows) {
+  for (let rowIdx = 0; rowIdx < gridRows.length; rowIdx++) {
+    const r = gridRows[rowIdx];
     if (!r || r[0] === null || r[0] === '') continue;
     if (r[exIdx] === true || r[exIdx] === 'true') {
       excludedCount++;
@@ -965,6 +971,7 @@ function toObservationRows(gridRows, mode, useGroups) {
       obs = { time, event, count };
     }
     if (!obs) continue;
+    obs.gridRowNo = rowIdx + 1;
     single.push(obs);
     if (useGroups && mode !== 'competing') {
       const gName = String(r[grpIdx] || 'A').trim() || 'A';
@@ -1747,7 +1754,8 @@ function renderInputTab(body, shellContainer, ctx) {
           label: `B10 (${Math.round(r.confidence * 100)}% ${r.ciSided === 'one_lower' ? '단측 ' : ''}${ciTag}${r.ciSided === 'one_lower' ? ' LCB' : ''})`,
           value: b10 ? `${fmtNum(b10.estimate, 1)} ${unitShort}` : '—',
           tone: 'success',
-          sub: b10 ? `${fmtBoundCell(b10.lower, b10.upper, 1, r.ciSided)}${b10Trans ? `<br><span class="muted-text">${escHtml(b10Trans)}</span>` : ''}` : '',
+          sub: b10 ? fmtBoundCell(b10.lower, b10.upper, 1, r.ciSided) : '',
+          sub2: b10Trans || '',
         },
         { label: 'MTTF', value: `${fmtNum(r.mttf, 1)} ${unitShort}`, sub: `F(MTTF) = ${fmtPct(r.mttfF, 1)}` },
         { label: '데이터 구성', value: `${r.dataSummary.nFailures}F / ${r.dataSummary.nCensored}C` },
@@ -2316,7 +2324,7 @@ function renderChartsTab(body, ctx) {
     const sysCdf = sysPts.map(pt => pt.fSys);
     const sysSf = sysPts.map(pt => pt.rSys);
     body.innerHTML = `
-      ${renderContextBarHtml(r, { idPrefix: 'charts' })}
+      ${renderContextBarHtml(r, { idPrefix: 'charts', disableConfidence: true, disableConfTitle: '경쟁 위험 전체 시스템(R_sys) 곡선은 점추정 전용입니다.' })}
       <div class="glass-card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem;margin-bottom:0.85rem">
           <h3 class="section-title" style="margin:0">경쟁 위험 전체 시스템 R_sys (${escHtml(DIST_LABELS[cr.distribution] || cr.distribution)} · 활성 ${activeNames.length}/${cr.summary.nEstimableModes}개 모드)</h3>
@@ -2377,9 +2385,11 @@ function renderChartsTab(body, ctx) {
   const singleGroupName = gctx.isMulti && !gctx.isOverlay ? gctx.activeSingle.name : null;
   const singleGroupColor = gctx.isMulti && !gctx.isOverlay ? Charts.getGroupColor(gctx.activeSingle.colorIndex) : null;
 
-  const canFourInOne = !gctx.isOverlay && r.comparison?.length >= 2 && r.dataSummary?.normalizedObs?.length > 0;
-  const isFourInOne = canFourInOne && localState.probViewMode === 'four_in_one';
-  const fourItems = isFourInOne ? buildFourInOneProbPlots(r) : [];
+  Charts.destroyAll();
+  const canFourInOne = !gctx.isOverlay && r.comparison?.length >= 2 && (r.dataSummary?.nFailures ?? 0) >= 2 && r.dataSummary?.normalizedObs?.length > 0;
+  const fourItemsRaw = canFourInOne && localState.probViewMode === 'four_in_one' ? buildFourInOneProbPlots(r) : [];
+  const isFourInOne = canFourInOne && localState.probViewMode === 'four_in_one' && fourItemsRaw.length > 0;
+  const fourItems = isFourInOne ? fourItemsRaw : [];
   const probToggleHtml = canFourInOne
     ? `<div class="seg-tabs" style="margin:0">
         <button type="button" class="seg-btn${!isFourInOne ? ' active' : ''}" data-probview="single">단일 확률지</button>
@@ -2457,7 +2467,11 @@ function renderChartsTab(body, ctx) {
     btn.addEventListener('click', () => {
       const picked = btn.dataset.dist;
       if (!picked) return;
-      localState.selectedDist = picked;
+      if (localState.useGroups && localState.perGroupDistMode && singleGroupName) {
+        localState.perGroupDists = { ...(localState.perGroupDists || {}), [singleGroupName]: picked };
+      } else {
+        localState.selectedDist = picked;
+      }
       recomputeFromState();
       renderChartsTab(body, ctx);
     });
@@ -2821,7 +2835,7 @@ function renderAdvancedTab(body, ctx) {
   if (r.contourData) {
     Charts.drawContourPlot('ana-contour', r.contourData, {
       ...(gctx.isMulti ? { color: Charts.getGroupColor(gctx.activeSingle.colorIndex), groupName: gctx.activeSingle.name } : {}),
-      pointLabel: estMethodKey === 'rry' ? 'MLE 기준점 (우도면)' : estColLabel,
+      pointLabel: (estMethodKey === 'rry' || estMethodKey === 'unbiased_mle') ? 'MLE 기준점 (우도면)' : estColLabel,
     });
   }
 }
@@ -2906,8 +2920,8 @@ function renderCalculatorTab(body, ctx) {
     const rows = localState.calcTimeRows;
     const isF = localState.calcTimeMetric !== 'R';
     const qType = isF ? 'Probability' : 'Reliability';
-    const fmtFC = (lo, hi) => isOneLower ? `≤ ${fmtPct(hi, 2)}` : `[${fmtPct(lo, 2)} ~ ${fmtPct(hi, 2)}]`;
-    const fmtRC = (lo, hi) => isOneLower ? `≥ ${fmtPct(lo, 2)}` : `[${fmtPct(lo, 2)} ~ ${fmtPct(hi, 2)}]`;
+    const fmtFC = (lo, hi) => (lo === null && hi === null) ? '—' : (isOneLower ? (hi === null ? '—' : `≤ ${fmtPct(hi, 2)}`) : `[${lo === null ? '—' : fmtPct(lo, 2)} ~ ${hi === null ? '—' : fmtPct(hi, 2)}]`);
+    const fmtRC = (lo, hi) => (lo === null && hi === null) ? '—' : (isOneLower ? (lo === null ? '—' : `≥ ${fmtPct(lo, 2)}`) : `[${lo === null ? '—' : fmtPct(lo, 2)} ~ ${hi === null ? '—' : fmtPct(hi, 2)}]`);
     const head = isCRSys
       ? `<tr><th>시점 t (${escHtml(unitShort)})</th><th>시스템 F_sys(t)</th><th>시스템 R_sys(t)</th><th>비고</th><th></th></tr>`
       : gctx.isOverlay
@@ -2990,7 +3004,7 @@ function renderCalculatorTab(body, ctx) {
         }
       }).join('');
       return `<div class="table-wrapper"><table class="compact-ci-table" data-export-table="life-conditional-mrl.csv">
-        <thead><tr><th>대상</th><th>추가 생존 확률 R(t₀+Δt | t₀) (${tag()})</th><th>추가 고장 확률</th><th>기대 잔여수명 MRL(t₀)</th><th>기대 추가 고장 (N=${nSurv})</th><th>${Math.round(localState.confidence)}% 예측 상한</th></tr></thead>
+        <thead><tr><th>대상</th><th>추가 생존 확률 R(t₀+Δt | t₀) (${Math.round(localState.confidence)}% ${isOneLower ? '단측 Wald LCB' : 'Wald'})</th><th>추가 고장 확률</th><th>기대 잔여수명 MRL(t₀)</th><th>기대 추가 고장 (N=${nSurv})</th><th>${Math.round(localState.confidence)}% 예측 상한</th></tr></thead>
         <tbody>${cRows}</tbody>
       </table></div>`;
     } catch (e) {
@@ -3061,7 +3075,10 @@ function renderCalculatorTab(body, ctx) {
     if (Number.isFinite(dt) && dt > 0) localState.condDeltaT = dt;
     if (Number.isFinite(ns) && ns >= 1) localState.condNSurv = ns;
     const wrap = body.querySelector('#calc-cond-wrap');
-    if (wrap) wrap.innerHTML = renderConditionalHtml();
+    if (wrap) {
+      wrap.innerHTML = renderConditionalHtml();
+      bindCommonInteractions(wrap);
+    }
   };
   body.querySelector('#cond-t0-in')?.addEventListener('change', updateCond);
   body.querySelector('#cond-dt-in')?.addEventListener('change', updateCond);
@@ -3198,8 +3215,9 @@ function renderBurnInTab(body, shellContainer, ctx) {
         ${renderGroupSwitcherHtml()}
       </div>`
     : '';
+  const isCRSysBI = localState.dataMode === 'competing' && localState.competingResult && localState.crViewScope !== 'mode';
   body.innerHTML = `
-    ${renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false })}
+    ${renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false, disableConfidence: isCRSysBI, disableConfTitle: '경쟁 위험 전체 시스템(R_sys) 번인 평가는 점추정 전용입니다.' })}
     ${biGroupSwitchHtml}
     <div class="grid-cols-1-2">
       <div class="glass-card">
@@ -3444,7 +3462,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
           </div>
 
           ${renderAuditMeta([
-            `적합 분포: ${DIST_LABELS[r.distribution] || r.distribution}`,
+            `적합 분포: ${isCRSys ? '경쟁 위험 전체 시스템 (R_sys)' : (DIST_LABELS[r.distribution] || r.distribution)}`,
             `보증 기간: ${fmtIntKR(bi.inputs.warrantyPeriod)}${unitShort} · AF=${bi.inputs.afBurnIn}×`,
             `탐색 범위: 0 ~ ${fmtIntKR(bi.tMax)}${unitShort} (200점 + Golden Section 정밀화)`,
           ])}
@@ -3488,7 +3506,6 @@ function renderBurnInTab(body, shellContainer, ctx) {
   };
 
   bindContextBar(body, 'bi', () => renderBurnInTab(body, shellContainer, ctx));
-  bindGroupSwitcher(body, () => renderBurnInTab(body, shellContainer, ctx));
   body.querySelector('#bi-run').addEventListener('click', () => { runBurnIn(); scrollToResultOnMobile(body.querySelector('#bi-result')); });
   body.querySelector('#bi-preset-infant').addEventListener('click', () => loadPresetAndRun('infant', 'weibull', 2000));
   body.querySelector('#bi-preset-mix').addEventListener('click', () => loadPresetAndRun('mixture', 'weibull_mixture', 300));

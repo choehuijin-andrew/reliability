@@ -701,7 +701,7 @@ function renderFittedStep(body, shellContainer, ctx) {
         { label: '총 출하 대수', value: fmtInt(s.totalUnits) },
         { label: '누적 반품(고장)', value: fmtInt(s.totalFailures), tone: 'danger' },
         { label: '현재 고장률', value: `${s.failureRatePct.toFixed(2)}%`, tone: 'warning' },
-        { label: '선택 분포 B10', value: fit.b10 ? `${fmtNum(fit.b10, 1)}개월` : '—', tone: 'accent' },
+        { label: '선택 분포 B10', value: Number.isFinite(fit.b10) ? (fit.b10 > 1e5 ? '> 100,000개월' : `${fmtNum(fit.b10, 1)}개월`) : '—', tone: 'accent' },
       ])}
       ${renderInsightCard(insight, 'war-fit')}
     </div>
@@ -851,9 +851,11 @@ function renderForecastStep(body) {
     <div id="fc-output"></div>
   `;
 
+  let lastFittedConf = localState.confidence;
   const runForecast = () => {
     const fcErrEl = body.querySelector('#fc-err');
     clearInlineError(fcErrEl);
+    try {
     localState.forecastMonths = Math.max(1, Math.min(120, parseInt(body.querySelector('#fc-months').value, 10) || 12));
     const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
     if (wmRaw !== '') {
@@ -875,24 +877,34 @@ function renderForecastStep(body) {
     localState.futureSameMonth = Boolean(body.querySelector('#fc-future-same')?.checked);
     localState.seed = body.querySelector('#fc-seed').value.trim();
     const newConf = parseFloat(body.querySelector('#fc-conf')?.value);
-    const wmChanged = (prep.fittedWarrantyMonths ?? null) !== (localState.warrantyMonths ?? null);
-    const confChanged = Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9 && Math.abs(newConf - localState.confidence) > 1e-6;
-    if (confChanged) localState.confidence = newConf;
+    if (Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9) {
+      localState.confidence = newConf;
+    }
+    const curPrep = localState.preprocessed || prep;
+    const wmChanged = (curPrep.fittedWarrantyMonths ?? null) !== (localState.warrantyMonths ?? null);
+    const confChanged = Math.abs(localState.confidence - lastFittedConf) > 1e-6;
     if ((wmChanged || confChanged) && localState.sales && localState.returnsMatrix) {
       // 보증기간 변경 시 절단된 cohorts.age 재전처리 + 분포 재적합으로 과거 기간 이중 예측 차단
       const newPrep = wmChanged
         ? preprocessNevada(localState.sales, localState.returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode, salesLagMonths: localState.salesLagMonths })
-        : prep;
+        : curPrep;
       const refitted = fitDistributions(newPrep, localState.confidence / 100);
       localState.preprocessed = newPrep;
       localState.fits = refitted;
-      const hit = refitted.find(f => f.name === fit.name);
+      const curFitName = (localState.selectedFit || fit).name;
+      const hit = refitted.find(f => f.name === curFitName);
       if (hit) localState.selectedFit = hit;
       else localState.selectedFit = refitted[0];
+      lastFittedConf = localState.confidence;
       if (wmChanged) {
         localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths, warrantyMonths: localState.warrantyMonths });
       }
     }
+    const barConfIn = body.querySelector('#war-fc-res-conf');
+    if (barConfIn) barConfIn.value = String(localState.confidence);
+    body.querySelectorAll('.conf-inline-bar .js-conf-preset').forEach(btn => {
+      btn.classList.toggle('active-preset', Math.abs(Number(btn.dataset.conf) - localState.confidence) < 0.01);
+    });
     const activePrep = localState.preprocessed || prep;
     const activeFit = localState.selectedFit || fit;
     const seedVal = localState.seed === '' ? null : parseInt(localState.seed, 10);
@@ -950,7 +962,7 @@ function renderForecastStep(body) {
           const intensity = Math.min(1, rt.rate / hmMaxRate);
           const alpha = (0.06 + intensity * 0.44).toFixed(2);
           const bgStyle = rt.anomaly ? '' : ` style="background:rgba(239,68,68,${alpha})"`;
-          return `<td class="${rt.anomaly ? 'hm-anomaly' : ''}"${bgStyle} title="${rt.anomaly ? '이상 배치 (평균+2σ 초과)' : ''}">${rt.anomaly ? `▲ ${rt.rate.toFixed(2)}%` : `${rt.rate.toFixed(2)}%`}</td>`;
+          return `<td class="${rt.anomaly ? 'hm-anomaly' : ''}"${bgStyle} title="${rt.anomaly ? '이상 배치 (평균+3σ 초과)' : ''}">${rt.anomaly ? `▲ ${rt.rate.toFixed(2)}%` : `${rt.rate.toFixed(2)}%`}</td>`;
         }).join('')
       }</tr>`).join('')
     }</tbody></table></div>` : '';
@@ -1074,7 +1086,7 @@ function renderForecastStep(body) {
 
         <div class="seg-pane" data-pane="heatmap">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.35rem">
-            <h4 class="chart-title" style="margin:0">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · ▲ 빨간 테두리: 평균+2σ 이상치)</h4>
+            <h4 class="chart-title" style="margin:0">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · ▲ 빨간 테두리: 평균+3σ 이상치)</h4>
             ${hm?.homogeneityTest?.available
               ? `<span class="goal-badge ${hm.homogeneityTest.significant ? 'goal-warn' : 'goal-pass'}" style="padding:0.08rem 0.45rem;font-size:0.71rem">배치 이질성 χ²=${hm.homogeneityTest.stat.toFixed(2)}, ${hm.homogeneityTest.pValue < 0.0001 ? 'p < 0.0001' : `p = ${hm.homogeneityTest.pValue.toFixed(4)}`}</span>`
               : ''}
@@ -1104,6 +1116,11 @@ function renderForecastStep(body) {
       localState.fcAutoZoom = Boolean(e.target.checked);
       Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType, { autoZoomY: localState.fcAutoZoom });
     });
+    } catch (e) {
+      renderInlineError(fcErrEl, e.message);
+      const outClean = body.querySelector('#fc-output');
+      if (outClean) outClean.innerHTML = '';
+    }
   };
 
   // 3단계 입력 변경 즉시 localState 동기화 + Enter 실행

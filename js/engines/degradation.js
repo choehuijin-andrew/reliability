@@ -1094,8 +1094,8 @@ export function analyzeDestructiveDegradation(data, {
   }
   const workThreshold = isLogN ? Math.log(threshold) : threshold;
   const conf = Number(confidence);
-  if (!Number.isFinite(conf) || conf <= 0.5 || conf >= 1) {
-    throw new Error('신뢰수준은 50% 초과 100% 미만이어야 합니다.');
+  if (!Number.isFinite(conf) || conf < 0.5 || conf >= 1) {
+    throw new Error('신뢰수준은 50% 이상 100% 미만이어야 합니다.');
   }
 
   const effectiveSpecs = Array.isArray(stressSpecs)

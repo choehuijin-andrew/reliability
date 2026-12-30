@@ -185,24 +185,37 @@ export function mountSystemView(container, ctx, subTab = null, payload = null) {
       setTimeout(() => showToast('RBD는 최대 12개 스테이지까지 추가할 수 있습니다.'), 80);
     } else {
       const nb = payload.addBlock;
-      const dist = ['weibull', 'exponential', 'lognormal'].includes(nb.distribution) ? nb.distribution : 'weibull';
-      const id = `b-${localState.nextId++}`;
-      localState.stages.push({
-        id,
-        name: String(nb.name || '연계 부품'),
-        distribution: dist,
-        config: 'series',
-        n: 1,
-        k: 1,
-        eta: Number(nb.eta) > 0 ? Number(nb.eta) : 50000,
-        beta: Number(nb.beta) > 0 ? Number(nb.beta) : 2.0,
-        mttf: Number(nb.mttf) > 0 ? Number(nb.mttf) : 100000,
-        mu: (nb.mu !== null && nb.mu !== '' && nb.mu !== undefined && Number.isFinite(Number(nb.mu))) ? Number(nb.mu) : 10.5,
-        sigma: Number(nb.sigma) > 0 ? Number(nb.sigma) : 0.5,
-        weight: 1,
-      });
-      localState.subTab = 'rbd';
-      setTimeout(() => showToast(`'${nb.name || '연계 부품'}' 블록을 RBD 시스템에 추가했습니다.`), 80);
+      if (!['weibull', 'exponential', 'lognormal'].includes(nb.distribution)) {
+        setTimeout(() => showToast(`RBD에서 지원하지 않는 분포('${nb.distribution}')이므로 추가를 건너뛰었습니다.`), 80);
+      } else {
+        const dist = nb.distribution;
+        const hasValidParams = dist === 'weibull'
+          ? (Number(nb.eta) > 0 && Number(nb.beta) > 0)
+          : dist === 'exponential'
+          ? (Number(nb.mttf) > 0)
+          : (nb.mu !== null && nb.mu !== '' && nb.mu !== undefined && Number.isFinite(Number(nb.mu)) && Number(nb.sigma) > 0);
+        if (!hasValidParams) {
+          setTimeout(() => showToast(`'${nb.name || '연계 부품'}'의 ${dist} 모수가 유효하지 않아 RBD 추가를 건너뛰었습니다.`), 80);
+        } else {
+          const id = `b-${localState.nextId++}`;
+          localState.stages.push({
+            id,
+            name: String(nb.name || '연계 부품'),
+            distribution: dist,
+            config: 'series',
+            n: 1,
+            k: 1,
+            eta: Number(nb.eta) > 0 ? Number(nb.eta) : 50000,
+            beta: Number(nb.beta) > 0 ? Number(nb.beta) : 2.0,
+            mttf: Number(nb.mttf) > 0 ? Number(nb.mttf) : 100000,
+            mu: (nb.mu !== null && nb.mu !== '' && nb.mu !== undefined && Number.isFinite(Number(nb.mu))) ? Number(nb.mu) : 10.5,
+            sigma: Number(nb.sigma) > 0 ? Number(nb.sigma) : 0.5,
+            weight: 1,
+          });
+          localState.subTab = 'rbd';
+          setTimeout(() => showToast(`'${nb.name || '연계 부품'}' 블록을 RBD 시스템에 추가했습니다.`), 80);
+        }
+      }
     }
   }
   renderShell(container, ctx);
@@ -627,6 +640,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
         }
         go();
       });
+      rgStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
       if (resEl) {
@@ -949,7 +963,7 @@ function renderRbdTab(body, shellContainer, ctx) {
         ${paramInputs}
         ${isDup ? `<label>총 수량 (n)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="n" value="${st.n ?? 2}" min="2" max="20" step="1"></label>` : ''}
         ${st.config === 'k_of_n' ? `<label>필요 수량 (k)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="k" value="${st.k ?? 2}" min="1" max="${st.n ?? 3}" step="1"></label>` : ''}
-        ${isDup ? `<label><span>CCF β<sub>ccf</sub> (%)</span><input type="number" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="1" title="공통원인고장(IEC 61508-6 β-factor, 0~50% · Weibull 형상모수 β와 별개)"></label>` : ''}
+        ${isDup ? `<label><span>CCF β<sub>ccf</sub> (%)</span><input type="number" inputmode="decimal" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="0.1" title="공통원인고장(IEC 61508-6 β-factor, 0~50% · Weibull 형상모수 β와 별개)"></label>` : ''}
         ${localState.allocationMethod === 'weighted' ? `<label>배분 가중치<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="weight" value="${st.weight ?? 1}" min="0.01" step="any"></label>` : ''}
       </div>
     </div>`;
@@ -1077,6 +1091,7 @@ function renderRbdTab(body, shellContainer, ctx) {
     if (cntEl) cntEl.textContent = `직렬 스테이지 목록 (${localState.stages.length}개)`;
     blocksWrap.innerHTML = localState.stages.map((st, idx) => renderBlockEditor(st, idx, lastBottleneckIdx)).join('');
     bindBlockInputs();
+    bindCommonInteractions(blocksWrap);
   };
 
   const resetPreset = () => {
@@ -1267,6 +1282,7 @@ function renderRbdTab(body, shellContainer, ctx) {
           });
         });
       });
+      rbdStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
       if (resEl) {

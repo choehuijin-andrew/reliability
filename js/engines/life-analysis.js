@@ -700,6 +700,8 @@ export function analyze(dataRows, options = {}) {
     distribution: selectedFit.dist,
     params: selectedFit.params,
     ll: selectedFit.ll,
+    mleParams: mleFit.params,
+    mleLL: mleFit.ll,
     mttf: selectedFit.mttf,
     median: selectedFit.median,
     mttfF: selectedFit.cdfFn(selectedFit.mttf),
@@ -912,49 +914,51 @@ export function customCalculate(analysisResult, queries, options = {}) {
   const ciMethod = options.ciMethod ?? analysisResult.ciMethod ?? 'wald';
   const obs = dataSummary?.normalizedObs ?? null;
   const is3P = distribution === 'weibull3p';
-  const calcObs = (is3P && obs) ? Weibull3P.shiftObs(obs, params.gamma) : obs;
+  const ciParams = analysisResult.mleParams ?? params;
+  const ciLL = analysisResult.mleLL ?? analysisResult.ll;
+  const ciGamma = is3P ? ciParams.gamma : 0;
+  const ciP2 = is3P ? { alpha: ciParams.alpha, beta: ciParams.beta } : ciParams;
+  const ciCalcObs = (is3P && obs) ? Weibull3P.shiftObs(obs, ciGamma) : obs;
+  const dEff = is3P ? 'weibull' : distribution;
   const cov = fisherCI?.covMatrix ?? (
-    distribution !== 'weibull_mixture' && calcObs
-      ? computeFisherCI(calcObs, is3P ? 'weibull' : distribution, is3P ? { alpha: params.alpha, beta: params.beta } : params, ciConf)?.covMatrix ?? null
+    distribution !== 'weibull_mixture' && ciCalcObs
+      ? computeFisherCI(ciCalcObs, dEff, ciP2, ciConf)?.covMatrix ?? null
       : null
   );
   const wrapped = makeWrapper(distribution, params, analysisResult.ll);
   if (!wrapped) throw new Error(`알 수 없는 분포: ${distribution}`);
-  const gamma = is3P ? params.gamma : 0;
-  const p2 = is3P ? { alpha: params.alpha, beta: params.beta } : params;
-  const dEff = is3P ? 'weibull' : distribution;
 
   return queries.map(q => {
     if (q.type === 'B-life') {
       const frac = q.value / 100;
       const est = wrapped.qFn(frac);
-      if (ciMethod === 'likelihood' && calcObs && distribution !== 'weibull_mixture') {
-        const lr = computeProfileLRBxCI(calcObs, dEff, p2, analysisResult.ll, frac, ciConf, cov);
+      if (ciMethod === 'likelihood' && ciCalcObs && distribution !== 'weibull_mixture') {
+        const lr = computeProfileLRBxCI(ciCalcObs, dEff, ciP2, ciLL, frac, ciConf, cov);
         if (lr) {
           return {
             type: q.type, input: q.value, result: est,
-            lower: lr.lower !== null ? gamma + lr.lower : null,
-            upper: ciSided === 'one_lower' ? null : (lr.upper !== null ? gamma + lr.upper : null),
+            lower: lr.lower !== null ? ciGamma + lr.lower : null,
+            upper: ciSided === 'one_lower' ? null : (lr.upper !== null ? ciGamma + lr.upper : null),
             method: 'likelihood', ciSided,
           };
         }
       }
-      const ci = cov ? computeDeltaBxCI(dEff, p2, cov, frac, ciConf) : null;
+      const ci = cov ? computeDeltaBxCI(dEff, ciP2, cov, frac, ciConf) : null;
       return {
         type: q.type, input: q.value, result: est,
-        lower: ci ? gamma + ci.lower : null,
-        upper: ciSided === 'one_lower' ? null : (ci ? gamma + ci.upper : null),
+        lower: ci ? ciGamma + ci.lower : null,
+        upper: ciSided === 'one_lower' ? null : (ci ? ciGamma + ci.upper : null),
         method: 'wald', ciSided,
       };
     }
     if (q.type === 'Probability') {
       const p = wrapped.cdfFn(q.value);
-      const tEff = q.value - gamma;
+      const tEff = q.value - ciGamma;
       if (is3P && tEff <= 0) {
         return { type: q.type, input: q.value, result: 0, lower: 0, upper: 0, method: ciMethod, ciSided };
       }
-      if (ciMethod === 'likelihood' && calcObs && distribution !== 'weibull_mixture') {
-        const lr = computeProfileLRCDFCI(calcObs, dEff, p2, analysisResult.ll, tEff, ciConf, cov);
+      if (ciMethod === 'likelihood' && ciCalcObs && distribution !== 'weibull_mixture') {
+        const lr = computeProfileLRCDFCI(ciCalcObs, dEff, ciP2, ciLL, tEff, ciConf, cov);
         if (lr) {
           return {
             type: q.type, input: q.value, result: p,
@@ -964,7 +968,7 @@ export function customCalculate(analysisResult, queries, options = {}) {
           };
         }
       }
-      const ci = cov ? computeDeltaCDFCI(dEff, p2, cov, [tEff], ciConf) : null;
+      const ci = cov ? computeDeltaCDFCI(dEff, ciP2, cov, [tEff], ciConf) : null;
       return {
         type: q.type, input: q.value, result: p,
         lower: ciSided === 'one_lower' ? 0 : (ci?.lower[0] ?? null),
@@ -974,12 +978,12 @@ export function customCalculate(analysisResult, queries, options = {}) {
     }
     if (q.type === 'Reliability') {
       const r = wrapped.sfFn(q.value);
-      const tEff = q.value - gamma;
+      const tEff = q.value - ciGamma;
       if (is3P && tEff <= 0) {
         return { type: q.type, input: q.value, result: 1, lower: 1, upper: 1, method: ciMethod, ciSided };
       }
-      if (ciMethod === 'likelihood' && calcObs && distribution !== 'weibull_mixture') {
-        const lr = computeProfileLRCDFCI(calcObs, dEff, p2, analysisResult.ll, tEff, ciConf, cov);
+      if (ciMethod === 'likelihood' && ciCalcObs && distribution !== 'weibull_mixture') {
+        const lr = computeProfileLRCDFCI(ciCalcObs, dEff, ciP2, ciLL, tEff, ciConf, cov);
         if (lr) {
           return {
             type: q.type, input: q.value, result: r,
@@ -989,7 +993,7 @@ export function customCalculate(analysisResult, queries, options = {}) {
           };
         }
       }
-      const ci = cov ? computeDeltaCDFCI(dEff, p2, cov, [tEff], ciConf) : null;
+      const ci = cov ? computeDeltaCDFCI(dEff, ciP2, cov, [tEff], ciConf) : null;
       return {
         type: q.type,
         input: q.value,
@@ -1399,7 +1403,7 @@ export function computeInfluenceB10(rows, baseResult, options = {}) {
       const deltaPct = ((b10Sub - b10Base) / b10Base) * 100;
       if (Math.abs(deltaPct) >= 25) {
         items.push({
-          rowNo: i + 1,
+          rowNo: row.gridRowNo ?? (i + 1),
           time: row.time ?? row.start,
           b10Without: b10Sub,
           deltaPct,

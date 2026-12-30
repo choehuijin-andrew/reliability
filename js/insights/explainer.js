@@ -276,7 +276,11 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
   } else if (designRes.goal === 'required_af') {
     const reqAf = designRes.requiredAF ?? af;
     if (invRes?.alreadyMet) {
-      headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 조건은 필요 가속계수 AF_req = ${fmtVal(reqAf, 2)}배(≤ 1)로 가속 없이도 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%, c=${c}) 보증이 가능합니다.`;
+      if (reqAf <= 1) {
+        headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 조건은 필요 가속계수 AF_req = ${fmtVal(reqAf, 2)}배(≤ 1)로 가속 없이도 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%, c=${c}) 보증이 가능합니다.`;
+      } else {
+        headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 조건의 필요 가속계수는 AF_req = ${fmtVal(reqAf, 2)}배이며, ${invRes.note || '현재 고정 스트레스/가동률 조건만으로 충족됩니다.'}`;
+      }
     } else if (invRes && Number.isFinite(invRes.requiredValue)) {
       const unitStr = invRes.unit ? ` ${invRes.unit}` : '';
       headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 고정 조건으로 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%, c=${c})을 보증하려면 필요 가속계수 AF_req = ${fmtVal(reqAf, 2)}배, ${invRes.stressLabel} = ${fmtVal(invRes.requiredValue, 1)}${unitStr}가 필요합니다.`;
@@ -381,7 +385,7 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
         ? (designRes.requiredSampleSize > 0 ? `${designRes.requiredSampleSize}개` : '100,000개 초과')
         : designRes.goal === 'required_af'
         ? (invRes?.alreadyMet
-          ? '가속 불필요 (AF ≤ 1)'
+          ? ((designRes.requiredAF ?? af) <= 1 ? '가속 불필요 (AF ≤ 1)' : '추가 온도 가속 불필요')
           : (invRes && Number.isFinite(invRes.requiredValue)
             ? `${fmtVal(invRes.requiredValue, 1)}${invRes.unit ? ` ${invRes.unit}` : ''}`
             : `${fmtVal(designRes.requiredAF ?? af, 2)}×`))
@@ -763,7 +767,7 @@ export function explainWarranty(preprocessed, selectedFit, forecastRes, seasonal
     risks.push({
       level: 'danger',
       title: `이상 출하 배치 ${anomalies.length}개 감지`,
-      detail: `평균 + 2σ를 초과한 배치: ${anomalies.slice(0, 5).join(' / ')}. 해당 시점의 부품 LOT 변경이나 공정 이슈를 추적하세요.`,
+      detail: `평균 + 3σ를 초과한 배치: ${anomalies.slice(0, 5).join(' / ')}. 해당 시점의 부품 LOT 변경이나 공정 이슈를 추적하세요.`,
     });
   }
 

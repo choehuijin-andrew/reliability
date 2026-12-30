@@ -24,7 +24,7 @@ import {
   explainReliabilityGrowth,
 } from '../js/insights/explainer.js';
 import { formatReportSummary } from '../js/insights/report-text.js';
-import { optimizeBurnIn, analyze as analyzeLife, buildFourInOneProbPlots, computeConditionalReliability, predictSurvivingFailures, compareGroups, computeInfluenceB10 } from '../js/engines/life-analysis.js';
+import { optimizeBurnIn, analyze as analyzeLife, customCalculate, buildFourInOneProbPlots, computeConditionalReliability, predictSurvivingFailures, compareGroups, computeInfluenceB10 } from '../js/engines/life-analysis.js';
 import { computeAF, designTest, invertRequiredStress, calcMissionProfileAF } from '../js/engines/acceleration.js';
 import { fitALT, predictALTCondition } from '../js/engines/alt-analysis.js';
 import { parseNumericCell, parseTabularText } from '../js/core/parser.js';
@@ -33,7 +33,7 @@ import { analyzeADT, analyzeGeneral, analyzeDestructiveDegradation, compareDestr
 import { analyzeSystemRBD } from '../js/engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../js/engines/reliability-growth.js';
 import { evalCDF, preprocessNevada, fitDistributions, forecast, forecastWithCI, analyzeSeasonality, generateBatchHeatmap, analyzeWarrantySensitivity } from '../js/engines/warranty.js';
-import { renderBetaBadge, termHelp, labelWithHelp, helpTooltip, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci, formatLifeTranslation, formatAFTranslation, formatFITTranslation } from '../js/ui/components.js';
+import { renderBetaBadge, renderMetricStrip, termHelp, labelWithHelp, helpTooltip, computeReliabilityRates, renderAuditMeta, sanitizeLatexSci, formatLifeTranslation, formatAFTranslation, formatFITTranslation } from '../js/ui/components.js';
 import { getSessionSnapshot as getAnaSnap, restoreSessionSnapshot as restoreAnaSnap } from '../js/ui/views/analysis-view.js';
 import { getSessionSnapshot as getPlanSnap, restoreSessionSnapshot as restorePlanSnap } from '../js/ui/views/planning-view.js';
 
@@ -698,7 +698,7 @@ check('Phase 1 Burn-in UI & chart wiring intact',
   anaViewSrc.includes('optimizeBurnIn') &&
   anaViewSrc.includes('bi-tradeoff-chart') &&
   anaViewSrc.includes('bi-cost-chart') &&
-  anaViewSrc.includes("renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false })") &&
+  anaViewSrc.includes("renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false") &&
   !anaViewSrc.includes('renderContextBar(') &&
   chartsSrc.includes('drawBurnInTradeoff') &&
   chartsSrc.includes('drawBurnInCost')
@@ -1659,6 +1659,99 @@ check('v3.8.1 all render* functions declare unitShort/altUShort before first use
 check('v3.8.1 all flex .info-box banners wrap inline <strong>/text in a single block container',
   bareInfoBoxViolations.length === 0,
   bareInfoBoxViolations.join(', ')
+);
+
+// v3.8.2 full QA 32-item regression checks
+const msHtml = renderMetricStrip([{ label: 'B10', value: '120 h', sub: '[40 ~ 300]', sub2: '연속 5.0일' }]);
+check('v3.8.2 renderMetricStrip supports escaped sub2 without raw HTML in analysis B10 KPI',
+  msHtml.includes('연속 5.0일') &&
+  (msHtml.match(/class="metric-sub"/g) || []).length === 2 &&
+  !anaViewSrc.includes('<br><span class="muted-text">${escHtml(b10Trans)}')
+);
+
+const mdN50 = AQLStandards.getMultiDefectPlan(50, 'II', [
+  { name: 'Critical', aql: 0.1 },
+  { name: 'Major', aql: 0.65 },
+  { name: 'Minor', aql: 2.5 },
+], 'Normal', 'iso1999');
+const mdN50Minor = mdN50.plans.find(p => p.name === 'Minor');
+const mdZ14Red = AQLStandards.getMultiDefectPlan(200, 'II', [
+  { name: 'Critical', aql: 0.1 },
+  { name: 'Major', aql: 0.65 },
+  { name: 'Minor', aql: 2.5 },
+], 'Reduced', 'z14');
+const mdZ14Maj = mdZ14Red.plans.find(p => p.name === 'Major');
+const mdZ14Min = mdZ14Red.plans.find(p => p.name === 'Minor');
+check('v3.8.2 AQL multi-defect uses maxPlan.n fallback and preserves Z1.4 Reduced gap Re',
+  mdN50.unifiedLookupCode === 'H' &&
+  mdN50Minor.unifiedPlan.unifiedAc === 3 &&
+  mdN50Minor.unifiedPlan.unifiedRe === 4 &&
+  mdZ14Maj.unifiedPlan.unifiedAc === 1 && mdZ14Maj.unifiedPlan.unifiedRe === 3 &&
+  mdZ14Min.unifiedPlan.unifiedAc === 3 && mdZ14Min.unifiedPlan.unifiedRe === 6,
+  JSON.stringify({ n50: mdN50Minor?.unifiedPlan, lookup: mdN50.unifiedLookupCode, z14Maj: mdZ14Maj?.unifiedPlan, z14Min: mdZ14Min?.unifiedPlan })
+);
+
+const invEyrNeg = invertRequiredStress('eyring', { ea: 0.7, tUse: 55, tStress: 125, b: 1.2, sUse: 1.5, sStress: 1.0 }, 50);
+const invNLMet = invertRequiredStress('norris_landzberg', { m: 1.9, nFreq: 0.33, ea: 0.123, fUse: 10, fStress: 1, dtUse: 40, tMaxUse: 50, tMaxStress: 125 }, 2);
+const invMetIns = explainAccelerationDesign(
+  'norris_landzberg',
+  { m: 1.9, fUse: 10, fStress: 1, dtUse: 40, tMaxUse: 50, tMaxStress: 125, beta: 1.5, targetLife: 5000, bxPercent: 10, confidence: 0.9 },
+  12,
+  { goal: 'required_af', n: 10, testTime: 500, requiredAF: 2.0, requiredEqUseTime: 10000 },
+  null,
+  '사이클',
+  invNLMet
+);
+check('v3.8.2 invertRequiredStress handles Eyring non-thermal drag and NL alreadyMet cleanly',
+  !invEyrNeg.alreadyMet && Math.abs(computeAF('eyring', { ea: 0.7, tUse: 55, tStress: invEyrNeg.requiredValue, b: 1.2, sUse: 1.5, sStress: 1.0 }) - 50) < 1e-4 &&
+  invNLMet.alreadyMet === true &&
+  !invMetIns.headline.includes('≤ 1') &&
+  invMetIns.reportText.includes('추가 온도 가속 불필요'),
+  JSON.stringify({ invEyrNeg, invNLMet })
+);
+
+const unbFit = analyzeLife(smallObs, { distribution: 'weibull', estimationMethod: 'unbiased_mle', ciMethod: 'likelihood' });
+const [unbCalc] = customCalculate(unbFit, [{ type: 'B-life', value: 10 }], { ciMethod: 'likelihood' });
+const rryFitChk = analyzeLife(smallObs, { distribution: 'weibull', estimationMethod: 'rry', ciMethod: 'wald' });
+const [rryCalc] = customCalculate(rryFitChk, [{ type: 'B-life', value: 10 }], { ciMethod: 'wald' });
+check('v3.8.2 customCalculate CI matches summary MLE-based CI under unbiased_mle & RRY',
+  Math.abs(unbCalc.lower - unbFit.bxLife.B10.lower) < 1e-6 &&
+  Math.abs(unbCalc.upper - unbFit.bxLife.B10.upper) < 1e-6 &&
+  Math.abs(rryCalc.lower - rryFitChk.bxLife.B10.lower) < 1e-6 &&
+  Math.abs(rryCalc.upper - rryFitChk.bxLife.B10.upper) < 1e-6
+);
+
+const rg50 = analyzeReliabilityGrowth([10, 25, 50, 90, 140], { totalTime: 200, confidence: 0.5 });
+const dd50 = analyzeDestructiveDegradation(ddUnitData, {
+  threshold: 70, direction: 'decreasing',
+  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  pathModel: 'linear', responseDist: 'normal', confidence: 0.5,
+});
+check('v3.8.2 confidence 50% boundary accepted by reliability-growth and destructive degradation',
+  rg50.confidence === 0.5 && dd50.confidence === 0.5
+);
+
+const mpMediaIdx = cssSrc.indexOf('.acc-mp-row {\n    grid-template-columns: 1fr 1fr;');
+const mpBaseIdx = cssSrc.indexOf('.acc-mp-row {\n  display: grid;');
+check('v3.8.2 static wiring: CSS v22, form-row/group/compact-toolbar, mp-row order, capture stale guard, What-if try/catch, adt-dist 5 options, A/B tooltips',
+  /css\/main\.css\?v=(?:2[2-9]|[3-9]\d)/.test(indexHtml) &&
+  cssSrc.includes('.form-group {') &&
+  cssSrc.includes('.form-row {') &&
+  cssSrc.includes('.compact-toolbar {') &&
+  mpBaseIdx !== -1 && mpMediaIdx !== -1 && mpBaseIdx < mpMediaIdx &&
+  compSrc.includes("scope.addEventListener('change', onFieldEvent, true);") &&
+  compSrc.includes('scope.__reaStaleCleanup') &&
+  mainSrc.includes('syncJumpDirtyUI(false);') &&
+  accViewSrc.includes('body.__accKeydownHandler') &&
+  accViewSrc.includes('catch (err) {\n          out.innerHTML =') &&
+  degSrc.includes('<option value="weibull3p"') &&
+  planViewSrc.includes("body.querySelector('#ltfr-time-unit')") &&
+  (planViewSrc.match(/bindCommonInteractions\(body\);/g) || []).length >= 6 &&
+  warViewSrc.includes('let lastFittedConf = localState.confidence;') &&
+  warViewSrc.includes('평균+3σ') &&
+  sysViewSrc.includes('rgStaleGuard?.clearStale();') &&
+  sysViewSrc.includes('rbdStaleGuard?.clearStale();') &&
+  sysViewSrc.includes('step="0.1"')
 );
 
 console.log('\n==========================================');

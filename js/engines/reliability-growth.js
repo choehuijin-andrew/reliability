@@ -52,8 +52,8 @@ export function analyzeReliabilityGrowth(rawFailureTimes, {
     throw new Error(`지원하지 않는 시험 중단 유형: ${terminationType}`);
   }
   const conf = Number(confidence);
-  if (!Number.isFinite(conf) || conf <= 0.5 || conf >= 1) {
-    throw new Error('신뢰수준은 50% 초과 100% 미만이어야 합니다.');
+  if (!Number.isFinite(conf) || conf < 0.5 || conf >= 1) {
+    throw new Error('신뢰수준은 50% 이상 100% 미만이어야 합니다.');
   }
 
   const times = [];
@@ -268,8 +268,8 @@ export function analyzeGroupedReliabilityGrowth(rawIntervals, {
   confidence = 0.90,
 } = {}) {
   const conf = Number(confidence);
-  if (!Number.isFinite(conf) || conf <= 0.5 || conf >= 1) {
-    throw new Error('신뢰수준은 50% 초과 100% 미만이어야 합니다.');
+  if (!Number.isFinite(conf) || conf < 0.5 || conf >= 1) {
+    throw new Error('신뢰수준은 50% 이상 100% 미만이어야 합니다.');
   }
   if (!Array.isArray(rawIntervals) || rawIntervals.length < 3) {
     throw new Error('구간 집계 Crow-AMSAA 분석에는 최소 3개 이상의 구간이 필요합니다.');

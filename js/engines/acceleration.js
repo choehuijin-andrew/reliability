@@ -441,7 +441,12 @@ export function invertRequiredStress(model, params, requiredAF) {
     const b = params.b ?? 0;
     const sUse = params.sUse ?? 0;
     const sStress = params.sStress ?? 0;
-    const fn = (t) => calcEyring(params.ea, params.tUse, t, b, sUse, sStress) - requiredAF;
+    const tuK = toKelvin(params.tUse, '사용 온도');
+    const rawEyring = (t) => {
+      const tk = toKelvin(t, '시험 온도');
+      return (tk / tuK) * Math.exp((params.ea / K_B) * (1 / tuK - 1 / tk) + b * (sStress - sUse));
+    };
+    const fn = (t) => rawEyring(t) - requiredAF;
     const tLow = params.tUse + 0.1;
     if (fn(tLow) >= 0) {
       return {
@@ -514,7 +519,21 @@ export function invertRequiredStress(model, params, requiredAF) {
     const ea = params.ea ?? 0.123;
     const other = Math.pow(params.fUse / params.fStress, nFreq)
       * Math.exp((ea / K_B) * (1 / toKelvin(params.tMaxUse, '사용 최고온도') - 1 / toKelvin(params.tMaxStress, '시험 최고온도')));
-    const dtTest = params.dtUse * Math.pow(requiredAF / other, 1 / params.m);
+    const afDt = requiredAF / other;
+    if (afDt <= 1.0) {
+      return {
+        alreadyMet: true,
+        requiredAF,
+        stressName: 'dtStress',
+        stressLabel: '필요 시험 온도폭 (ΔT_test)',
+        requiredValue: params.dtUse,
+        unit: '°C',
+        fixedContext: `주파수 ${params.fStress}/일 · 최고온도 ${params.tMaxStress}°C 고정`,
+        physicalWarning: null,
+        note: `현재 주파수·최고온도 가속(${other.toFixed(2)}×)만으로 필요 AF(${requiredAF.toFixed(2)}×)를 충족합니다.`,
+      };
+    }
+    const dtTest = params.dtUse * Math.pow(afDt, 1 / params.m);
     return {
       alreadyMet: false,
       requiredAF,

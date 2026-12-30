@@ -322,6 +322,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   }
   if (payload?.fromADT) {
     const f = payload.fromADT;
+    localState.useMissionProfile = false;
     localState.handoffWarning = null;
     localState.handoffSource = 'ADT 가속열화에서 연계됨';
     localState.model = f.model || 'arrhenius';
@@ -732,7 +733,7 @@ function renderDesign(body, ctx) {
         </div>
       </div>`;
     const slider = sliderArea.querySelector('#acc-slider');
-    const applyN = (val) => {
+    const applyN = (val, expandMax = false) => {
       const mVal = localState.allowedFailures + 1;
       const nextN = Math.max(mVal, val);
       localState.nSample = nextN;
@@ -740,15 +741,20 @@ function renderDesign(body, ctx) {
       if (nInput) nInput.value = nextN;
       const lbl = sliderArea.querySelector('#acc-slider-label');
       if (lbl) lbl.textContent = nextN;
-      const maxNow = Math.max(100, Math.ceil(nextN * 1.5));
-      slider.max = String(maxNow);
-      slider.value = String(Math.min(maxNow, nextN));
+      if (expandMax) {
+        const maxNow = Math.max(100, Math.ceil(nextN * 1.5));
+        slider.max = String(maxNow);
+        slider.value = String(Math.min(maxNow, nextN));
+      } else {
+        slider.value = String(Math.min(Number(slider.max) || 100, nextN));
+      }
       run(true);
       accStaleGuard?.clearStale();
     };
-    slider.addEventListener('input', () => applyN(parseInt(slider.value, 10)));
-    sliderArea.querySelector('#acc-slider-dec')?.addEventListener('click', () => applyN((localState.nSample || 1) - 1));
-    sliderArea.querySelector('#acc-slider-inc')?.addEventListener('click', () => applyN((localState.nSample || 1) + 1));
+    slider.addEventListener('input', () => applyN(parseInt(slider.value, 10), false));
+    slider.addEventListener('change', () => applyN(parseInt(slider.value, 10), true));
+    sliderArea.querySelector('#acc-slider-dec')?.addEventListener('click', () => applyN((localState.nSample || 1) - 1, true));
+    sliderArea.querySelector('#acc-slider-inc')?.addEventListener('click', () => applyN((localState.nSample || 1) + 1, true));
   };
 
   const renderGoalFields = () => {
@@ -805,7 +811,13 @@ function renderDesign(body, ctx) {
       let mpRes = null;
       if (model === 'arrhenius' && localState.useMissionProfile) {
         const dutyIn = body.querySelector('#acc-mp-duty');
-        if (dutyIn) localState.dutyCyclePct = parseFloat(dutyIn.value);
+        if (dutyIn) {
+          const dv = parseFloat(dutyIn.value);
+          if (Number.isFinite(dv)) {
+            localState.dutyCyclePct = Math.min(100, Math.max(1, dv));
+            dutyIn.value = String(localState.dutyCyclePct);
+          }
+        }
         mpRes = calcMissionProfileAF(afParams.ea, localState.missionProfile, afParams.tStress, localState.dutyCyclePct);
         af = mpRes.afEffective;
         afParams.tUse = mpRes.equivUseTempC;
@@ -843,7 +855,12 @@ function renderDesign(body, ctx) {
         invRes
       );
       const afCurveParams = (isInvStressGoal && invRes && !invRes.alreadyMet && invRes.stressName && Number.isFinite(invRes.requiredValue))
-        ? { ...afParams, [invRes.stressName]: Math.max(afParams[invRes.stressName] ?? 0, invRes.requiredValue) }
+        ? {
+            ...afParams,
+            [invRes.stressName]: model === 'peck'
+              ? invRes.requiredValue
+              : Math.max(afParams[invRes.stressName] ?? 0, invRes.requiredValue),
+          }
         : afParams;
       const hasDutyScale = dutyFactor < 1;
       const rawAfCurve = generateAFvsStress(model, afCurveParams);
@@ -868,7 +885,7 @@ function renderDesign(body, ctx) {
         : dRes.goal === 'sample_size' ? '필요 시료 수'
         : `보증 가능 B${localState.bxPercent} 수명`;
       const kpiValue = isInvStressGoal
-        ? (invRes?.alreadyMet ? '가속 불필요 (AF ≤ 1)' : `${fmtNum(invRes.requiredValue, 1)}${invRes.unit ? ` ${invRes.unit}` : ''}`)
+        ? (invRes?.alreadyMet ? (dRes.requiredAF <= 1 ? '가속 불필요 (AF ≤ 1)' : '추가 온도 가속 불필요') : `${fmtNum(invRes.requiredValue, 1)}${invRes.unit ? ` ${invRes.unit}` : ''}`)
         : dRes.goal === 'test_time' ? `${fmtNum(dRes.requiredTestTime, 1)} ${effUnit}`
         : dRes.goal === 'sample_size' ? (dRes.requiredSampleSize > 0 ? `${fmtInt(dRes.requiredSampleSize)} 개` : '100,000개 초과')
         : `${fmtInt(dRes.certifiedBxLife)} ${effUnit}`;
@@ -876,7 +893,7 @@ function renderDesign(body, ctx) {
         ? (dRes.requiredTestTime / afParams.fStress)
         : null;
       const nlDaysSub = isInvStressGoal
-        ? (invRes?.physicalWarning ? '⚠ 물리 한계 초과 주의' : (invRes?.fixedContext || `현재 설정 AF = ${fmtNum(af, 2)}×`))
+        ? (invRes?.alreadyMet && dRes.requiredAF > 1 ? '고정 조건으로 충족' : (invRes?.physicalWarning ? '⚠ 물리 한계 초과 주의' : (invRes?.fixedContext || `현재 설정 AF = ${fmtNum(af, 2)}×`)))
         : nlDays !== null
         ? `약 ${fmtNum(nlDays, 1)}일${nlDays >= 730 ? ` (${fmtNum(nlDays / 365, 1)}년)` : ''} (f=${afParams.fStress} cpd 기준)`
         : '';
@@ -1015,7 +1032,7 @@ function renderDesign(body, ctx) {
             try {
               const rawMission = localState.fitMissionHours || 1000;
               const fitRes = calcAcceleratedFIT({
-                af: isInvStressGoal ? dRes.requiredAF : af,
+                af: isInvStressGoal ? Math.max(1, dRes.requiredAF) : af,
                 n: Math.max(1, nFit),
                 testTime: isCalendarUnit ? Math.max(0.01, tFit * hoursPerUnit) : Math.max(0.01, tFit),
                 failures: localState.allowedFailures,
@@ -1127,12 +1144,14 @@ function renderDesign(body, ctx) {
         yLabel: isCycleModel ? '필요 시험 사이클' : `필요 시험 시간 (${effUnit})`,
         highlightPoint: dRes.goal === 'test_time' ? { x: dRes.n, y: dRes.requiredTestTime } : null,
       });
+      accStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
       const resetToRef = () => {
         const ref = REFERENCE_DATA[localState.model] || REFERENCE_DATA.arrhenius;
         localState.useMissionProfile = false;
         localState.handoffWarning = null;
+        localState.handoffSource = null;
         Object.assign(localState, ref.inputs);
         if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
         if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
@@ -1164,6 +1183,7 @@ function renderDesign(body, ctx) {
   body.querySelector('#acc-model').addEventListener('change', (e) => {
     localState.model = e.target.value;
     localState.handoffWarning = null;
+    localState.handoffSource = null;
     renderDesign(body, ctx);
   });
   body.querySelector('#acc-goal').addEventListener('change', (e) => {
@@ -1175,6 +1195,7 @@ function renderDesign(body, ctx) {
   body.querySelector('#acc-open-guide').addEventListener('click', () => {
     openPresetModal(localState.model, (vals) => {
       localState.handoffWarning = null;
+      localState.handoffSource = null;
       Object.assign(localState, vals);
       renderDesign(body, ctx);
       showToast('표준 파라미터를 적용했습니다.');
@@ -1187,6 +1208,7 @@ function renderDesign(body, ctx) {
       if (!ref) return;
       localState.useMissionProfile = false;
       localState.handoffWarning = null;
+      localState.handoffSource = null;
       Object.assign(localState, ref.inputs);
       if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
       if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
@@ -1224,6 +1246,7 @@ function renderDesign(body, ctx) {
       localState.model = pr.model;
       localState.useMissionProfile = false;
       localState.handoffWarning = null;
+      localState.handoffSource = null;
       Object.assign(localState, pr.values);
       notifyDraftDirty();
       renderDesign(body, ctx);
@@ -1232,7 +1255,10 @@ function renderDesign(body, ctx) {
   });
   body.querySelector('#acc-mp-duty')?.addEventListener('change', (e) => {
     const v = parseFloat(e.target.value);
-    if (Number.isFinite(v)) localState.dutyCyclePct = Math.min(100, Math.max(1, v));
+    if (Number.isFinite(v)) {
+      localState.dutyCyclePct = Math.min(100, Math.max(1, v));
+      e.target.value = String(localState.dutyCyclePct);
+    }
     run(false);
   });
   body.querySelector('#acc-mp-add')?.addEventListener('click', () => {
@@ -1261,12 +1287,23 @@ function renderDesign(body, ctx) {
   body.querySelectorAll('#acc-beta, #acc-bx, #acc-c').forEach(el => {
     el.addEventListener('change', () => run(false));
   });
-  body.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type === 'number') {
-      e.preventDefault();
-      run(false);
+  if (body.__accKeydownHandler) {
+    body.removeEventListener('keydown', body.__accKeydownHandler);
+  }
+  body.__accKeydownHandler = (e) => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT' || e.target.type !== 'number') return;
+    e.preventDefault();
+    if (e.target.closest('#acc-result')) {
+      e.target.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
     }
-  });
+    if (e.target.matches('.js-mp-t, .js-mp-w, #acc-mp-duty')) {
+      e.target.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+    run(false);
+  };
+  body.addEventListener('keydown', body.__accKeydownHandler);
   renderGoalFields();
   syncSliderArea();
   bindCommonInteractions(body);
@@ -1491,9 +1528,13 @@ function renderALTAnalysis(body, ctx) {
         const sv = parseNumericCell(s);
         const isR = String(e ?? '').trim() === '*' || String(e ?? '').trim() === '';
         const ev = isR ? null : parseNumericCell(e);
-        if ((Number.isFinite(sv) && sv < 0) || (!isR && Number.isFinite(ev) && ev <= sv)) badRows.push(i);
+        if ((Number.isFinite(sv) && sv < 0) || (!isR && Number.isFinite(ev) && (ev < sv || (sv === 0 && ev === 0)))) badRows.push(i);
         const q = Math.max(1, Math.round(parseNumericCell(r[pCnt + 2]) || 1));
-        if (isR) nC += q; else nF += q;
+        if (isR) {
+          if (Number.isFinite(sv) && sv > 0) nC += q;
+        } else {
+          nF += q;
+        }
       } else {
         const tRaw = r[pCnt];
         if (tRaw === '' || tRaw === null) continue;
@@ -1545,7 +1586,8 @@ function renderALTAnalysis(body, ctx) {
       localState.altConf = parseFloat(body.querySelector('#alt-conf').value) || 95;
       const isInt = localState.altDataMode === 'interval';
       const altSumPre = body.querySelector('#alt-adv-sum');
-      if (altSumPre) altSumPre.textContent = `${localState.altDist === 'weibull' ? 'Weibull 2P' : 'Lognormal 2P'} · ${isInt ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%`;
+      const distPreLabel = localState.altDist === 'auto' ? '자동 (최적 AICc)' : localState.altDist === 'weibull' ? 'Weibull 2P' : localState.altDist === 'exponential' ? 'Exponential 1P' : 'Lognormal 2P';
+      if (altSumPre) altSumPre.textContent = `${distPreLabel} · ${isInt ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%`;
       if (!_altHot) throw new Error('데이터 그리드가 준비되지 않았습니다.');
 
       const raw = _altHot.getData();
@@ -1989,12 +2031,16 @@ function renderALTAnalysis(body, ctx) {
       const calcAltWhatIf = () => {
         const out = resEl.querySelector('#alt-wi-out');
         if (!out) return;
-        const sVals = Array.from(resEl.querySelectorAll('.js-alt-wi-s')).map(el => parseFloat(el.value));
-        const tVal = parseFloat(resEl.querySelector('#alt-wi-t')?.value);
-        const pred = predictALTCondition(result, sVals, tVal);
-        if (!pred) { out.textContent = '유효한 스트레스 값을 입력해 주세요.'; return; }
-        const fTxt = pred.fAtT !== null ? ` · F(${fmtInt(pred.evalTime)}${altUnitShort}) = <strong>${(pred.fAtT * 100).toFixed(2)}%</strong> (R=${(pred.rAtT * 100).toFixed(2)}%)` : '';
-        out.innerHTML = `AF(vs 사용조건): <strong>${pred.afVsUse !== null ? `${fmtNum(pred.afVsUse, 2)}×` : '—'}</strong> · B10: <strong>${fmtInt(pred.b10)} ${escHtml(altUnitShort)}</strong> · B50: <strong>${fmtInt(pred.b50)} ${escHtml(altUnitShort)}</strong>${fTxt}`;
+        try {
+          const sVals = Array.from(resEl.querySelectorAll('.js-alt-wi-s')).map(el => parseFloat(el.value));
+          const tVal = parseFloat(resEl.querySelector('#alt-wi-t')?.value);
+          const pred = predictALTCondition(result, sVals, tVal);
+          if (!pred) { out.textContent = '유효한 스트레스 값을 입력해 주세요.'; return; }
+          const fTxt = pred.fAtT !== null ? ` · F(${fmtInt(pred.evalTime)}${altUnitShort}) = <strong>${(pred.fAtT * 100).toFixed(2)}%</strong> (R=${(pred.rAtT * 100).toFixed(2)}%)` : '';
+          out.innerHTML = `AF(vs 사용조건): <strong>${pred.afVsUse !== null ? `${fmtNum(pred.afVsUse, 2)}×` : '—'}</strong> · B10: <strong>${fmtInt(pred.b10)} ${escHtml(altUnitShort)}</strong> · B50: <strong>${fmtInt(pred.b50)} ${escHtml(altUnitShort)}</strong>${fTxt}`;
+        } catch (err) {
+          out.innerHTML = `<span style="color:var(--danger)">⚠ ${escHtml(err.message)}</span>`;
+        }
       };
       resEl.querySelector('#alt-wi-calc')?.addEventListener('click', calcAltWhatIf);
       resEl.querySelector('#alt-whatif-acc')?.addEventListener('toggle', (ev) => {
@@ -2053,13 +2099,22 @@ function renderALTAnalysis(body, ctx) {
       });
       resEl.querySelector('#alt-apply-design').addEventListener('click', () => {
         localState.useMissionProfile = false;
+        localState.handoffSource = 'ALT 동시 MLE 분석에서 연계됨';
         localState.bxPercent = 10;
-        const thermal = result.stressParameters.find(s => s.type === 'reciprocal_k');
-        const power = result.stressParameters.find(s => s.type === 'log');
+        const thermalAll = result.stressParameters.filter(s => s.type === 'reciprocal_k');
+        const powerAll = result.stressParameters.filter(s => s.type === 'log');
+        const thermal = thermalAll[0] || null;
+        const power = powerAll[0] || null;
         const skipped = [];
-        if (result.stressParameters.filter(s => s.type === 'log').length > 1) {
-          skipped.push('3번째 요인');
+        for (const sp of result.stressParameters) {
+          if (sp.type === 'linear' || sp.type === 'reciprocal') {
+            skipped.push(`${sp.name}(${sp.type} 미지원)`);
+          } else if (!Number.isFinite(sp.value) || sp.value <= 0) {
+            skipped.push(`${sp.name}(비양수 추정치)`);
+          }
         }
+        if (thermalAll.length > 1) skipped.push('2번째 온도 요인');
+        if (powerAll.length > 1) skipped.push('3번째 요인');
         if (result.distribution === 'lognormal') {
           skipped.push('Lognormal 분포(기존 β 유지)');
         }
@@ -2105,6 +2160,7 @@ function renderALTAnalysis(body, ctx) {
         if (ctx.syncSubTab) ctx.syncSubTab('acceleration', localState.subTab);
         renderShell(body.parentElement, ctx);
       });
+      altStaleGuard?.clearStale();
     } catch (e) {
       localState.altResult = null;
       Charts.destroyAll();

@@ -677,11 +677,11 @@ function renderGeneral(body, ctx) {
         ${renderInsightCard(insight, 'deg')}
 
         <div class="seg-tabs">
-          <button type="button" class="seg-btn active" data-pane="paths">열화 경로 · 추정 F(t)</button>
-          <button type="button" class="seg-btn" data-pane="models">모델 비교 · 시료별 수명</button>
+          <button type="button" class="seg-btn${localState.generalPane !== 'models' ? ' active' : ''}" data-pane="paths">열화 경로 · 추정 F(t)</button>
+          <button type="button" class="seg-btn${localState.generalPane === 'models' ? ' active' : ''}" data-pane="models">모델 비교 · 시료별 수명</button>
         </div>
 
-        <div class="seg-pane active" data-pane="paths">
+        <div class="seg-pane${localState.generalPane !== 'models' ? ' active' : ''}" data-pane="paths">
           <h4 class="chart-title">시료별 열화 경로 및 임계값 도달 예측</h4>
           <div class="chart-container" style="height:270px"><canvas id="deg-chart"></canvas></div>
           ${res.lifetimeDist?.plotData ? `
@@ -691,7 +691,7 @@ function renderGeneral(body, ctx) {
           </div>` : ''}
         </div>
 
-        <div class="seg-pane" data-pane="models">
+        <div class="seg-pane${localState.generalPane === 'models' ? ' active' : ''}" data-pane="models">
           <h4 class="chart-title">7개 열화 경로 모델 비교 (동일 로트 공통 적용 · 행 클릭으로 전환)</h4>
           <div class="table-wrapper" style="margin-bottom:0.9rem"><table class="compact-ci-table">
             <thead><tr><th>모델</th><th>절편 (a)</th><th>기울기 (b)</th><th>평균 R² (시료별)</th><th>평균 수정 R²</th></tr></thead>
@@ -740,9 +740,11 @@ function renderGeneral(body, ctx) {
       });
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
+        localState.generalPane = paneId;
         if (paneId === 'paths') Charts.resizeAll();
         if (paneId === 'models') renderKaTeX(resEl);
       });
+      if (localState.generalPane === 'models') renderKaTeX(resEl);
       resEl.querySelector('#deg-to-analysis')?.addEventListener('click', () => {
         const lifeRows = [
           ...res.lifetimes.map(t => [Number(t.toFixed(2)), 'F', 1, false]),
@@ -838,6 +840,8 @@ function renderGeneral(body, ctx) {
   });
   body.querySelector('#deg-paste-top')?.addEventListener('click', () => body.querySelector('#deg-paste')?.click());
   body.querySelector('#deg-clear-sheet')?.addEventListener('click', () => {
+    Charts.destroyAll();
+    degStaleGuard?.clearStale();
     localState.generalRows = Array.from({ length: 5 }, () => ['', '', '', false]);
     setGeneralSampleBadge(false);
     initGrid(localState.generalRows);
@@ -1012,6 +1016,9 @@ function renderADT(body, ctx) {
             <select id="adt-dist">
               <option value="weibull"${localState.adtDist === 'weibull' ? ' selected' : ''}>Weibull 2P</option>
               <option value="lognormal"${localState.adtDist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
+              <option value="normal"${localState.adtDist === 'normal' ? ' selected' : ''}>Normal 2P</option>
+              <option value="exponential"${localState.adtDist === 'exponential' ? ' selected' : ''}>Exponential 1P</option>
+              <option value="weibull3p"${localState.adtDist === 'weibull3p' ? ' selected' : ''}>Weibull 3P</option>
             </select>
           </div>
           <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
@@ -1257,11 +1264,11 @@ function renderADT(body, ctx) {
         ${renderInsightCard(insight, 'adt')}
 
         <div class="seg-tabs">
-          <button type="button" class="seg-btn active" data-pane="charts">3단계 분석 차트</button>
-          <button type="button" class="seg-btn" data-pane="table">시료별 외삽 수명 · 수식</button>
+          <button type="button" class="seg-btn${localState.adtPane !== 'table' ? ' active' : ''}" data-pane="charts">3단계 분석 차트</button>
+          <button type="button" class="seg-btn${localState.adtPane === 'table' ? ' active' : ''}" data-pane="table">시료별 외삽 수명 · 수식</button>
         </div>
 
-        <div class="seg-pane active" data-pane="charts">
+        <div class="seg-pane${localState.adtPane !== 'table' ? ' active' : ''}" data-pane="charts">
           <div style="margin-bottom:1rem">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
               <h4 class="chart-title" style="margin:0">① 스트레스 조건별 원본 열화 경로 (${escHtml(unit)} vs 열화량)</h4>
@@ -1285,7 +1292,7 @@ function renderADT(body, ctx) {
           <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Student-t 회귀계수 + 시료 재샘플링 Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)</strong>을 켜면 다변량 Student-t 회귀계수 샘플링과 시료 복원추출을 결합해 모델 오차·시료 간 분산이 함께 반영된 B10 구간을 산출합니다.</p>
         </div>
 
-        <div class="seg-pane" data-pane="table">
+        <div class="seg-pane${localState.adtPane === 'table' ? ' active' : ''}" data-pane="table">
           <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
             가속 회귀 모수 유의성 검정 (Student-t)
             ${helpTooltip('스트레스 요인별 열화 속도(ln|bᵢ|) 회귀계수가 통계적으로 0과 다른지 t-검정으로 판정합니다.')}
@@ -1353,7 +1360,7 @@ function renderADT(body, ctx) {
           </details>` : ''}
         </div>
         <div style="margin-top:0.85rem;display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap">
-          <button type="button" id="adt-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>
+          ${['weibull', 'exponential', 'lognormal'].includes(res.distributionFit?.distribution) ? `<button type="button" id="adt-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>` : ''}
           <button type="button" id="adt-to-analysis" class="btn btn-secondary btn-sm">추정 수명을 수명 분석으로 보내기 →</button>
           <button type="button" id="adt-to-acc" class="btn btn-secondary btn-sm">추정 파라미터로 가속 시험 설계 →</button>
         </div>
@@ -1369,9 +1376,11 @@ function renderADT(body, ctx) {
       });
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
+        localState.adtPane = paneId;
         if (paneId === 'charts') Charts.resizeAll();
         if (paneId === 'table') renderKaTeX(resEl);
       });
+      if (localState.adtPane === 'table') renderKaTeX(resEl);
       resEl.querySelector('#adt-to-rbd')?.addEventListener('click', () => {
         const df = res.distributionFit;
         if (!df) {
@@ -1521,8 +1530,11 @@ function renderADT(body, ctx) {
 
   body.querySelector('#adt-csv-tpl').addEventListener('click', () => {
     const dataCols = ['시료ID', ...localState.adtStresses.map(s => s.name), `시간(${unitShort})`, '열화량'];
-    const rawRows = (ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius).makeRows();
-    downloadCSV(`rea-adt-${localState.adtPreset}-template.csv`, dataCols, rawRows.map(r => r.slice(0, dataCols.length)));
+    const curRows = _hot ? _hot.getData() : localState.adtRows;
+    const tplRows = (Array.isArray(curRows) && curRows.length > 0 && curRows[0]?.length >= dataCols.length)
+      ? curRows.map(r => r.slice(0, dataCols.length))
+      : Array.from({ length: 3 }, (_, i) => [`U${i + 1}`, ...localState.adtStresses.map(s => s.useVal), i * 100, '']);
+    downloadCSV(`rea-adt-${localState.adtPreset}-template.csv`, dataCols, tplRows);
     showToast('ADT CSV 샘플 양식을 다운로드했습니다.');
   });
 
@@ -1538,6 +1550,8 @@ function renderADT(body, ctx) {
   });
   body.querySelector('#adt-paste-top')?.addEventListener('click', () => body.querySelector('#adt-paste')?.click());
   body.querySelector('#adt-clear-sheet')?.addEventListener('click', () => {
+    Charts.destroyAll();
+    adtStaleGuard?.clearStale();
     const cols = localState.adtStresses.length + 4;
     localState.adtRows = Array.from({ length: 5 }, () => {
       const row = Array(cols).fill('');
@@ -1771,9 +1785,11 @@ function renderDestructive(body, ctx) {
       : curStresses.length === 1
       ? [72, 72, 78, 46]
       : [58, 58, 62, 68, 44];
+    const exCol = totalCols - 1;
     const padded = rows.map(r => {
       const next = r.slice(0, totalCols);
-      while (next.length < totalCols) next.push(next.length === totalCols - 1 ? false : '');
+      while (next.length < totalCols) next.push(next.length === exCol ? false : '');
+      if (typeof next[exCol] !== 'boolean') next[exCol] = next[exCol] === true || next[exCol] === 'true';
       return next;
     });
     _hot = new window.Handsontable(body.querySelector('#dest-grid'), {
@@ -1788,11 +1804,18 @@ function renderDestructive(body, ctx) {
       stretchH: 'all',
       minSpareRows: 0,
       licenseKey: 'non-commercial-and-evaluation',
+      cells(row, col) {
+        if (this.instance.getDataAtCell(row, exCol) === true && col !== exCol) {
+          return { className: 'excluded-cell' };
+        }
+        return {};
+      },
       afterChange(changes, source) {
         if (source === 'loadData' || !changes) return;
         setDestSampleBadge(false);
         notifyDraftDirty();
         destStaleGuard?.markStale();
+        if (changes.some(([, col]) => col === exCol)) this.render();
       },
       afterCreateRow(index, amount, source) {
         if (source === 'loadData' || !_hot) return;
@@ -1901,7 +1924,10 @@ function renderDestructive(body, ctx) {
         {
           label: `사용조건 B10 (${confPct}% CI)`,
           value: b10 && Number.isFinite(b10.estimate) ? `${fmtLifeCompact(b10.estimate)} ${unitShort}` : '—',
-          sub: `${b10 && b10.lower !== null ? (Math.abs(b10.upper) >= 1e9 ? `[${b10.lower.toExponential(2)} ~ ${b10.upper.toExponential(2)}]` : fmtCI(b10.lower, b10.upper, 0)) : ''}${b10 && formatLifeTranslation(b10.estimate, unit) ? ` · ${formatLifeTranslation(b10.estimate, unit)}` : ''}`,
+          sub: [
+            b10 && b10.lower !== null ? (Math.abs(b10.upper) >= 1e9 ? `[${b10.lower.toExponential(2)} ~ ${b10.upper.toExponential(2)}]` : fmtCI(b10.lower, b10.upper, 0)) : '',
+            b10 ? formatLifeTranslation(b10.estimate, unit) : '',
+          ].filter(Boolean).join(' · '),
           tone: 'accent',
         },
         {
@@ -2241,6 +2267,8 @@ function renderDestructive(body, ctx) {
   });
   body.querySelector('#dest-paste-top')?.addEventListener('click', () => body.querySelector('#dest-paste')?.click());
   body.querySelector('#dest-clear-sheet')?.addEventListener('click', () => {
+    Charts.destroyAll();
+    destStaleGuard?.clearStale();
     const totalCols = localState.destStresses.length + 3;
     localState.destRows = Array.from({ length: 5 }, () => {
       const blank = Array(totalCols).fill('');
