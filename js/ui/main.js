@@ -125,6 +125,13 @@ function syncSubTab(tabId, subTab) {
   }
 }
 
+function syncJumpDirtyUI(dirty) {
+  const jb = document.getElementById('mjump-result');
+  if (!jb) return;
+  jb.classList.toggle('is-dirty', Boolean(dirty));
+  jb.textContent = dirty ? '↻ 재계산 & 결과' : '↓ 결과';
+}
+
 function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
   if (!VIEWS[tabId]) tabId = 'guide';
   if (currentTab && VIEWS[currentTab]) {
@@ -421,12 +428,6 @@ function init() {
   document.addEventListener('rea:dirty', scheduleAutoDraft);
   window.addEventListener('beforeunload', saveAutoDraftNow);
 
-  const syncJumpDirtyUI = (dirty) => {
-    const jb = document.getElementById('mjump-result');
-    if (!jb) return;
-    jb.classList.toggle('is-dirty', Boolean(dirty));
-    jb.textContent = dirty ? '↻ 재계산 & 결과' : '↓ 결과';
-  };
   document.addEventListener('rea:stale', (e) => {
     syncJumpDirtyUI(Boolean(e?.detail?.dirty));
   });

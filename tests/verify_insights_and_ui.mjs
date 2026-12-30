@@ -1754,6 +1754,40 @@ check('v3.8.2 static wiring: CSS v22, form-row/group/compact-toolbar, mp-row ord
   sysViewSrc.includes('step="0.1"')
 );
 
+// v3.8.3 hotfix regression checks: syncJumpDirtyUI module scope + cross-function UI helper scope check
+const uiCrossFnBugs = [];
+for (const uf of ['js/ui/main.js', ...viewFiles]) {
+  const uSrc = fs.readFileSync(uf, 'utf8');
+  const modDecls = new Set();
+  for (const m of uSrc.matchAll(/^(?:export\s+)?(?:async\s+)?(?:function|class|const|let|var)\s+(\w+)/gm)) modDecls.add(m[1]);
+  for (const m of uSrc.matchAll(/^import\s*\{([\s\S]*?)\}\s*from/gm)) {
+    for (const p of m[1].split(',')) { const t = p.trim().split(/\s+as\s+/).pop().trim(); if (t) modDecls.add(t); }
+  }
+  const fnMs = [...uSrc.matchAll(/^(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(/gm)];
+  const bodies = fnMs.map((m, i) => ({
+    name: m[1],
+    body: uSrc.slice(m.index, i + 1 < fnMs.length ? fnMs[i + 1].index : uSrc.length),
+  }));
+  const declsMap = new Map(bodies.map(b => [b.name, new Set([...b.body.matchAll(/\b(?:function|const|let|var)\s+(\w+)/g)].map(x => x[1]))]));
+  for (const b of bodies) {
+    const own = declsMap.get(b.name);
+    const code = b.body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').replace(/'(?:\\.|[^'\\])*'/g, "''").replace(/"(?:\\.|[^"\\])*"/g, '""');
+    for (const m of code.matchAll(/(?<![.\w$])((?:sync|render|bind|update|clear|mark|reset|compute|calc|flush|destroy|apply|open|close|show|hide|init)[A-Z]\w*)\s*\(/g)) {
+      const callee = m[1];
+      if (modDecls.has(callee) || own.has(callee)) continue;
+      const owners = bodies.filter(o => o.name !== b.name && declsMap.get(o.name).has(callee)).map(o => o.name);
+      if (owners.length > 0) uiCrossFnBugs.push(`${uf}: ${b.name}()->${callee}() [only in ${owners.join(',')}]`);
+    }
+  }
+}
+check('v3.8.3 main.js defines syncJumpDirtyUI at module scope before navigateTo (no ReferenceError crash)',
+  mainSrc.includes('\nfunction syncJumpDirtyUI(dirty)') &&
+  mainSrc.indexOf('\nfunction syncJumpDirtyUI(dirty)') < mainSrc.indexOf('\nfunction navigateTo(') &&
+  !mainSrc.includes('const syncJumpDirtyUI =') &&
+  uiCrossFnBugs.length === 0,
+  uiCrossFnBugs.join('; ')
+);
+
 console.log('\n==========================================');
 console.log(`TOTAL: ${passed} PASSED, ${failed} FAILED`);
 console.log('==========================================');
