@@ -1833,8 +1833,21 @@ check('v3.8.5 UI wiring: recovery skipSave, WeakMap stale snapshot, confBar stop
   warViewSrc.includes('const seasonChk = body.querySelector(\'#fc-use-season\');') &&
   degSrc.includes('${res.distributionFit.comparison.length}개 분포') &&
   degSrc.includes('const nonEmptyCur =') &&
-  indexHtml.includes('css/main.css?v=23') &&
-  indexHtml.includes('js/ui/main.js?v=385')
+  indexHtml.includes('css/main.css?v=24') &&
+  indexHtml.includes('js/ui/main.js?v=386')
+);
+
+check('v3.8.6 charts & RBD polish: h(t) CI upper clip, CI toggle synced to F/R/h, Firefox thumb, RBD scroll hint',
+  chartsSrc.includes('clipUpperToMainFactor = null') &&
+  chartsSrc.includes('clippedUpper && yCap !== null') &&
+  anaViewSrc.includes('lower: showCI ? pd.hfLower : null, upper: showCI ? pd.hfUpper : null') &&
+  anaViewSrc.includes('lower: showCI ? pd.cdfLower : null, upper: showCI ? pd.cdfUpper : null') &&
+  anaViewSrc.includes('lower: showCI ? pd.relLower : null, upper: showCI ? pd.relUpper : null') &&
+  anaViewSrc.includes('id="ana-hf-clip-note"') &&
+  anaViewSrc.includes('clipUpperToMainFactor: 5') &&
+  cssSrc.includes('#acc-slider::-moz-range-thumb { pointer-events: auto; }') &&
+  compSrc.includes("'.table-wrapper, .rbd-svg-wrap'") &&
+  cssSrc.includes('.rbd-scroll-hint.is-visible')
 );
 
 console.log('\n==========================================');

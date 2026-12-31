@@ -1491,7 +1491,30 @@ select {
   margin: 0.75rem 0;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: var(--bg-tertiary);
+  background-color: var(--bg-tertiary);
+  background-image:
+    linear-gradient(to right, var(--bg-tertiary), var(--bg-tertiary)),
+    linear-gradient(to right, var(--bg-tertiary), var(--bg-tertiary)),
+    linear-gradient(to right, rgba(15, 23, 42, 0.12), rgba(15, 23, 42, 0)),
+    linear-gradient(to left, rgba(15, 23, 42, 0.2), rgba(15, 23, 42, 0));
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 20px 100%, 20px 100%, 14px 100%, 18px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+[data-theme="black"] .rbd-svg-wrap {
+  background-image:
+    linear-gradient(to right, var(--bg-tertiary), var(--bg-tertiary)),
+    linear-gradient(to right, var(--bg-tertiary), var(--bg-tertiary)),
+    linear-gradient(to right, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)),
+    linear-gradient(to left, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0));
+}
+.rbd-scroll-hint.is-visible {
+  display: flex;
+  justify-content: flex-end;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin: 0.35rem 0 -0.45rem;
 }
 .rbd-svg-wrap svg { display: block; margin: 0 auto; max-width: none; height: auto; flex-shrink: 0; }
 .rbd-block-list {

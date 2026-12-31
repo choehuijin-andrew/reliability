@@ -887,13 +887,14 @@ export function getGridRowHeight() {
 function syncTableScrollHints(root) {
   if (!root || typeof window === 'undefined') return;
   const update = () => {
-    root.querySelectorAll('.table-wrapper').forEach(wrap => {
+    root.querySelectorAll('.table-wrapper, .rbd-svg-wrap').forEach(wrap => {
       const parent = wrap.parentElement;
       if (!parent) return;
+      const isRbd = wrap.classList.contains('rbd-svg-wrap');
       let hint = wrap.previousElementSibling;
       if (!hint || !hint.classList.contains('table-scroll-hint')) {
         hint = document.createElement('div');
-        hint.className = 'table-scroll-hint';
+        hint.className = isRbd ? 'table-scroll-hint rbd-scroll-hint' : 'table-scroll-hint';
         hint.textContent = '← 좌우로 밀어 보기 →';
         parent.insertBefore(hint, wrap);
       }

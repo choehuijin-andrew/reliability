@@ -583,21 +583,34 @@ export const Charts = {
     });
   },
 
-  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, kmStep = null, verticalMarker = null, yMaxAuto = false, clipTailByCdf = false, cdf = null, showB10Line = false, targetB10 = null, xMin = null }) {
+  drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, kmStep = null, verticalMarker = null, yMaxAuto = false, clipTailByCdf = false, cdf = null, showB10Line = false, targetB10 = null, xMin = null, clipUpperToMainFactor = null }) {
     const p = themePalette();
     const scaleY = yAsPercent ? 100 : 1;
     const xMaxCap = clipTailByCdf && Array.isArray(cdf) ? computeTailMaxX([{ x, cdf }]) : null;
     const pts = (arr) => x
       .map((xv, i) => ({ x: xv, y: arr[i] === null ? null : arr[i] * scaleY }))
       .filter(pt => pt.y !== null && Number.isFinite(pt.y) && (xMaxCap === null || pt.x <= xMaxCap));
-
-    const datasets = [];
+    const mainPts = pts(y);
+    const mainMaxY = mainPts.length ? Math.max(...mainPts.map(pt => pt.y).filter(v => Number.isFinite(v) && v >= 0), 0) : 0;
     const hasLo = Array.isArray(lower) && lower.some(v => v !== null && v !== undefined && Number.isFinite(v));
     const hasHi = Array.isArray(upper) && upper.some(v => v !== null && v !== undefined && Number.isFinite(v));
+    const yCap = (!yAsPercent && Number.isFinite(clipUpperToMainFactor) && clipUpperToMainFactor > 0 && mainMaxY > 0)
+      ? mainMaxY * clipUpperToMainFactor
+      : null;
+    let clippedUpper = false;
+    const clampHiPts = (arr) => pts(arr).map(pt => {
+      if (yCap !== null && pt.y > yCap) {
+        clippedUpper = true;
+        return { x: pt.x, y: yCap * 1.02 };
+      }
+      return pt;
+    });
+
+    const datasets = [];
     if (hasLo && hasHi) {
       datasets.push({
         label: '상한 CI',
-        data: pts(upper),
+        data: clampHiPts(upper),
         borderColor: `${color}55`,
         borderDash: [4, 4],
         borderWidth: 1,
@@ -617,7 +630,7 @@ export const Charts = {
     } else if (hasHi) {
       datasets.push({
         label: '단측 상한 (UCB)',
-        data: pts(upper),
+        data: clampHiPts(upper),
         borderColor: `${color}88`,
         borderDash: [5, 4],
         borderWidth: 1.4,
@@ -722,7 +735,9 @@ export const Charts = {
     }
 
     let yScaleCfg = yAsPercent ? { min: 0, max: 100 } : { beginAtZero: true };
-    if (yAsPercent && yMaxAuto) {
+    if (clippedUpper && yCap !== null) {
+      yScaleCfg = { min: 0, max: yCap };
+    } else if (yAsPercent && yMaxAuto) {
       const vals = [
         ...pts(y).map(pt => pt.y),
         ...(hasHi ? pts(upper).map(pt => pt.y) : []),
@@ -766,6 +781,7 @@ export const Charts = {
         yScale: yScaleCfg,
       }),
     });
+    return { clippedUpper, yCap: clippedUpper ? yCap : null };
   },
 
   drawProbabilityPlot(canvasId, probPlot, distName, unit = '시간', { plotData = null, showCI = false, confidence = 0.95, accentColor = null, groupName = null, targetB10 = null } = {}) {
@@ -978,6 +994,8 @@ export const Charts = {
     let globalMinX = Infinity;
     let globalMaxX = 0;
     let globalMaxY = 0;
+    let clippedUpper = false;
+    const rawHiDs = [];
     groupItems.forEach((g, idx) => {
       const pd = g.result?.plotData;
       if (!pd) return;
@@ -1010,7 +1028,7 @@ export const Charts = {
         const hasLo = Array.isArray(lo) && lo.some(v => v !== null && Number.isFinite(v));
         const hasHi = Array.isArray(hi) && hi.some(v => v !== null && Number.isFinite(v));
         if (hasHi) {
-          datasets.push({
+          const ds = {
             label: hasLo ? `${g.name} 상한 CI` : `${g.name} 단측 상한(UCB)`,
             data: pts(hi),
             borderColor: `${color}77`,
@@ -1018,7 +1036,9 @@ export const Charts = {
             borderWidth: 1.15,
             pointRadius: 0,
             fill: false,
-          });
+          };
+          datasets.push(ds);
+          rawHiDs.push(ds);
         }
         if (hasLo) {
           datasets.push({
@@ -1033,6 +1053,18 @@ export const Charts = {
         }
       }
     });
+    const yCap = (metric === 'hf' && showCI && !yAsPercent && globalMaxY > 0) ? globalMaxY * 5 : null;
+    if (yCap !== null) {
+      for (const ds of rawHiDs) {
+        ds.data = ds.data.map(pt => {
+          if (pt.y > yCap) {
+            clippedUpper = true;
+            return { x: pt.x, y: yCap * 1.02 };
+          }
+          return pt;
+        });
+      }
+    }
     if (yAsPercent && showB10Line && globalMaxX > globalMinX) {
       const b10Y = metric === 'sf' ? 90 : 10;
       datasets.push({
@@ -1047,7 +1079,7 @@ export const Charts = {
       });
     }
     if (Number.isFinite(targetB10) && targetB10 > 0) {
-      const yMaxT = yAsPercent ? 100 : Math.max(globalMaxY, 1);
+      const yMaxT = yAsPercent ? 100 : (clippedUpper && yCap !== null ? yCap : Math.max(globalMaxY, 1));
       datasets.push({
         label: `목표 B10 (${fmtNiceLogVal(targetB10)}${unit === '시간' ? 'h' : unit})`,
         data: [{ x: targetB10, y: 0 }, { x: targetB10, y: yMaxT }],
@@ -1064,9 +1096,10 @@ export const Charts = {
       data: { datasets },
       options: baseOptions(formatTimeAxis(unit), yTitle, {
         xScale: { type: 'logarithmic' },
-        yScale: yAsPercent ? { min: 0, max: 100 } : { beginAtZero: true },
+        yScale: yAsPercent ? { min: 0, max: 100 } : (clippedUpper && yCap !== null ? { min: 0, max: yCap } : { beginAtZero: true }),
       }),
     });
+    return { clippedUpper, yCap: clippedUpper ? yCap : null };
   },
 
   drawMultiGroupContour(canvasId, groupItems) {

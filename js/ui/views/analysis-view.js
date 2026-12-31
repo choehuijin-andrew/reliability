@@ -2438,7 +2438,7 @@ function renderChartsTab(body, ctx) {
       </div>
       <div class="grid-2" style="margin-bottom:1rem">
         <div><h4 class="chart-title">고장밀도 f(t) <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-pdf"></canvas></div></div>
-        <div><h4 class="chart-title">고장률 h(t)${ciSuffix} <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-hf"></canvas></div></div>
+        <div><h4 class="chart-title">고장률 h(t)${ciSuffix} <span class="muted-text" style="font-weight:400;font-size:0.75rem">(실효 수명 구간)</span></h4><div class="chart-container" style="height:250px"><canvas id="ana-hf"></canvas></div><div id="ana-hf-clip-note" class="muted-text" style="display:none;font-size:0.73rem;margin-top:0.25rem"></div></div>
       </div>
       <div class="grid-2">
         <div><h4 class="chart-title">불신뢰도 F(t) (%)${ciSuffix}</h4><div class="chart-container" style="height:250px"><canvas id="ana-cdf"></canvas></div></div>
@@ -2485,12 +2485,13 @@ function renderChartsTab(body, ctx) {
       renderChartsTab(body, ctx);
     });
   });
+  let hfClipRes = null;
   if (gctx.isOverlay) {
     if (canOverlayProb) {
       Charts.drawMultiGroupProbPlot('ana-prob', gctx.activeGroups, distName, unit, { showCI: effectiveMultiCI, targetB10 });
     }
     Charts.drawMultiGroupCurve('ana-pdf', gctx.activeGroups, { metric: 'pdf', yTitle: 'f(t)', unit, yAsPercent: false, clipTailByCdf: true });
-    Charts.drawMultiGroupCurve('ana-hf', gctx.activeGroups, { metric: 'hf', yTitle: 'h(t)', unit, yAsPercent: false, showCI: effectiveMultiCI, clipTailByCdf: true });
+    hfClipRes = Charts.drawMultiGroupCurve('ana-hf', gctx.activeGroups, { metric: 'hf', yTitle: 'h(t)', unit, yAsPercent: false, showCI: effectiveMultiCI, clipTailByCdf: true });
     Charts.drawMultiGroupCurve('ana-cdf', gctx.activeGroups, { metric: 'cdf', yTitle: 'F(t) (%)', unit, yAsPercent: true, showCI: effectiveMultiCI, showB10Line: true, targetB10 });
     Charts.drawMultiGroupCurve('ana-sf', gctx.activeGroups, { metric: 'sf', yTitle: 'R(t) (%)', unit, yAsPercent: true, showCI: effectiveMultiCI, showB10Line: true, targetB10 });
   } else {
@@ -2502,11 +2503,11 @@ function renderChartsTab(body, ctx) {
       ? r.kaplanMeier.times.map((t, i) => ({ x: t, y: r.kaplanMeier.survival[i] }))
       : null;
     const ciTagC = r.ciSided === 'one_lower' ? '단측 ' : '';
-    const curveLabelTag = supportsCI ? ` (${cPct}% ${ciTagC}CI)` : ' (점추정)';
-    Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 불신뢰도${curveLabelTag}`, color: singleGroupColor || '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)', kmStep: kmF, showB10Line: true, targetB10 });
-    Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: pd.relLower, upper: pd.relUpper, label: `R(t) 신뢰도${curveLabelTag}`, color: singleGroupColor || '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)', kmStep: kmR, showB10Line: true, targetB10 });
+    const curveLabelTag = showCI ? ` (${cPct}% ${ciTagC}CI)` : (isMixtureSingle ? ' (점추정)' : '');
+    Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: showCI ? pd.cdfLower : null, upper: showCI ? pd.cdfUpper : null, label: `F(t) 불신뢰도${curveLabelTag}`, color: singleGroupColor || '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)', kmStep: kmF, showB10Line: true, targetB10 });
+    Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: showCI ? pd.relLower : null, upper: showCI ? pd.relUpper : null, label: `R(t) 신뢰도${curveLabelTag}`, color: singleGroupColor || '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)', kmStep: kmR, showB10Line: true, targetB10 });
     Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: singleGroupColor || '#d97706', unit, yTitle: 'f(t)', clipTailByCdf: true, cdf: pd.cdf });
-    Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: pd.hfLower, upper: pd.hfUpper, label: `h(t) 고장률${curveLabelTag}`, color: singleGroupColor || '#7c3aed', unit, yTitle: 'h(t)', clipTailByCdf: true, cdf: pd.cdf });
+    hfClipRes = Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: showCI ? pd.hfLower : null, upper: showCI ? pd.hfUpper : null, label: `h(t) 고장률${curveLabelTag}`, color: singleGroupColor || '#7c3aed', unit, yTitle: 'h(t)', clipTailByCdf: true, cdf: pd.cdf, clipUpperToMainFactor: 5 });
     if (isFourInOne && fourItems.length > 0) {
       for (const it of fourItems) {
         Charts.drawProbabilityPlot(`ana-prob-${it.dist}`, it.probPlot, DIST_LABELS[it.dist] || it.dist, unit, {
@@ -2525,6 +2526,15 @@ function renderChartsTab(body, ctx) {
         groupName: singleGroupName,
         targetB10,
       });
+    }
+  }
+  const clipNoteEl = body.querySelector('#ana-hf-clip-note');
+  if (clipNoteEl) {
+    if (hfClipRes?.clippedUpper) {
+      clipNoteEl.textContent = '※ 상한 CI 발산 구간은 점추정 h(t) 최대값의 5배로 Y축 표시를 제한했습니다.';
+      clipNoteEl.style.display = 'block';
+    } else {
+      clipNoteEl.style.display = 'none';
     }
   }
 }
