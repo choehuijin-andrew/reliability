@@ -137,6 +137,7 @@ const localState = {
   growthPreset: 'dvt_growth',
   growthTermType: 'time_terminated',
   growthTotalTime: 5000,
+  growthTimeCensoredT: 5000,
   growthTargetMTBF: 2000,
   growthConf: 90,
   growthPane: 'duane',
@@ -403,8 +404,13 @@ function renderGrowthTab(body, shellContainer, ctx) {
     try {
       const goalRaw = body.querySelector('#rg-goal').value.trim();
       localState.growthTargetMTBF = goalRaw;
-      const confVal = parseFloat(body.querySelector('#rg-conf').value);
+      const rgConfEl = body.querySelector('#rg-conf');
+      const confVal = parseFloat(rgConfEl.value);
       localState.growthConf = Number.isFinite(confVal) ? Math.min(99.9, Math.max(50, confVal)) : 90;
+      if (Number.isFinite(confVal) && confVal !== localState.growthConf) {
+        rgConfEl.value = String(localState.growthConf);
+        showToast(`신뢰수준은 50% ~ 99.9% 범위로 보정되었습니다 (${localState.growthConf}%).`);
+      }
 
       let res;
       if (isGrouped) {
@@ -427,7 +433,14 @@ function renderGrowthTab(body, shellContainer, ctx) {
       } else {
         localState.growthTermType = body.querySelector('#rg-term').value;
         const ttRaw = body.querySelector('#rg-total-t').value;
-        localState.growthTotalTime = parseFloat(ttRaw);
+        const ttNum = parseFloat(ttRaw);
+        if (localState.growthTermType === 'time_terminated' && (!Number.isFinite(ttNum) || ttNum <= 0)) {
+          throw new Error('총 시험 시간(T)은 0보다 커야 합니다.');
+        }
+        if (Number.isFinite(ttNum) && ttNum > 0) {
+          localState.growthTotalTime = ttNum;
+          if (localState.growthTermType === 'time_terminated') localState.growthTimeCensoredT = ttNum;
+        }
         const raw = _growthHot ? _growthHot.getData() : localState.growthRows;
         localState.growthRows = raw.map(r => r.slice());
         const fTimes = [];
@@ -668,17 +681,24 @@ function renderGrowthTab(body, shellContainer, ctx) {
     resetGrowth();
   });
   body.querySelector('#rg-term')?.addEventListener('change', (e) => {
-    localState.growthTermType = e.target.value;
+    const prevTerm = localState.growthTermType;
     const tIn = body.querySelector('#rg-total-t');
+    if (prevTerm === 'time_terminated' && tIn) {
+      const prevT = parseFloat(tIn.value);
+      if (Number.isFinite(prevT) && prevT > 0) localState.growthTimeCensoredT = prevT;
+    }
+    localState.growthTermType = e.target.value;
     if (tIn) {
       tIn.disabled = localState.growthTermType === 'failure_terminated';
       if (localState.growthTermType === 'time_terminated') {
         const raw = _growthHot ? _growthHot.getData() : localState.growthRows;
         const maxT = Math.max(0, ...raw.map(r => parseNumericCell(r?.[0])).filter(v => Number.isFinite(v) && v > 0));
-        const curT = parseFloat(tIn.value);
-        if (maxT > 0 && (!Number.isFinite(curT) || curT < maxT)) {
-          tIn.value = String(maxT);
-          localState.growthTotalTime = maxT;
+        const restoredT = Number.isFinite(localState.growthTimeCensoredT) && localState.growthTimeCensoredT >= maxT
+          ? localState.growthTimeCensoredT
+          : maxT;
+        if (restoredT > 0) {
+          tIn.value = String(restoredT);
+          localState.growthTotalTime = restoredT;
         }
       }
     }
@@ -934,7 +954,7 @@ function renderRbdTab(body, shellContainer, ctx) {
     const paramInputs = dist === 'exponential'
       ? `<label>MTTF (${escHtml(unitShort)})<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="mttf" value="${st.mttf ?? 100000}" min="0.01" step="any"></label>`
       : dist === 'lognormal'
-      ? `<label>μ (ln수명)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="mu" value="${st.mu ?? 10.5}" step="any"></label>
+      ? `<label>μ (ln수명)<input type="number" data-allow-negative="1" class="js-rbd-f" data-idx="${idx}" data-field="mu" value="${st.mu ?? 10.5}" step="any"></label>
          <label>σ<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="sigma" value="${st.sigma ?? 0.5}" min="0.01" step="any"></label>`
       : `<label>η (${escHtml(unitShort)})<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="eta" value="${st.eta ?? 50000}" min="0.01" step="any"></label>
          <label>β<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="beta" value="${st.beta ?? 2.0}" min="0.05" step="any"></label>`;
@@ -1033,8 +1053,13 @@ function renderRbdTab(body, shellContainer, ctx) {
           }
           paintBlocks();
         } else if (f === 'n') {
-          const nVal = Math.max(2, Math.min(20, Math.round(parseFloat(el.value)) || 2));
+          const nRaw = parseFloat(el.value);
+          const nVal = Number.isFinite(nRaw) ? Math.max(2, Math.min(20, Math.round(nRaw))) : 2;
+          if (!Number.isFinite(nRaw) || nRaw !== nVal) {
+            showToast(`병렬/k-out-of-n 총 수량(n)은 2~20 정수로 보정되었습니다 (${nVal}).`);
+          }
           localState.stages[i].n = nVal;
+          el.value = String(nVal);
           if (localState.stages[i].config === 'k_of_n') {
             localState.stages[i].k = Math.min(nVal, Math.max(1, localState.stages[i].k || 1));
           }
@@ -1042,10 +1067,15 @@ function renderRbdTab(body, shellContainer, ctx) {
         } else if (f === 'ccfBetaPct') {
           const pct = parseFloat(el.value);
           const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(0.50, pct / 100)) : 0;
+          const roundedPct = Math.round(clamped * 1000) / 10;
+          if (Number.isFinite(pct) && Math.abs(pct - roundedPct) > 1e-6) {
+            showToast(`CCF β는 0~50% (소수 1자리)로 보정되었습니다 (${roundedPct}%).`);
+          }
           localState.stages[i].ccfBeta = clamped;
-          el.value = String(Math.round(clamped * 1000) / 10);
+          el.value = String(roundedPct);
         } else {
-          localState.stages[i][f] = parseFloat(el.value);
+          const fv = parseFloat(el.value);
+          if (Number.isFinite(fv)) localState.stages[i][f] = fv;
         }
         run();
       });

@@ -350,11 +350,13 @@ const localState = {
   adtPreset: 'arrhenius',
   adtStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }],
   adtBootstrap: true,
+  adtConfidence: 95,
   adtThreshold: 50,
   adtDirection: 'increasing',
   adtPath: 'linear',
   adtDist: 'weibull',
   adtRows: makeADTSample(),
+  destRowsByMode: {},
   destPreset: 'shear_arrhenius',
   destStresses: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
   destThreshold: 70,
@@ -493,7 +495,7 @@ function renderGeneral(body, ctx) {
         <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
       </div>
       <div class="grid-2">
-        <div>${labelWithHelp('고장 임계값', '이 값에 도달하면 고장으로 판정합니다.', 'deg-thr')}<input type="number" inputmode="decimal" id="deg-thr" value="${localState.threshold}" step="1"></div>
+        <div>${labelWithHelp('고장 임계값', '이 값에 도달하면 고장으로 판정합니다.', 'deg-thr')}<input type="number" data-allow-negative="1" id="deg-thr" value="${localState.threshold}" step="1"></div>
         <div>${labelWithHelp('변화 방향', '증가 열화(저항 증가 등) 또는 감소 열화(출력 저하 등)', 'deg-dir')}
           <select id="deg-dir">
             <option value="increasing"${localState.direction === 'increasing' ? ' selected' : ''}>증가 열화 (↑)</option>
@@ -527,7 +529,7 @@ function renderGeneral(body, ctx) {
               </select>
             </div>
           </div>
-          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.adtConfidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
         </div>
       </details>
 
@@ -630,7 +632,8 @@ function renderGeneral(body, ctx) {
     const errEl = body.querySelector('#deg-err');
     clearInlineError(errEl);
     try {
-      localState.threshold = parseFloat(body.querySelector('#deg-thr').value);
+      const thrV = parseFloat(body.querySelector('#deg-thr').value);
+      if (Number.isFinite(thrV)) localState.threshold = thrV;
       localState.direction = body.querySelector('#deg-dir').value;
       localState.model = body.querySelector('#deg-mod').value;
       localState.dist = body.querySelector('#deg-dist').value;
@@ -654,7 +657,7 @@ function renderGeneral(body, ctx) {
         direction: localState.direction,
         selectedModel: localState.model,
         lifetimeDistModel: localState.dist,
-        confidence: localState.confidence / 100,
+        confidence: localState.adtConfidence / 100,
       });
       const insight = explainDegradation(res, unit);
       const b10 = res.lifetimeDist?.bxLife?.B10;
@@ -954,7 +957,7 @@ function renderADT(body, ctx) {
           </div>
         </div>
         ${localState.adtStresses.map((s, idx) => `
-          <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
+          <div class="gll-stress-row">
             <input type="text" class="js-adt-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
             <select class="js-adt-sp-type" data-idx="${idx}">
               <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1/T)</option>
@@ -990,12 +993,12 @@ function renderADT(body, ctx) {
             ${Object.entries(ADT_PRESETS).map(([k, v]) => `<option value="${k}"${localState.adtPreset === k ? ' selected' : ''}>${escHtml(v.label)}</option>`).join('')}
           </select>
         </div>
-        <div>${labelWithHelp('고장 임계값', '성능이 이 값에 도달하면 고장으로 봅니다.', 'adt-thr')}<input type="number" inputmode="decimal" id="adt-thr" value="${localState.adtThreshold}" step="1"></div>
+        <div>${labelWithHelp('고장 임계값', '성능이 이 값에 도달하면 고장으로 봅니다.', 'adt-thr')}<input type="number" data-allow-negative="1" id="adt-thr" value="${localState.adtThreshold}" step="1"></div>
       </div>
       ${stressEditorHtml}
 
       <details class="adv-panel">
-        <summary>모델 옵션 (<span id="adt-adv-sum">${escHtml(localState.adtPath)} · ${escHtml(localState.adtDist)} · ${localState.confidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}</span>)</summary>
+        <summary>모델 옵션 (<span id="adt-adv-sum">${escHtml(localState.adtPath)} · ${escHtml(localState.adtDist)} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}</span>)</summary>
         <div class="adv-panel-body">
           <div class="grid-2">
             <div>${labelWithHelp('열화 경로 모델', '시료별 시간에 따른 열화 형태', 'adt-path')}
@@ -1022,7 +1025,7 @@ function renderADT(body, ctx) {
               <option value="weibull3p"${localState.adtDist === 'weibull3p' ? ' selected' : ''}>Weibull 3P</option>
             </select>
           </div>
-          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.adtConfidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
           <div style="margin-top:0.65rem">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;cursor:pointer;margin:0">
               <input type="checkbox" id="adt-boot"${localState.adtBootstrap ? ' checked' : ''} style="width:auto">
@@ -1156,13 +1159,14 @@ function renderADT(body, ctx) {
     clearInlineError(errEl);
     try {
       syncSpecs();
-      localState.adtThreshold = parseFloat(body.querySelector('#adt-thr').value);
+      const adtThrV = parseFloat(body.querySelector('#adt-thr').value);
+      if (Number.isFinite(adtThrV)) localState.adtThreshold = adtThrV;
       localState.adtPath = body.querySelector('#adt-path').value;
       localState.adtDist = body.querySelector('#adt-dist').value;
       localState.adtDirection = body.querySelector('#adt-dir').value;
       localState.adtBootstrap = Boolean(body.querySelector('#adt-boot')?.checked);
       const adtAdvPre = body.querySelector('#adt-adv-sum');
-      if (adtAdvPre) adtAdvPre.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.confidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
+      if (adtAdvPre) adtAdvPre.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
       flushGrid();
 
       const p = localState.adtStresses.length;
@@ -1193,7 +1197,7 @@ function renderADT(body, ctx) {
         useTemp: localState.useTemp,
         pathModel: localState.adtPath,
         lifetimeDist: localState.adtDist,
-        confidence: localState.confidence / 100,
+        confidence: localState.adtConfidence / 100,
         bootstrapSims: localState.adtBootstrap ? 500 : 0,
       });
       const insight = explainADT(res, unit);
@@ -1202,7 +1206,7 @@ function renderADT(body, ctx) {
       const useSummary = res.stressSpecs.map(s => `${s.name}=${s.useVal}`).join(', ');
 
       const adtAdv = body.querySelector('#adt-adv-sum');
-      if (adtAdv) adtAdv.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.confidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
+      if (adtAdv) adtAdv.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
 
       const gllTerms = res.coefVector.slice(1).map((a, j) => `${a >= 0 ? '+' : '-'}${Math.abs(a).toFixed(4)}\\,X_{${j + 1},i}`).join(' ');
       const adtFormula = formulaStep(
@@ -1260,7 +1264,7 @@ function renderADT(body, ctx) {
 
       const resEl = body.querySelector('#adt-result');
       resEl.innerHTML = `
-        <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('adt-res', localState.confidence)}</div>
+        <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('adt-res', localState.adtConfidence)}</div>
         ${renderMetricStrip(stripItems)}
         ${renderInsightCard(insight, 'adt')}
 
@@ -1368,11 +1372,11 @@ function renderADT(body, ctx) {
         ${renderAuditMeta([
           `제외 체크 행: ${excludedCount}건`,
           `가속 모델: ${modelTitle} (${localState.adtPath} 경로)`,
-          `신뢰수준: ${Math.round(localState.confidence)}% (${res.bootstrapSims >= 50 ? `Student-t 회귀계수 + 시료 재샘플링 Bootstrap ${res.bootstrapSims}회` : '2단계 근사'})`,
+          `신뢰수준: ${Math.round(localState.adtConfidence)}% (${res.bootstrapSims >= 50 ? `Student-t 회귀계수 + 시료 재샘플링 Bootstrap ${res.bootstrapSims}회` : '2단계 근사'})`,
         ])}
       `;
       bindConfidenceBar(resEl, 'adt-res', (num) => {
-        localState.confidence = num;
+        localState.adtConfidence = num;
         run();
       });
       bindCommonInteractions(resEl);
@@ -1459,7 +1463,7 @@ function renderADT(body, ctx) {
       Charts.drawADTArrhenius('adt-arr-chart', res);
       if (res.distributionFit?.plotData) {
         const pd = res.distributionFit.plotData;
-        Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.confidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)', showB10Line: true, clipTailByCdf: true, cdf: pd.cdf });
+        Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.adtConfidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)', showB10Line: true, clipTailByCdf: true, cdf: pd.cdf });
       }
       adtStaleGuard?.clearStale();
     } catch (e) {
@@ -1506,6 +1510,8 @@ function renderADT(body, ctx) {
   });
   body.querySelector('#adt-add-stress')?.addEventListener('click', () => {
     syncSpecs();
+    const tV = parseFloat(body.querySelector('#adt-thr')?.value);
+    if (Number.isFinite(tV)) localState.adtThreshold = tV;
     const oldP = localState.adtStresses.length;
     const curRows = _hot ? _hot.getData() : (localState.adtRows || []);
     localState.adtRows = curRows.map(r => {
@@ -1519,6 +1525,8 @@ function renderADT(body, ctx) {
   body.querySelector('#adt-del-stress')?.addEventListener('click', () => {
     if (localState.adtStresses.length <= 1) return;
     syncSpecs();
+    const tV = parseFloat(body.querySelector('#adt-thr')?.value);
+    if (Number.isFinite(tV)) localState.adtThreshold = tV;
     const oldP = localState.adtStresses.length;
     const curRows = _hot ? _hot.getData() : (localState.adtRows || []);
     localState.adtRows = curRows.map(r => {
@@ -1698,7 +1706,7 @@ function renderDestructive(body, ctx) {
         <div class="form-row">
           <div class="form-group">
             ${labelWithHelp('고장 임계값 (D_f)', '열화량/강도가 도달하면 고장으로 판정하는 규격 한계선입니다.', 'dest-thr')}
-            <input type="number" id="dest-thr" value="${localState.destThreshold}" step="any">
+            <input type="number" data-allow-negative="1" id="dest-thr" value="${localState.destThreshold}" step="any">
           </div>
           <div class="form-group">
             ${labelWithHelp('열화 방향', '강도 저하(전단·접착·전압)는 감소형, 저항·크랙 성장은 증가형을 선택합니다.', 'dest-dir')}
@@ -1861,7 +1869,8 @@ function renderDestructive(body, ctx) {
     const resEl = body.querySelector('#dest-result');
     clearInlineError(errEl);
     try {
-      localState.destThreshold = parseFloat(body.querySelector('#dest-thr').value);
+      const dtV = parseFloat(body.querySelector('#dest-thr').value);
+      if (Number.isFinite(dtV)) localState.destThreshold = dtV;
       localState.destDirection = body.querySelector('#dest-dir').value;
       localState.destPath = body.querySelector('#dest-path').value;
       localState.destResponseDist = body.querySelector('#dest-rdist')?.value || 'normal';
@@ -2357,6 +2366,8 @@ function renderDestructive(body, ctx) {
     e.target.value = '';
   });
   body.querySelector('#dest-stress-mode')?.addEventListener('change', (e) => {
+    const prevKey = localState.destPreset;
+    if (_hot) localState.destRowsByMode[prevKey] = _hot.getData().map(r => r.slice());
     const mode = e.target.value;
     const modeMap = {
       single: 'adhesion_single',
@@ -2371,8 +2382,10 @@ function renderDestructive(body, ctx) {
     localState.destThreshold = pr.threshold;
     localState.destDirection = pr.direction;
     localState.destPath = pr.pathModel;
-    localState.destRows = pr.makeRows();
-    localState.isDestSample = true;
+    localState.destRows = localState.destRowsByMode[prKey]
+      ? localState.destRowsByMode[prKey].map(r => r.slice())
+      : pr.makeRows();
+    localState.isDestSample = !localState.destRowsByMode[prKey];
     renderDestructive(body, ctx);
   });
   body.querySelectorAll('.js-dest-sname').forEach(el => {

@@ -80,6 +80,15 @@ const SUB_TABS = [
   { id: 'ab_test', label: 'A/B 유의성 검정' },
 ];
 
+function parseStrictNonNegInt(rawStr, label) {
+  const s = String(rawStr ?? '').trim();
+  const n = Number(s);
+  if (s === '' || !Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
+    throw new Error(`${label}는 0 이상의 정수여야 합니다 (입력값: ${s || '미입력'}).`);
+  }
+  return n;
+}
+
 function assertPercentOpen(val, label) {
   if (!Number.isFinite(val) || val <= 0 || val >= 100) {
     throw new Error(`${label} 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(val) ? `${val}%` : '미입력'}).`);
@@ -204,7 +213,40 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   renderShell(container, ctx);
 }
 
+let _planUnitHandler = null;
+
+function flushPlanningInputsForUnitChange(body) {
+  if (!body) return;
+  const gNum = (sel) => {
+    const v = parseFloat(body.querySelector(sel)?.value);
+    return Number.isFinite(v) ? v : null;
+  };
+  const wbBeta = gNum('#wbx-beta');
+  const wbLife = gNum('#wbx-life');
+  const wbTime = gNum('#wbx-time');
+  const wbBx = gNum('#wbx-bx');
+  const wbConf = gNum('#wbx-conf');
+  if (wbBeta !== null && wbBeta > 0) localState.wbx.beta = wbBeta;
+  if (wbLife !== null && wbLife > 0) localState.wbx.life = wbLife;
+  if (wbTime !== null && wbTime > 0) localState.wbx.time = wbTime;
+  if (wbBx !== null && wbBx > 0 && wbBx < 100) localState.wbx.bx = wbBx;
+  if (wbConf !== null && wbConf > 0 && wbConf < 100) localState.wbx.conf = wbConf;
+
+  const ltFr = gNum('#ltfr-fr');
+  const ltTime = gNum('#ltfr-time');
+  const ltConf = gNum('#ltfr-conf');
+  const ltUnit = body.querySelector('#ltfr-unit')?.value;
+  if (ltFr !== null && ltFr > 0) localState.ltfr.fr = ltFr;
+  if (ltTime !== null && ltTime > 0) localState.ltfr.time = ltTime;
+  if (ltConf !== null && ltConf > 0 && ltConf < 100) localState.ltfr.conf = ltConf;
+  if (ltUnit) localState.ltfr.unit = ltUnit;
+}
+
 export function unmountPlanningView() {
+  if (_planUnitHandler) {
+    document.removeEventListener('rea:before-unit-change', _planUnitHandler);
+    _planUnitHandler = null;
+  }
   Charts.destroyAll();
 }
 
@@ -229,6 +271,11 @@ function renderShell(container, ctx) {
   });
 
   const body = container.querySelector('#plan-sub-body');
+  if (_planUnitHandler) {
+    document.removeEventListener('rea:before-unit-change', _planUnitHandler);
+  }
+  _planUnitHandler = () => flushPlanningInputsForUnitChange(body);
+  document.addEventListener('rea:before-unit-change', _planUnitHandler);
   if (localState.subTab === 'success_run') renderSuccessRun(body, ctx);
   else if (localState.subTab === 'ltpd') renderLTPD(body, ctx);
   else if (localState.subTab === 'weibull_bx') renderWeibullBx(body, ctx);
@@ -283,7 +330,7 @@ function renderSuccessRun(body, ctx) {
     try {
       const C = parseFloat(body.querySelector('#sr-conf').value);
       const R = parseFloat(body.querySelector('#sr-rel').value);
-      const c = parseInt(body.querySelector('#sr-c').value, 10);
+      const c = parseStrictNonNegInt(body.querySelector('#sr-c').value, '허용 고장수(c)');
 
       assertPercentOpen(C, '신뢰수준(C)');
       assertPercentOpen(R, '목표 신뢰도(R)');
@@ -335,7 +382,7 @@ function renderSuccessRun(body, ctx) {
             n,
             confidence: C,
             allowedFailures: c,
-            bxPercent: Math.max(0.1, Math.min(50, Number((100 - R).toFixed(2)))),
+            bxPercent: Math.max(0.01, Math.min(50, Number((100 - R).toFixed(4)))),
           },
         });
       });
@@ -393,7 +440,7 @@ function renderLTPD(body, ctx) {
     try {
       const p = parseFloat(body.querySelector('#ltpd-p').value);
       const beta = parseFloat(body.querySelector('#ltpd-beta').value);
-      const c = parseInt(body.querySelector('#ltpd-c').value, 10);
+      const c = parseStrictNonNegInt(body.querySelector('#ltpd-c').value, '허용 고장수(c)');
 
       assertPercentOpen(p, '허용 불량률(LTPD, p)');
       assertPercentOpen(beta, '소비자 위험(β)');
@@ -509,7 +556,7 @@ function renderWeibullBx(body, ctx) {
       const bx = parseFloat(body.querySelector('#wbx-bx').value);
       const time = parseFloat(body.querySelector('#wbx-time').value);
       const conf = parseFloat(body.querySelector('#wbx-conf').value);
-      const c = parseInt(body.querySelector('#wbx-c').value, 10);
+      const c = parseStrictNonNegInt(body.querySelector('#wbx-c').value, '허용 고장수(c)');
       const type = body.querySelector('#wbx-type').value;
 
       assertPercentOpen(bx, 'Bx 고장률');
@@ -634,7 +681,7 @@ function renderLTFR(body, ctx) {
       const frUnit = body.querySelector('#ltfr-unit').value;
       const time = parseFloat(body.querySelector('#ltfr-time').value);
       const conf = parseFloat(body.querySelector('#ltfr-conf').value);
-      const c = parseInt(body.querySelector('#ltfr-c').value, 10);
+      const c = parseStrictNonNegInt(body.querySelector('#ltfr-c').value, '허용 고장수(c)');
 
       assertPercentOpen(conf, '신뢰수준(C)');
       const useRawUnit = isNonTimeUnit && frUnit === 'perHour';
@@ -848,9 +895,10 @@ function renderAQL(body, ctx) {
     const errEl = body.querySelector('#aql-err');
     clearInlineError(errEl);
     try {
-      const lotRaw = parseInt(body.querySelector('#aql-lot').value, 10);
-      if (!Number.isFinite(lotRaw) || lotRaw < 2) {
-        throw new Error('로트 크기(N)는 2 이상의 정수를 입력하세요.');
+      const lotStr = String(body.querySelector('#aql-lot').value ?? '').trim();
+      const lotRaw = Number(lotStr);
+      if (lotStr === '' || !Number.isFinite(lotRaw) || !Number.isInteger(lotRaw) || lotRaw < 2) {
+        throw new Error(`로트 크기(N)는 2 이상의 정수를 입력하세요 (입력값: ${lotStr || '미입력'}).`);
       }
       const lotSize = lotRaw;
       const level = body.querySelector('#aql-level').value;
@@ -1066,6 +1114,7 @@ function renderAQL(body, ctx) {
       `;
 
       bindCommonInteractions(outEl);
+      bindCommonInteractions(masterEl);
     } catch (e) {
       renderInlineError(errEl, e.message);
       renderErrorPlaceholder(body.querySelector('#aql-output'), e.message);
@@ -1076,11 +1125,17 @@ function renderAQL(body, ctx) {
     }
   };
 
+  let aqlLotTimer = null;
   ['#aql-lot', '#aql-level', '#aql-type', '#aql-standard'].forEach(sel => {
     const el = body.querySelector(sel);
-    el.addEventListener('change', run);
+    el.addEventListener('change', () => { clearTimeout(aqlLotTimer); run(); });
     el.addEventListener('input', () => {
-      if (sel === '#aql-lot' && String(el.value ?? '').trim() === '') return;
+      if (sel === '#aql-lot') {
+        clearTimeout(aqlLotTimer);
+        if (String(el.value ?? '').trim() === '') return;
+        aqlLotTimer = setTimeout(run, 250);
+        return;
+      }
       run();
     });
   });
@@ -1181,6 +1236,8 @@ function renderABTest(body, ctx) {
   body.querySelectorAll('[data-abmode]').forEach(btn => {
     btn.addEventListener('click', () => {
       body.__reaClearStale?.();
+      const confV = parseFloat(body.querySelector('#ab-conf')?.value);
+      if (Number.isFinite(confV) && confV >= 50 && confV <= 99.9) localState.ab.conf = confV;
       localState.ab.mode = btn.dataset.abmode;
       renderABTest(body, ctx);
     });

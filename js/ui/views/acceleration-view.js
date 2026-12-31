@@ -52,6 +52,7 @@ import {
 import { Charts } from '../charts.js';
 
 let _altHot = null;
+let _accUnitHandler = null;
 
 const localState = {
   subTab: 'design',
@@ -89,6 +90,8 @@ const localState = {
   dutyCyclePct: 100,
   handoffWarning: null,
   handoffSource: null,
+  modelParams: {},
+  altRowsByMode: {},
   missionProfile: [
     { label: '대기/상온', tempC: 25, sharePct: 60 },
     { label: '일반 부하', tempC: 55, sharePct: 30 },
@@ -345,6 +348,10 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
 }
 
 export function unmountAccelerationView() {
+  if (_accUnitHandler) {
+    document.removeEventListener('rea:before-unit-change', _accUnitHandler);
+    _accUnitHandler = null;
+  }
   flushAltGrid();
   if (_altHot) {
     _altHot.destroy();
@@ -438,39 +445,127 @@ function modelInputsHtml(m) {
 function readModelParams(body, m) {
   const g = (id) => parseFloat(body.querySelector(`#${id}`)?.value);
   if (m === 'arrhenius') {
-    localState.ea = g('acc-ea'); localState.tUse = g('acc-tu'); localState.tStress = g('acc-ts');
-    return { ea: localState.ea, tUse: localState.tUse, tStress: localState.tStress };
+    const ea = g('acc-ea'), tUse = g('acc-tu'), tStress = g('acc-ts');
+    if (Number.isFinite(ea)) localState.ea = ea;
+    if (Number.isFinite(tUse)) localState.tUse = tUse;
+    if (Number.isFinite(tStress)) localState.tStress = tStress;
+    return { ea, tUse, tStress };
   }
   if (m === 'peck') {
-    localState.ea = g('acc-ea'); localState.nPeck = g('acc-n-peck');
-    localState.tUse = g('acc-tu'); localState.tStress = g('acc-ts');
-    localState.rhUse = g('acc-rhu'); localState.rhStress = g('acc-rhs');
-    return { ea: localState.ea, nPeck: localState.nPeck, tUse: localState.tUse, tStress: localState.tStress, rhUse: localState.rhUse, rhStress: localState.rhStress };
+    const ea = g('acc-ea'), nPeck = g('acc-n-peck'), tUse = g('acc-tu'), tStress = g('acc-ts'), rhUse = g('acc-rhu'), rhStress = g('acc-rhs');
+    if (Number.isFinite(ea)) localState.ea = ea;
+    if (Number.isFinite(nPeck)) localState.nPeck = nPeck;
+    if (Number.isFinite(tUse)) localState.tUse = tUse;
+    if (Number.isFinite(tStress)) localState.tStress = tStress;
+    if (Number.isFinite(rhUse)) localState.rhUse = rhUse;
+    if (Number.isFinite(rhStress)) localState.rhStress = rhStress;
+    return { ea, nPeck, tUse, tStress, rhUse, rhStress };
   }
   if (m === 'coffin_manson') {
-    localState.m = g('acc-m'); localState.dtUse = g('acc-dtu'); localState.dtStress = g('acc-dts');
-    return { m: localState.m, dtUse: localState.dtUse, dtStress: localState.dtStress };
+    const mv = g('acc-m'), dtUse = g('acc-dtu'), dtStress = g('acc-dts');
+    if (Number.isFinite(mv)) localState.m = mv;
+    if (Number.isFinite(dtUse)) localState.dtUse = dtUse;
+    if (Number.isFinite(dtStress)) localState.dtStress = dtStress;
+    return { m: mv, dtUse, dtStress };
   }
   if (m === 'inverse_power') {
-    localState.nPower = g('acc-np'); localState.vUse = g('acc-vu'); localState.vStress = g('acc-vs');
-    return { n: localState.nPower, vUse: localState.vUse, vStress: localState.vStress };
+    const nPower = g('acc-np'), vUse = g('acc-vu'), vStress = g('acc-vs');
+    if (Number.isFinite(nPower)) localState.nPower = nPower;
+    if (Number.isFinite(vUse)) localState.vUse = vUse;
+    if (Number.isFinite(vStress)) localState.vStress = vStress;
+    return { n: nPower, vUse, vStress };
   }
   if (m === 'eyring') {
-    localState.ea = g('acc-ea'); localState.tUse = g('acc-tu'); localState.tStress = g('acc-ts');
-    localState.b = g('acc-ey-b'); localState.sUse = g('acc-ey-su'); localState.sStress = g('acc-ey-ss');
-    return { ea: localState.ea, tUse: localState.tUse, tStress: localState.tStress, b: localState.b, sUse: localState.sUse, sStress: localState.sStress };
+    const ea = g('acc-ea'), tUse = g('acc-tu'), tStress = g('acc-ts'), b = g('acc-ey-b'), sUse = g('acc-ey-su'), sStress = g('acc-ey-ss');
+    if (Number.isFinite(ea)) localState.ea = ea;
+    if (Number.isFinite(tUse)) localState.tUse = tUse;
+    if (Number.isFinite(tStress)) localState.tStress = tStress;
+    if (Number.isFinite(b)) localState.b = b;
+    if (Number.isFinite(sUse)) localState.sUse = sUse;
+    if (Number.isFinite(sStress)) localState.sStress = sStress;
+    return { ea, tUse, tStress, b, sUse, sStress };
   }
   if (m === 'norris_landzberg') {
-    localState.m = g('acc-m'); localState.nlEa = g('acc-nl-ea');
-    localState.dtUse = g('acc-dtu'); localState.dtStress = g('acc-dts');
-    localState.fUse = g('acc-fu'); localState.fStress = g('acc-fs');
-    localState.tMaxUse = g('acc-tmu'); localState.tMaxStress = g('acc-tms');
-    return { m: localState.m, ea: localState.nlEa, dtUse: localState.dtUse, dtStress: localState.dtStress, fUse: localState.fUse, fStress: localState.fStress, tMaxUse: localState.tMaxUse, tMaxStress: localState.tMaxStress, nFreq: localState.nFreq };
+    const mv = g('acc-m'), nlEa = g('acc-nl-ea'), dtUse = g('acc-dtu'), dtStress = g('acc-dts'), fUse = g('acc-fu'), fStress = g('acc-fs'), tMaxUse = g('acc-tmu'), tMaxStress = g('acc-tms');
+    if (Number.isFinite(mv)) localState.m = mv;
+    if (Number.isFinite(nlEa)) localState.nlEa = nlEa;
+    if (Number.isFinite(dtUse)) localState.dtUse = dtUse;
+    if (Number.isFinite(dtStress)) localState.dtStress = dtStress;
+    if (Number.isFinite(fUse)) localState.fUse = fUse;
+    if (Number.isFinite(fStress)) localState.fStress = fStress;
+    if (Number.isFinite(tMaxUse)) localState.tMaxUse = tMaxUse;
+    if (Number.isFinite(tMaxStress)) localState.tMaxStress = tMaxStress;
+    return { m: mv, ea: nlEa, dtUse, dtStress, fUse, fStress, tMaxUse, tMaxStress, nFreq: localState.nFreq };
   }
-  localState.ea = g('acc-ea'); localState.nPower = g('acc-np');
-  localState.tUse = g('acc-tu'); localState.tStress = g('acc-ts');
-  localState.vUse = g('acc-vu'); localState.vStress = g('acc-vs');
-  return { ea: localState.ea, n: localState.nPower, tUse: localState.tUse, tStress: localState.tStress, vUse: localState.vUse, vStress: localState.vStress };
+  const ea = g('acc-ea'), nPower = g('acc-np'), tUse = g('acc-tu'), tStress = g('acc-ts'), vUse = g('acc-vu'), vStress = g('acc-vs');
+  if (Number.isFinite(ea)) localState.ea = ea;
+  if (Number.isFinite(nPower)) localState.nPower = nPower;
+  if (Number.isFinite(tUse)) localState.tUse = tUse;
+  if (Number.isFinite(tStress)) localState.tStress = tStress;
+  if (Number.isFinite(vUse)) localState.vUse = vUse;
+  if (Number.isFinite(vStress)) localState.vStress = vStress;
+  return { ea, n: nPower, tUse, tStress, vUse, vStress };
+}
+
+const MODEL_PARAM_KEYS = {
+  arrhenius: ['ea', 'tUse', 'tStress'],
+  peck: ['ea', 'nPeck', 'tUse', 'tStress', 'rhUse', 'rhStress'],
+  coffin_manson: ['m', 'dtUse', 'dtStress'],
+  inverse_power: ['nPower', 'vUse', 'vStress'],
+  eyring: ['ea', 'tUse', 'tStress', 'b', 'sUse', 'sStress'],
+  norris_landzberg: ['m', 'nlEa', 'dtUse', 'dtStress', 'fUse', 'fStress', 'tMaxUse', 'tMaxStress', 'nFreq'],
+  arrhenius_power: ['ea', 'nPower', 'tUse', 'tStress', 'vUse', 'vStress'],
+};
+
+function backupModelParams(m) {
+  const keys = MODEL_PARAM_KEYS[m] || MODEL_PARAM_KEYS.arrhenius_power;
+  const snap = {};
+  for (const k of keys) {
+    if (Number.isFinite(localState[k])) snap[k] = localState[k];
+  }
+  localState.modelParams[m] = snap;
+}
+
+function restoreModelParams(m) {
+  const snap = localState.modelParams?.[m];
+  if (!snap || typeof snap !== 'object') return;
+  for (const [k, v] of Object.entries(snap)) {
+    if (Number.isFinite(v)) localState[k] = v;
+  }
+}
+
+function syncDesignInputsFromDOM(body) {
+  if (!body) return;
+  readModelParams(body, localState.model);
+  const beta = parseFloat(body.querySelector('#acc-beta')?.value);
+  if (Number.isFinite(beta)) localState.beta = beta;
+  const bx = parseFloat(body.querySelector('#acc-bx')?.value);
+  if (Number.isFinite(bx)) localState.bxPercent = bx;
+  const cRaw = body.querySelector('#acc-c')?.value;
+  if (cRaw !== undefined && cRaw !== '') {
+    const cNum = parseInt(cRaw, 10);
+    if (Number.isFinite(cNum) && cNum >= 0) localState.allowedFailures = cNum;
+  }
+  const life = parseFloat(body.querySelector('#acc-life')?.value);
+  if (Number.isFinite(life)) localState.targetLife = life;
+  const nVal = parseInt(body.querySelector('#acc-n')?.value, 10);
+  if (Number.isFinite(nVal) && nVal >= 1) localState.nSample = nVal;
+  const tVal = parseFloat(body.querySelector('#acc-time')?.value);
+  if (Number.isFinite(tVal)) localState.testTime = tVal;
+  const dVal = parseFloat(body.querySelector('#acc-mp-duty')?.value);
+  if (Number.isFinite(dVal) && dVal >= 1 && dVal <= 100) localState.dutyCyclePct = dVal;
+  body.querySelectorAll('.js-mp-lbl, .js-mp-t, .js-mp-w').forEach(el => {
+    const idx = Number(el.dataset.idx);
+    if (!localState.missionProfile[idx]) return;
+    if (el.classList.contains('js-mp-lbl')) localState.missionProfile[idx].label = el.value;
+    else if (el.classList.contains('js-mp-t')) {
+      const tv = parseFloat(el.value);
+      if (Number.isFinite(tv)) localState.missionProfile[idx].tempC = tv;
+    } else {
+      const wv = parseFloat(el.value);
+      if (Number.isFinite(wv)) localState.missionProfile[idx].sharePct = wv;
+    }
+  });
 }
 
 const INDUSTRY_PRESETS = {
@@ -645,7 +740,7 @@ function renderDesign(body, ctx) {
             ${localState.missionProfile.map((mp, idx) => `
               <div class="acc-mp-row">
                 <input type="text" class="js-mp-lbl" data-idx="${idx}" value="${escHtml(mp.label)}" placeholder="구간명">
-                <div class="input-with-unit"><input type="number" inputmode="decimal" class="js-mp-t" data-idx="${idx}" value="${mp.tempC}" step="0.5"><span class="input-unit">°C</span></div>
+                <div class="input-with-unit"><input type="number" data-allow-negative="1" class="js-mp-t" data-idx="${idx}" value="${mp.tempC}" step="0.5"><span class="input-unit">°C</span></div>
                 <div class="input-with-unit"><input type="number" inputmode="decimal" class="js-mp-w" data-idx="${idx}" value="${mp.sharePct}" min="0" step="5"><span class="input-unit">%</span></div>
               </div>`).join('')}
           </div>
@@ -742,20 +837,62 @@ function renderDesign(body, ctx) {
       if (nInput) nInput.value = nextN;
       const lbl = sliderArea.querySelector('#acc-slider-label');
       if (lbl) lbl.textContent = nextN;
-      if (expandMax) {
+      const curMax = Number(slider.max) || 100;
+      if (expandMax && nextN >= curMax) {
         const maxNow = Math.max(100, Math.ceil(nextN * 1.5));
         slider.max = String(maxNow);
         slider.value = String(Math.min(maxNow, nextN));
       } else {
-        slider.value = String(Math.min(Number(slider.max) || 100, nextN));
+        slider.value = String(Math.min(curMax, nextN));
       }
       run(true);
       accStaleGuard?.clearStale();
     };
-    slider.addEventListener('input', () => applyN(parseInt(slider.value, 10), false));
-    slider.addEventListener('change', () => applyN(parseInt(slider.value, 10), true));
-    sliderArea.querySelector('#acc-slider-dec')?.addEventListener('click', () => applyN((localState.nSample || 1) - 1, true));
-    sliderArea.querySelector('#acc-slider-inc')?.addEventListener('click', () => applyN((localState.nSample || 1) + 1, true));
+    const readCurrentN = () => {
+      const domN = parseInt(body.querySelector('#acc-n')?.value, 10);
+      return Number.isFinite(domN) && domN >= 1 ? domN : (localState.nSample || 1);
+    };
+    let touchStartX = null;
+    let touchStartY = null;
+    let touchStartVal = null;
+    let touchConfirmedH = false;
+    slider.addEventListener('touchstart', (ev) => {
+      const t = ev.touches?.[0];
+      if (!t) return;
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+      touchStartVal = slider.value;
+      touchConfirmedH = false;
+    }, { passive: true });
+    slider.addEventListener('touchmove', (ev) => {
+      if (touchStartX === null) return;
+      const t = ev.touches?.[0];
+      if (!t) return;
+      const dx = Math.abs(t.clientX - touchStartX);
+      const dy = Math.abs(t.clientY - touchStartY);
+      if (dx > 6 && dx > dy) touchConfirmedH = true;
+    }, { passive: true });
+    slider.addEventListener('input', () => {
+      if (touchStartX !== null && !touchConfirmedH) return;
+      applyN(parseInt(slider.value, 10), false);
+    });
+    slider.addEventListener('change', () => {
+      if (touchStartX !== null && !touchConfirmedH) {
+        slider.value = touchStartVal;
+        touchStartX = null;
+        return;
+      }
+      touchStartX = null;
+      applyN(parseInt(slider.value, 10), true);
+    });
+    slider.addEventListener('touchend', () => {
+      if (touchStartX !== null && !touchConfirmedH && touchStartVal !== null) {
+        slider.value = touchStartVal;
+      }
+      touchStartX = null;
+    }, { passive: true });
+    sliderArea.querySelector('#acc-slider-dec')?.addEventListener('click', () => applyN(readCurrentN() - 1, true));
+    sliderArea.querySelector('#acc-slider-inc')?.addEventListener('click', () => applyN(readCurrentN() + 1, true));
   };
 
   const renderGoalFields = () => {
@@ -791,22 +928,45 @@ function renderDesign(body, ctx) {
     try {
       const model = localState.model;
       const afParams = readModelParams(body, model);
-      localState.beta = parseFloat(body.querySelector('#acc-beta').value);
-      localState.bxPercent = parseFloat(body.querySelector('#acc-bx').value);
-      localState.allowedFailures = parseInt(body.querySelector('#acc-c').value, 10) || 0;
+      const betaRaw = parseFloat(body.querySelector('#acc-beta').value);
+      const bxRaw = parseFloat(body.querySelector('#acc-bx').value);
+      const cRawStr = String(body.querySelector('#acc-c').value ?? '').trim();
+      if (cRawStr === '') {
+        throw new Error('허용 고장 수(c)를 입력하세요 (0 이상의 정수).');
+      }
+      const cRaw = Number(cRawStr);
+      if (!Number.isFinite(cRaw) || !Number.isInteger(cRaw) || cRaw < 0) {
+        throw new Error(`허용 고장 수(c)는 0 이상의 정수여야 합니다 (입력값: ${cRawStr}).`);
+      }
+      if (Number.isFinite(betaRaw)) localState.beta = betaRaw;
+      if (Number.isFinite(bxRaw)) localState.bxPercent = bxRaw;
+      localState.allowedFailures = cRaw;
       const advSumPre = body.querySelector('#acc-adv-sum');
       if (advSumPre) advSumPre.textContent = `β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}`;
       if (!Number.isFinite(localState.confidence) || localState.confidence <= 0 || localState.confidence >= 100) {
         throw new Error(`신뢰수준(C) 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(localState.confidence) ? `${localState.confidence}%` : '미입력'}).`);
       }
-      if (!Number.isFinite(localState.bxPercent) || localState.bxPercent <= 0 || localState.bxPercent >= 100) {
-        throw new Error(`Bx 기준(%) 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(localState.bxPercent) ? `${localState.bxPercent}%` : '미입력'}).`);
+      if (!Number.isFinite(bxRaw) || bxRaw <= 0 || bxRaw >= 100) {
+        throw new Error(`Bx 기준(%) 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(bxRaw) ? `${bxRaw}%` : '미입력'}).`);
       }
-      if (body.querySelector('#acc-life')) localState.targetLife = parseFloat(body.querySelector('#acc-life').value);
+      if (!Number.isFinite(betaRaw) || betaRaw <= 0) {
+        throw new Error(`형상모수(β)는 0보다 커야 합니다 (입력값: ${Number.isFinite(betaRaw) ? betaRaw : '미입력'}).`);
+      }
+      if (body.querySelector('#acc-life')) {
+        const lv = parseFloat(body.querySelector('#acc-life').value);
+        if (!Number.isFinite(lv) || lv <= 0) throw new Error('목표 수명은 0보다 커야 합니다.');
+        localState.targetLife = lv;
+      }
       if (!preserveSlider && body.querySelector('#acc-n')) {
-        localState.nSample = parseInt(body.querySelector('#acc-n').value, 10);
+        const nv = Number(body.querySelector('#acc-n').value);
+        if (!Number.isFinite(nv) || !Number.isInteger(nv) || nv < 1) throw new Error('시료 수(n)는 1 이상의 정수여야 합니다.');
+        localState.nSample = nv;
       }
-      if (body.querySelector('#acc-time')) localState.testTime = parseFloat(body.querySelector('#acc-time').value);
+      if (body.querySelector('#acc-time')) {
+        const tv = parseFloat(body.querySelector('#acc-time').value);
+        if (!Number.isFinite(tv) || tv <= 0) throw new Error('시험 시간/사이클은 0보다 커야 합니다.');
+        localState.testTime = tv;
+      }
 
       let af;
       let mpRes = null;
@@ -814,10 +974,10 @@ function renderDesign(body, ctx) {
         const dutyIn = body.querySelector('#acc-mp-duty');
         if (dutyIn) {
           const dv = parseFloat(dutyIn.value);
-          if (Number.isFinite(dv)) {
-            localState.dutyCyclePct = Math.min(100, Math.max(1, dv));
-            dutyIn.value = String(localState.dutyCyclePct);
+          if (!Number.isFinite(dv) || dv < 1 || dv > 100) {
+            throw new Error(`가동률(Duty Cycle)은 1% ~ 100% 범위여야 합니다 (입력값: ${dutyIn.value || '미입력'}).`);
           }
+          localState.dutyCyclePct = dv;
         }
         mpRes = calcMissionProfileAF(afParams.ea, localState.missionProfile, afParams.tStress, localState.dutyCyclePct);
         af = mpRes.afEffective;
@@ -845,6 +1005,7 @@ function renderDesign(body, ctx) {
       const dutyFactor = (model === 'arrhenius' && localState.useMissionProfile && mpRes && mpRes.dutyCyclePct > 0 && mpRes.dutyCyclePct < 100)
         ? (mpRes.dutyCyclePct / 100)
         : 1;
+      const hasDutyScale = dutyFactor < 1;
       const invRes = isInvStressGoal ? invertRequiredStress(model, afParams, dRes.requiredAF * dutyFactor) : null;
       if (invRes && invRes.alreadyMet && dRes.requiredAF > 1 && hasDutyScale && invRes.note?.includes('AF ≤ 1')) {
         invRes.note = '현재 가동률(Duty Cycle) 반영 조건만으로 필요 AF를 충족합니다.';
@@ -866,7 +1027,6 @@ function renderDesign(body, ctx) {
               : Math.max(afParams[invRes.stressName] ?? 0, invRes.requiredValue),
           }
         : afParams;
-      const hasDutyScale = dutyFactor < 1;
       const rawAfCurve = generateAFvsStress(model, afCurveParams);
       const afCurve = hasDutyScale
         ? rawAfCurve.map(d => ({ ...d, af: d.af / dutyFactor }))
@@ -1198,13 +1358,23 @@ function renderDesign(body, ctx) {
     }
   };
 
+  if (_accUnitHandler) {
+    document.removeEventListener('rea:before-unit-change', _accUnitHandler);
+  }
+  _accUnitHandler = () => syncDesignInputsFromDOM(body);
+  document.addEventListener('rea:before-unit-change', _accUnitHandler);
+
   body.querySelector('#acc-model').addEventListener('change', (e) => {
+    syncDesignInputsFromDOM(body);
+    backupModelParams(localState.model);
     localState.model = e.target.value;
+    restoreModelParams(localState.model);
     localState.handoffWarning = null;
     localState.handoffSource = null;
     renderDesign(body, ctx);
   });
   body.querySelector('#acc-goal').addEventListener('change', (e) => {
+    syncDesignInputsFromDOM(body);
     localState.goal = e.target.value;
     renderGoalFields();
     syncSliderArea();
@@ -1278,20 +1448,24 @@ function renderDesign(body, ctx) {
   });
   body.querySelector('#acc-mp-duty')?.addEventListener('change', (e) => {
     const v = parseFloat(e.target.value);
-    if (Number.isFinite(v)) {
-      localState.dutyCyclePct = Math.min(100, Math.max(1, v));
-      e.target.value = String(localState.dutyCyclePct);
+    if (!Number.isFinite(v) || v < 1 || v > 100) {
+      e.target.value = String(localState.dutyCyclePct ?? 100);
+      showToast('가동률(Duty Cycle)은 1% ~ 100% 범위여야 합니다.');
+      return;
     }
+    localState.dutyCyclePct = v;
     run(false);
   });
   body.querySelector('#acc-mp-add')?.addEventListener('click', () => {
     if (localState.missionProfile.length >= 6) return;
+    syncDesignInputsFromDOM(body);
     localState.missionProfile.push({ label: `조건 ${localState.missionProfile.length + 1}`, tempC: 45, sharePct: 10 });
     notifyDraftDirty();
     renderDesign(body, ctx);
   });
   body.querySelector('#acc-mp-del')?.addEventListener('click', () => {
     if (localState.missionProfile.length <= 1) return;
+    syncDesignInputsFromDOM(body);
     localState.missionProfile.pop();
     notifyDraftDirty();
     renderDesign(body, ctx);
@@ -1357,7 +1531,7 @@ function renderALTAnalysis(body, ctx) {
           </div>
         </div>
         ${localState.altStresses.map((s, idx) => `
-          <div style="display:grid;grid-template-columns:0.85fr 1.45fr 0.7fr;gap:0.35rem;margin-top:0.4rem;align-items:center">
+          <div class="gll-stress-row">
             <input type="text" class="js-sp-name" data-idx="${idx}" value="${escHtml(s.name)}">
             <select class="js-sp-type" data-idx="${idx}">
               <option value="reciprocal_k"${s.type === 'reciprocal_k' ? ' selected' : ''}>Arrhenius (1/T)</option>
@@ -1365,7 +1539,7 @@ function renderALTAnalysis(body, ctx) {
               <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
               <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
             </select>
-            <input type="number" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
+            <input type="number" data-allow-negative="1" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
           </div>`).join('')}
       </div>`
     : `
@@ -1373,7 +1547,7 @@ function renderALTAnalysis(body, ctx) {
         ${localState.altStresses.map((s, idx) => `
           <div>
             ${labelWithHelp(`사용 조건: ${s.name}`, '외삽할 현장 사용 조건 값입니다.', `alt-use-${idx}`)}
-            <input type="number" id="alt-use-${idx}" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1">
+            <input type="number" id="alt-use-${idx}" data-allow-negative="1" class="js-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1">
           </div>`).join('')}
       </div>`;
 
@@ -1464,7 +1638,9 @@ function renderALTAnalysis(body, ctx) {
       : [
           ...localState.altStresses.map(() => ({ type: 'numeric' })),
           { type: 'numeric' },
-          { type: 'dropdown', source: ['F', 'C'] },
+          (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches)
+            ? { type: 'text', editor: 'select', selectOptions: ['F', 'C'] }
+            : { type: 'dropdown', source: ['F', 'C'] },
           { type: 'numeric' },
           { type: 'checkbox' },
         ];
@@ -1606,7 +1782,13 @@ function renderALTAnalysis(body, ctx) {
     try {
       syncSpecs();
       localState.altDist = body.querySelector('#alt-dist').value;
-      localState.altConf = parseFloat(body.querySelector('#alt-conf').value) || 95;
+      const altConfRaw = parseFloat(body.querySelector('#alt-conf').value);
+      localState.altConf = Number.isFinite(altConfRaw) ? Math.min(99.9, Math.max(50, altConfRaw)) : 95;
+      const altConfEl = body.querySelector('#alt-conf');
+      if (altConfEl && Number.isFinite(altConfRaw) && altConfRaw !== localState.altConf) {
+        altConfEl.value = String(localState.altConf);
+        showToast(`신뢰수준은 50% ~ 99.9% 범위로 보정되었습니다 (${localState.altConf}%).`);
+      }
       const isInt = localState.altDataMode === 'interval';
       const altSumPre = body.querySelector('#alt-adv-sum');
       const distPreLabel = localState.altDist === 'auto' ? '자동 (최적 AICc)' : localState.altDist === 'weibull' ? 'Weibull 2P' : localState.altDist === 'exponential' ? 'Exponential 1P' : 'Lognormal 2P';
@@ -2150,12 +2332,14 @@ function renderALTAnalysis(body, ctx) {
           if (Number.isFinite(uT)) localState.tUse = uT;
         }
         if (validPower) {
-          localState.nPower = parseFloat(validPower.value.toFixed(4));
-          localState.nPeck = parseFloat(validPower.value.toFixed(4));
+          const isRH = /습도|rh|humid/i.test(validPower.name);
+          const pv = parseFloat(validPower.value.toFixed(4));
+          if (validThermal && isRH) localState.nPeck = pv;
+          else localState.nPower = pv;
           const pIdx = result.stressParameters.indexOf(validPower);
           const uP = Number(localState.altStresses[pIdx]?.useVal);
           if (Number.isFinite(uP)) {
-            if (/습도|rh|humid/i.test(validPower.name)) localState.rhUse = uP;
+            if (isRH) localState.rhUse = uP;
             else localState.vUse = uP;
           }
         }
@@ -2230,17 +2414,26 @@ function renderALTAnalysis(body, ctx) {
     run();
   });
   body.querySelector('#alt-conf').addEventListener('change', (e) => {
-    const val = Math.min(99.9, Math.max(50, parseFloat(e.target.value) || 95));
+    const rawVal = parseFloat(e.target.value);
+    const val = Number.isFinite(rawVal) ? Math.min(99.9, Math.max(50, rawVal)) : 95;
+    if (Number.isFinite(rawVal) && rawVal !== val) {
+      showToast(`신뢰수준은 50% ~ 99.9% 범위로 보정되었습니다 (${val}%).`);
+    }
     localState.altConf = val;
     e.target.value = String(val);
     run();
   });
   body.querySelector('#alt-datamode').addEventListener('change', (e) => {
+    const prevKey = `${localState.altPreset}__${localState.altDataMode}`;
+    if (_altHot) localState.altRowsByMode[prevKey] = _altHot.getData().map(r => r.slice());
     localState.altDataMode = e.target.value;
     if (localState.altPreset === 'gll' && localState.altStresses.length !== ALT_PRESETS.gll.stresses.length) {
       localState.altStresses = ALT_PRESETS.gll.stresses.map(s => ({ ...s }));
     }
-    localState.altRows = getAltSampleRows(localState.altPreset, localState.altDataMode);
+    const nextKey = `${localState.altPreset}__${localState.altDataMode}`;
+    localState.altRows = localState.altRowsByMode[nextKey]
+      ? localState.altRowsByMode[nextKey].map(r => r.slice())
+      : getAltSampleRows(localState.altPreset, localState.altDataMode);
     renderALTAnalysis(body, ctx);
   });
   body.querySelector('#alt-load-iv-sample').addEventListener('click', () => {

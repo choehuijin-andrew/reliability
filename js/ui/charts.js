@@ -6,7 +6,55 @@ import { CONSTANTS } from '../core/constants.js';
 import { normalPPF, normalCDF } from '../core/special-math.js';
 
 const _charts = new Map();
+const _chartConfigs = new Map();
 const _touchZoomActive = new Map();
+
+function fmtLinearTickVal(val) {
+  if (!Number.isFinite(val)) return '';
+  if (Math.abs(val) < 1e-12) return '0';
+  if (Math.abs(val) >= 1000) return Math.round(val).toLocaleString('ko-KR');
+  if (Math.abs(val) >= 1) return Number.isInteger(Math.round(val * 100) / 100) ? String(Math.round(val)) : String(Number(val.toFixed(1)));
+  return Number(val.toPrecision(2)).toString();
+}
+
+function fmtClippedRawVal(val) {
+  if (!Number.isFinite(val)) return '∞';
+  const a = Math.abs(val);
+  if (a === 0) return '0';
+  if (a >= 1e5 || a < 1e-3) return val.toExponential(2);
+  if (a >= 1000) return Math.round(val).toLocaleString('ko-KR');
+  return Number(val.toPrecision(3)).toString();
+}
+
+function dynamicLogTickCallback(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const lo = this?.min;
+  const hi = this?.max;
+  const decades = (Number.isFinite(lo) && Number.isFinite(hi) && lo > 0 && hi > lo)
+    ? Math.log10(hi / lo)
+    : 2.0;
+  const m = n / Math.pow(10, Math.floor(Math.log10(n)));
+  if (decades <= 0.7) {
+    return fmtNiceLogVal(n);
+  }
+  if (decades <= 1.6) {
+    const allowed = [1, 1.5, 2, 3, 5, 7];
+    return allowed.some(a => Math.abs(m - a) < 0.05) ? fmtNiceLogVal(n) : '';
+  }
+  return fmtSparseLogTick(n);
+}
+
+function fmtProbPercentTick(f) {
+  if (!Number.isFinite(f)) return '';
+  const pct = f * 100;
+  if (pct <= 0.05) return '<0.1%';
+  if (pct >= 99.95) return '>99.9%';
+  if (pct < 1) return `${pct.toFixed(2)}%`;
+  if (pct < 10) return `${pct.toFixed(1)}%`;
+  if (pct > 99) return `${pct.toFixed(1)}%`;
+  return `${Math.round(pct)}%`;
+}
 
 function isCoarsePointer() {
   return typeof window !== 'undefined'
@@ -61,10 +109,14 @@ function fmtNiceLogVal(real) {
 
 function buildNiceLogTicks(minLog, maxLog) {
   if (!Number.isFinite(minLog) || !Number.isFinite(maxLog) || maxLog <= minLog) return [];
-  const minReal = Math.exp(minLog);
-  const maxReal = Math.exp(maxLog);
-  const startExp = Math.floor(Math.log10(Math.max(minReal, 1e-6)));
-  const endExp = Math.ceil(Math.log10(Math.max(maxReal, 1e-5)));
+  const loLog = Math.max(-25, minLog);
+  const hiLog = Math.min(35, maxLog);
+  if (hiLog <= loLog) return [];
+  const minReal = Math.exp(loLog);
+  const maxReal = Math.exp(hiLog);
+  const startExp = Math.floor(Math.log10(Math.max(minReal, 1e-10)));
+  const endExp = Math.ceil(Math.log10(Math.max(maxReal, 1e-9)));
+  if (!Number.isFinite(startExp) || !Number.isFinite(endExp) || endExp - startExp > 60) return [];
   const ticks = [];
   for (let e = startExp; e <= endExp; e++) {
     const base = Math.pow(10, e);
@@ -115,9 +167,9 @@ function makeAdaptiveLogTickCallback(minVal, maxVal) {
 }
 
 function selectNonOverlappingProbTicks(tickObjs, minV, maxV) {
-  const inRange = tickObjs.filter(t => t.value >= minV - 0.3 && t.value <= maxV + 0.3);
+  const inRange = tickObjs.filter(t => t.value >= minV && t.value <= maxV);
   if (inRange.length <= 2) return inRange;
-  const span = Math.max(0.5, maxV - minV);
+  const span = Math.max(0.2, maxV - minV);
   const minGap = span * 0.078;
   const priorityOrder = ['10%', '63.2%', '50%', '1%', '90%', '99%', '25%', '80%', '5%', '95%'];
   const rank = (lbl) => {
@@ -252,11 +304,13 @@ function attachChartToolbar(canvas, canvasId) {
 
   bar.querySelector('.js-zoom-toggle').addEventListener('click', () => {
     const chart = _charts.get(canvasId);
+    const cfg = _chartConfigs.get(canvasId);
     const next = !_touchZoomActive.get(canvasId);
     _touchZoomActive.set(canvasId, next);
-    syncZoomToggleUI(document.getElementById(canvasId), canvasId, next);
-    if (chart?.options?.plugins?.zoom) {
-      const z = chart.options.plugins.zoom;
+    const targetCanvas = document.getElementById(canvasId);
+    syncZoomToggleUI(targetCanvas, canvasId, next);
+    if (cfg?.options?.plugins?.zoom) {
+      const z = cfg.options.plugins.zoom;
       if (next) {
         z.pan = { enabled: true, mode: 'xy', modifierKey: undefined };
         z.zoom = { wheel: { enabled: true, modifierKey: undefined }, pinch: { enabled: true }, mode: 'xy' };
@@ -267,6 +321,14 @@ function attachChartToolbar(canvas, canvasId) {
         z.pan = { enabled: true, mode: 'xy', modifierKey: 'ctrl' };
         z.zoom = { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' };
       }
+      // chartjs-plugin-zoom은 Hammer 인식기를 최초 생성 시 1회만 등록하므로 재생성해야 핀치/터치 팬이 실제 동작함
+      if (targetCanvas && typeof window.Chart !== 'undefined') {
+        if (chart) chart.destroy();
+        const nextChart = new window.Chart(targetCanvas, cfg);
+        _charts.set(canvasId, nextChart);
+        syncZoomToggleUI(targetCanvas, canvasId, next);
+      }
+    } else if (chart?.options?.plugins?.zoom) {
       try { chart.update('none'); } catch { /* 무시 */ }
     }
   });
@@ -332,12 +394,13 @@ export const Charts = {
           }
         }
         if (Array.isArray(chart.data?.datasets)) {
+          const swapVal = (v) => Array.isArray(v) ? v.map(swapColor) : swapColor(v);
           for (const ds of chart.data.datasets) {
             if (!ds || typeof ds !== 'object') continue;
-            if (typeof ds.borderColor === 'string') ds.borderColor = swapColor(ds.borderColor);
-            if (typeof ds.backgroundColor === 'string') ds.backgroundColor = swapColor(ds.backgroundColor);
-            if (typeof ds.pointBackgroundColor === 'string') ds.pointBackgroundColor = swapColor(ds.pointBackgroundColor);
-            if (typeof ds.pointBorderColor === 'string') ds.pointBorderColor = swapColor(ds.pointBorderColor);
+            if (typeof ds.borderColor === 'string' || Array.isArray(ds.borderColor)) ds.borderColor = swapVal(ds.borderColor);
+            if (typeof ds.backgroundColor === 'string' || Array.isArray(ds.backgroundColor)) ds.backgroundColor = swapVal(ds.backgroundColor);
+            if (typeof ds.pointBackgroundColor === 'string' || Array.isArray(ds.pointBackgroundColor)) ds.pointBackgroundColor = swapVal(ds.pointBackgroundColor);
+            if (typeof ds.pointBorderColor === 'string' || Array.isArray(ds.pointBorderColor)) ds.pointBorderColor = swapVal(ds.pointBorderColor);
           }
         }
         chart.update('none');
@@ -351,7 +414,20 @@ export const Charts = {
     this.destroy(canvasId);
     const canvas = document.getElementById(canvasId);
     if (!canvas || typeof window.Chart === 'undefined') return null;
+    // 로그 축 줌 아웃 시 min <= 0 -> NaN 백지화 방지: limits 자동 보강
+    const scales = config?.options?.scales;
+    const zoomCfg = config?.options?.plugins?.zoom;
+    if (scales && zoomCfg) {
+      const limits = { ...(zoomCfg.limits || {}) };
+      for (const [key, sc] of Object.entries(scales)) {
+        if (sc && sc.type === 'logarithmic' && !limits[key]) {
+          limits[key] = { min: 1e-6, minRange: 1e-6 };
+        }
+      }
+      if (Object.keys(limits).length > 0) zoomCfg.limits = limits;
+    }
     _touchZoomActive.set(canvasId, false);
+    _chartConfigs.set(canvasId, config);
     const chart = new window.Chart(canvas, config);
     _charts.set(canvasId, chart);
     attachChartToolbar(canvas, canvasId);
@@ -361,6 +437,7 @@ export const Charts = {
 
   destroy(canvasId) {
     _touchZoomActive.delete(canvasId);
+    _chartConfigs.delete(canvasId);
     const old = _charts.get(canvasId);
     if (old) {
       old.destroy();
@@ -371,6 +448,7 @@ export const Charts = {
   destroyAll() {
     for (const c of _charts.values()) c.destroy();
     _charts.clear();
+    _chartConfigs.clear();
     _touchZoomActive.clear();
   },
 
@@ -601,7 +679,7 @@ export const Charts = {
     const clampHiPts = (arr) => pts(arr).map(pt => {
       if (yCap !== null && pt.y > yCap) {
         clippedUpper = true;
-        return { x: pt.x, y: yCap * 1.02 };
+        return { x: pt.x, y: yCap * 1.02, _rawY: pt.y, _clipped: true };
       }
       return pt;
     });
@@ -750,36 +828,51 @@ export const Charts = {
     const xDataPts = pts(y).map(pt => pt.x).filter(v => Number.isFinite(v) && v > 0);
     const xDataMin = (Number.isFinite(xMin) && xMin > 0) ? xMin : (xDataPts.length ? Math.min(...xDataPts) : 1);
     const xDataMax = xDataPts.length ? Math.max(...xDataPts) : 100;
-    const xDecades = (xDataMin > 0 && xDataMax > xDataMin) ? Math.log10(xDataMax / xDataMin) : 2;
-    const isNarrowLog = xDecades <= 0.85;
     const xScaleCfg = {
       type: 'logarithmic',
-      ...(isNarrowLog
-        ? {
-            afterBuildTicks(axis) {
-              const custom = buildNarrowLogTicks(xDataMin, xDataMax);
-              if (custom.length >= 3) axis.ticks = custom;
-            },
-          }
-        : {}),
+      afterBuildTicks(axis) {
+        const lo = Number.isFinite(axis.min) && axis.min > 0 ? axis.min : xDataMin;
+        const hi = Number.isFinite(axis.max) && axis.max > lo ? axis.max : xDataMax;
+        const dec = (lo > 0 && hi > lo) ? Math.log10(hi / lo) : 2;
+        if (dec <= 0.85) {
+          const custom = buildNarrowLogTicks(lo, hi);
+          if (custom.length >= 3) axis.ticks = custom;
+        }
+      },
       ticks: {
         color: p.muted,
-        autoSkip: !isNarrowLog,
+        autoSkip: true,
         autoSkipPadding: 14,
         maxTicksLimit: 8,
         maxRotation: 0,
-        callback: isNarrowLog ? (v) => fmtNiceLogVal(v) : makeAdaptiveLogTickCallback(xDataMin, xDataMax),
+        callback: dynamicLogTickCallback,
       },
     };
     if (Number.isFinite(xMin) && xMin > 0) xScaleCfg.min = xMin;
 
+    const lifeExtra = {
+      xScale: xScaleCfg,
+      yScale: yScaleCfg,
+    };
+    if (clippedUpper && yCap !== null) {
+      lifeExtra.plugins = {
+        tooltip: {
+          callbacks: {
+            label: (ctx) => {
+              if (ctx.raw && ctx.raw._clipped) {
+                return `${ctx.dataset.label}: ${fmtClippedRawVal(ctx.raw._rawY)} (Y축 상한 ${fmtClippedRawVal(yCap)}에서 표시 제한)`;
+              }
+              return `${ctx.dataset.label}: ${fmtClippedRawVal(ctx.parsed.y)}`;
+            },
+          },
+        },
+      };
+    }
+
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
-      options: baseOptions(formatTimeAxis(unit), yTitle || label, {
-        xScale: xScaleCfg,
-        yScale: yScaleCfg,
-      }),
+      options: baseOptions(formatTimeAxis(unit), yTitle || label, lifeExtra),
     });
     return { clippedUpper, yCap: clippedUpper ? yCap : null };
   },
@@ -800,13 +893,25 @@ export const Charts = {
       if (isExp) return -Math.log(1 - f);
       return normalPPF(f);
     };
+    const fromY = (y) => {
+      if (isWeibull) return 1 - Math.exp(-Math.exp(y));
+      if (isExp) return 1 - Math.exp(-y);
+      return normalCDF(y);
+    };
     const tickObjs = probTicks.map(f => ({ value: toY(f), label: f === 0.632 ? '63.2%' : `${Math.round(f * 100)}%` }));
 
     const isLogX = isWeibull || isLogN;
-    const fmtTickTime = (v) => fmtNiceLogVal(isLogX ? Math.exp(v) : v);
+    const fmtTickTime = (v) => isLogX ? fmtNiceLogVal(Math.exp(v)) : fmtLinearTickVal(v);
 
-    const xLineMin = Math.min(...probPlot.xLine, ...probPlot.xPts);
-    const xLineMax = Math.max(...probPlot.xLine, ...probPlot.xPts);
+    let xLineMin = Math.min(...probPlot.xLine, ...probPlot.xPts);
+    let xLineMax = Math.max(...probPlot.xLine, ...probPlot.xPts);
+    if (Number.isFinite(targetB10) && targetB10 > 0) {
+      const txRange = isLogX ? Math.log(targetB10) : targetB10;
+      if (Number.isFinite(txRange)) {
+        if (txRange < xLineMin) xLineMin = txRange;
+        if (txRange > xLineMax) xLineMax = txRange;
+      }
+    }
     const spanX = Math.max(0.2, xLineMax - xLineMin);
     const bandMinX = xLineMin - spanX * 0.05;
     const bandMaxX = xLineMax + spanX * 0.05;
@@ -816,7 +921,7 @@ export const Charts = {
       '누적 고장 확률 F(t) (%)',
       {
         xScale: {
-          min: xLineMin - spanX * 0.12,
+          min: isExp ? Math.max(0, xLineMin - spanX * 0.12) : xLineMin - spanX * 0.12,
           max: xLineMax + spanX * 0.12,
           ...(isLogX ? {
             afterBuildTicks: (axis) => {
@@ -839,20 +944,28 @@ export const Charts = {
             autoSkip: false,
             callback: (val) => {
               const hit = tickObjs.find(t => Math.abs(t.value - val) < 0.03);
-              return hit ? hit.label : val.toFixed(1);
+              if (hit) return hit.label;
+              const f = fromY(val);
+              return fmtProbPercentTick(f);
             },
           },
         },
         plugins: {
+          zoom: {
+            pan: isCoarsePointer() ? { enabled: false, mode: 'xy' } : { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
+            zoom: isCoarsePointer()
+              ? { wheel: { enabled: false }, pinch: { enabled: false }, mode: 'xy' }
+              : { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
+            limits: {
+              x: isLogX ? { min: -25, max: 35, minRange: 0.05 } : { min: isExp ? 0 : undefined, minRange: 1e-6 },
+              y: { min: -10, max: 10, minRange: 0.05 },
+            },
+          },
           tooltip: {
             callbacks: {
               label: (ctx) => {
                 const y = ctx.parsed.y;
-                const fPct = isWeibull
-                  ? (1 - Math.exp(-Math.exp(y))) * 100
-                  : isExp
-                  ? (1 - Math.exp(-y)) * 100
-                  : normalCDF(y) * 100;
+                const fPct = fromY(y) * 100;
                 const fStr = Number.isFinite(fPct) ? `${fPct.toFixed(2)}%` : `y=${y.toFixed(2)}`;
                 return `${ctx.dataset.label}: ${fmtTickTime(ctx.parsed.x)} ${unit} (${fStr})`;
               },
@@ -1059,7 +1172,7 @@ export const Charts = {
         ds.data = ds.data.map(pt => {
           if (pt.y > yCap) {
             clippedUpper = true;
-            return { x: pt.x, y: yCap * 1.02 };
+            return { x: pt.x, y: yCap * 1.02, _rawY: pt.y, _clipped: true };
           }
           return pt;
         });
@@ -1091,13 +1204,38 @@ export const Charts = {
         fill: false,
       });
     }
+    const mgExtra = {
+      xScale: {
+        type: 'logarithmic',
+        ticks: {
+          color: p.muted,
+          autoSkip: true,
+          autoSkipPadding: 14,
+          maxTicksLimit: 8,
+          maxRotation: 0,
+          callback: dynamicLogTickCallback,
+        },
+      },
+      yScale: yAsPercent ? { min: 0, max: 100 } : (clippedUpper && yCap !== null ? { min: 0, max: yCap } : { beginAtZero: true }),
+    };
+    if (clippedUpper && yCap !== null) {
+      mgExtra.plugins = {
+        tooltip: {
+          callbacks: {
+            label: (ctx) => {
+              if (ctx.raw && ctx.raw._clipped) {
+                return `${ctx.dataset.label}: ${fmtClippedRawVal(ctx.raw._rawY)} (Y축 상한 ${fmtClippedRawVal(yCap)}에서 표시 제한)`;
+              }
+              return `${ctx.dataset.label}: ${fmtClippedRawVal(ctx.parsed.y)}`;
+            },
+          },
+        },
+      };
+    }
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
-      options: baseOptions(formatTimeAxis(unit), yTitle, {
-        xScale: { type: 'logarithmic' },
-        yScale: yAsPercent ? { min: 0, max: 100 } : (clippedUpper && yCap !== null ? { min: 0, max: yCap } : { beginAtZero: true }),
-      }),
+      options: baseOptions(formatTimeAxis(unit), yTitle, mgExtra),
     });
     return { clippedUpper, yCap: clippedUpper ? yCap : null };
   },
@@ -1132,7 +1270,7 @@ export const Charts = {
         borderColor: color,
         backgroundColor: `${color}1f`,
         showLine: true,
-        fill: true,
+        fill: 'shape',
         pointRadius: 0,
         borderWidth: 2.3,
       });
@@ -1179,7 +1317,7 @@ export const Charts = {
         borderColor: stroke,
         backgroundColor: fill,
         showLine: true,
-        fill: true,
+        fill: 'shape',
         pointRadius: 0,
         borderWidth: 2.2,
       },
@@ -1520,13 +1658,26 @@ export const Charts = {
         max: toY(0.985),
         afterBuildTicks: (axis) => {
           const filtered = selectNonOverlappingProbTicks(tickObjs, axis.min, axis.max);
-          axis.ticks = filtered.map(t => ({ value: t.value }));
+          if (filtered.length >= 2) axis.ticks = filtered.map(t => ({ value: t.value }));
         },
         ticks: {
           color: p.muted,
           callback: (v) => {
-            const hit = tickObjs.find(t => Math.abs(t.value - v) < 1e-4);
-            return hit ? hit.label : '';
+            const hit = tickObjs.find(t => Math.abs(t.value - v) < 0.03);
+            if (hit) return hit.label;
+            return fmtProbPercentTick(toF(v));
+          },
+        },
+      },
+      plugins: {
+        zoom: {
+          pan: isCoarsePointer() ? { enabled: false, mode: 'xy' } : { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
+          zoom: isCoarsePointer()
+            ? { wheel: { enabled: false }, pinch: { enabled: false }, mode: 'xy' }
+            : { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
+          limits: {
+            x: { min: -25, max: 35, minRange: 0.05 },
+            y: { min: -10, max: 10, minRange: 0.05 },
           },
         },
       },
@@ -2007,8 +2158,13 @@ export const Charts = {
       if (isExp) return -Math.log(1 - f);
       return normalPPF(f);
     };
+    const fromY = (y) => {
+      if (isWeibull) return 1 - Math.exp(-Math.exp(y));
+      if (isExp) return 1 - Math.exp(-y);
+      return normalCDF(y);
+    };
     const tickObjs = probTicks.map(f => ({ value: toY(f), label: f === 0.632 ? '63.2%' : `${Math.round(f * 100)}%` }));
-    const fmtTickTime = (v) => fmtNiceLogVal(isLogX ? Math.exp(v) : v);
+    const fmtTickTime = (v) => isLogX ? fmtNiceLogVal(Math.exp(v)) : fmtLinearTickVal(v);
 
     let xMinAll = Infinity;
     let xMaxAll = -Infinity;
@@ -2026,6 +2182,13 @@ export const Charts = {
         if (y > yMaxAll) yMaxAll = y;
       }
     });
+    if (Number.isFinite(targetB10) && targetB10 > 0) {
+      const txRange = isLogX ? Math.log(targetB10) : targetB10;
+      if (Number.isFinite(txRange)) {
+        if (txRange < xMinAll) xMinAll = txRange;
+        if (txRange > xMaxAll) xMaxAll = txRange;
+      }
+    }
     const spanX = Number.isFinite(xMaxAll - xMinAll) ? Math.max(0.2, xMaxAll - xMinAll) : 1;
     const bandMinX = xMinAll - spanX * 0.05;
     const bandMaxX = xMaxAll + spanX * 0.05;
@@ -2130,7 +2293,9 @@ export const Charts = {
         '누적 고장 확률 F(t) (%)',
         {
           xScale: {
-            ...(Number.isFinite(xMinAll) && Number.isFinite(xMaxAll) ? { min: xMinAll - spanX * 0.12, max: xMaxAll + spanX * 0.12 } : {}),
+            ...(Number.isFinite(xMinAll) && Number.isFinite(xMaxAll)
+              ? { min: isExp ? Math.max(0, xMinAll - spanX * 0.12) : xMinAll - spanX * 0.12, max: xMaxAll + spanX * 0.12 }
+              : {}),
             ...(isLogX ? {
               afterBuildTicks: (axis) => {
                 const nice = buildNiceLogTicks(axis.min, axis.max);
@@ -2149,20 +2314,27 @@ export const Charts = {
               autoSkip: false,
               callback: (val) => {
                 const hit = tickObjs.find(t => Math.abs(t.value - val) < 0.03);
-                return hit ? hit.label : val.toFixed(1);
+                if (hit) return hit.label;
+                return fmtProbPercentTick(fromY(val));
               },
             },
           },
           plugins: {
+            zoom: {
+              pan: isCoarsePointer() ? { enabled: false, mode: 'xy' } : { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
+              zoom: isCoarsePointer()
+                ? { wheel: { enabled: false }, pinch: { enabled: false }, mode: 'xy' }
+                : { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
+              limits: {
+                x: isLogX ? { min: -25, max: 35, minRange: 0.05 } : { min: isExp ? 0 : undefined, minRange: 1e-6 },
+                y: { min: -10, max: 10, minRange: 0.05 },
+              },
+            },
             tooltip: {
               callbacks: {
                 label: (ctx) => {
                   const y = ctx.parsed.y;
-                  const fPct = isWeibull
-                    ? (1 - Math.exp(-Math.exp(y))) * 100
-                    : isExp
-                    ? (1 - Math.exp(-y)) * 100
-                    : normalCDF(y) * 100;
+                  const fPct = fromY(y) * 100;
                   const fStr = Number.isFinite(fPct) ? `${fPct.toFixed(2)}%` : `y=${y.toFixed(2)}`;
                   return `${ctx.dataset.label}: ${fmtTickTime(ctx.parsed.x)} ${unit} (${fStr})`;
                 },
@@ -2660,7 +2832,7 @@ export const Charts = {
             autoSkipPadding: 14,
             maxTicksLimit: 8,
             maxRotation: 0,
-            callback: makeAdaptiveLogTickCallback(tMin, tMax),
+            callback: dynamicLogTickCallback,
           },
         },
         yScale: {
@@ -2671,7 +2843,7 @@ export const Charts = {
             autoSkipPadding: 14,
             maxTicksLimit: 8,
             maxRotation: 0,
-            callback: makeAdaptiveLogTickCallback(yMin, yMax),
+            callback: dynamicLogTickCallback,
           },
         },
         plugins: {

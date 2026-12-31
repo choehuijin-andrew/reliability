@@ -54,11 +54,16 @@ export function formatCalendarColLabel(col1Based, startYearMonth = null) {
 }
 
 /**
- * 결정론적 PRNG (테스트 재현성 지원용 Mulberry32)
+ * 결정론적 PRNG (테스트 재현성 및 동일 조건 일관성 지원용 Mulberry32)
+ * 시드 미지정 시 고정 기본 시드(20260401)를 사용하여 재실행마다 PI/비용이 흔들리지 않도록 함
  */
+export const DEFAULT_WARRANTY_SEED = 20260401;
+
 function createRNG(seed = null) {
-  if (seed === null || seed === undefined) return Math.random;
-  let s = seed >>> 0;
+  const effectiveSeed = (seed === null || seed === undefined || seed === '' || !Number.isFinite(Number(seed)))
+    ? DEFAULT_WARRANTY_SEED
+    : Math.trunc(Number(seed));
+  let s = effectiveSeed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;
     let t = Math.imul(s ^ (s >>> 15), 1 | s);

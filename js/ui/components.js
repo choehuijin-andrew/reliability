@@ -2,6 +2,54 @@
  * components.js — 공용 UI 컴포넌트, 포맷터, 인사이트 카드, KaTeX & 클립보드 헬퍼
  */
 
+const _boundTooltips = new WeakSet();
+const _boundMenuItems = new WeakSet();
+const _boundMenuDetails = new WeakSet();
+const _boundInputs = new WeakSet();
+const _boundSelects = new WeakSet();
+const _boundTooltipContainers = new WeakSet();
+
+const NEGATIVE_ALLOWED_IDS = new Set([
+  'acc-tu', 'acc-ts', 'acc-tmu', 'acc-tms', 'deg-thr', 'adt-thr', 'dest-thr',
+]);
+
+function closeAllTooltips() {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
+}
+
+function clampPopoverToViewport(det) {
+  if (!det || typeof window === 'undefined') return;
+  const pop = det.querySelector('.menu-popover');
+  if (!pop) return;
+  pop.style.left = '';
+  pop.style.right = '';
+  pop.style.transform = '';
+  if (!det.open) return;
+  const pad = 8;
+  const vw = window.innerWidth || 360;
+  const rect = pop.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  if (rect.left < pad) {
+    const detRect = det.getBoundingClientRect();
+    pop.style.right = 'auto';
+    pop.style.left = `${Math.max(-detRect.left + pad, 0)}px`;
+    const r2 = pop.getBoundingClientRect();
+    if (r2.right > vw - pad) {
+      pop.style.left = `${Math.round(pad - detRect.left)}px`;
+    }
+  } else if (rect.right > vw - pad) {
+    const detRect = det.getBoundingClientRect();
+    pop.style.left = 'auto';
+    pop.style.right = `${Math.max(detRect.right - (vw - pad), 0)}px`;
+    const r2 = pop.getBoundingClientRect();
+    if (r2.left < pad) {
+      pop.style.left = `${Math.round(pad - detRect.left)}px`;
+      pop.style.right = 'auto';
+    }
+  }
+}
+
 export function escHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -775,14 +823,31 @@ export function bindCommonInteractions(root) {
   attachTableExportTools(root);
   syncTableScrollHints(root);
   root.querySelectorAll('.compact-menu .menu-item').forEach(item => {
+    if (_boundMenuItems.has(item)) return;
+    _boundMenuItems.add(item);
     item.addEventListener('click', () => {
       const det = item.closest('.compact-menu');
       if (det) det.removeAttribute('open');
     });
   });
+  root.querySelectorAll('.compact-menu, #header-menu').forEach(det => {
+    if (_boundMenuDetails.has(det)) return;
+    _boundMenuDetails.add(det);
+    det.addEventListener('toggle', () => {
+      if (det.open) {
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(() => clampPopoverToViewport(det));
+        } else {
+          clampPopoverToViewport(det);
+        }
+      }
+    });
+  });
   root.querySelectorAll('.tooltip-container').forEach(wrap => {
+    if (_boundTooltipContainers.has(wrap)) return;
     const popup = wrap.querySelector('.tooltip-popup');
     if (!popup) return;
+    _boundTooltipContainers.add(wrap);
     wrap.addEventListener('mouseenter', () => positionTooltipPopup(popup));
     wrap.addEventListener('focusin', () => positionTooltipPopup(popup));
   });
@@ -791,24 +856,54 @@ export function bindCommonInteractions(root) {
     const popup = trigger.closest('.tooltip-container')?.querySelector('.tooltip-popup');
     if (!popup) return;
     const isOpen = popup.classList.contains('show');
-    document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
+    closeAllTooltips();
     if (!isOpen) {
       popup.classList.add('show');
       positionTooltipPopup(popup);
     }
   };
   root.querySelectorAll('.tooltip-container .help-btn').forEach(btn => {
+    if (_boundTooltips.has(btn)) return;
+    _boundTooltips.add(btn);
     btn.addEventListener('click', (e) => toggleTooltip(btn, e));
   });
   root.querySelectorAll('.tooltip-container .term-tip-trigger').forEach(trig => {
+    if (_boundTooltips.has(trig)) return;
+    _boundTooltips.add(trig);
     trig.addEventListener('click', (e) => toggleTooltip(trig, e));
   });
   root.querySelectorAll('input[type="number"]').forEach(inp => {
-    if (!inp.getAttribute('inputmode')) {
-      inp.setAttribute('inputmode', inp.getAttribute('step') === '1' ? 'numeric' : 'decimal');
+    if (_boundInputs.has(inp)) return;
+    _boundInputs.add(inp);
+    // 전역 마우스 휠 스크롤로 인한 숫자 무단 증감 및 자동저장 오염 차단
+    inp.addEventListener('wheel', (e) => {
+      if (document.activeElement === inp) {
+        e.preventDefault();
+        inp.blur();
+      }
+    }, { passive: false });
+    const minAttr = inp.getAttribute('min');
+    const maxAttr = inp.getAttribute('max');
+    const stepAttr = inp.getAttribute('step');
+    const allowNegative = inp.dataset.allowNegative === '1'
+      || NEGATIVE_ALLOWED_IDS.has(inp.id)
+      || inp.classList.contains('js-mp-t')
+      || (minAttr !== null && parseFloat(minAttr) < 0);
+    if (allowNegative) {
+      // iOS Safari는 numeric/decimal 키패드에 '-' 키가 없으므로 기본 키패드 유지
+      if (inp.getAttribute('inputmode')) inp.removeAttribute('inputmode');
+    } else if (!inp.getAttribute('inputmode')) {
+      const hasDecimalHint = (stepAttr !== null && stepAttr !== '1')
+        || (maxAttr !== null && maxAttr.includes('.'))
+        || (minAttr !== null && minAttr.includes('.'))
+        || inp.id.includes('conf')
+        || inp.classList.contains('js-bx-in');
+      inp.setAttribute('inputmode', hasDecimalHint ? 'decimal' : 'numeric');
     }
   });
   root.querySelectorAll('select').forEach(sel => {
+    if (_boundSelects.has(sel)) return;
+    _boundSelects.add(sel);
     const syncTitle = () => {
       const opt = sel.options[sel.selectedIndex];
       sel.title = opt ? opt.text.trim() : '';
@@ -819,17 +914,31 @@ export function bindCommonInteractions(root) {
 }
 
 if (typeof document !== 'undefined') {
+  const closeOutside = (e) => {
+    if (!e.target?.closest?.('.tooltip-container')) {
+      closeAllTooltips();
+    }
+    document.querySelectorAll('.compact-menu[open], #header-menu[open]').forEach(det => {
+      if (!det.contains(e.target)) det.removeAttribute('open');
+    });
+  };
+  // iOS Safari는 일반 배경 div 탭 시 document click이 버블링되지 않으므로 pointerdown 병행
+  document.addEventListener('pointerdown', closeOutside, { passive: true });
   document.addEventListener('click', (e) => {
-    document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
+    if (!e.target?.closest?.('.tooltip-container')) closeAllTooltips();
     document.querySelectorAll('.compact-menu[open], #header-menu[open]').forEach(det => {
       if (!det.contains(e.target)) det.removeAttribute('open');
     });
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
+      closeAllTooltips();
+      document.querySelectorAll('.compact-menu[open], #header-menu[open]').forEach(det => det.removeAttribute('open'));
     }
   });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('scroll', closeAllTooltips, { passive: true, capture: true });
+  }
 }
 
 /**
@@ -901,6 +1010,20 @@ function syncTableScrollHints(root) {
       const isOverflowing = wrap.clientWidth > 0 && wrap.scrollWidth > wrap.clientWidth + 4;
       hint.classList.toggle('is-visible', isOverflowing);
     });
+    root.querySelectorAll('.handsontable .wtHolder').forEach(holder => {
+      const hotEl = holder.closest('.handsontable');
+      const parent = hotEl?.parentElement;
+      if (!hotEl || !parent) return;
+      let hint = hotEl.previousElementSibling;
+      if (!hint || !hint.classList.contains('table-scroll-hint')) {
+        hint = document.createElement('div');
+        hint.className = 'table-scroll-hint hot-scroll-hint';
+        hint.textContent = '← 표 좌우로 밀어 보기 →';
+        parent.insertBefore(hint, hotEl);
+      }
+      const isOverflowing = holder.clientWidth > 0 && holder.scrollWidth > holder.clientWidth + 6;
+      hint.classList.toggle('is-visible', isOverflowing);
+    });
   };
   if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(update);
   else update();
@@ -926,9 +1049,16 @@ export function renderConfidenceBar(idPrefix, currentConf, { disabled = false, d
 export function bindConfidenceBar(root, idPrefix, onApply) {
   if (!root) return;
   const input = root.querySelector(`#${idPrefix}-conf`);
+  let lastValid = input ? parseFloat(input.value) : 95;
+  if (!Number.isFinite(lastValid) || lastValid < 50 || lastValid > 99.9) lastValid = 95;
   const trigger = (val) => {
     const num = parseFloat(val);
-    if (!Number.isFinite(num) || num < 50 || num > 99.9) return;
+    if (!Number.isFinite(num) || num < 50 || num > 99.9) {
+      if (input) input.value = String(lastValid);
+      showToast('신뢰수준은 50% ~ 99.9% 범위여야 합니다.');
+      return;
+    }
+    lastValid = num;
     if (input) input.value = String(num);
     onApply(num);
   };

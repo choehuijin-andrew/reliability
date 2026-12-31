@@ -623,7 +623,7 @@ input[type="number"], input[type="text"] { font-size: 1rem; }
   font-size: 0.78rem;
   color: var(--text-secondary);
   width: 260px;
-  z-index: 1000;
+  z-index: 590;
   box-shadow: var(--shadow-md);
   line-height: 1.5;
   white-space: pre-line;
@@ -653,10 +653,16 @@ input[type="number"], input[type="text"] { font-size: 1rem; }
   display: none;
 }
 
-.tooltip-container:hover .tooltip-popup,
 .tooltip-popup.show {
   opacity: 1;
   visibility: visible;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tooltip-container:hover .tooltip-popup {
+    opacity: 1;
+    visibility: visible;
+  }
 }
 
 .tooltip-popup::after {
@@ -1607,7 +1613,7 @@ select {
 .slider-box input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent-color); }
 @media (pointer: coarse) {
   .slider-controls { touch-action: pan-y; }
-  #acc-slider { pointer-events: none; touch-action: pan-y; }
+  #acc-slider { touch-action: pan-x; }
   #acc-slider::-webkit-slider-thumb { pointer-events: auto; }
   #acc-slider::-moz-range-thumb { pointer-events: auto; }
 }
@@ -2165,10 +2171,14 @@ body[data-theme="black"] .logo-icon-sm {
   border-radius: 9px;
   padding: 0.3rem;
   box-shadow: var(--shadow-md);
-  z-index: 700;
+  z-index: 580;
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
+}
+
+#header-menu .menu-popover {
+  z-index: 650;
 }
 
 .compact-menu-left .menu-popover {
@@ -2441,10 +2451,12 @@ body[data-theme="black"] .logo-icon-sm {
   border-bottom-color: var(--accent-color);
 }
 
-.tooltip-container:focus-within .tooltip-popup,
-.tooltip-container:focus .tooltip-popup {
-  opacity: 1;
-  visibility: visible;
+@media (hover: hover) and (pointer: fine) {
+  .tooltip-container:focus-within .tooltip-popup,
+  .tooltip-container:focus .tooltip-popup {
+    opacity: 1;
+    visibility: visible;
+  }
 }
 
 /* ── 슬림 인사이트 카드 (.insight-card) ── */
@@ -3382,6 +3394,74 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
   }
 }
 
+.handsontable .wtHolder {
+  overscroll-behavior: contain;
+}
+
+.gll-stress-row {
+  display: grid;
+  grid-template-columns: 0.85fr 1.45fr 0.7fr;
+  gap: 0.3rem;
+  align-items: center;
+  margin-bottom: 0.35rem;
+}
+
 @media (max-width: 768px) {
   .glass-card { padding: 0.75rem; }
+  /* iOS Safari 자동 화면 확대(16px 미만) 방지 */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  .toast-banner {
+    bottom: 72px;
+    left: 12px;
+    right: 12px;
+    transform: translateY(20px);
+    max-width: calc(100vw - 24px);
+    border-radius: 12px;
+    text-align: center;
+  }
+  .toast-banner.show {
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 600px) {
+  .btn {
+    white-space: normal;
+    text-align: center;
+    line-height: 1.3;
+  }
+  .tab-btn,
+  .sub-tab-btn,
+  .seg-btn,
+  .chart-toolbar button {
+    white-space: nowrap;
+  }
+  .gll-stress-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .gll-stress-row > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar-inner {
+    padding: 0.35rem 0.5rem 0;
+    gap: 0.25rem 0.4rem;
+  }
+  .topbar-title {
+    font-size: 0.9rem;
+  }
+  .topbar-actions {
+    gap: 0.25rem;
+  }
+  .topbar-actions .unit-select {
+    min-width: 68px;
+    font-size: 0.74rem !important;
+    padding: 0 0.3rem !important;
+  }
 }

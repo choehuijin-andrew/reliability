@@ -250,7 +250,7 @@ function renderInputStep(body, shellContainer, ctx) {
         </div>
       </div>
 
-      <div class="grid-3" style="align-items:end;margin-bottom:0.5rem">
+      <div id="war-step1-res" class="grid-3" style="align-items:end;margin-bottom:0.5rem">
         <div>${labelWithHelp('보증 기간 (개월)', '비워두면 전체 기간 기준 분석', 'war-wm')}<input type="number" id="war-wm" value="${localState.warrantyMonths ?? ''}" min="1" step="1" placeholder="제한 없음"></div>
         <div>${labelWithHelp('시작 연월 (선택)', '예: 2024-01. 입력 시 달력 계절성·표 헤더에 실제 연월이 표시됩니다.', 'war-ym')}<input type="month" id="war-ym" value="${escHtml(localState.startYearMonth || '')}"></div>
         <div><button type="button" id="war-run" class="btn btn-primary" style="width:100%">무손실 분포 적합 →</button></div>
@@ -368,7 +368,11 @@ function renderInputStep(body, shellContainer, ctx) {
     sumEl.textContent = `${mTxt}${lagVal > 0 ? ` · Lag ${lagVal}개월` : ''} · 신뢰수준 ${cTxt}%`;
   };
   body.querySelector('#war-lag')?.addEventListener('change', (e) => {
-    const lv = Math.max(0, Math.min(24, parseInt(e.target.value, 10) || 0));
+    const raw = parseFloat(e.target.value);
+    const lv = Number.isFinite(raw) ? Math.max(0, Math.min(24, Math.round(raw))) : 0;
+    if (Number.isFinite(raw) && raw !== lv) {
+      showToast(`출하~실사용 지연(Lag)은 0~24개월 정수로 보정되었습니다 (${lv}개월).`);
+    }
     localState.salesLagMonths = lv;
     e.target.value = String(lv);
     syncWarAdvSummary();
@@ -585,6 +589,11 @@ function renderInputStep(body, shellContainer, ctx) {
       }
       const rawConf = parseFloat(body.querySelector('#war-conf').value);
       localState.confidence = Number.isFinite(rawConf) ? Math.min(99.9, Math.max(50, rawConf)) : 95;
+      const warConfEl = body.querySelector('#war-conf');
+      if (warConfEl && Number.isFinite(rawConf) && rawConf !== localState.confidence) {
+        warConfEl.value = String(localState.confidence);
+        showToast(`신뢰수준은 50% ~ 99.9% 범위로 보정되었습니다 (${localState.confidence}%).`);
+      }
 
       const sales = [];
       const returnsMatrix = [];
@@ -695,7 +704,7 @@ function renderFittedStep(body, shellContainer, ctx) {
   ]);
 
   body.innerHTML = `
-    <div class="glass-card" style="margin-bottom:1rem">
+    <div id="war-fit-res" class="glass-card" style="margin-bottom:1rem">
       <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('war-fit-res', localState.confidence)}</div>
       ${renderMetricStrip([
         { label: '총 출하 대수', value: fmtInt(s.totalUnits) },
@@ -792,9 +801,9 @@ function renderForecastStep(body) {
   const seedTxt = localState.seed ? ` · Seed ${localState.seed}` : '';
 
   body.innerHTML = `
-    <div class="glass-card" style="margin-bottom:1rem">
+    <div id="war-fc-panel" class="glass-card" style="margin-bottom:1rem">
       <div class="grid-5" style="align-items:end">
-        <div>${labelWithHelp('예측 기간 (개월)', '향후 몇 개월을 예측할지 설정합니다.', 'fc-months')}<input type="number" id="fc-months" value="${localState.forecastMonths}" min="1" max="60" step="1"></div>
+        <div>${labelWithHelp('예측 기간 (개월)', '향후 몇 개월을 예측할지 설정합니다.', 'fc-months')}<input type="number" id="fc-months" value="${localState.forecastMonths}" min="1" max="120" step="1"></div>
         <div>${labelWithHelp('보증 기간 (개월)', '1단계와 동기화됩니다. 비워두면 제한 없음으로 예측합니다.', 'fc-wm')}<input type="number" id="fc-wm" value="${localState.warrantyMonths || ''}" min="1" step="1" placeholder="제한 없음"></div>
         <div>${labelWithHelp('향후 월 생산량', '매월 추가 출하될 예상 대수입니다.', 'fc-prod')}<input type="number" id="fc-prod" value="${localState.futureMonthly}" min="0" step="100"></div>
         <div>${labelWithHelp('건당 AS 비용 (원)', '수리·교체 1건당 평균 비용입니다.', 'fc-cost')}<input type="number" id="fc-cost" value="${localState.unitCost}" min="0" step="1000"></div>
@@ -830,7 +839,7 @@ function renderForecastStep(body) {
                 <option value="5000"${localState.nSims === 5000 ? ' selected' : ''}>5,000회 (정밀)</option>
               </select>
             </div>
-            <div>${labelWithHelp('Random Seed (선택)', '숫자를 입력하면 재현 가능한 동일 결과를 얻습니다.', 'fc-seed')}<input type="number" id="fc-seed" value="${escHtml(localState.seed)}" placeholder="자동"></div>
+            <div>${labelWithHelp('Random Seed (선택)', '비워두면 고정 기본 시드(20260401)로 항상 동일한 재현 결과를 계산합니다.', 'fc-seed')}<input type="number" id="fc-seed" value="${escHtml(localState.seed)}" placeholder="20260401 (고정 기본)"></div>
           </div>
           <div style="margin-top:0.65rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;cursor:pointer;margin:0">
@@ -857,27 +866,48 @@ function renderForecastStep(body) {
     clearInlineError(fcErrEl);
     const prevWM = (localState.preprocessed || prep).fittedWarrantyMonths ?? null;
     try {
-    localState.forecastMonths = Math.max(1, Math.min(120, parseInt(body.querySelector('#fc-months').value, 10) || 12));
+    const mRawStr = String(body.querySelector('#fc-months')?.value ?? '').trim();
+    const mNum = Number(mRawStr);
+    if (mRawStr === '' || !Number.isFinite(mNum) || !Number.isInteger(mNum) || mNum < 1 || mNum > 120) {
+      throw new Error(`예측 기간은 1~120개월 사이의 정수여야 합니다 (입력값: ${mRawStr || '미입력'}).`);
+    }
+    localState.forecastMonths = mNum;
     const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
     let nextWM = null;
     if (wmRaw !== '') {
       const wmNum = Number(wmRaw);
       if (!Number.isInteger(wmNum) || wmNum < 1) {
-        renderInlineError(fcErrEl, `보증 기간은 1개월 이상의 정수를 입력하세요 (입력값: ${wmRaw}).`);
-        return;
+        throw new Error(`보증 기간은 1개월 이상의 정수를 입력하세요 (입력값: ${wmRaw}).`);
       }
       nextWM = wmNum;
     }
-    localState.futureMonthly = Math.max(0, parseFloat(body.querySelector('#fc-prod').value) || 0);
-    localState.unitCost = Math.max(0, parseFloat(body.querySelector('#fc-cost').value) || 0);
+    const prodRawStr = String(body.querySelector('#fc-prod')?.value ?? '').trim();
+    const prodNum = prodRawStr === '' ? NaN : Number(prodRawStr);
+    if (!Number.isFinite(prodNum) || prodNum < 0) {
+      throw new Error(`향후 월 생산량은 0 이상의 숫자여야 합니다 (입력값: ${prodRawStr || '미입력'}).`);
+    }
+    const costRawStr = String(body.querySelector('#fc-cost')?.value ?? '').trim();
+    const costNum = costRawStr === '' ? NaN : Number(costRawStr);
+    if (!Number.isFinite(costNum) || costNum < 0) {
+      throw new Error(`건당 AS 비용은 0 이상의 숫자여야 합니다 (입력값: ${costRawStr || '미입력'}).`);
+    }
+    localState.futureMonthly = prodNum;
+    localState.unitCost = costNum;
     localState.intervalType = body.querySelector('#fc-inttype').value;
     localState.usePoissonApprox = body.querySelector('#fc-simdist').value === 'poisson';
     localState.nSims = parseInt(body.querySelector('#fc-nsims')?.value, 10) || 2000;
     localState.applySeasonality = Boolean(body.querySelector('#fc-use-season')?.checked);
     localState.futureSameMonth = Boolean(body.querySelector('#fc-future-same')?.checked);
     localState.seed = body.querySelector('#fc-seed').value.trim();
-    const newConf = parseFloat(body.querySelector('#fc-conf')?.value);
-    const nextConf = (Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9) ? newConf : localState.confidence;
+    const fcConfEl = body.querySelector('#fc-conf');
+    const newConf = parseFloat(fcConfEl?.value);
+    const nextConf = (Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9)
+      ? newConf
+      : (Number.isFinite(newConf) ? Math.min(99.9, Math.max(50, newConf)) : localState.confidence);
+    if (fcConfEl && Number.isFinite(newConf) && newConf !== nextConf) {
+      fcConfEl.value = String(nextConf);
+      showToast(`신뢰수준은 50% ~ 99.9% 범위로 보정되었습니다 (${nextConf}%).`);
+    }
     const curPrep = localState.preprocessed || prep;
     const wmChanged = (curPrep.fittedWarrantyMonths ?? null) !== (nextWM ?? null);
     const confChanged = Math.abs(nextConf - lastFittedConf) > 1e-6;
@@ -1132,6 +1162,8 @@ function renderForecastStep(body) {
     });
     } catch (e) {
       localState.warrantyMonths = prevWM;
+      Charts.destroy('war-fc-chart');
+      Charts.destroy('war-season-chart');
       renderInlineError(fcErrEl, e.message);
       const outClean = body.querySelector('#fc-output');
       if (outClean) outClean.innerHTML = '';

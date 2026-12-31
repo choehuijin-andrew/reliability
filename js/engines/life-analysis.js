@@ -754,7 +754,8 @@ function buildProbPlotForDist(distName, params, mr, cdfFn = null) {
   if (!mr || !params) return null;
   const pp = getProbPlotCoords(distName, mr.times, mr.fValues);
   if (pp.x.length < 2) return null;
-  const xMin = Math.min(...pp.x) - 0.3;
+  const rawXMin = Math.min(...pp.x) - 0.3;
+  const xMin = distName === 'exponential' ? Math.max(0, rawXMin) : rawXMin;
   const xMax = Math.max(...pp.x) + 0.3;
   let xLine = Array.from({ length: 50 }, (_, i) => xMin + ((xMax - xMin) * i) / 49);
   let yLine;

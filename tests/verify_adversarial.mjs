@@ -642,7 +642,7 @@ console.log('8. 2차 심층 수치·경계·연계 회귀 테스트...');
 const planView = readRel('js/ui/views/planning-view.js');
 check('UI10: warranty-view 중간 0출하월 보존(lastActiveIdx)', warView.includes('lastActiveIdx'));
 check('UI11: warranty-view 당월 반품 (0, 0.5] 좌측 중단 안내 정정', warView.includes('(0, 0.5]개월 좌측 관측중단'));
-check('UI12: warranty-view 예측 기간/생산량/비용 음수 클램핑', warView.includes('Math.max(0, parseFloat(body.querySelector(\'#fc-prod\')'));
+check('UI12: warranty-view 예측 기간/생산량/비용 엄격 검증(음수/0 무음치환 차단)', warView.includes('향후 월 생산량은 0 이상의 숫자여야 합니다') && warView.includes('건당 AS 비용은 0 이상의 숫자여야 합니다') && warView.includes('예측 기간은 1~120개월 사이의 정수여야 합니다'));
 check('UI13: analysis-view 컨텍스트 바 weibull_mixture 조건부 노출', anaView.includes('hasMixture'));
 check('UI14: analysis-view #ana-switch-weibull recomputeFromState() 호출', /swBtn\.addEventListener\('click'[\s\S]{0,220}recomputeFromState\(\)/.test(anaView));
 check('UI15: analysis-view 계산기 양수 기본값(fmtPosDefault)', anaView.includes('fmtPosDefault'));

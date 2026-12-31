@@ -303,6 +303,19 @@ function scheduleAutoDraft() {
   _draftTimer = setTimeout(saveAutoDraftNow, 500);
 }
 
+function sanitizeSnapNulls(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  const out = Array.isArray(obj) ? obj.slice() : { ...obj };
+  if (!Array.isArray(out)) {
+    for (const [k, v] of Object.entries(out)) {
+      if (v === null && /life|time|temp|beta|alpha|eta|ea|conf|duty|sample|months|cost|thr|total|goal|sigma|mu|lag|factor|power/i.test(k)) {
+        delete out[k];
+      }
+    }
+  }
+  return out;
+}
+
 function restoreAutoDraft() {
   try {
     const raw = localStorage.getItem(AUTO_DRAFT_KEY);
@@ -315,7 +328,7 @@ function restoreAutoDraft() {
     if (data.views && typeof data.views === 'object') {
       for (const [key, def] of Object.entries(VIEWS)) {
         if (typeof def.restoreSnap === 'function' && data.views[key]) {
-          try { def.restoreSnap(data.views[key]); } catch { /* 손상된 뷰 스냅샷 무시 */ }
+          try { def.restoreSnap(sanitizeSnapNulls(data.views[key])); } catch { /* 손상된 뷰 스냅샷 무시 */ }
         }
       }
     }
@@ -334,6 +347,7 @@ function init() {
   if (unitSel) {
     unitSel.value = state.unit;
     unitSel.addEventListener('change', (e) => {
+      document.dispatchEvent(new CustomEvent('rea:before-unit-change'));
       state.unit = e.target.value;
       safeStorageSet('rea-unit', state.unit);
       scheduleAutoDraft();
@@ -343,8 +357,12 @@ function init() {
       navigateTo(state.activeTab, activeSub, null, false);
       const labelOnlyTabs = ['analysis', 'degradation', 'system'].includes(state.activeTab)
         || (state.activeTab === 'acceleration' && activeSub === 'analysis');
+      const timeScaledTabs = (state.activeTab === 'planning' && activeSub === 'ltfr')
+        || (state.activeTab === 'acceleration' && activeSub === 'design');
       if (labelOnlyTabs) {
         showToast(`단위를 '${state.unit}'(으)로 변경했습니다. (단위 라벨만 변경되며 입력 수치는 자동 환산되지 않습니다)`);
+      } else if (timeScaledTabs) {
+        showToast(`단위를 '${state.unit}'(으)로 변경했습니다. (시간 환산 지표인 LTFR·FIT·AFR은 새 단위 기준으로 재계산됩니다)`);
       }
     });
   }
@@ -487,8 +505,8 @@ function init() {
     }
     syncJumpDirtyUI(false);
     const target = document.querySelector(
-      '#sr-result, #ltpd-result, #wbx-result, #ltfr-result, #aql-output, #ab-result, #acc-result, #alt-result, #ana-summary, #bi-result, #deg-result, #adt-result, #dest-result, #rbd-result, #rg-result, #fc-output, #war-fit-res, #war-res'
-    );
+      '#sr-result, #ltpd-result, #wbx-result, #ltfr-result, #aql-output, #ab-result, #acc-result, #alt-result, #ana-summary, #ana-charts-res, #ana-adv-res, #ana-calc-res, #bi-result, #deg-result, #adt-result, #dest-result, #rbd-result, #rg-result, #fc-output, #war-fit-res, #war-step1-res, #war-res'
+    ) || document.querySelector('.layout-split > :nth-child(2), .grid-cols-1-2 > :nth-child(2)');
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }

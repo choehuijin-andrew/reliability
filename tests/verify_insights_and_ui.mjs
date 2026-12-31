@@ -1289,7 +1289,7 @@ check('v3.5.2 checks: Duty AF curve scaling, modal 90dvh, MP responsive row, est
   compSrc.includes('if (!root.isConnected) return;') &&
   compSrc.includes('if (e?.target && !e.target.isConnected) return;') &&
   accViewSrc.includes('유효 가속계수 (AF_eff)') &&
-  accViewSrc.includes('inputmode="decimal" class="js-mp-t"') &&
+  accViewSrc.includes('data-allow-negative="1" class="js-mp-t"') &&
   accViewSrc.includes('현재 설정 AF(') &&
   anaViewSrc.includes('— 외부 연계 / 직접 입력 —') &&
   anaViewSrc.includes("'RRY 추정치'") &&
@@ -1462,7 +1462,7 @@ check('v3.6.0 Escape close on all modals, tablet <=1023px UX, AQL sticky col, an
   accViewSrc.includes("e.key === 'Escape'") &&
   warViewSrc.includes("e.key === 'Escape'") &&
   sysViewSrc.includes("ev.key === 'Escape'") &&
-  planViewSrc.includes("if (sel === '#aql-lot' && String(el.value ?? '').trim() === '') return;") &&
+  planViewSrc.includes("if (String(el.value ?? '').trim() === '') return;") &&
   cssSrc.includes('.help-btn-mini') &&
   cssSrc.includes('.print-report-header') &&
   cssSrc.includes('@media (max-width: 1023px)') &&
@@ -1591,7 +1591,7 @@ check('v3.8.0 Phase 2 LTFR wording uses 대·시간 instead of unit·h',
 check('v3.8.0 static wiring: Phase 1, 2, 3 complete across CSS/JS views',
   /css\/main\.css\?v=(?:2[1-9]|[3-9]\d)/.test(indexHtml) &&
   cssSrc.includes('.slider-controls') &&
-  cssSrc.includes('#acc-slider { pointer-events: none; touch-action: pan-y; }') &&
+  cssSrc.includes('#acc-slider { touch-action: pan-x; }') &&
   cssSrc.includes('.chart-container.chart-zoom-active') &&
   cssSrc.includes('.mobile-jump-bar button.is-dirty') &&
   accViewSrc.includes('id="acc-slider-dec"') &&
@@ -1607,7 +1607,7 @@ check('v3.8.0 static wiring: Phase 1, 2, 3 complete across CSS/JS views',
   compSrc.includes("new CustomEvent('rea:stale'") &&
   chartsSrc.includes('chart-zoom-active') &&
   sysViewSrc.includes('0~50%') &&
-  degSrc.includes('inputmode="decimal"') &&
+  degSrc.includes('data-allow-negative="1"') &&
   anaViewSrc.includes('id="ana-health-bar"') &&
   anaViewSrc.includes('id="ana-switch-lr"') &&
   anaViewSrc.includes('표준 MLE 기준입니다.') &&
@@ -1833,8 +1833,8 @@ check('v3.8.5 UI wiring: recovery skipSave, WeakMap stale snapshot, confBar stop
   warViewSrc.includes('const seasonChk = body.querySelector(\'#fc-use-season\');') &&
   degSrc.includes('${res.distributionFit.comparison.length}개 분포') &&
   degSrc.includes('const nonEmptyCur =') &&
-  indexHtml.includes('css/main.css?v=24') &&
-  indexHtml.includes('js/ui/main.js?v=386')
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
 );
 
 check('v3.8.6 charts & RBD polish: h(t) CI upper clip, CI toggle synced to F/R/h, Firefox thumb, RBD scroll hint',
@@ -1848,6 +1848,75 @@ check('v3.8.6 charts & RBD polish: h(t) CI upper clip, CI toggle synced to F/R/h
   cssSrc.includes('#acc-slider::-moz-range-thumb { pointer-events: auto; }') &&
   compSrc.includes("'.table-wrapper, .rbd-svg-wrap'") &&
   cssSrc.includes('.rbd-scroll-hint.is-visible')
+);
+
+// v3.8.7 integrated 34-item fixes: charts/zoom, touch/mobile, non-determinism & wheel guards
+const wPrepV387 = preprocessNevada(
+  [1000, 1200, 1100, 1300, 1250],
+  [
+    [0, 3, 5, 6, 8, 9],
+    [0, 4, 6, 8, 10],
+    [0, 2, 5, 7],
+    [0, 4, 7],
+    [0, 3],
+  ],
+  null
+);
+const wFitV387 = fitDistributions(wPrepV387, 0.95)[0];
+const fcRun1 = forecastWithCI(wFitV387, wPrepV387.summary.totalCensored, [1200, 1200, 1200], 3, 50000, { confidence: 0.95, nSims: 300, seed: null });
+const fcRun2 = forecastWithCI(wFitV387, wPrepV387.summary.totalCensored, [1200, 1200, 1200], 3, 50000, { confidence: 0.95, nSims: 300, seed: null });
+check('v3.8.7 Warranty forecastWithCI is deterministic even when seed is null',
+  fcRun1.totalFailures === fcRun2.totalFailures &&
+  fcRun1.totalFailures_PI[0] === fcRun2.totalFailures_PI[0] &&
+  fcRun1.totalFailures_PI[1] === fcRun2.totalFailures_PI[1] &&
+  fcRun1.totalCost_PI[1] === fcRun2.totalCost_PI[1],
+  JSON.stringify({ r1: fcRun1.totalFailures_PI, r2: fcRun2.totalFailures_PI })
+);
+
+const expFracFit = analyzeLife(
+  [{ time: 0.1, event: 'F', count: 1 }, { time: 0.25, event: 'F', count: 1 }, { time: 0.6, event: 'F', count: 1 }, { time: 1.1, event: 'F', count: 1 }],
+  { distribution: 'exponential', includeMixture: false, computeProfileLR: false }
+);
+check('v3.8.7 Exponential fractional-time probPlot clamps xLine >= 0 (no negative probability)',
+  expFracFit.probPlot && expFracFit.probPlot.xLine[0] >= 0 && expFracFit.probPlot.yLine[0] >= 0,
+  JSON.stringify({ x0: expFracFit.probPlot?.xLine?.[0], y0: expFracFit.probPlot?.yLine?.[0] })
+);
+
+const dutyDeclIdx = accViewSrc.indexOf('const hasDutyScale = dutyFactor < 1;');
+const invResRefIdx = accViewSrc.indexOf('dRes.requiredAF > 1 && hasDutyScale');
+check('v3.8.7 static wiring: charts/zoom, touch/mobile, wheel/state guards, v=25/v=387',
+  chartsSrc.includes('_chartConfigs') &&
+  chartsSrc.includes('zoomCfg.limits = limits;') &&
+  chartsSrc.includes("fill: 'shape'") &&
+  chartsSrc.includes('const loLog = Math.max(-25, minLog);') &&
+  chartsSrc.includes('_rawY: pt.y, _clipped: true') &&
+  chartsSrc.includes('function dynamicLogTickCallback(') &&
+  chartsSrc.includes('function fmtProbPercentTick(') &&
+  chartsSrc.includes('Array.isArray(v) ? v.map(swapColor) : swapColor(v)') &&
+  compSrc.includes('const _boundTooltips = new WeakSet();') &&
+  compSrc.includes("addEventListener('wheel'") &&
+  compSrc.includes("addEventListener('pointerdown'") &&
+  compSrc.includes("addEventListener('scroll'") &&
+  compSrc.includes('function clampPopoverToViewport(') &&
+  compSrc.includes('dataset.allowNegative') &&
+  cssSrc.includes('@media (hover: hover) and (pointer: fine)') &&
+  cssSrc.includes('font-size: 16px !important;') &&
+  cssSrc.includes('overscroll-behavior: contain;') &&
+  cssSrc.includes('.gll-stress-row') &&
+  dutyDeclIdx !== -1 && invResRefIdx !== -1 && dutyDeclIdx < invResRefIdx &&
+  accViewSrc.includes('function syncDesignInputsFromDOM(') &&
+  accViewSrc.includes('function backupModelParams(') &&
+  accViewSrc.includes('altRowsByMode') &&
+  anaViewSrc.includes('lastFittedRows') &&
+  anaViewSrc.includes('id="ana-charts-res"') &&
+  anaViewSrc.includes('id="ana-adv-res"') &&
+  anaViewSrc.includes('id="ana-calc-res"') &&
+  degSrc.includes('adtConfidence') &&
+  degSrc.includes('destRowsByMode') &&
+  sysViewSrc.includes('growthTimeCensoredT') &&
+  planViewSrc.includes('rea:before-unit-change') &&
+  indexHtml.includes('css/main.css?v=25') &&
+  indexHtml.includes('js/ui/main.js?v=387')
 );
 
 console.log('\n==========================================');
