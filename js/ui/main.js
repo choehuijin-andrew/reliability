@@ -134,6 +134,7 @@ function syncSubTab(tabId, subTab) {
   if (!VIEWS[tabId]) return;
   currentTab = tabId;
   currentSubTab = subTab || null;
+  syncJumpDirtyUI(false);
   const targetHash = subTab ? `#${tabId}/${subTab}` : `#${tabId}`;
   if (window.location.hash !== targetHash) {
     _suppressHashEvent = true;
@@ -203,6 +204,9 @@ function navigateTo(tabId, subTab = null, payload = null, updateHash = true) {
     </div>`;
     container.querySelector('#rea-err-reload')?.addEventListener('click', () => window.location.reload());
     container.querySelector('#rea-err-clear-draft')?.addEventListener('click', () => {
+      _skipSaveOnUnload = true;
+      _hasUserChanges = false;
+      clearTimeout(_draftTimer);
       try { localStorage.removeItem(AUTO_DRAFT_KEY); } catch { /* 무시 */ }
       try { window.history.replaceState(null, '', '#guide'); } catch { /* 무시 */ }
       window.location.reload();
@@ -480,8 +484,8 @@ function init() {
     const rerunBtn = document.querySelector('.stale-badge .js-stale-rerun');
     if (rerunBtn) {
       rerunBtn.click();
-      syncJumpDirtyUI(false);
     }
+    syncJumpDirtyUI(false);
     const target = document.querySelector(
       '#sr-result, #ltpd-result, #wbx-result, #ltfr-result, #aql-output, #ab-result, #acc-result, #alt-result, #ana-summary, #bi-result, #deg-result, #adt-result, #dest-result, #rbd-result, #rg-result, #fc-output, #war-fit-res, #war-res'
     );

@@ -430,6 +430,7 @@ function recomputeFromState() {
       ciSided: localState.ciSided,
     });
     localState.result = localState.groupResult.groups[0].result;
+    localState.isDirty = false;
   } else {
     localState.groupResult = null;
     const hasFail = single.some(o => o.event === 'F' || o.type === 'left' || o.type === 'interval');
@@ -439,6 +440,7 @@ function recomputeFromState() {
         beta: localState.weibayesBeta,
         confidence: localState.confidence / 100,
       });
+      localState.isDirty = false;
       return;
     }
     localState.result = analyze(single, {
@@ -448,6 +450,7 @@ function recomputeFromState() {
       ciSided: localState.ciSided,
       estimationMethod: localState.estimationMethod,
     });
+    localState.isDirty = false;
   }
 }
 
@@ -514,7 +517,7 @@ function findPairMetrics(gr, refName, targetName) {
   return null;
 }
 
-function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBar = true, disableConfidence = false, disableConfTitle = '' } = {}) {
+function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBar = true, disableConfidence = false, disableConfTitle = '', activeLabel = null } = {}) {
   const gctx = getGroupContext();
   const hasMixture = !(localState.useGroups || localState.dataMode === 'competing')
     && r.comparison?.some(c => c.dist === 'weibull_mixture');
@@ -531,7 +534,9 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBa
   const crActiveCount = isCRSingle
     ? ((Array.isArray(localState.activeModes) && localState.activeModes.length > 0) ? localState.activeModes.length : (localState.competingResult.activeDefault?.length || 0))
     : 0;
-  const summaryChipText = gctx.isOverlay
+  const summaryChipText = (!showGroupBar && activeLabel)
+    ? `[${activeLabel}] ${formatParamSummary(r)}`
+    : gctx.isOverlay
     ? `${gctx.activeGroups.length}/${gctx.allGroups.length}개 그룹 동시 비교${gctx.sameDistribution ? '' : ' · 개별 분포'}`
     : isCRSys
     ? `[경쟁 위험 전체 시스템 R_sys · 활성 ${crActiveCount}/${estModes.length}개 모드]`
@@ -593,11 +598,15 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBa
   </div>`;
 }
 
-function bindContextBar(body, idPrefix, onUpdate) {
+function bindContextBar(body, idPrefix, onUpdate, { activeGroupName = null } = {}) {
   const distSel = body.querySelector(`#${idPrefix}-dist-sel`);
   if (distSel) {
     distSel.addEventListener('change', () => {
-      localState.selectedDist = distSel.value;
+      if (localState.useGroups && localState.perGroupDistMode && activeGroupName) {
+        localState.perGroupDists = { ...(localState.perGroupDists || {}), [activeGroupName]: distSel.value };
+      } else {
+        localState.selectedDist = distSel.value;
+      }
       try {
         recomputeFromState();
         onUpdate();
@@ -3065,6 +3074,11 @@ function renderCalculatorTab(body, ctx) {
   bindContextBar(body, 'calc', () => renderCalculatorTab(body, ctx));
   body.querySelector('#calc-method').addEventListener('change', (e) => {
     localState.ciMethod = e.target.value;
+    try {
+      recomputeFromState();
+    } catch (err) {
+      showToast(`CI 방식 전환 오류: ${err.message}`);
+    }
     renderCalculatorTab(body, ctx);
   });
   const updateCond = () => {
@@ -3209,7 +3223,11 @@ function renderBurnInTab(body, shellContainer, ctx) {
   const fmtCost = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')}원` : '—');
   const fmtPpm = (v) => (Number.isFinite(v) ? `${Math.round(v).toLocaleString('ko-KR')} ppm` : '—');
 
-  const biGroupSwitchHtml = (localState.useGroups && localState.groupResult?.groups?.length >= 2)
+  const biGroups = (localState.useGroups && localState.groupResult?.groups?.length >= 2) ? localState.groupResult.groups : null;
+  const biActiveGroupName = biGroups
+    ? biGroups[Math.max(0, Math.min(localState.activeGroupIdx || 0, biGroups.length - 1))]?.name || null
+    : null;
+  const biGroupSwitchHtml = biGroups
     ? `<div class="glass-card" style="padding:0.6rem 0.9rem;margin-bottom:0.75rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem">
         <span class="badge-chip">번인 분석 대상 그룹</span>
         ${renderGroupSwitcherHtml()}
@@ -3217,7 +3235,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
     : '';
   const isCRSysBI = localState.dataMode === 'competing' && localState.competingResult && localState.crViewScope !== 'mode';
   body.innerHTML = `
-    ${renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false, disableConfidence: isCRSysBI, disableConfTitle: '경쟁 위험 전체 시스템(R_sys) 번인 평가는 점추정 전용입니다.' })}
+    ${renderContextBarHtml(r, { idPrefix: 'bi', showGroupBar: false, activeLabel: biActiveGroupName, disableConfidence: isCRSysBI, disableConfTitle: '경쟁 위험 전체 시스템(R_sys) 번인 평가는 점추정 전용입니다.' })}
     ${biGroupSwitchHtml}
     <div class="grid-cols-1-2">
       <div class="glass-card">
@@ -3505,7 +3523,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
     }
   };
 
-  bindContextBar(body, 'bi', () => renderBurnInTab(body, shellContainer, ctx));
+  bindContextBar(body, 'bi', () => renderBurnInTab(body, shellContainer, ctx), { activeGroupName: biActiveGroupName });
   body.querySelector('#bi-run').addEventListener('click', () => { runBurnIn(); scrollToResultOnMobile(body.querySelector('#bi-result')); });
   body.querySelector('#bi-preset-infant').addEventListener('click', () => loadPresetAndRun('infant', 'weibull', 2000));
   body.querySelector('#bi-preset-mix').addEventListener('click', () => loadPresetAndRun('mixture', 'weibull_mixture', 300));

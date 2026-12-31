@@ -768,6 +768,7 @@ function renderGeneral(body, ctx) {
       degStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
+      degStaleGuard?.clearStale();
       const resetDeg = () => {
         const s = GENERAL_SAMPLES.linear;
         localState.sampleKey = 'linear';
@@ -1339,7 +1340,7 @@ function renderADT(body, ctx) {
           <div class="formula-section">${adtFormula}</div>
           ${Array.isArray(res.distributionFit?.comparison) && res.distributionFit.comparison.length > 0 ? `
           <details class="accordion-details" id="adt-dist-diag" style="margin-top:0.85rem">
-            <summary class="accordion-summary">추정 수명 분포 진단 (${escHtml(localState.adtDist)} · 4개 분포 AICc 비교 및 확률지 보기)</summary>
+            <summary class="accordion-summary">추정 수명 분포 진단 (${escHtml(localState.adtDist)} · ${res.distributionFit.comparison.length}개 분포 AICc 비교 및 확률지 보기)</summary>
             <div class="accordion-content">
               <div class="table-wrapper" style="margin-bottom:0.75rem">
                 <table class="compact-ci-table">
@@ -1463,6 +1464,7 @@ function renderADT(body, ctx) {
       adtStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
+      adtStaleGuard?.clearStale();
       const resetAdt = () => {
         const pr = ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius;
         localState.adtStresses = pr.stresses.map(s => ({ ...s }));
@@ -1531,8 +1533,12 @@ function renderADT(body, ctx) {
   body.querySelector('#adt-csv-tpl').addEventListener('click', () => {
     const dataCols = ['시료ID', ...localState.adtStresses.map(s => s.name), `시간(${unitShort})`, '열화량'];
     const curRows = _hot ? _hot.getData() : localState.adtRows;
-    const tplRows = (Array.isArray(curRows) && curRows.length > 0 && curRows[0]?.length >= dataCols.length)
-      ? curRows.map(r => r.slice(0, dataCols.length))
+    const nonEmptyCur = (Array.isArray(curRows) ? curRows : []).filter(r => r && String(r[0] ?? '').trim() !== '');
+    const presetRows = (ADT_PRESETS[localState.adtPreset] || ADT_PRESETS.arrhenius).makeRows();
+    const tplRows = (nonEmptyCur.length > 0 && nonEmptyCur[0].length >= dataCols.length)
+      ? nonEmptyCur.map(r => r.slice(0, dataCols.length))
+      : (presetRows.length > 0 && presetRows[0].length - 1 === dataCols.length)
+      ? presetRows.map(r => r.slice(0, dataCols.length))
       : Array.from({ length: 3 }, (_, i) => [`U${i + 1}`, ...localState.adtStresses.map(s => s.useVal), i * 100, '']);
     downloadCSV(`rea-adt-${localState.adtPreset}-template.csv`, dataCols, tplRows);
     showToast('ADT CSV 샘플 양식을 다운로드했습니다.');
@@ -2240,6 +2246,7 @@ function renderDestructive(body, ctx) {
       destStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
+      destStaleGuard?.clearStale();
       if (resEl) {
         resEl.innerHTML = `
           <div class="ana-empty-guide">

@@ -323,6 +323,7 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
   if (payload?.fromADT) {
     const f = payload.fromADT;
     localState.useMissionProfile = false;
+    localState.bxPercent = 10;
     localState.handoffWarning = null;
     localState.handoffSource = 'ADT 가속열화에서 연계됨';
     localState.model = f.model || 'arrhenius';
@@ -845,6 +846,9 @@ function renderDesign(body, ctx) {
         ? (mpRes.dutyCyclePct / 100)
         : 1;
       const invRes = isInvStressGoal ? invertRequiredStress(model, afParams, dRes.requiredAF * dutyFactor) : null;
+      if (invRes && invRes.alreadyMet && dRes.requiredAF > 1 && hasDutyScale && invRes.note?.includes('AF ≤ 1')) {
+        invRes.note = '현재 가동률(Duty Cycle) 반영 조건만으로 필요 AF를 충족합니다.';
+      }
       const insight = explainAccelerationDesign(
         model,
         { ...afParams, beta: localState.beta, targetLife: localState.targetLife, bxPercent: localState.bxPercent, confidence: localState.confidence / 100 },
@@ -880,12 +884,12 @@ function renderDesign(body, ctx) {
       }).map(d => ({ x: d.n, y: d.time }));
 
       const kpiLabel = isInvStressGoal
-        ? (invRes?.stressLabel || '필요 시험 조건')
+        ? ((invRes?.alreadyMet && dRes.requiredAF > 1 && invRes.stressLabel === '가속 불필요') ? '필요 시험 조건' : (invRes?.stressLabel || '필요 시험 조건'))
         : dRes.goal === 'test_time' ? (isCycleModel ? '필요 시험 사이클' : '필요 시험 시간')
         : dRes.goal === 'sample_size' ? '필요 시료 수'
         : `보증 가능 B${localState.bxPercent} 수명`;
       const kpiValue = isInvStressGoal
-        ? (invRes?.alreadyMet ? (dRes.requiredAF <= 1 ? '가속 불필요 (AF ≤ 1)' : '추가 온도 가속 불필요') : `${fmtNum(invRes.requiredValue, 1)}${invRes.unit ? ` ${invRes.unit}` : ''}`)
+        ? (invRes?.alreadyMet ? (dRes.requiredAF <= 1 ? '가속 불필요 (AF ≤ 1)' : '추가 가속 불필요') : `${fmtNum(invRes.requiredValue, 1)}${invRes.unit ? ` ${invRes.unit}` : ''}`)
         : dRes.goal === 'test_time' ? `${fmtNum(dRes.requiredTestTime, 1)} ${effUnit}`
         : dRes.goal === 'sample_size' ? (dRes.requiredSampleSize > 0 ? `${fmtInt(dRes.requiredSampleSize)} 개` : '100,000개 초과')
         : `${fmtInt(dRes.certifiedBxLife)} ${effUnit}`;
@@ -971,7 +975,7 @@ function renderDesign(body, ctx) {
             <tbody><tr>
               <td>${escHtml(model)}</td>
               <td><strong>${fmtNum(dRes.requiredAF, 2)}×</strong></td>
-              <td><strong>${invRes?.alreadyMet ? '가속 불필요' : `${fmtNum(invRes.requiredValue, 1)}${invRes.unit ? ` ${escHtml(invRes.unit)}` : ''}`}</strong></td>
+              <td><strong>${invRes?.alreadyMet ? (dRes.requiredAF <= 1 ? '가속 불필요' : '추가 가속 불필요') : `${fmtNum(invRes.requiredValue, 1)}${invRes.unit ? ` ${escHtml(invRes.unit)}` : ''}`}</strong></td>
               <td>${fmtInt(localState.targetLife)}</td>
               <td>${localState.beta} / ${localState.confidence}% / c=${localState.allowedFailures}</td>
               <td>${fmtInt(localState.nSample)}개 / ${fmtNum(localState.testTime, 1)} ${escHtml(effUnit)}</td>
@@ -1131,7 +1135,7 @@ function renderDesign(body, ctx) {
       );
       const plotPoint = matchesAfAxis
         ? { x: invRes.requiredValue, y: dRes.requiredAF }
-        : (isInvStressGoal && model === 'peck' && Number.isFinite(afParams.rhStress) && Number.isFinite(dRes.requiredAF))
+        : (isInvStressGoal && model === 'peck' && invRes && !invRes.alreadyMet && Number.isFinite(afParams.rhStress) && Number.isFinite(dRes.requiredAF))
         ? { x: afParams.rhStress, y: dRes.requiredAF }
         : (Number.isFinite(curAfStress) && Number.isFinite(af) ? { x: curAfStress, y: af } : null);
       Charts.drawAFvsStress('acc-af-chart', afCurve, afXLabel, {
@@ -1147,15 +1151,29 @@ function renderDesign(body, ctx) {
       accStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
+      accStaleGuard?.clearStale();
       const resetToRef = () => {
         const ref = REFERENCE_DATA[localState.model] || REFERENCE_DATA.arrhenius;
         localState.useMissionProfile = false;
         localState.handoffWarning = null;
         localState.handoffSource = null;
-        Object.assign(localState, ref.inputs);
+        localState.beta = 1.5;
+        localState.bxPercent = 10;
+        localState.targetLife = 20000;
+        localState.nSample = 10;
+        localState.testTime = 500;
+        localState.allowedFailures = 0;
+        localState.confidence = 90;
+        localState.dutyCyclePct = 100;
+        if (localState.model === 'norris_landzberg') {
+          const { ea: nlEaVal, ...restNl } = ref.inputs;
+          Object.assign(localState, restNl);
+          if (nlEaVal !== undefined) localState.nlEa = nlEaVal;
+        } else {
+          Object.assign(localState, ref.inputs);
+        }
         if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
         if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
-        if (ref.inputs.ea !== undefined && localState.model === 'norris_landzberg') localState.nlEa = ref.inputs.ea;
         renderDesign(body, ctx);
       };
       const kpiArea = body.querySelector('#acc-kpi-area');
@@ -1209,10 +1227,15 @@ function renderDesign(body, ctx) {
       localState.useMissionProfile = false;
       localState.handoffWarning = null;
       localState.handoffSource = null;
-      Object.assign(localState, ref.inputs);
+      if (localState.model === 'norris_landzberg') {
+        const { ea: nlEaVal, ...restNl } = ref.inputs;
+        Object.assign(localState, restNl);
+        if (nlEaVal !== undefined) localState.nlEa = nlEaVal;
+      } else {
+        Object.assign(localState, ref.inputs);
+      }
       if (ref.inputs.n !== undefined) localState.nPower = ref.inputs.n;
       if (ref.inputs.nPeck !== undefined) localState.nPeck = ref.inputs.nPeck;
-      if (ref.inputs.ea !== undefined && localState.model === 'norris_landzberg') localState.nlEa = ref.inputs.ea;
       renderDesign(body, ctx);
       showToast(`${ref.source} 검증 조건을 불러왔습니다.`);
     });
@@ -2114,23 +2137,25 @@ function renderALTAnalysis(body, ctx) {
           }
         }
         if (thermalAll.length > 1) skipped.push('2번째 온도 요인');
-        if (powerAll.length > 1) skipped.push('3번째 요인');
+        if (powerAll.length > 1) skipped.push(thermalAll.length > 0 ? '3번째 요인' : '2번째 비열 요인');
         if (result.distribution === 'lognormal') {
           skipped.push('Lognormal 분포(기존 β 유지)');
         }
-        if (thermal && Number.isFinite(thermal.value) && thermal.value > 0) {
-          localState.ea = parseFloat(thermal.value.toFixed(4));
-          const tIdx = result.stressParameters.indexOf(thermal);
+        const validThermal = thermal && Number.isFinite(thermal.value) && thermal.value > 0 ? thermal : null;
+        const validPower = power && Number.isFinite(power.value) && power.value > 0 ? power : null;
+        if (validThermal) {
+          localState.ea = parseFloat(validThermal.value.toFixed(4));
+          const tIdx = result.stressParameters.indexOf(validThermal);
           const uT = Number(localState.altStresses[tIdx]?.useVal);
           if (Number.isFinite(uT)) localState.tUse = uT;
         }
-        if (power && Number.isFinite(power.value) && power.value > 0) {
-          localState.nPower = parseFloat(power.value.toFixed(4));
-          localState.nPeck = parseFloat(power.value.toFixed(4));
-          const pIdx = result.stressParameters.indexOf(power);
+        if (validPower) {
+          localState.nPower = parseFloat(validPower.value.toFixed(4));
+          localState.nPeck = parseFloat(validPower.value.toFixed(4));
+          const pIdx = result.stressParameters.indexOf(validPower);
           const uP = Number(localState.altStresses[pIdx]?.useVal);
           if (Number.isFinite(uP)) {
-            if (/습도|rh|humid/i.test(power.name)) localState.rhUse = uP;
+            if (/습도|rh|humid/i.test(validPower.name)) localState.rhUse = uP;
             else localState.vUse = uP;
           }
         }
@@ -2138,12 +2163,12 @@ function renderALTAnalysis(body, ctx) {
         if (b10 && Number.isFinite(b10.estimate) && b10.estimate > 0) {
           localState.targetLife = formatHandoffLife(b10.estimate);
         }
-        if (thermal && power) {
-          const isRH = /습도|rh|humid/i.test(power.name);
+        if (validThermal && validPower) {
+          const isRH = /습도|rh|humid/i.test(validPower.name);
           localState.model = isRH ? 'peck' : 'arrhenius_power';
-        } else if (power) {
+        } else if (validPower) {
           localState.model = 'inverse_power';
-        } else {
+        } else if (validThermal) {
           localState.model = 'arrhenius';
         }
         const adjusted = ensureValidStressBounds();

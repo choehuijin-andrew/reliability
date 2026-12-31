@@ -920,11 +920,12 @@ export function customCalculate(analysisResult, queries, options = {}) {
   const ciP2 = is3P ? { alpha: ciParams.alpha, beta: ciParams.beta } : ciParams;
   const ciCalcObs = (is3P && obs) ? Weibull3P.shiftObs(obs, ciGamma) : obs;
   const dEff = is3P ? 'weibull' : distribution;
-  const cov = fisherCI?.covMatrix ?? (
-    distribution !== 'weibull_mixture' && ciCalcObs
-      ? computeFisherCI(ciCalcObs, dEff, ciP2, ciConf)?.covMatrix ?? null
-      : null
-  );
+  const minFailForCI = dEff === 'exponential' ? 1 : 2;
+  const nFailEff = (dataSummary?.nExact ?? 0) + (dataSummary?.nLeft ?? 0) + (dataSummary?.nInterval ?? 0);
+  const canComputeCI = nFailEff >= minFailForCI && distribution !== 'weibull_mixture';
+  const cov = canComputeCI
+    ? (fisherCI?.covMatrix ?? (ciCalcObs ? computeFisherCI(ciCalcObs, dEff, ciP2, ciConf)?.covMatrix ?? null : null))
+    : null;
   const wrapped = makeWrapper(distribution, params, analysisResult.ll);
   if (!wrapped) throw new Error(`알 수 없는 분포: ${distribution}`);
 
@@ -932,7 +933,7 @@ export function customCalculate(analysisResult, queries, options = {}) {
     if (q.type === 'B-life') {
       const frac = q.value / 100;
       const est = wrapped.qFn(frac);
-      if (ciMethod === 'likelihood' && ciCalcObs && distribution !== 'weibull_mixture') {
+      if (ciMethod === 'likelihood' && canComputeCI && ciCalcObs) {
         const lr = computeProfileLRBxCI(ciCalcObs, dEff, ciP2, ciLL, frac, ciConf, cov);
         if (lr) {
           return {
@@ -957,7 +958,7 @@ export function customCalculate(analysisResult, queries, options = {}) {
       if (is3P && tEff <= 0) {
         return { type: q.type, input: q.value, result: 0, lower: 0, upper: 0, method: ciMethod, ciSided };
       }
-      if (ciMethod === 'likelihood' && ciCalcObs && distribution !== 'weibull_mixture') {
+      if (ciMethod === 'likelihood' && canComputeCI && ciCalcObs) {
         const lr = computeProfileLRCDFCI(ciCalcObs, dEff, ciP2, ciLL, tEff, ciConf, cov);
         if (lr) {
           return {
@@ -982,7 +983,7 @@ export function customCalculate(analysisResult, queries, options = {}) {
       if (is3P && tEff <= 0) {
         return { type: q.type, input: q.value, result: 1, lower: 1, upper: 1, method: ciMethod, ciSided };
       }
-      if (ciMethod === 'likelihood' && ciCalcObs && distribution !== 'weibull_mixture') {
+      if (ciMethod === 'likelihood' && canComputeCI && ciCalcObs) {
         const lr = computeProfileLRCDFCI(ciCalcObs, dEff, ciP2, ciLL, tEff, ciConf, cov);
         if (lr) {
           return {
@@ -1905,11 +1906,12 @@ export function computeConditionalReliability(analysisResult, t0, deltaT, option
   const gamma = is3P ? params.gamma : 0;
   const obs = dataSummary?.normalizedObs ?? null;
   const calcObs = (is3P && obs) ? Weibull3P.shiftObs(obs, gamma) : obs;
-  const cov = fisherCI?.covMatrix ?? (
-    distribution !== 'weibull_mixture' && calcObs
-      ? computeFisherCI(calcObs, dEff, is3P ? { alpha: params.alpha, beta: params.beta } : params, ciConf)?.covMatrix ?? null
-      : null
-  );
+  const minFailForCI = dEff === 'exponential' ? 1 : 2;
+  const nFailEff = (dataSummary?.nExact ?? 0) + (dataSummary?.nLeft ?? 0) + (dataSummary?.nInterval ?? 0);
+  const canComputeCI = nFailEff >= minFailForCI && distribution !== 'weibull_mixture';
+  const cov = canComputeCI
+    ? (fisherCI?.covMatrix ?? (calcObs ? computeFisherCI(calcObs, dEff, is3P ? { alpha: params.alpha, beta: params.beta } : params, ciConf)?.covMatrix ?? null : null))
+    : null;
   if (cov && distribution !== 'weibull_mixture' && rCond > 1e-12 && rCond < 1 - 1e-12) {
     const uHat = dEff === 'weibull'
       ? [Math.log(params.alpha), Math.log(params.beta)]

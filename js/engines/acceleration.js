@@ -447,8 +447,7 @@ export function invertRequiredStress(model, params, requiredAF) {
       return (tk / tuK) * Math.exp((params.ea / K_B) * (1 / tuK - 1 / tk) + b * (sStress - sUse));
     };
     const fn = (t) => rawEyring(t) - requiredAF;
-    const tLow = params.tUse + 0.1;
-    if (fn(tLow) >= 0) {
+    if (fn(params.tUse) >= 0) {
       return {
         alreadyMet: true,
         requiredAF,
@@ -460,6 +459,7 @@ export function invertRequiredStress(model, params, requiredAF) {
         note: '현재 비열 스트레스 조건만으로 필요 AF를 충족합니다.',
       };
     }
+    const tLow = params.tUse + 1e-4;
     let tHigh = Math.max(params.tUse + 20, params.tStress || params.tUse + 50);
     while (fn(tHigh) < 0 && tHigh < 1000) tHigh += 50;
     if (fn(tHigh) < 0) {

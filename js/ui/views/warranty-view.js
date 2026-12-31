@@ -842,7 +842,7 @@ function renderForecastStep(body) {
               <input type="checkbox" id="fc-future-same"${localState.futureSameMonth ? ' checked' : ''} style="width:auto">
               향후 신규 생산분 월초 출하 (당월 1개월 노출, 보수적)
             </label>` : ''}
-            ${localState.seasonality?.canApplySeasonality ? '' : `<span class="muted-text" style="font-size:0.74rem">(계절성: 관측 12개월 이상 시 활성화)</span>`}
+            ${localState.seasonality?.canApplySeasonality ? '' : `<span id="fc-season-hint" class="muted-text" style="font-size:0.74rem">(계절성: 관측 12개월 이상 시 활성화)</span>`}
           </div>
         </div>
       </details>
@@ -851,22 +851,22 @@ function renderForecastStep(body) {
     <div id="fc-output"></div>
   `;
 
-  let lastFittedConf = localState.confidence;
+  let lastFittedConf = Math.round(((localState.selectedFit?.analysisResult?.confidence ?? (localState.confidence / 100)) * 100) * 1000) / 1000;
   const runForecast = () => {
     const fcErrEl = body.querySelector('#fc-err');
     clearInlineError(fcErrEl);
+    const prevWM = (localState.preprocessed || prep).fittedWarrantyMonths ?? null;
     try {
     localState.forecastMonths = Math.max(1, Math.min(120, parseInt(body.querySelector('#fc-months').value, 10) || 12));
     const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
+    let nextWM = null;
     if (wmRaw !== '') {
       const wmNum = Number(wmRaw);
       if (!Number.isInteger(wmNum) || wmNum < 1) {
         renderInlineError(fcErrEl, `보증 기간은 1개월 이상의 정수를 입력하세요 (입력값: ${wmRaw}).`);
         return;
       }
-      localState.warrantyMonths = wmNum;
-    } else {
-      localState.warrantyMonths = null;
+      nextWM = wmNum;
     }
     localState.futureMonthly = Math.max(0, parseFloat(body.querySelector('#fc-prod').value) || 0);
     localState.unitCost = Math.max(0, parseFloat(body.querySelector('#fc-cost').value) || 0);
@@ -877,28 +877,42 @@ function renderForecastStep(body) {
     localState.futureSameMonth = Boolean(body.querySelector('#fc-future-same')?.checked);
     localState.seed = body.querySelector('#fc-seed').value.trim();
     const newConf = parseFloat(body.querySelector('#fc-conf')?.value);
-    if (Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9) {
-      localState.confidence = newConf;
-    }
+    const nextConf = (Number.isFinite(newConf) && newConf >= 50 && newConf <= 99.9) ? newConf : localState.confidence;
     const curPrep = localState.preprocessed || prep;
-    const wmChanged = (curPrep.fittedWarrantyMonths ?? null) !== (localState.warrantyMonths ?? null);
-    const confChanged = Math.abs(localState.confidence - lastFittedConf) > 1e-6;
+    const wmChanged = (curPrep.fittedWarrantyMonths ?? null) !== (nextWM ?? null);
+    const confChanged = Math.abs(nextConf - lastFittedConf) > 1e-6;
     if ((wmChanged || confChanged) && localState.sales && localState.returnsMatrix) {
       // 보증기간 변경 시 절단된 cohorts.age 재전처리 + 분포 재적합으로 과거 기간 이중 예측 차단
       const newPrep = wmChanged
-        ? preprocessNevada(localState.sales, localState.returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode, salesLagMonths: localState.salesLagMonths })
+        ? preprocessNevada(localState.sales, localState.returnsMatrix, nextWM, { ageMode: localState.ageMode, salesLagMonths: localState.salesLagMonths })
         : curPrep;
-      const refitted = fitDistributions(newPrep, localState.confidence / 100);
+      const refitted = fitDistributions(newPrep, nextConf / 100);
+      localState.warrantyMonths = nextWM;
+      localState.confidence = nextConf;
       localState.preprocessed = newPrep;
       localState.fits = refitted;
       const curFitName = (localState.selectedFit || fit).name;
       const hit = refitted.find(f => f.name === curFitName);
       if (hit) localState.selectedFit = hit;
       else localState.selectedFit = refitted[0];
-      lastFittedConf = localState.confidence;
+      lastFittedConf = nextConf;
       if (wmChanged) {
         localState.seasonality = analyzeSeasonality(localState.sales, localState.returnsMatrix, localState.selectedFit, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths, warrantyMonths: localState.warrantyMonths });
+        const seasonChk = body.querySelector('#fc-use-season');
+        const canSeason = Boolean(localState.seasonality?.canApplySeasonality);
+        if (seasonChk) {
+          seasonChk.disabled = !canSeason;
+          if (!canSeason) {
+            seasonChk.checked = false;
+            localState.applySeasonality = false;
+          }
+        }
+        const seasonHint = body.querySelector('#fc-season-hint');
+        if (seasonHint) seasonHint.style.display = canSeason ? 'none' : '';
       }
+    } else {
+      localState.warrantyMonths = nextWM;
+      localState.confidence = nextConf;
     }
     const barConfIn = body.querySelector('#war-fc-res-conf');
     if (barConfIn) barConfIn.value = String(localState.confidence);
@@ -1117,28 +1131,21 @@ function renderForecastStep(body) {
       Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType, { autoZoomY: localState.fcAutoZoom });
     });
     } catch (e) {
+      localState.warrantyMonths = prevWM;
       renderInlineError(fcErrEl, e.message);
       const outClean = body.querySelector('#fc-output');
       if (outClean) outClean.innerHTML = '';
     }
   };
 
-  // 3단계 입력 변경 즉시 localState 동기화 + Enter 실행
+  // 3단계 입력 변경 즉시 표시 옵션 동기화 (신뢰수준·보증기간은 재적합 시점인 runForecast에서만 반영)
   const syncForecastInputs = () => {
     const m = parseInt(body.querySelector('#fc-months')?.value, 10);
     if (Number.isFinite(m) && m >= 1) localState.forecastMonths = m;
-    const wmRaw = (body.querySelector('#fc-wm')?.value ?? '').trim();
-    if (wmRaw === '') localState.warrantyMonths = null;
-    else {
-      const wmNum = Number(wmRaw);
-      if (Number.isInteger(wmNum) && wmNum >= 1) localState.warrantyMonths = wmNum;
-    }
     const prod = parseFloat(body.querySelector('#fc-prod')?.value);
     if (Number.isFinite(prod) && prod >= 0) localState.futureMonthly = prod;
     const cost = parseFloat(body.querySelector('#fc-cost')?.value);
     if (Number.isFinite(cost) && cost >= 0) localState.unitCost = cost;
-    const conf = parseFloat(body.querySelector('#fc-conf')?.value);
-    if (Number.isFinite(conf) && conf >= 50 && conf <= 99.9) localState.confidence = conf;
     const it = body.querySelector('#fc-inttype')?.value;
     if (it) localState.intervalType = it;
     const sd = body.querySelector('#fc-simdist')?.value;

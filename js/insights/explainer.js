@@ -279,7 +279,10 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
       if (reqAf <= 1) {
         headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 조건은 필요 가속계수 AF_req = ${fmtVal(reqAf, 2)}배(≤ 1)로 가속 없이도 B${bx} 수명 ${fmtVal(params.targetLife, 0)}${unit}(신뢰수준 ${C}%, c=${c}) 보증이 가능합니다.`;
       } else {
-        headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 조건의 필요 가속계수는 AF_req = ${fmtVal(reqAf, 2)}배이며, ${invRes.note || '현재 고정 스트레스/가동률 조건만으로 충족됩니다.'}`;
+        const cleanNote = (invRes.note && !invRes.note.includes('AF ≤ 1'))
+          ? invRes.note
+          : '현재 가동률(Duty Cycle) 및 고정 스트레스 조건만으로 추가 가속 없이 충족됩니다.';
+        headline = `시료 ${designRes.n}개 · ${fmtVal(designRes.testTime, 0)}${unit} 조건의 필요 가속계수는 AF_req = ${fmtVal(reqAf, 2)}배이며, ${cleanNote}`;
       }
     } else if (invRes && Number.isFinite(invRes.requiredValue)) {
       const unitStr = invRes.unit ? ` ${invRes.unit}` : '';
@@ -385,7 +388,7 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
         ? (designRes.requiredSampleSize > 0 ? `${designRes.requiredSampleSize}개` : '100,000개 초과')
         : designRes.goal === 'required_af'
         ? (invRes?.alreadyMet
-          ? ((designRes.requiredAF ?? af) <= 1 ? '가속 불필요 (AF ≤ 1)' : '추가 온도 가속 불필요')
+          ? ((designRes.requiredAF ?? af) <= 1 ? '가속 불필요 (AF ≤ 1)' : '추가 가속 불필요 (고정 조건 충족)')
           : (invRes && Number.isFinite(invRes.requiredValue)
             ? `${fmtVal(invRes.requiredValue, 1)}${invRes.unit ? ` ${invRes.unit}` : ''}`
             : `${fmtVal(designRes.requiredAF ?? af, 2)}×`))

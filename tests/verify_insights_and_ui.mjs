@@ -1706,7 +1706,7 @@ check('v3.8.2 invertRequiredStress handles Eyring non-thermal drag and NL alread
   !invEyrNeg.alreadyMet && Math.abs(computeAF('eyring', { ea: 0.7, tUse: 55, tStress: invEyrNeg.requiredValue, b: 1.2, sUse: 1.5, sStress: 1.0 }) - 50) < 1e-4 &&
   invNLMet.alreadyMet === true &&
   !invMetIns.headline.includes('≤ 1') &&
-  invMetIns.reportText.includes('추가 온도 가속 불필요'),
+  invMetIns.reportText.includes('추가 가속 불필요 (고정 조건 충족)'),
   JSON.stringify({ invEyrNeg, invNLMet })
 );
 
@@ -1747,7 +1747,7 @@ check('v3.8.2 static wiring: CSS v22, form-row/group/compact-toolbar, mp-row ord
   degSrc.includes('<option value="weibull3p"') &&
   planViewSrc.includes("body.querySelector('#ltfr-time-unit')") &&
   (planViewSrc.match(/bindCommonInteractions\(body\);/g) || []).length >= 6 &&
-  warViewSrc.includes('let lastFittedConf = localState.confidence;') &&
+  warViewSrc.includes('let lastFittedConf =') &&
   warViewSrc.includes('평균+3σ') &&
   sysViewSrc.includes('rgStaleGuard?.clearStale();') &&
   sysViewSrc.includes('rbdStaleGuard?.clearStale();') &&
@@ -1793,6 +1793,48 @@ check('v3.8.4 index.html cache-busts main.js and main.js guards localStorage + v
   mainSrc.includes('function safeStorageGet(') &&
   mainSrc.includes('function safeStorageSet(') &&
   mainSrc.includes('View mount failed:')
+);
+
+// v3.8.5 regression checks (21 items)
+const mdZ14D15 = AQLStandards.getMultiDefectPlan(20, 'II', [
+  { name: 'Major', aql: 6.5 },
+  { name: 'Minor', aql: 15 },
+], 'Reduced', 'z14');
+const mdZ14D15Min = mdZ14D15.plans.find(p => p.name === 'Minor');
+const invEyrZeroB = invertRequiredStress('eyring', { ea: 0.7, tUse: 55, tStress: 125, b: 0, sUse: 0, sStress: 0 }, 1.002);
+const oneFailObs = [{ time: 100, event: 'F', count: 1 }, { time: 500, event: 'C', count: 10 }];
+const oneFailFit = analyzeLife(oneFailObs, { distribution: 'weibull', includeMixture: false, computeProfileLR: false, generatePlots: false });
+const [oneFailCalcWald] = customCalculate(oneFailFit, [{ type: 'B-life', value: 10 }], { ciMethod: 'wald' });
+const [oneFailCalcLR] = customCalculate(oneFailFit, [{ type: 'B-life', value: 10 }], { ciMethod: 'likelihood' });
+const oneFailCond = computeConditionalReliability(oneFailFit, 50, 100);
+check('v3.8.5 engine fixes: Z1.4 Reduced D/15 Re=4 preserved, Eyring b=0 AF=1.002 not alreadyMet, 1-failure 2P CI stays null',
+  mdZ14D15Min.unifiedPlan.unifiedAc === 1 &&
+  mdZ14D15Min.unifiedPlan.unifiedRe === 4 &&
+  invEyrZeroB.alreadyMet === false &&
+  invEyrZeroB.requiredValue > 55 &&
+  oneFailCalcWald.lower === null && oneFailCalcWald.upper === null &&
+  oneFailCalcLR.lower === null && oneFailCalcLR.upper === null &&
+  oneFailCond.rLower === null && oneFailCond.rUpper === null,
+  JSON.stringify({ z14: mdZ14D15Min?.unifiedPlan, invEyrZeroB, oneFailCalcWald, oneFailCalcLR, oneFailCond: { l: oneFailCond.rLower, u: oneFailCond.rUpper } })
+);
+
+check('v3.8.5 UI wiring: recovery skipSave, WeakMap stale snapshot, confBar stopPropagation, fromADT bxPercent=10, v385/v23 cache-bust, ADT dynamic dist count',
+  mainSrc.includes('const _skipSaveOnUnload') === false &&
+  (mainSrc.match(/_skipSaveOnUnload = true;/g) || []).length >= 2 &&
+  mainSrc.includes('syncJumpDirtyUI(false);') &&
+  compSrc.includes('const cleanValues = new WeakMap();') &&
+  compSrc.includes('e.stopPropagation(); trigger(input.value);') &&
+  accViewSrc.includes('localState.bxPercent = 10;\n    localState.handoffWarning = null;') &&
+  accViewSrc.includes('const { ea: nlEaVal, ...restNl } = ref.inputs;') &&
+  accViewSrc.includes('const validThermal =') &&
+  anaViewSrc.includes('activeLabel = null') &&
+  anaViewSrc.includes('activeGroupName = null') &&
+  warViewSrc.includes('localState.warrantyMonths = prevWM;') &&
+  warViewSrc.includes('const seasonChk = body.querySelector(\'#fc-use-season\');') &&
+  degSrc.includes('${res.distributionFit.comparison.length}개 분포') &&
+  degSrc.includes('const nonEmptyCur =') &&
+  indexHtml.includes('css/main.css?v=23') &&
+  indexHtml.includes('js/ui/main.js?v=385')
 );
 
 console.log('\n==========================================');

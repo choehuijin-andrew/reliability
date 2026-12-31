@@ -1180,6 +1180,7 @@ function renderABTest(body, ctx) {
 
   body.querySelectorAll('[data-abmode]').forEach(btn => {
     btn.addEventListener('click', () => {
+      body.__reaClearStale?.();
       localState.ab.mode = btn.dataset.abmode;
       renderABTest(body, ctx);
     });
@@ -1345,6 +1346,7 @@ function renderABTest(body, ctx) {
         `;
       }
       bindCommonInteractions(resEl);
+      body.__reaClearStale?.();
       if (autoScroll) scrollToResultOnMobile(resEl);
     } catch (e) {
       renderInlineError(errEl, e.message);

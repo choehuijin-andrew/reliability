@@ -626,7 +626,9 @@ export const AQLStandards = {
       }
       const u = this.getSamplingPlan(unifiedLookupCode, p.aql, inspectionType, lotSize, normStd);
       const rawAc = u.ac < maxSampleSize ? u.ac : Math.max(0, maxSampleSize - 1);
-      const rawRe = u.ac < maxSampleSize ? Math.max(rawAc + 1, Math.min(u.re, maxSampleSize)) : rawAc + 1;
+      const rawRe = u.ac < maxSampleSize
+        ? (u.hasGap ? Math.max(rawAc + 1, u.re) : Math.max(rawAc + 1, Math.min(u.re, maxSampleSize)))
+        : rawAc + 1;
       return {
         ...p,
         unifiedPlan: {

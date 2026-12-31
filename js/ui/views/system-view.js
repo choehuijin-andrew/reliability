@@ -643,6 +643,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
       rgStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
+      rgStaleGuard?.clearStale();
       if (resEl) {
         resEl.innerHTML = `
           <div class="ana-empty-guide">
@@ -1285,6 +1286,7 @@ function renderRbdTab(body, shellContainer, ctx) {
       rbdStaleGuard?.clearStale();
     } catch (e) {
       Charts.destroyAll();
+      rbdStaleGuard?.clearStale();
       if (resEl) {
         resEl.innerHTML = `
           <div class="ana-empty-guide">

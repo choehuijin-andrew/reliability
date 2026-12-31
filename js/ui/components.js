@@ -82,7 +82,18 @@ export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null
   if (typeof scope.__reaStaleCleanup === 'function') {
     scope.__reaStaleCleanup();
   }
+  const cleanValues = new WeakMap();
+  const readFieldVal = (el) => (el.type === 'checkbox' || el.type === 'radio') ? el.checked : el.value;
+  const snapshotClean = () => {
+    scope.querySelectorAll('input, select').forEach(el => {
+      if (el.type === 'file') return;
+      if (resCardSel && el.closest(resCardSel)) return;
+      cleanValues.set(el, readFieldVal(el));
+    });
+  };
+  snapshotClean();
   const clearStale = () => {
+    snapshotClean();
     if (runBtn) runBtn.classList.remove('btn-dirty');
     const card = root.querySelector(resCardSel);
     if (card) card.querySelectorAll('.stale-badge').forEach(b => b.remove());
@@ -115,6 +126,7 @@ export function bindStaleResultGuard(root, runBtnSel, resCardSel, { onRun = null
     if (!t || typeof t.matches !== 'function' || !t.matches('input, select')) return;
     if (t.type === 'file') return;
     if (resCardSel && t.closest(resCardSel)) return;
+    if (e.type === 'change' && cleanValues.has(t) && cleanValues.get(t) === readFieldVal(t)) return;
     markStale(e);
   };
   if (runBtn) runBtn.addEventListener('click', clearStale);
@@ -925,7 +937,7 @@ export function bindConfidenceBar(root, idPrefix, onApply) {
   if (input) {
     input.addEventListener('change', () => trigger(input.value));
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); trigger(input.value); }
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); trigger(input.value); }
     });
   }
 }
