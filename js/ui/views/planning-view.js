@@ -165,6 +165,14 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   if (subTab && SUB_TABS.some(t => t.id === subTab)) {
     localState.subTab = subTab;
   }
+  if (payload?.fromGuide) {
+    const g = payload.fromGuide;
+    if (Number.isFinite(g.conf) && g.conf > 0 && g.conf < 100) localState.sr.conf = g.conf;
+    if (Number.isFinite(g.rel) && g.rel > 0 && g.rel < 100) localState.sr.rel = g.rel;
+    localState.sr.c = 0;
+    localState.subTab = 'success_run';
+    setTimeout(() => showToast(`가이드 조건(C=${localState.sr.conf}%, R=${localState.sr.rel}%, c=0)을 무고장 보증에 적용했습니다.`), 80);
+  }
   if (payload?.ltpdFromAql) {
     localState.lastAqlLink = payload.ltpdFromAql;
     localState.ltpd.p = Math.ceil(payload.ltpdFromAql.ltpdPct * 10000) / 10000;

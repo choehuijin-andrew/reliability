@@ -301,6 +301,18 @@ export function restoreSessionSnapshot(snap) {
 export function mountAccelerationView(container, ctx, subTab = null, payload = null) {
   if (subTab === 'design' || subTab === 'analysis') localState.subTab = subTab;
   if (payload?.model) localState.model = payload.model;
+  if (payload?.fromGuide) {
+    const g = payload.fromGuide;
+    localState.useMissionProfile = false;
+    localState.handoffWarning = null;
+    localState.handoffSource = '가이드 퀵 도구에서 연계됨';
+    if (g.model) localState.model = g.model;
+    if (Number.isFinite(g.ea) && g.ea > 0) localState.ea = g.ea;
+    if (Number.isFinite(g.tUse)) localState.tUse = g.tUse;
+    if (Number.isFinite(g.tStress)) localState.tStress = g.tStress;
+    localState.subTab = 'design';
+    setTimeout(() => showToast(`가이드 조건(Ea=${localState.ea} eV, ${localState.tUse}°C → ${localState.tStress}°C)을 가속 시험 설계에 적용했습니다.`), 80);
+  }
   if (payload?.fromSuccessRun) {
     const f = payload.fromSuccessRun;
     localState.handoffWarning = null;

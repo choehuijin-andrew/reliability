@@ -321,6 +321,7 @@ const localState = {
   condT0: null,
   condDeltaT: null,
   condNSurv: 20,
+  lastInvalidDroppedCount: 0,
   invalidCellCoords: new Set(),
   handoffNote: null,
   burnInWarranty: null,
@@ -422,7 +423,8 @@ function recomputeFromState() {
     return;
   }
   localState.competingResult = null;
-  const { single, groups } = toObservationRows(sourceRows, localState.dataMode, localState.useGroups);
+  const { single, groups, invalidDroppedCount } = toObservationRows(sourceRows, localState.dataMode, localState.useGroups);
+  localState.lastInvalidDroppedCount = invalidDroppedCount;
   if (localState.useGroups) {
     if (Object.keys(groups).length < 2) {
       throw new Error('다중 그룹 비교에는 2개 이상의 서로 다른 그룹명이 필요합니다.');
@@ -455,6 +457,9 @@ function recomputeFromState() {
       ciSided: localState.ciSided,
       estimationMethod: localState.estimationMethod,
     });
+    if (localState.result?.dataSummary) {
+      localState.result.dataSummary.invalidDroppedCount = invalidDroppedCount;
+    }
     localState.isDirty = false;
   }
 }
@@ -942,6 +947,7 @@ function toObservationRows(gridRows, mode, useGroups) {
   const groups = {};
   const single = [];
   let excludedCount = 0;
+  let invalidDroppedCount = 0;
   const exIdx = getExcludeColIdx(mode, useGroups);
 
   for (let rowIdx = 0; rowIdx < gridRows.length; rowIdx++) {
@@ -958,7 +964,10 @@ function toObservationRows(gridRows, mode, useGroups) {
       const start = parseNumericCell(r[0]);
       const endRaw = r[1];
       const count = parseCountCell(r[2]);
-      if (!Number.isFinite(start) || start < 0 || !Number.isFinite(count) || count <= 0) continue;
+      if (!Number.isFinite(start) || start < 0 || !Number.isFinite(count) || count <= 0) {
+        invalidDroppedCount++;
+        continue;
+      }
       const endTrim = String(endRaw ?? '').trim();
       if (endTrim === '*' || endTrim === '') {
         obs = { type: 'right', start, end: Infinity, count };
@@ -975,16 +984,25 @@ function toObservationRows(gridRows, mode, useGroups) {
       const event = normalizeEventCode(r[1]);
       const count = parseCountCell(r[2]);
       const modeName = String(r[3] ?? '').trim();
-      if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(count) || count <= 0) continue;
+      if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(count) || count <= 0) {
+        invalidDroppedCount++;
+        continue;
+      }
       obs = { time, event, count, mode: event === 'F' ? (modeName || '미지정') : '' };
     } else {
       const time = parseNumericCell(r[0]);
       const event = normalizeEventCode(r[1]);
       const count = parseCountCell(r[2]);
-      if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(count) || count <= 0) continue;
+      if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(count) || count <= 0) {
+        invalidDroppedCount++;
+        continue;
+      }
       obs = { time, event, count };
     }
-    if (!obs) continue;
+    if (!obs) {
+      invalidDroppedCount++;
+      continue;
+    }
     obs.gridRowNo = rowIdx + 1;
     single.push(obs);
     if (useGroups && mode !== 'competing') {
@@ -993,7 +1011,7 @@ function toObservationRows(gridRows, mode, useGroups) {
       groups[gName].push(obs);
     }
   }
-  return { single, groups, excludedCount };
+  return { single, groups, excludedCount, invalidDroppedCount };
 }
 
 function buildLifeDerivationLatex(r) {
@@ -1764,6 +1782,9 @@ function renderInputTab(body, shellContainer, ctx) {
     const b10Trans = b10?.estimate ? formatLifeTranslation(b10.estimate, unit) : '';
     const auditHtml = renderAuditMeta([
       `제외 체크 행: ${localState.lastExcludedCount || 0}건`,
+      ...((r.dataSummary?.invalidDroppedCount || localState.lastInvalidDroppedCount || 0) > 0
+        ? [`입력 오류 자동 제외: ${r.dataSummary?.invalidDroppedCount || localState.lastInvalidDroppedCount}행`]
+        : []),
       `추정법: ${r.estimationLabel || '표준 MLE'}`,
       `적용 CI: ${Math.round(r.confidence * 100)}% ${r.ciSided === 'one_lower' ? '단측 LCB' : '양측'} (${ciTag === 'LR' ? 'Profile LR' : 'Wald'})`,
       `적합 후보 분포: ${r.comparison.length}종`,
@@ -1948,8 +1969,9 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.targetB10 = (body.querySelector('#ana-target-b10')?.value ?? '').trim();
       const advSumPre = body.querySelector('#ana-adv-sum');
       if (advSumPre) advSumPre.textContent = advSummaryText();
-      const { single, groups, excludedCount } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
+      const { single, groups, excludedCount, invalidDroppedCount } = toObservationRows(localState.rawRows, localState.dataMode, localState.useGroups);
       localState.lastExcludedCount = excludedCount;
+      localState.lastInvalidDroppedCount = invalidDroppedCount;
 
       localState.weibayesResult = null;
       if (localState.dataMode === 'competing') {
@@ -1996,6 +2018,9 @@ function renderInputTab(body, shellContainer, ctx) {
             ciSided: localState.ciSided,
             estimationMethod: localState.estimationMethod,
           });
+          if (localState.result?.dataSummary) {
+            localState.result.dataSummary.invalidDroppedCount = invalidDroppedCount;
+          }
         }
       }
       localState.lastFittedRows = localState.rawRows.map(row => row.slice());

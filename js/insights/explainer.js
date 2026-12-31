@@ -667,6 +667,14 @@ export function explainLifeAnalysis(result, unit = '시간') {
       detail: `상한/하한 비율이 ${(b10.upper / b10.lower).toFixed(1)}배입니다. 보수적 보증이 필요하면 하한(${fmtVal(b10.lower, 1)}${unit}) 기준을 사용하세요.`,
     });
   }
+  const invalidDropped = result.dataSummary?.invalidDroppedCount || 0;
+  if (invalidDropped > 0) {
+    risks.push({
+      level: 'warning',
+      title: `입력 오류 ${invalidDropped}행 자동 제외됨`,
+      detail: '0·음수·역전 시간 또는 수량 오류 행이 분석에서 자동 제외되었습니다. 좌측 표의 빨간 표시 행을 점검하세요.',
+    });
+  }
   if (risks.length === 0) {
     risks.push({
       level: 'ok',

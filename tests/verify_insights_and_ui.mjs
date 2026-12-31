@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-import { SCENARIOS, GLOSSARY } from '../js/insights/advisor.js';
+import { SCENARIOS, GLOSSARY, DECISION_STEPS, EA_BENCHMARKS } from '../js/insights/advisor.js';
 import {
   explainSamplePlan,
   explainAccelerationDesign,
@@ -1915,8 +1915,44 @@ check('v3.8.7 static wiring: charts/zoom, touch/mobile, wheel/state guards, v=25
   degSrc.includes('destRowsByMode') &&
   sysViewSrc.includes('growthTimeCensoredT') &&
   planViewSrc.includes('rea:before-unit-change') &&
-  indexHtml.includes('css/main.css?v=25') &&
-  indexHtml.includes('js/ui/main.js?v=387')
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+// v3.8.8 Minor 2 fixes + guide workbench decision wizard
+const invDropIns = explainLifeAnalysis({
+  distribution: 'weibull',
+  params: { alpha: 1000, beta: 2.0 },
+  mttf: 886,
+  mttfF: 0.56,
+  confidence: 0.95,
+  ciMethod: 'wald',
+  bxLife: { B10: { estimate: 325, lower: 240, upper: 440 } },
+  dataSummary: { nFailures: 10, nCensored: 2, nTotal: 12, invalidDroppedCount: 2 },
+  comparison: [{ dist: 'weibull', aic_c: 100 }],
+});
+check('v3.8.8 explainLifeAnalysis replaces data-quality-ok badge when invalid rows were dropped',
+  !invDropIns.risks.some(r => r.title === '데이터 품질 양호') &&
+  invDropIns.risks.some(r => r.level === 'warning' && r.title.includes('입력 오류 2행 자동 제외됨')),
+  JSON.stringify(invDropIns.risks)
+);
+
+check('v3.8.8 guide workbench, input padding, and cache-bust v26/v388 wired cleanly',
+  DECISION_STEPS.length === 4 &&
+  EA_BENCHMARKS.length === 5 &&
+  guideSrc.includes('guide-hero-workbench') &&
+  guideSrc.includes('guide-rx-card') &&
+  guideSrc.includes('guide-quick-body') &&
+  guideSrc.includes('guide-cheat-body') &&
+  guideSrc.includes('guide-resume-btn') &&
+  guideSrc.includes('calculateBinomialSampleSize') &&
+  guideSrc.includes('computeAF') &&
+  anaViewSrc.includes('invalidDroppedCount') &&
+  cssSrc.includes('padding-right: 3.2rem;') &&
+  accViewSrc.includes('payload?.fromGuide') &&
+  planViewSrc.includes('payload?.fromGuide') &&
+  indexHtml.includes('css/main.css?v=26') &&
+  indexHtml.includes('js/ui/main.js?v=388')
 );
 
 console.log('\n==========================================');
