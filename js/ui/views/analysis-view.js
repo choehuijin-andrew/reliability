@@ -843,6 +843,10 @@ const SUB_TABS = [
 ];
 
 export function mountAnalysisView(container, ctx, subTab = null, payload = null) {
+  if (payload?.inputType && INPUT_TYPES[payload.inputType]) {
+    syncInputType(payload.inputType);
+    localState.subTab = 'input';
+  }
   let hasAnyResult = Boolean(
     localState.result || localState.groupResult || localState.competingResult || localState.weibayesResult
   );

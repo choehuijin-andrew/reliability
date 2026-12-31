@@ -933,7 +933,7 @@ check('Sprint 2 static checks (@media print, tableToMatrix input extraction, ALT
 const guideSrc = fs.readFileSync('js/ui/views/guide-view.js', 'utf8');
 check('Sprint 4 static checks (guide-view nested role=button removed, rea:dirty listener, tooltip viewport clamp)',
   !/<article[^>]*role="button"/i.test(guideSrc) &&
-  guideSrc.includes('guide-card-title-btn') &&
+  guideSrc.includes('guide-choice-btn') &&
   mainSrc.includes("document.addEventListener('rea:dirty', scheduleAutoDraft)") &&
   compSrc.includes('export function positionTooltipPopup(') &&
   cssSrc.includes('.tooltip-popup.tooltip-below')
@@ -1951,8 +1951,18 @@ check('v3.8.8 guide workbench, input padding, and cache-bust v26/v388 wired clea
   cssSrc.includes('padding-right: 3.2rem;') &&
   accViewSrc.includes('payload?.fromGuide') &&
   planViewSrc.includes('payload?.fromGuide') &&
-  indexHtml.includes('css/main.css?v=26') &&
-  indexHtml.includes('js/ui/main.js?v=388')
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+check('v3.8.9 guide decluttered: no glossary drawer, no duplicate 6-card grid, integrated quickLinks & inputType handoff',
+  !guideSrc.includes('glossary-drawer') &&
+  !guideSrc.includes('guide-grid') &&
+  !guideSrc.includes('3초 안에') &&
+  guideSrc.includes('guide-rx-links') &&
+  anaViewSrc.includes('payload?.inputType && INPUT_TYPES[payload.inputType]') &&
+  indexHtml.includes('css/main.css?v=27') &&
+  indexHtml.includes('js/ui/main.js?v=389')
 );
 
 console.log('\n==========================================');
