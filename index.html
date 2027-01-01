@@ -3,15 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="?�조???�뢰?�·품�??��??�어�??�한 ?�뢰??공학 분석 ?�구. ?�료??계획(ISO 2859-1), 가?�수명시??ALT), ?�명 분포 분석, 보증(Warranty) ?�측 �??�화(ADT) 분석??지?�합?�다.">
-    <title>REA ??Reliability Engineering Analytics</title>
+    <meta name="description" content="제조업 신뢰성·품질 엔지니어를 위한 신뢰성 공학 분석 도구. 시료수 계획(ISO 2859-1), 가속수명시험(ALT), 수명 분포 분석, 보증(Warranty) 예측 및 열화(ADT) 분석을 지원합니다.">
+    <title>REA — Reliability Engineering Analytics</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%231e3a8a%22/><path d=%22M27 16h-4l-3 9L12 7l-3 9H5%22 fill=%22none%22 stroke=%22white%22 stroke-width=%222.5%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/></svg>">
 
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
-    <!-- KaTeX (?�식 ?�더�? -->
+    <!-- KaTeX (수식 렌더링) -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
@@ -21,10 +21,10 @@
     <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
 
-    <!-- SheetJS (Excel/CSV ?�싱) -->
+    <!-- SheetJS (Excel/CSV 파싱) -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
-    <!-- Handsontable CE (?�이??그리?? -->
+    <!-- Handsontable CE (데이터 그리드) -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/handsontable@14.3.0/dist/handsontable.full.min.css">
     <script src="https://cdn.jsdelivr.net/npm/handsontable@14.3.0/dist/handsontable.full.min.js"></script>
 
@@ -33,7 +33,7 @@
 </head>
 <body data-theme="white">
     <div id="app">
-        <!-- 1�??�합 ?�단 �?-->
+        <!-- 1줄 통합 상단 바 -->
         <header class="topbar">
             <div class="topbar-inner">
                 <div class="topbar-brand" title="Reliability Engineering Analytics">
@@ -47,38 +47,38 @@
                 </div>
 
                 <nav class="topbar-nav" id="tab-nav" aria-label="분석 모듈">
-                    <button type="button" class="tab-btn active" data-tab="guide">가?�드</button>
-                    <button type="button" class="tab-btn" data-tab="planning">?�료??계획</button>
-                    <button type="button" class="tab-btn" data-tab="acceleration">가???�험</button>
-                    <button type="button" class="tab-btn" data-tab="analysis">?�명 분석</button>
+                    <button type="button" class="tab-btn active" data-tab="guide">가이드</button>
+                    <button type="button" class="tab-btn" data-tab="planning">시료수 계획</button>
+                    <button type="button" class="tab-btn" data-tab="acceleration">가속 시험</button>
+                    <button type="button" class="tab-btn" data-tab="analysis">수명 분석</button>
                     <button type="button" class="tab-btn" data-tab="warranty">Warranty</button>
-                    <button type="button" class="tab-btn" data-tab="degradation">?�화 / ADT</button>
-                    <button type="button" class="tab-btn" data-tab="system">?�스??· ?�장</button>
+                    <button type="button" class="tab-btn" data-tab="degradation">열화 / ADT</button>
+                    <button type="button" class="tab-btn" data-tab="system">시스템 · 성장</button>
                 </nav>
 
                 <div class="topbar-actions">
-                    <select id="global-unit-select" class="unit-select" aria-label="?�명 ?�위" title="?�명 ?�위">
-                        <option value="?�간">?�간 (h)</option>
-                        <option value="??>??(day)</option>
-                        <option value="??>??(month)</option>
-                        <option value="?�이??>?�이??/option>
+                    <select id="global-unit-select" class="unit-select" aria-label="수명 단위" title="수명 단위">
+                        <option value="시간">시간 (h)</option>
+                        <option value="일">일 (day)</option>
+                        <option value="월">월 (month)</option>
+                        <option value="사이클">사이클</option>
                         <option value="km">km</option>
                     </select>
-                    <span id="global-unit-fixed" class="unit-fixed-pill" style="display:none" title="Warranty 모듈?� ??month) ?�위 고정?�니??>??(고정)</span>
-                    <button type="button" id="print-report-btn" class="btn btn-secondary btn-xs" title="?�재 분석 결과�??�쇄?�거??PDF�??�?�합?�다 (Ctrl+P)">?�쇄 / PDF</button>
+                    <span id="global-unit-fixed" class="unit-fixed-pill" style="display:none" title="Warranty 모듈은 월(month) 단위 고정입니다">월 (고정)</span>
+                    <button type="button" id="print-report-btn" class="btn btn-secondary btn-xs" title="현재 분석 결과를 인쇄하거나 PDF로 저장합니다 (Ctrl+P)">인쇄 / PDF</button>
                     <details class="header-menu" id="header-menu">
-                        <summary class="btn btn-secondary btn-xs">?�정</summary>
+                        <summary class="btn btn-secondary btn-xs">설정</summary>
                         <div class="menu-popover">
                             <button id="theme-toggle-btn" type="button" class="menu-item">
-                                <span id="theme-btn-text">Black ?�마</span>
+                                <span id="theme-btn-text">Black 테마</span>
                             </button>
-                            <button id="report-meta-btn" type="button" class="menu-item">보고??메�? ?�더 ?�정</button>
-                            <button id="session-save-btn" type="button" class="menu-item">?�션 ?�??(JSON)</button>
+                            <button id="report-meta-btn" type="button" class="menu-item">보고서 메타 헤더 설정</button>
+                            <button id="session-save-btn" type="button" class="menu-item">세션 저장 (JSON)</button>
                             <label class="menu-item">
-                                ?�션 불러?�기
+                                세션 불러오기
                                 <input type="file" id="session-load-input" accept=".json" style="display:none">
                             </label>
-                            <button id="btn-reset-draft" type="button" class="menu-item">?�시?�??초안 초기??/button>
+                            <button id="btn-reset-draft" type="button" class="menu-item">임시저장 초안 초기화</button>
                         </div>
                     </details>
                 </div>
@@ -90,9 +90,9 @@
             <main id="tab-content"></main>
         </div>
 
-        <div id="mobile-jump-bar" class="mobile-jump-bar is-hidden" aria-label="?�력·결과 빠른 ?�동">
-            <button type="button" id="mjump-input">???�력</button>
-            <button type="button" id="mjump-result">??결과</button>
+        <div id="mobile-jump-bar" class="mobile-jump-bar is-hidden" aria-label="입력·결과 빠른 이동">
+            <button type="button" id="mjump-input">↑ 입력</button>
+            <button type="button" id="mjump-result">↓ 결과</button>
         </div>
     </div>
 
