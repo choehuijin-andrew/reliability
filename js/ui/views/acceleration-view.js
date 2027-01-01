@@ -317,6 +317,14 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
     if (Number.isFinite(g.m) && g.m > 0) localState.m = g.m;
     if (Number.isFinite(g.dtUse) && g.dtUse > 0) localState.dtUse = g.dtUse;
     if (Number.isFinite(g.dtStress) && g.dtStress > 0) localState.dtStress = g.dtStress;
+    if (g.goal === 'test_time' || g.goal === 'sample_size' || g.goal === 'life') localState.goal = g.goal;
+    if (Number.isFinite(g.beta) && g.beta > 0) localState.beta = g.beta;
+    if (Number.isFinite(g.bxPercent) && g.bxPercent > 0 && g.bxPercent < 100) localState.bxPercent = g.bxPercent;
+    if (Number.isFinite(g.confidence) && g.confidence > 0 && g.confidence < 100) localState.confidence = g.confidence;
+    if (Number.isFinite(g.targetLife) && g.targetLife > 0) localState.targetLife = g.targetLife;
+    if (Number.isInteger(g.nSample) && g.nSample >= 1) localState.nSample = g.nSample;
+    if (Number.isFinite(g.testTime) && g.testTime > 0) localState.testTime = g.testTime;
+    if (Number.isInteger(g.allowedFailures) && g.allowedFailures >= 0) localState.allowedFailures = g.allowedFailures;
     localState.subTab = 'design';
     const guideToast = g.model === 'peck'
       ? `가이드 조건(Peck: Ea=${localState.ea} eV, n=${localState.nPeck}, ${localState.tUse}°C/${localState.rhUse}% → ${localState.tStress}°C/${localState.rhStress}%)을 가속 시험 설계에 적용했습니다.`

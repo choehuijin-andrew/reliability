@@ -2015,7 +2015,21 @@ check('v3.9.1 guide removes cheat-sheet & FIT↔MTBF, adds 2-card sample/acceler
   planViewSrc.includes("g.mode === 'wbx'") &&
   accViewSrc.includes("g.model === 'peck'") &&
   accViewSrc.includes("g.model === 'coffin_manson'") &&
-  indexHtml.includes('js/ui/main.js?v=391')
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+// v3.9.2 첫 화면 가속 퀵 계산기에 시험시간·시료수·보증수명 산출(c=0) 통합
+check('v3.9.2 guide acceleration quick calc integrates designTest (test_time/sample_size/life, c=0) & full handoff',
+  guideSrc.includes('designTest') &&
+  guideSrc.includes('data-agoal="test_time"') &&
+  guideSrc.includes('data-agoal="sample_size"') &&
+  guideSrc.includes('data-agoal="life"') &&
+  guideSrc.includes('allowedFailures: 0') &&
+  guideSrc.includes('gq-acc-adv') &&
+  accViewSrc.includes('g.goal') &&
+  accViewSrc.includes('g.targetLife') &&
+  accViewSrc.includes('g.nSample') &&
+  indexHtml.includes('js/ui/main.js?v=392')
 );
 
 console.log('\n==========================================');

@@ -4,10 +4,11 @@
 
 import { DECISION_STEPS } from '../../insights/advisor.js';
 import { calculateBinomialSampleSize, calculateWeibullBxSampleSize } from '../../engines/sample-planning.js';
-import { computeAF } from '../../engines/acceleration.js';
+import { computeAF, designTest } from '../../engines/acceleration.js';
 import {
   escHtml,
   fmtInt,
+  fmtNum,
   formatAFTranslation,
   bindCommonInteractions,
 } from '../components.js';
@@ -47,6 +48,14 @@ const guideState = {
   cmM: 1.9,
   cmDtU: 20,
   cmDtS: 100,
+  accGoal: 'test_time', // 'test_time' | 'sample_size' | 'life'
+  accBeta: 1.5,
+  accBx: 10,
+  accConf: 90,
+  accTargetLife: 20000,
+  accNSample: 10,
+  accTestTime: 500,
+  accAdvOpen: false,
 };
 
 function readResumeDraft() {
@@ -207,25 +216,53 @@ function renderSampleCalcBody(unit = '시간') {
   `;
 }
 
-function renderAccCalcBody() {
-  if (guideState.accTab === 'peck') {
-    let afVal = NaN;
-    let sub = '';
-    try {
-      afVal = computeAF('peck', {
-        ea: guideState.pkEa,
-        nPeck: guideState.pkN,
-        tUse: guideState.pkTu,
-        rhUse: guideState.pkRhU,
-        tStress: guideState.pkTs,
-        rhStress: guideState.pkRhS,
-      });
-      const tr = formatAFTranslation(afVal, false);
-      sub = `${tr || 'Peck 기준'}${afVal > 100 ? ' · 과가속 주의' : ''}`;
-    } catch (err) {
-      sub = err.message;
-    }
-    return `
+function computeAccQuickResult(model, stressParams, designParams, effUnit) {
+  const isCycle = model === 'coffin_manson';
+  const af = computeAF(model, stressParams);
+  const dRes = designTest({
+    af,
+    beta: designParams.beta,
+    targetLife: designParams.targetLife,
+    bxPercent: designParams.bxPercent,
+    confidence: designParams.confidence / 100,
+    n: designParams.nSample,
+    testTime: designParams.testTime,
+    allowedFailures: 0,
+    goal: designParams.goal,
+  });
+  let outText = '—';
+  if (designParams.goal === 'test_time') {
+    const tVal = dRes.requiredTestTime;
+    outText = `필요 ${fmtNum(tVal, tVal >= 100 ? 0 : 1)} ${effUnit}`;
+  } else if (designParams.goal === 'sample_size') {
+    outText = dRes.requiredSampleSize > 0 ? `필요 ${fmtInt(dRes.requiredSampleSize)}대` : '초과 (>10만)';
+  } else {
+    outText = `보증 B${designParams.bxPercent} ${fmtInt(dRes.certifiedBxLife)} ${effUnit}`;
+  }
+  const tr = formatAFTranslation(af, isCycle);
+  const subText = `AF ${fmtAF(af)}${tr ? ` (${tr})` : ''} · c=0${af > 100 ? ' · 과가속 주의' : ''}`;
+  return { af, dRes, outText, subText, ok: !(designParams.goal === 'sample_size' && dRes.requiredSampleSize <= 0) };
+}
+
+function renderAccCalcBody(unit = '시간') {
+  const unitShort = unit === '시간' ? 'h' : unit;
+  const model = guideState.accTab;
+  const isCycle = model === 'coffin_manson';
+  const effUnit = isCycle ? '사이클' : unitShort;
+  const goal = guideState.accGoal;
+
+  let stressInputsHtml = '';
+  let stressParams = {};
+  if (model === 'peck') {
+    stressParams = {
+      ea: guideState.pkEa,
+      nPeck: guideState.pkN,
+      tUse: guideState.pkTu,
+      rhUse: guideState.pkRhU,
+      tStress: guideState.pkTs,
+      rhStress: guideState.pkRhS,
+    };
+    stressInputsHtml = `
       <div class="grid-3">
         <div>
           <label for="gq-pk-ea" style="font-size:0.78rem">Ea</label>
@@ -253,32 +290,14 @@ function renderAccCalcBody() {
           <label for="gq-pk-rhs" style="font-size:0.78rem">시험 습도</label>
           <div class="input-with-unit"><input type="number" id="gq-pk-rhs" value="${guideState.pkRhS}" min="1" max="100" step="1"><span class="input-unit">%</span></div>
         </div>
-      </div>
-      <div class="guide-quick-result">
-        <div>
-          <div class="guide-quick-val" id="gq-pk-out">${fmtAF(afVal)}</div>
-          <div class="guide-quick-sub" id="gq-pk-sub">${escHtml(sub)}</div>
-        </div>
-        <button type="button" class="btn btn-secondary btn-xs" id="gq-pk-go"${Number.isFinite(afVal) ? '' : ' disabled'}>가속 시험 설계 →</button>
-      </div>
-    `;
-  }
-
-  if (guideState.accTab === 'coffin_manson') {
-    let afVal = NaN;
-    let sub = '';
-    try {
-      afVal = computeAF('coffin_manson', {
-        m: guideState.cmM,
-        dtUse: guideState.cmDtU,
-        dtStress: guideState.cmDtS,
-      });
-      const tr = formatAFTranslation(afVal, true);
-      sub = `${tr || 'Coffin-Manson 기준'}${afVal > 100 ? ' · 과가속 주의' : ''}`;
-    } catch (err) {
-      sub = err.message;
-    }
-    return `
+      </div>`;
+  } else if (model === 'coffin_manson') {
+    stressParams = {
+      m: guideState.cmM,
+      dtUse: guideState.cmDtU,
+      dtStress: guideState.cmDtS,
+    };
+    stressInputsHtml = `
       <div class="grid-3">
         <div>
           <label for="gq-cm-m" style="font-size:0.78rem">피로 지수 (m)</label>
@@ -292,47 +311,127 @@ function renderAccCalcBody() {
           <label for="gq-cm-dts" style="font-size:0.78rem">시험 ΔT</label>
           <div class="input-with-unit"><input type="number" id="gq-cm-dts" value="${guideState.cmDtS}" min="1" step="1"><span class="input-unit">°C</span></div>
         </div>
-      </div>
-      <div class="guide-quick-result">
+      </div>`;
+  } else {
+    stressParams = {
+      ea: guideState.afEa,
+      tUse: guideState.afTu,
+      tStress: guideState.afTs,
+    };
+    stressInputsHtml = `
+      <div class="grid-3">
         <div>
-          <div class="guide-quick-val" id="gq-cm-out">${fmtAF(afVal)}</div>
-          <div class="guide-quick-sub" id="gq-cm-sub">${escHtml(sub)}</div>
+          <label for="gq-af-ea" style="font-size:0.78rem">Ea</label>
+          <div class="input-with-unit"><input type="number" id="gq-af-ea" value="${guideState.afEa}" min="0.05" step="0.05"><span class="input-unit">eV</span></div>
         </div>
-        <button type="button" class="btn btn-secondary btn-xs" id="gq-cm-go"${Number.isFinite(afVal) ? '' : ' disabled'}>가속 시험 설계 →</button>
-      </div>
-    `;
+        <div>
+          <label for="gq-af-tu" style="font-size:0.78rem">사용 온도</label>
+          <div class="input-with-unit"><input type="number" data-allow-negative="1" id="gq-af-tu" value="${guideState.afTu}" step="1"><span class="input-unit">°C</span></div>
+        </div>
+        <div>
+          <label for="gq-af-ts" style="font-size:0.78rem">시험 온도</label>
+          <div class="input-with-unit"><input type="number" data-allow-negative="1" id="gq-af-ts" value="${guideState.afTs}" step="1"><span class="input-unit">°C</span></div>
+        </div>
+      </div>`;
   }
 
-  let afVal = NaN;
-  let sub = '';
-  try {
-    afVal = computeAF('arrhenius', { ea: guideState.afEa, tUse: guideState.afTu, tStress: guideState.afTs });
-    const tr = formatAFTranslation(afVal, false);
-    sub = `${tr || 'Arrhenius 기준'}${afVal > 100 ? ' · 과가속 주의' : ''}`;
-  } catch (err) {
-    sub = err.message;
+  let goalInputsHtml = '';
+  if (goal === 'test_time') {
+    goalInputsHtml = `
+      <div class="grid-2" style="margin-top:0.5rem">
+        <div>
+          <label for="gq-acc-life" style="font-size:0.78rem">목표 B${guideState.accBx}</label>
+          <div class="input-with-unit"><input type="number" id="gq-acc-life" value="${guideState.accTargetLife}" min="1" step="1000"><span class="input-unit">${escHtml(effUnit)}</span></div>
+        </div>
+        <div>
+          <label for="gq-acc-n" style="font-size:0.78rem">시료 수 (n)</label>
+          <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-acc-n" value="${guideState.accNSample}" min="1" step="1"><span class="input-unit">대</span></div>
+        </div>
+      </div>`;
+  } else if (goal === 'sample_size') {
+    goalInputsHtml = `
+      <div class="grid-2" style="margin-top:0.5rem">
+        <div>
+          <label for="gq-acc-life" style="font-size:0.78rem">목표 B${guideState.accBx}</label>
+          <div class="input-with-unit"><input type="number" id="gq-acc-life" value="${guideState.accTargetLife}" min="1" step="1000"><span class="input-unit">${escHtml(effUnit)}</span></div>
+        </div>
+        <div>
+          <label for="gq-acc-time" style="font-size:0.78rem">시험 ${isCycle ? '사이클' : '시간'}</label>
+          <div class="input-with-unit"><input type="number" id="gq-acc-time" value="${guideState.accTestTime}" min="1" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div>
+        </div>
+      </div>`;
+  } else {
+    goalInputsHtml = `
+      <div class="grid-2" style="margin-top:0.5rem">
+        <div>
+          <label for="gq-acc-n" style="font-size:0.78rem">시료 수 (n)</label>
+          <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-acc-n" value="${guideState.accNSample}" min="1" step="1"><span class="input-unit">대</span></div>
+        </div>
+        <div>
+          <label for="gq-acc-time" style="font-size:0.78rem">시험 ${isCycle ? '사이클' : '시간'}</label>
+          <div class="input-with-unit"><input type="number" id="gq-acc-time" value="${guideState.accTestTime}" min="1" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div>
+        </div>
+      </div>`;
   }
+
+  let outText = '—';
+  let subText = '';
+  let canGo = false;
+  try {
+    const r = computeAccQuickResult(model, stressParams, {
+      beta: guideState.accBeta,
+      bxPercent: guideState.accBx,
+      confidence: guideState.accConf,
+      targetLife: guideState.accTargetLife,
+      nSample: guideState.accNSample,
+      testTime: guideState.accTestTime,
+      goal,
+    }, effUnit);
+    outText = r.outText;
+    subText = r.subText;
+    canGo = r.ok;
+  } catch (err) {
+    subText = err.message;
+  }
+
   return `
-    <div class="grid-3">
-      <div>
-        <label for="gq-af-ea" style="font-size:0.78rem">Ea</label>
-        <div class="input-with-unit"><input type="number" id="gq-af-ea" value="${guideState.afEa}" min="0.05" step="0.05"><span class="input-unit">eV</span></div>
+    ${stressInputsHtml}
+    <div style="margin-top:0.65rem;padding-top:0.6rem;border-top:1px solid var(--border-color)">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.45rem;flex-wrap:wrap">
+        <span class="muted-text" style="font-size:0.76rem;font-weight:600">계산 목표 (c=0 고정)</span>
+        <div class="seg-tabs" style="margin:0">
+          <button type="button" class="seg-btn${goal === 'test_time' ? ' active' : ''}" data-agoal="test_time">${isCycle ? '시험 사이클' : '시험 시간'}</button>
+          <button type="button" class="seg-btn${goal === 'sample_size' ? ' active' : ''}" data-agoal="sample_size">시료 수</button>
+          <button type="button" class="seg-btn${goal === 'life' ? ' active' : ''}" data-agoal="life">보증 수명</button>
+        </div>
       </div>
-      <div>
-        <label for="gq-af-tu" style="font-size:0.78rem">사용 온도</label>
-        <div class="input-with-unit"><input type="number" data-allow-negative="1" id="gq-af-tu" value="${guideState.afTu}" step="1"><span class="input-unit">°C</span></div>
-      </div>
-      <div>
-        <label for="gq-af-ts" style="font-size:0.78rem">시험 온도</label>
-        <div class="input-with-unit"><input type="number" data-allow-negative="1" id="gq-af-ts" value="${guideState.afTs}" step="1"><span class="input-unit">°C</span></div>
-      </div>
+      ${goalInputsHtml}
+      <details class="adv-panel" id="gq-acc-adv"${guideState.accAdvOpen ? ' open' : ''} style="margin-top:0.55rem">
+        <summary>보증 기준 (<span id="gq-acc-adv-sum">β=${guideState.accBeta} · B${guideState.accBx} · C=${guideState.accConf}% · c=0</span>)</summary>
+        <div class="adv-panel-body">
+          <div class="grid-3">
+            <div>
+              <label for="gq-acc-beta" style="font-size:0.78rem">형상모수 (β)</label>
+              <input type="number" id="gq-acc-beta" value="${guideState.accBeta}" min="0.1" step="0.1">
+            </div>
+            <div>
+              <label for="gq-acc-bx" style="font-size:0.78rem">Bx 기준</label>
+              <div class="input-with-unit"><input type="number" id="gq-acc-bx" value="${guideState.accBx}" min="0.1" max="99.9" step="1"><span class="input-unit">%</span></div>
+            </div>
+            <div>
+              <label for="gq-acc-conf" style="font-size:0.78rem">신뢰수준 (C)</label>
+              <div class="input-with-unit"><input type="number" id="gq-acc-conf" value="${guideState.accConf}" min="1" max="99.9" step="1"><span class="input-unit">%</span></div>
+            </div>
+          </div>
+        </div>
+      </details>
     </div>
     <div class="guide-quick-result">
       <div>
-        <div class="guide-quick-val" id="gq-af-out">${fmtAF(afVal)}</div>
-        <div class="guide-quick-sub" id="gq-af-sub">${escHtml(sub)}</div>
+        <div class="guide-quick-val" id="gq-acc-out">${escHtml(outText)}</div>
+        <div class="guide-quick-sub" id="gq-acc-sub">${escHtml(subText)}</div>
       </div>
-      <button type="button" class="btn btn-secondary btn-xs" id="gq-af-go"${Number.isFinite(afVal) ? '' : ' disabled'}>가속 시험 설계 →</button>
+      <button type="button" class="btn btn-secondary btn-xs" id="gq-acc-go"${canGo ? '' : ' disabled'}>가속 시험 설계 →</button>
     </div>
   `;
 }
@@ -390,7 +489,7 @@ export function mountGuideView(container, ctx) {
             <button type="button" class="seg-btn${guideState.accTab === 'coffin_manson' ? ' active' : ''}" data-atab="coffin_manson">Coffin-Manson</button>
           </div>
         </div>
-        <div id="guide-acc-body">${renderAccCalcBody()}</div>
+        <div id="guide-acc-body">${renderAccCalcBody(unit)}</div>
       </div>
     </section>
   `;
@@ -532,52 +631,145 @@ export function mountGuideView(container, ctx) {
     const aBody = container.querySelector('#guide-acc-body');
     if (!aBody) return;
     bindCommonInteractions(aBody);
+    const model = guideState.accTab;
+    const isCycle = model === 'coffin_manson';
+    const effUnit = isCycle ? '사이클' : unitShort;
+    const outEl = aBody.querySelector('#gq-acc-out');
+    const subEl = aBody.querySelector('#gq-acc-sub');
+    const goBtn = aBody.querySelector('#gq-acc-go');
+    const advSumEl = aBody.querySelector('#gq-acc-adv-sum');
+    const advEl = aBody.querySelector('#gq-acc-adv');
 
-    if (guideState.accTab === 'peck') {
-      const eaEl = aBody.querySelector('#gq-pk-ea');
-      const nEl = aBody.querySelector('#gq-pk-n');
-      const tuEl = aBody.querySelector('#gq-pk-tu');
-      const rhuEl = aBody.querySelector('#gq-pk-rhu');
-      const tsEl = aBody.querySelector('#gq-pk-ts');
-      const rhsEl = aBody.querySelector('#gq-pk-rhs');
-      const outEl = aBody.querySelector('#gq-pk-out');
-      const subEl = aBody.querySelector('#gq-pk-sub');
-      const goBtn = aBody.querySelector('#gq-pk-go');
-      const upd = () => {
-        const ea = parseFloat(eaEl.value);
-        const nPeck = parseFloat(nEl.value);
-        const tUse = parseFloat(tuEl.value);
-        const rhUse = parseFloat(rhuEl.value);
-        const tStress = parseFloat(tsEl.value);
-        const rhStress = parseFloat(rhsEl.value);
-        if (![ea, nPeck, tUse, rhUse, tStress, rhStress].every(Number.isFinite)) {
-          outEl.textContent = '—';
-          subEl.textContent = '유효한 숫자 입력';
-          if (goBtn) goBtn.disabled = true;
-          return;
-        }
-        try {
-          const af = computeAF('peck', { ea, nPeck, tUse, rhUse, tStress, rhStress });
-          guideState.pkEa = ea;
-          guideState.pkN = nPeck;
-          guideState.pkTu = tUse;
-          guideState.pkRhU = rhUse;
-          guideState.pkTs = tStress;
-          guideState.pkRhS = rhStress;
-          const tr = formatAFTranslation(af, false);
-          outEl.textContent = fmtAF(af);
-          subEl.textContent = `${tr || 'Peck 기준'}${af > 100 ? ' · 과가속 주의' : ''}`;
-          if (goBtn) goBtn.disabled = false;
-        } catch (err) {
-          outEl.textContent = '—';
-          subEl.textContent = err.message;
-          if (goBtn) goBtn.disabled = true;
-        }
+    advEl?.addEventListener('toggle', () => {
+      guideState.accAdvOpen = Boolean(advEl.open);
+    });
+
+    aBody.querySelectorAll('[data-agoal]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        guideState.accGoal = btn.dataset.agoal;
+        aBody.innerHTML = renderAccCalcBody(unit);
+        bindAccHandlers();
+      });
+    });
+
+    const readStressParams = () => {
+      if (model === 'peck') {
+        return {
+          ea: parseFloat(aBody.querySelector('#gq-pk-ea')?.value),
+          nPeck: parseFloat(aBody.querySelector('#gq-pk-n')?.value),
+          tUse: parseFloat(aBody.querySelector('#gq-pk-tu')?.value),
+          rhUse: parseFloat(aBody.querySelector('#gq-pk-rhu')?.value),
+          tStress: parseFloat(aBody.querySelector('#gq-pk-ts')?.value),
+          rhStress: parseFloat(aBody.querySelector('#gq-pk-rhs')?.value),
+        };
+      }
+      if (model === 'coffin_manson') {
+        return {
+          m: parseFloat(aBody.querySelector('#gq-cm-m')?.value),
+          dtUse: parseFloat(aBody.querySelector('#gq-cm-dtu')?.value),
+          dtStress: parseFloat(aBody.querySelector('#gq-cm-dts')?.value),
+        };
+      }
+      return {
+        ea: parseFloat(aBody.querySelector('#gq-af-ea')?.value),
+        tUse: parseFloat(aBody.querySelector('#gq-af-tu')?.value),
+        tStress: parseFloat(aBody.querySelector('#gq-af-ts')?.value),
       };
-      [eaEl, nEl, tuEl, rhuEl, tsEl, rhsEl].forEach(el => el?.addEventListener('input', upd));
-      goBtn?.addEventListener('click', () => {
-        ctx.navigateTo('acceleration', 'design', {
-          fromGuide: {
+    };
+
+    const upd = () => {
+      const sp = readStressParams();
+      const goal = guideState.accGoal;
+      const lifeEl = aBody.querySelector('#gq-acc-life');
+      const nEl = aBody.querySelector('#gq-acc-n');
+      const timeEl = aBody.querySelector('#gq-acc-time');
+      const betaVal = parseFloat(aBody.querySelector('#gq-acc-beta')?.value);
+      const bxVal = parseFloat(aBody.querySelector('#gq-acc-bx')?.value);
+      const confVal = parseFloat(aBody.querySelector('#gq-acc-conf')?.value);
+      const targetLifeVal = lifeEl ? parseFloat(lifeEl.value) : guideState.accTargetLife;
+      const nRaw = nEl ? Number(nEl.value) : guideState.accNSample;
+      const timeVal = timeEl ? parseFloat(timeEl.value) : guideState.accTestTime;
+
+      const lifeLabel = aBody.querySelector('label[for="gq-acc-life"]');
+      if (lifeLabel && Number.isFinite(bxVal) && bxVal > 0 && bxVal < 100) {
+        lifeLabel.textContent = `목표 B${bxVal}`;
+      }
+      if (advSumEl && Number.isFinite(betaVal) && Number.isFinite(bxVal) && Number.isFinite(confVal)) {
+        advSumEl.textContent = `β=${betaVal} · B${bxVal} · C=${confVal}% · c=0`;
+      }
+
+      if (!Object.values(sp).every(Number.isFinite) || !Number.isFinite(betaVal) || !Number.isFinite(bxVal) || !Number.isFinite(confVal)) {
+        outEl.textContent = '—';
+        subEl.textContent = '유효한 숫자 입력';
+        if (goBtn) goBtn.disabled = true;
+        return;
+      }
+      if (goal !== 'life' && !Number.isFinite(targetLifeVal)) {
+        outEl.textContent = '—';
+        subEl.textContent = '유효한 목표 수명 입력';
+        if (goBtn) goBtn.disabled = true;
+        return;
+      }
+      if (goal !== 'sample_size' && (!Number.isInteger(nRaw) || nRaw < 1)) {
+        outEl.textContent = '—';
+        subEl.textContent = '시료 수(n)는 1 이상 정수';
+        if (goBtn) goBtn.disabled = true;
+        return;
+      }
+      if (goal !== 'test_time' && !Number.isFinite(timeVal)) {
+        outEl.textContent = '—';
+        subEl.textContent = '유효한 시험 기간 입력';
+        if (goBtn) goBtn.disabled = true;
+        return;
+      }
+
+      try {
+        const res = computeAccQuickResult(model, sp, {
+          beta: betaVal,
+          bxPercent: bxVal,
+          confidence: confVal,
+          targetLife: targetLifeVal,
+          nSample: nRaw,
+          testTime: timeVal,
+          goal,
+        }, effUnit);
+        if (model === 'peck') {
+          guideState.pkEa = sp.ea;
+          guideState.pkN = sp.nPeck;
+          guideState.pkTu = sp.tUse;
+          guideState.pkRhU = sp.rhUse;
+          guideState.pkTs = sp.tStress;
+          guideState.pkRhS = sp.rhStress;
+        } else if (model === 'coffin_manson') {
+          guideState.cmM = sp.m;
+          guideState.cmDtU = sp.dtUse;
+          guideState.cmDtS = sp.dtStress;
+        } else {
+          guideState.afEa = sp.ea;
+          guideState.afTu = sp.tUse;
+          guideState.afTs = sp.tStress;
+        }
+        guideState.accBeta = betaVal;
+        guideState.accBx = bxVal;
+        guideState.accConf = confVal;
+        if (goal !== 'life') guideState.accTargetLife = targetLifeVal;
+        if (goal !== 'sample_size') guideState.accNSample = nRaw;
+        if (goal !== 'test_time') guideState.accTestTime = timeVal;
+
+        outEl.textContent = res.outText;
+        subEl.textContent = res.subText;
+        if (goBtn) goBtn.disabled = !res.ok;
+      } catch (err) {
+        outEl.textContent = '—';
+        subEl.textContent = err.message;
+        if (goBtn) goBtn.disabled = true;
+      }
+    };
+
+    aBody.querySelectorAll('input').forEach(el => el.addEventListener('input', upd));
+    goBtn?.addEventListener('click', () => {
+      const stressPayload = model === 'peck'
+        ? {
             model: 'peck',
             ea: guideState.pkEa,
             nPeck: guideState.pkN,
@@ -585,93 +777,32 @@ export function mountGuideView(container, ctx) {
             rhUse: guideState.pkRhU,
             tStress: guideState.pkTs,
             rhStress: guideState.pkRhS,
-          },
-        });
-      });
-      return;
-    }
-
-    if (guideState.accTab === 'coffin_manson') {
-      const mEl = aBody.querySelector('#gq-cm-m');
-      const dtuEl = aBody.querySelector('#gq-cm-dtu');
-      const dtsEl = aBody.querySelector('#gq-cm-dts');
-      const outEl = aBody.querySelector('#gq-cm-out');
-      const subEl = aBody.querySelector('#gq-cm-sub');
-      const goBtn = aBody.querySelector('#gq-cm-go');
-      const upd = () => {
-        const m = parseFloat(mEl.value);
-        const dtUse = parseFloat(dtuEl.value);
-        const dtStress = parseFloat(dtsEl.value);
-        if (![m, dtUse, dtStress].every(Number.isFinite)) {
-          outEl.textContent = '—';
-          subEl.textContent = '유효한 숫자 입력';
-          if (goBtn) goBtn.disabled = true;
-          return;
-        }
-        try {
-          const af = computeAF('coffin_manson', { m, dtUse, dtStress });
-          guideState.cmM = m;
-          guideState.cmDtU = dtUse;
-          guideState.cmDtS = dtStress;
-          const tr = formatAFTranslation(af, true);
-          outEl.textContent = fmtAF(af);
-          subEl.textContent = `${tr || 'Coffin-Manson 기준'}${af > 100 ? ' · 과가속 주의' : ''}`;
-          if (goBtn) goBtn.disabled = false;
-        } catch (err) {
-          outEl.textContent = '—';
-          subEl.textContent = err.message;
-          if (goBtn) goBtn.disabled = true;
-        }
-      };
-      [mEl, dtuEl, dtsEl].forEach(el => el?.addEventListener('input', upd));
-      goBtn?.addEventListener('click', () => {
-        ctx.navigateTo('acceleration', 'design', {
-          fromGuide: {
+          }
+        : model === 'coffin_manson'
+        ? {
             model: 'coffin_manson',
             m: guideState.cmM,
             dtUse: guideState.cmDtU,
             dtStress: guideState.cmDtS,
-          },
-        });
-      });
-      return;
-    }
-
-    const eaEl = aBody.querySelector('#gq-af-ea');
-    const tuEl = aBody.querySelector('#gq-af-tu');
-    const tsEl = aBody.querySelector('#gq-af-ts');
-    const outEl = aBody.querySelector('#gq-af-out');
-    const subEl = aBody.querySelector('#gq-af-sub');
-    const goBtn = aBody.querySelector('#gq-af-go');
-    const upd = () => {
-      const ea = parseFloat(eaEl.value);
-      const tu = parseFloat(tuEl.value);
-      const ts = parseFloat(tsEl.value);
-      if (!Number.isFinite(ea) || !Number.isFinite(tu) || !Number.isFinite(ts)) {
-        outEl.textContent = '—';
-        subEl.textContent = '유효한 숫자 입력';
-        if (goBtn) goBtn.disabled = true;
-        return;
-      }
-      try {
-        const af = computeAF('arrhenius', { ea, tUse: tu, tStress: ts });
-        guideState.afEa = ea;
-        guideState.afTu = tu;
-        guideState.afTs = ts;
-        const tr = formatAFTranslation(af, false);
-        outEl.textContent = fmtAF(af);
-        subEl.textContent = `${tr || 'Arrhenius 기준'}${af > 100 ? ' · 과가속 주의' : ''}`;
-        if (goBtn) goBtn.disabled = false;
-      } catch (err) {
-        outEl.textContent = '—';
-        subEl.textContent = err.message;
-        if (goBtn) goBtn.disabled = true;
-      }
-    };
-    [eaEl, tuEl, tsEl].forEach(el => el?.addEventListener('input', upd));
-    goBtn?.addEventListener('click', () => {
+          }
+        : {
+            model: 'arrhenius',
+            ea: guideState.afEa,
+            tUse: guideState.afTu,
+            tStress: guideState.afTs,
+          };
       ctx.navigateTo('acceleration', 'design', {
-        fromGuide: { model: 'arrhenius', ea: guideState.afEa, tUse: guideState.afTu, tStress: guideState.afTs },
+        fromGuide: {
+          ...stressPayload,
+          goal: guideState.accGoal,
+          beta: guideState.accBeta,
+          bxPercent: guideState.accBx,
+          confidence: guideState.accConf,
+          targetLife: guideState.accTargetLife,
+          nSample: guideState.accNSample,
+          testTime: guideState.accTestTime,
+          allowedFailures: 0,
+        },
       });
     });
   };
@@ -736,7 +867,7 @@ export function mountGuideView(container, ctx) {
       container.querySelectorAll('[data-atab]').forEach(b => b.classList.toggle('active', b.dataset.atab === guideState.accTab));
       const aBody = container.querySelector('#guide-acc-body');
       if (aBody) {
-        aBody.innerHTML = renderAccCalcBody();
+        aBody.innerHTML = renderAccCalcBody(unit);
         bindAccHandlers();
       }
     });
