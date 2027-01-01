@@ -796,7 +796,9 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
   const aicc = computeAICc(llFull, kParams, nTotalAll);
   const bic = computeBIC(llFull, kParams, nTotalAll);
 
-  // 표준화 잔차 진단 (정확 고장 시점 기준: Weibull/Exp=SEV 잔차, Lognormal=표준정규 잔차)
+  // 표준화 잔차 진단 (정확 고장 시점 기준: Weibull/Exp=SEV 비대칭 분위수, Lognormal=표준정규 ±3)
+  // SEV(0,1) 양측 0.27%(정규 ±3σ 등가) 경계: ln(-ln(0.99865)) = -6.61, ln(-ln(0.00135)) = +1.89
+  const residBounds = isWeibFam ? { lower: -6.61, upper: 1.89 } : { lower: -3.0, upper: 3.0 };
   const residPoints = [];
   let maxAbsResid = 0;
   let outlierCount = 0;
@@ -809,9 +811,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
       if (!Number.isFinite(t) || t <= 0) continue;
       const stdResid = isWeibFam ? shapeHat * (Math.log(t) - locG) : (Math.log(t) - locG) / shapeHat;
       if (!Number.isFinite(stdResid)) continue;
-      const isOutlier = isWeibFam
-        ? (stdResid < -5.0 || stdResid > 3.0 || Math.abs(stdResid + 0.5772) > 3.5)
-        : Math.abs(stdResid) > 3.0;
+      const isOutlier = stdResid < residBounds.lower || stdResid > residBounds.upper;
       if (isOutlier) outlierCount++;
       maxAbsResid = Math.max(maxAbsResid, Math.abs(stdResid));
       residPoints.push({ label, time: t, predictedScale: predScale, stdResid, isOutlier });
@@ -833,7 +833,7 @@ export function fitALT(rawGroups, stressSpecs, options = {}) {
     EaCI: firstThermal ? [firstThermal.lower, firstThermal.upper] : [null, null],
     stressParameters,
     significance: { factorTests, parallelism, lackOfFit },
-    residuals: { points: residPoints, outlierCount, maxAbsResid },
+    residuals: { points: residPoints, outlierCount, maxAbsResid, bounds: residBounds },
     probPlotGroups,
     covStd,
     covOrig,

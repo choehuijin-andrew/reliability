@@ -1286,7 +1286,7 @@ check('v3.5.2 checks: Duty AF curve scaling, modal 90dvh, MP responsive row, est
   chartsSrc.includes("seriesLabel = '가속계수 (AF)'") &&
   chartsSrc.includes('pointLabel = null') &&
   chartsSrc.includes('hasReachableGoal && proj.tGoal > tMax') &&
-  chartsSrc.includes("stepped: 'after'") &&
+  chartsSrc.includes("stepped: 'before'") &&
   compSrc.includes('if (!root.isConnected) return;') &&
   compSrc.includes('if (e?.target && !e.target.isConnected) return;') &&
   accViewSrc.includes('유효 가속계수 (AF_eff)') &&
@@ -2029,7 +2029,82 @@ check('v3.9.2 guide acceleration quick calc integrates designTest (test_time/sam
   accViewSrc.includes('g.goal') &&
   accViewSrc.includes('g.targetLife') &&
   accViewSrc.includes('g.nSample') &&
-  indexHtml.includes('js/ui/main.js?v=392')
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+// v3.9.3 수식·차트 정밀 감사 P1 10건 회귀 잠금
+import { computeADPValue, computeNonParametricGroupTests } from '../js/core/inference.js';
+import { evalCDF as warEvalCDF } from '../js/engines/warranty.js';
+import { analyzeADT as analyzeADTV393 } from '../js/engines/degradation.js';
+import { fitALT as fitALTV393 } from '../js/engines/alt-analysis.js';
+
+const expAdAt05 = computeADPValue(1.321 / (1 + 0.6 / 100), 100, 'exponential', true);
+const expAdLow = computeADPValue(0.599 / (1 + 0.6 / 100), 100, 'exponential', true);
+const expAdHi = computeADPValue(0.601 / (1 + 0.6 / 100), 100, 'exponential', true);
+const npMixed = computeNonParametricGroupTests([
+  { name: 'A', obs: [{ type: 'interval', start: 0, end: 100, count: 5 }, { type: 'right', start: 200, end: Infinity, count: 5 }] },
+  { name: 'B', obs: [{ type: 'interval', start: 100, end: 200, count: 5 }, { type: 'right', start: 300, end: Infinity, count: 5 }] },
+]);
+const wDoaPrep = preprocessNevada(
+  [1000, 1000, 1000, 1000, 1000],
+  [[15, 25, 30, 32, 35, 36], [14, 24, 28, 31, 33], [16, 26, 30, 34], [15, 23, 29], [14, 25]],
+  null
+);
+const wDoaNormal = fitDistributions(wDoaPrep, 0.95).find(f => f.name === 'normal');
+const adtExpCheck = analyzeADTV393([
+  { id: 'U1', stress: 85, stresses: [85], time: 0, value: 0 },
+  { id: 'U1', stress: 85, stresses: [85], time: 500, value: 2 },
+  { id: 'U1', stress: 85, stresses: [85], time: 1000, value: 4.1 },
+  { id: 'U2', stress: 85, stresses: [85], time: 0, value: 0 },
+  { id: 'U2', stress: 85, stresses: [85], time: 500, value: 2.3 },
+  { id: 'U2', stress: 85, stresses: [85], time: 1000, value: 4.5 },
+  { id: 'U3', stress: 85, stresses: [85], time: 0, value: 0 },
+  { id: 'U3', stress: 85, stresses: [85], time: 500, value: 1.8 },
+  { id: 'U3', stress: 85, stresses: [85], time: 1000, value: 3.7 },
+  { id: 'U4', stress: 105, stresses: [105], time: 0, value: 0 },
+  { id: 'U4', stress: 105, stresses: [105], time: 200, value: 2.1 },
+  { id: 'U4', stress: 105, stresses: [105], time: 400, value: 4.3 },
+  { id: 'U5', stress: 105, stresses: [105], time: 0, value: 0 },
+  { id: 'U5', stress: 105, stresses: [105], time: 200, value: 2.4 },
+  { id: 'U5', stress: 105, stresses: [105], time: 400, value: 4.8 },
+  { id: 'U6', stress: 105, stresses: [105], time: 0, value: 0 },
+  { id: 'U6', stress: 105, stresses: [105], time: 200, value: 1.9 },
+  { id: 'U6', stress: 105, stresses: [105], time: 400, value: 3.9 },
+  { id: 'U7', stress: 125, stresses: [125], time: 0, value: 0 },
+  { id: 'U7', stress: 125, stresses: [125], time: 100, value: 2.5 },
+  { id: 'U7', stress: 125, stresses: [125], time: 200, value: 5.1 },
+  { id: 'U8', stress: 125, stresses: [125], time: 0, value: 0 },
+  { id: 'U8', stress: 125, stresses: [125], time: 100, value: 2.7 },
+  { id: 'U8', stress: 125, stresses: [125], time: 200, value: 5.5 },
+  { id: 'U9', stress: 125, stresses: [125], time: 0, value: 0 },
+  { id: 'U9', stress: 125, stresses: [125], time: 100, value: 2.2 },
+  { id: 'U9', stress: 125, stresses: [125], time: 200, value: 4.6 },
+], { threshold: 20, direction: 'increasing', stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }], pathModel: 'linear', lifetimeDist: 'exponential', confidence: 0.95, bootstrapSims: 200 });
+const adtExpB10 = adtExpCheck.distributionFit?.bxLife?.B10?.estimate;
+const altSevCheck = fitALTV393([
+  { stressValues: [85], failures: [1000, 1200, 1400], censored: [] },
+  { stressValues: [105], failures: [400, 500, 600], censored: [] },
+  { stressValues: [125], failures: [150, 180, 220], censored: [] },
+], [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }], { distribution: 'weibull' });
+
+check('v3.9.3 P1 math/chart audit locks: stepped=before, R_LCB/R_sys B10=90%, Log-Rank blocks interval, Exp AD Table 4.11 monotonic, Warranty Normal truncates consistently, ADT bootstrap matches lifetimeDist, ALT SEV bounds & °C tooltip, Z1.4 Re-1, SR dynamic OC',
+  !chartsSrc.includes("stepped: 'after'") &&
+  chartsSrc.includes("stepped: 'before'") &&
+  chartsSrc.includes('/^R[_(\\s]/.test(yTitle.trim())') &&
+  chartsSrc.includes("spec0.type === 'reciprocal_k'") &&
+  chartsSrc.includes('lowerBound = null, upperBound = null') &&
+  npMixed.available === false &&
+  Math.abs(expAdAt05.pValue - 0.05) < 0.002 &&
+  expAdLow.pValue > expAdHi.pValue &&
+  (!wDoaNormal || wDoaNormal.convergenceFailed || (wDoaNormal.b10 > 0 && Math.abs(wDoaNormal.analysisResult.plotData.cdf[5] - warEvalCDF('normal', wDoaNormal.params, wDoaNormal.analysisResult.plotData.x[5])) < 1e-9)) &&
+  Number.isFinite(adtExpB10) && adtExpCheck.bootstrapB10CI[0] <= adtExpB10 && adtExpB10 <= adtExpCheck.bootstrapB10CI[1] &&
+  altSevCheck.residuals?.bounds?.lower === -6.61 &&
+  altSevCheck.residuals?.bounds?.upper === 1.89 &&
+  accViewSrc.includes('lowerBound: rb.lower') &&
+  planViewSrc.includes('const effAc = plan.hasGap ? (plan.re - 1) : plan.ac;') &&
+  planViewSrc.includes('const ocMaxP = Math.min(1, Math.max((1 - R / 100) * 3.5, 0.005));') &&
+  indexHtml.includes('js/ui/main.js?v=393'),
+  JSON.stringify({ expAdAt05, expAdLow: expAdLow.pValue, expAdHi: expAdHi.pValue, npMixed, wB10: wDoaNormal?.b10, adtExpB10, adtBoot: adtExpCheck.bootstrapB10CI, altBounds: altSevCheck.residuals?.bounds })
 );
 
 console.log('\n==========================================');

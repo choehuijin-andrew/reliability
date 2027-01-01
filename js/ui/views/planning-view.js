@@ -361,7 +361,8 @@ function renderSuccessRun(body, ctx) {
       localState.sr = { conf: C, rel: R, c };
       const nextCN = calculateBinomialSampleSize(C / 100, R / 100, c + 1);
       const ncMatrix = generateNCMatrix(C / 100, R / 100, 5);
-      const ocData = generateOCCurve(n, c);
+      const ocMaxP = Math.min(1, Math.max((1 - R / 100) * 3.5, 0.005));
+      const ocData = generateOCCurve(n, c, ocMaxP, 120);
       const insight = explainSamplePlan('success_run', { confidence: C, reliability: R, allowedFailures: c, nextCN }, { n }, ctx.state.unit);
 
       const steps = c === 0
@@ -1053,7 +1054,9 @@ function renderAQL(body, ctx) {
         `<div class="info-box ${r.level === 'danger' ? 'danger' : 'warning'}" style="margin-bottom:0.65rem"><span><strong>${escHtml(r.title)}:</strong> ${escHtml(r.detail)}</span></div>`
       ).join('');
 
-      const aoqRes = calculateAOQCurve(plan.effectiveN, plan.ac, lotSize);
+      // ANSI/ASQ Z1.4 Reduced 공백 규칙(Re > Ac+1)에서는 d <= Re-1까지 현 로트 합격 처리
+      const effAc = plan.hasGap ? (plan.re - 1) : plan.ac;
+      const aoqRes = calculateAOQCurve(plan.effectiveN, effAc, lotSize);
       outEl.innerHTML = `
         ${renderMetricStrip([
           { label: '코드 문자', value: `${plan.code}${plan.arrowDir ? ` → ${plan.usedCode}` : ''}`, tone: 'accent', sub: `로트 ${range}` },
@@ -1071,7 +1074,7 @@ function renderAQL(body, ctx) {
         <details class="accordion-details" id="aql-aoq-acc" style="margin-top:0.75rem"${localState.aql.aoqOpen ? ' open' : ''}>
           <summary class="accordion-summary">출하 품질 보증(AOQL) · AOQ 곡선 보기 — 평균 유출 불량률 최대 <strong>${aoqRes.aoqlPct.toFixed(2)}%</strong>${aoqRes.finiteFactor === 0 ? ' (전수검사)' : ''}</summary>
           <div class="accordion-content">
-            <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.5rem">불합격 로트를 전수 선별·교체(Rectifying Inspection)한다는 전제 하에, 어떤 불량 로트가 입고되어도 장기 평균 유출 불량률은 <strong>${aoqRes.aoqlPct.toFixed(2)}% 이하</strong>(피크 입고 불량률 ${aoqRes.pAtAoqlPct.toFixed(2)}%)로 통제됩니다.</p>
+            <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.5rem">불합격 로트를 전수 선별·교체(Rectifying Inspection)한다는 전제 하에${plan.hasGap ? ` (ANSI Z1.4 공백 규칙: 현 로트 합격 기준 c = Re−1 = ${effAc})` : ''}, 어떤 불량 로트가 입고되어도 장기 평균 유출 불량률은 <strong>${aoqRes.aoqlPct.toFixed(2)}% 이하</strong>(피크 입고 불량률 ${aoqRes.pAtAoqlPct.toFixed(2)}%)로 통제됩니다.</p>
             <div class="chart-container" style="height:220px"><canvas id="aql-aoq-chart"></canvas></div>
           </div>
         </details>
@@ -1087,8 +1090,8 @@ function renderAQL(body, ctx) {
           이 계획의 소비자 위험(LTPD, β=10%) 역산 검증 →
         </button>`;
         ltpdSlot.querySelector('#aql-to-ltpd').addEventListener('click', () => {
-          const ltpdPct = findLTPDForNC(plan.effectiveN, plan.ac, 0.10);
-          ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: plan.effectiveN, c: plan.ac, ltpdPct } });
+          const ltpdPct = findLTPDForNC(plan.effectiveN, effAc, 0.10);
+          ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: plan.effectiveN, c: effAc, ltpdPct } });
         });
       }
 

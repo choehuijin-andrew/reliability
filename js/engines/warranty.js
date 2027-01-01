@@ -12,7 +12,7 @@
  *   4) 연령 효과(마모 β>1)를 제거한 순수 달력 계절성 지수(O_j / E_j) 산출
  */
 
-import { chi2CDF } from '../core/special-math.js';
+import { chi2CDF, normalPPF } from '../core/special-math.js';
 import { cholesky } from '../core/optimizer.js';
 import { Weibull, Weibull3P, Lognormal, Normal, Exponential } from '../core/distributions.js';
 import { analyze as analyzeLife } from './life-analysis.js';
@@ -422,6 +422,35 @@ export function fitDistributions(preprocessed, confidence = 0.9) {
       avgFit: (-Math.log1p(-fAt12) / (12 * 730)) * 1e9,
     };
 
+    let adjMttf = res.mttf;
+    let adjB10 = res.bxLife?.B10?.estimate ?? null;
+    let adjB10CI = res.bxLife?.B10 ? [res.bxLife.B10.lower, res.bxLife.B10.upper] : [null, null];
+    if (comp.dist === 'normal' && !convergenceFailed) {
+      // Step 2 수치(B10, MTTF, war-cdf 곡선)도 Step 3/AFR과 동일한 양수 절단 정규분포 F+(t)로 통일
+      const muN = mapped.mu;
+      const sigN = mapped.sigma;
+      const f0 = Normal.cdf(0, muN, sigN);
+      if (f0 > 0 && f0 < 1 - 1e-12) {
+        const surv0 = 1 - f0;
+        const z0 = -muN / sigN;
+        const phi0 = Math.exp(-0.5 * z0 * z0) / Math.sqrt(2 * Math.PI);
+        adjMttf = muN + sigN * (phi0 / surv0);
+        adjB10 = Math.max(0, muN + sigN * normalPPF(f0 + 0.10 * surv0));
+        if (Array.isArray(adjB10CI)) {
+          adjB10CI = [
+            adjB10CI[0] !== null ? Math.max(0, adjB10CI[0]) : null,
+            adjB10CI[1] !== null ? Math.max(0, adjB10CI[1]) : null,
+          ];
+        }
+        if (res.plotData) {
+          const toTrunc = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(1, (v - f0) / surv0)) : v);
+          res.plotData.cdf = res.plotData.x.map(t => evalCDF('normal', mapped, t));
+          if (Array.isArray(res.plotData.cdfLower)) res.plotData.cdfLower = res.plotData.cdfLower.map(toTrunc);
+          if (Array.isArray(res.plotData.cdfUpper)) res.plotData.cdfUpper = res.plotData.cdfUpper.map(toTrunc);
+        }
+      }
+    }
+
     fits.push({
       name: comp.dist,
       displayName: displayNames[comp.dist] || comp.dist,
@@ -430,9 +459,9 @@ export function fitDistributions(preprocessed, confidence = 0.9) {
       bic: comp.bic,
       ad: comp.ad,
       ll: comp.ll,
-      mttf: res.mttf,
-      b10: res.bxLife?.B10?.estimate ?? null,
-      b10CI: res.bxLife?.B10 ? [res.bxLife.B10.lower, res.bxLife.B10.upper] : [null, null],
+      mttf: adjMttf,
+      b10: adjB10,
+      b10CI: adjB10CI,
       convergenceFailed,
       extremeExtrapolation,
       leftTailDistortion,

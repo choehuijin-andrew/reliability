@@ -791,19 +791,20 @@ export const Charts = {
           backgroundColor: p.accent,
           borderWidth: 1.8,
           pointRadius: 2.5,
-          stepped: 'after',
+          stepped: 'before',
           showLine: true,
           fill: false,
         });
       }
     }
     if (yAsPercent && showB10Line) {
-      const b10Y = yTitle.includes('R(t)') ? 90 : 10;
+      const isSurvival = yTitle.includes('R(t)') || /^R[_(\s]/.test(yTitle.trim());
+      const b10Y = isSurvival ? 90 : 10;
       const xVals = pts(y).map(pt => pt.x);
       if (xVals.length >= 2) {
         const startX = (Number.isFinite(xMin) && xMin > 0) ? Math.max(xVals[0], xMin) : xVals[0];
         datasets.push({
-          label: yTitle.includes('R(t)') ? 'B10 기준 (R=90%)' : 'B10 기준 (F=10%)',
+          label: isSurvival ? 'B10 기준 (R=90%)' : 'B10 기준 (F=10%)',
           data: [{ x: startX, y: b10Y }, { x: xVals[xVals.length - 1], y: b10Y }],
           borderColor: `${p.muted}99`,
           borderWidth: 1.2,
@@ -1577,8 +1578,12 @@ export const Charts = {
                 const xv = ctx.parsed.x;
                 const yv = ctx.parsed.y;
                 const lifeReal = Math.exp(yv);
-                const xReal = String(xLabel || '').includes('1000/T')
+                const xReal = spec0.type === 'reciprocal_k'
                   ? `${(1000 / xv - 273.15).toFixed(1)}°C`
+                  : spec0.type === 'log'
+                  ? `${fmtNiceLogVal(Math.exp(xv))} (ln=${xv.toFixed(2)})`
+                  : spec0.type === 'reciprocal'
+                  ? `${fmtNiceLogVal(1 / xv)}`
                   : `${xv.toFixed(3)}`;
                 return `${ctx.dataset.label}: ${xReal} · 수명 ${fmtNiceLogVal(lifeReal)}${unit === '시간' ? 'h' : unit}`;
               },
@@ -2989,7 +2994,7 @@ export const Charts = {
         backgroundColor: p.red,
         borderWidth: 2,
         pointRadius: isGrouped ? 3.5 : 2.5,
-        stepped: 'after',
+        stepped: 'before',
         showLine: true,
         fill: false,
       },
@@ -3017,9 +3022,13 @@ export const Charts = {
     });
   },
 
-  drawResidualPlot(canvasId, points = [], { xLabel = '예측값', yLabel = '표준화 잔차', bound = 3 } = {}) {
+  drawResidualPlot(canvasId, points = [], { xLabel = '예측값', yLabel = '표준화 잔차', bound = 3, lowerBound = null, upperBound = null } = {}) {
     const p = themePalette();
     if (!points.length) return;
+    const loB = Number.isFinite(lowerBound) ? lowerBound : -bound;
+    const hiB = Number.isFinite(upperBound) ? upperBound : bound;
+    const isSym = Math.abs(loB + hiB) < 1e-6;
+    const boundLabel = isSym ? `±${hiB} 경고선` : `경고선 [${loB.toFixed(2)}, +${hiB.toFixed(2)}]`;
     const normalPts = points.filter(pt => !pt.isOutlier).map(pt => ({ x: pt.x, y: pt.y, label: pt.label }));
     const outlierPts = points.filter(pt => pt.isOutlier).map(pt => ({ x: pt.x, y: pt.y, label: pt.label }));
     const xs = points.map(pt => pt.x).filter(Number.isFinite);
@@ -3047,8 +3056,8 @@ export const Charts = {
         fill: false,
       },
       {
-        label: `±${bound} 경고선`,
-        data: [{ x: loX, y: bound }, { x: hiX, y: bound }, { x: NaN, y: NaN }, { x: loX, y: -bound }, { x: hiX, y: -bound }],
+        label: boundLabel,
+        data: [{ x: loX, y: hiB }, { x: hiX, y: hiB }, { x: NaN, y: NaN }, { x: loX, y: loB }, { x: hiX, y: loB }],
         borderColor: `${p.red}99`,
         borderDash: [5, 4],
         borderWidth: 1.2,

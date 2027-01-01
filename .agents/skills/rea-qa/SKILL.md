@@ -46,6 +46,15 @@ Write-Host "css/main.css CRLF count: $crlf"
 - 전역 단위 5종(`시간`, `일`, `월`, `사이클`, `km`) 전환 시 헤더·KPI·차트 축·오류 문구 일관성(월 고정 Warranty 안내 포함).
 - `localState` 내 타 탭 전용 변수 오참조 여부 (예: `renderGeneral`에서 `adtConfidence` 사용 금지).
 - 외부 연계(handoff) 후 출처 태그·축소 경고·`selectedDist = 'auto'` 초기화 정합성.
+- **수식·차트 핵심 불변식 (v3.9.3 감사 반영):**
+  - Chart.js 4 우연속 계단선(KM, Crow-AMSAA $N(t)$)은 반드시 `stepped: 'before'` 사용 (`'after'` 금지).
+  - 신뢰도 차트(`R(t)`, `R_LCB(t)`, `R_sys(t)`)의 `B10` 기준선은 `R = 90%`, `drawALTPlot` 툴팁 역변환은 모델 타입(`spec0.type === 'reciprocal_k'`)으로 직접 분기.
+  - 구간/좌측 관측중단이 섞인 다중 그룹 비교는 표준 Log-Rank/Wilcoxon 차단(`available: false`), Exponential AD 근사 p-value는 D'Agostino & Stephens Table 4.11 단조 보간 사용.
+  - Warranty `Normal` 분포는 Step 2(`b10`, `mttf`, `war-cdf` 차트)·지표 스트립(AFR/PPM)·Step 3 예측 모두 양수 절단 정규분포 $F_+(t)$ 기준 일관 유지.
+  - ADT Parametric Bootstrap B10/B50 CI는 선택된 수명 분포(`lifetimeDist`)와 일치하며 스트레스 수준 간 인공 분산 증폭 없이 계산.
+  - Weibull/Exp ALT 잔차 이상치 판정과 `drawResidualPlot` 경고선은 동일한 비대칭 SEV 경계 적용.
+  - ANSI/ASQ Z1.4 Reduced 공백 규칙(`Re > Ac+1`) 적용 시 AOQ/AOQL·LTPD 역산에 현 로트 합격 기준 `Re - 1` 적용, 무고장 OC 곡선은 동적 `maxP` 사용.
+  - Exponential 확률지 Y축·줌 하한 `min: 0`, 선형 시간축 확률지 비례 여백, 영하 온도 가속 곡선 범위, KaTeX 역산 수식 및 `X_j = 1000/T_K` 스케일 명시.
 - `index.html`의 `css/main.css?v=` 및 `js/ui/main.js?v=` 캐시 버스팅 최신 여부.
 - 리포트는 모든 항목에 `파일:라인`, `축 / 심각도(P0~P3)`, `재현 경로`, `기대 vs 실제`, `수정안`을 기재하고, 정적 QA 한계 항목을 별도 표로 안내합니다.
 

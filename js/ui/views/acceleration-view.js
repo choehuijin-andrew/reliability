@@ -2280,10 +2280,13 @@ function renderALTAnalysis(body, ctx) {
           label: `${pt.label} (t=${fmtNum(pt.time, 1)})`,
           isOutlier: pt.isOutlier,
         }));
+        const rb = result.residuals.bounds || { lower: -3, upper: 3 };
         Charts.drawResidualPlot('alt-resid-chart', pts, {
           xLabel: `예측 위치모수 (${result.distribution === 'lognormal' ? 'μ' : 'ln η'})`,
           yLabel: '표준화 잔차',
           bound: 3,
+          lowerBound: rb.lower,
+          upperBound: rb.upper,
         });
       });
       const calcAltWhatIf = () => {

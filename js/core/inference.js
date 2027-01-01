@@ -258,9 +258,24 @@ export function computeADPValue(adStat, n, distName, isComplete) {
     }
   } else if (distName === 'exponential') {
     aStar = adStat * (1 + 0.6 / n);
-    if (aStar >= 1.0) p = Math.exp(1.14 - 2.65 * aStar);
-    else if (aStar >= 0.6) p = Math.exp(0.92 - 2.27 * aStar);
-    else p = Math.min(0.99, Math.exp(-0.2 - 1.1 * aStar));
+    // D'Agostino & Stephens (1986) Table 4.11 (Exponential, scale 미지) 기준점 로그-선형 보간
+    const expPts = [
+      [0.500, 0.50], [0.736, 0.25], [0.916, 0.15], [1.062, 0.10],
+      [1.321, 0.05], [1.591, 0.025], [1.959, 0.01], [2.241, 0.005], [2.511, 0.0025],
+    ];
+    if (aStar <= expPts[0][0]) {
+      p = Math.min(0.99, 0.50 + 0.49 * (1 - aStar / expPts[0][0]));
+    } else if (aStar >= expPts[expPts.length - 1][0]) {
+      p = Math.max(0.0001, expPts[expPts.length - 1][1] * Math.exp(-2.567 * (aStar - expPts[expPts.length - 1][0])));
+    } else {
+      for (let i = 0; i < expPts.length - 1; i++) {
+        if (aStar >= expPts[i][0] && aStar <= expPts[i + 1][0]) {
+          const t = (aStar - expPts[i][0]) / (expPts[i + 1][0] - expPts[i][0]);
+          p = Math.exp(Math.log(expPts[i][1]) + t * (Math.log(expPts[i + 1][1]) - Math.log(expPts[i][1])));
+          break;
+        }
+      }
+    }
   } else {
     return { pValue: null, aStar: null, status: 'unsupported', label: '복합분포 (AICc 기준)' };
   }
@@ -342,13 +357,17 @@ export function computeNonParametricGroupTests(groupObsEntries, alpha = 0.05) {
   if (!Array.isArray(groupObsEntries) || groupObsEntries.length < 2) {
     return { available: false, reason: '2개 이상의 그룹이 필요합니다.' };
   }
-  const hasIntervalOnly = groupObsEntries.some(g =>
-    g.obs.length === 0 || g.obs.every(o => o.type === 'interval' || o.type === 'left')
+  const hasIntervalOrLeft = groupObsEntries.some(g =>
+    g.obs.length === 0 || g.obs.some(o => o.type === 'interval' || o.type === 'left')
   );
-  if (hasIntervalOnly) {
-    return { available: false, reason: '구간/좌측 관측중단 전용 그룹은 표준 Log-Rank 검정 대상이 아닙니다.' };
+  if (hasIntervalOrLeft) {
+    return { available: false, reason: '구간/좌측 관측중단이 포함된 데이터는 표준 Log-Rank/Wilcoxon 검정 대상이 아닙니다 (모수 LRT 기준 참조).' };
   }
   const filteredLists = groupObsEntries.map(g => g.obs.filter(o => o.type === 'exact' || o.type === 'right'));
+  const totalExactFails = filteredLists.reduce((s, list) => s + list.filter(o => o.type === 'exact').length, 0);
+  if (totalExactFails === 0) {
+    return { available: false, reason: '정확 고장 관측치가 없어 Log-Rank 검정을 수행할 수 없습니다.' };
+  }
   const lrAll = runWeightedLogRank(filteredLists, 'logrank');
   const wbAll = runWeightedLogRank(filteredLists, 'wilcoxon');
   const pairwise = [];

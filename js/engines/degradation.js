@@ -15,6 +15,7 @@
 import { CONSTANTS } from '../core/constants.js';
 import { tPPF, tCDF, chi2CDF, fSF, normalCDF, normalSF, normalPPF } from '../core/special-math.js';
 import { solveLinear, invMatrix, cholesky, multiStartMinimize, centralHessian } from '../core/optimizer.js';
+import { Weibull } from '../core/distributions.js';
 import { transformStressValue } from './alt-analysis.js';
 import { analyze as analyzeLife } from './life-analysis.js';
 
@@ -924,11 +925,11 @@ export function analyzeADT(data, {
     isMultiFactor: p >= 2,
   } : null;
 
-  // 선택적 Student-t Parametric + 시료 재샘플링 Bootstrap CI (회귀 계수 + 시료 간 수명 분산 전파)
+  // 선택적 Student-t Parametric Bootstrap CI (가속 모델 데이터 중심 외삽 불확실성 + 선택 분포 lifetimeDist 모수 재추정 결합)
   let bootstrapB10CI = [null, null];
   let bootstrapB50CI = [null, null];
   const nBoot = Math.max(0, Math.round(Number(bootstrapSims) || 0));
-  if (nBoot >= 50 && df > 0 && s2 > 0) {
+  if (nBoot >= 50 && df > 0 && s2 > 0 && distributionFit?.params) {
     const covStdScaled = invZtZ.map(row => row.map(v => v * s2));
     const L = cholesky(covStdScaled);
     if (L) {
@@ -936,6 +937,59 @@ export function analyzeADT(data, {
       const b10Draws = [];
       const b50Draws = [];
       const nUnits = pathResults.length;
+      const distName = distributionFit.distribution || lifetimeDist;
+      const fp = distributionFit.params;
+      const z10 = normalPPF(0.1);
+      const w10Factor = Math.pow(-Math.log(0.9), 1);
+      const w50Factor = Math.log(2);
+      const sampleFromFit = () => {
+        const u = Math.max(1e-12, Math.min(1 - 1e-12, rng()));
+        if (distName === 'exponential') return -Math.log(1 - u) / fp.lambda;
+        if (distName === 'weibull') return fp.alpha * Math.pow(-Math.log(1 - u), 1 / fp.beta);
+        if (distName === 'weibull3p') return (fp.gamma || 0) + fp.alpha * Math.pow(-Math.log(1 - u), 1 / fp.beta);
+        if (distName === 'lognormal') return Math.exp(fp.mu + fp.sigma * normalPPF(u));
+        if (distName === 'normal') return Math.max(1e-6, fp.mu + fp.sigma * normalPPF(u));
+        return fp.alpha * Math.pow(-Math.log(1 - u), 1 / fp.beta);
+      };
+      const estimateBootQuantiles = (sample) => {
+        if (distName === 'exponential') {
+          const meanT = sample.reduce((s, v) => s + v, 0) / sample.length;
+          return [meanT * w10Factor, meanT * w50Factor];
+        }
+        if (distName === 'lognormal') {
+          const lns = sample.map(v => Math.log(Math.max(1e-12, v)));
+          const m = lns.reduce((s, v) => s + v, 0) / lns.length;
+          const sd = Math.sqrt(lns.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, lns.length - 1));
+          return [Math.exp(m + z10 * sd), Math.exp(m)];
+        }
+        if (distName === 'normal') {
+          const m = sample.reduce((s, v) => s + v, 0) / sample.length;
+          const sd = Math.sqrt(sample.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, sample.length - 1));
+          return [Math.max(1e-6, m + z10 * sd), Math.max(1e-6, m)];
+        }
+        const gammaBase = distName === 'weibull3p' ? (fp.gamma || 0) : 0;
+        const shifted = sample.map(v => Math.max(1e-9, v - gammaBase));
+        try {
+          const fitB = Weibull.fit(shifted.map(t => ({ type: 'exact', start: t, end: t, count: 1 })));
+          if (fitB && Number.isFinite(fitB.alpha) && Number.isFinite(fitB.beta) && fitB.beta > 0) {
+            return [
+              gammaBase + fitB.alpha * Math.pow(w10Factor, 1 / fitB.beta),
+              gammaBase + fitB.alpha * Math.pow(w50Factor, 1 / fitB.beta),
+            ];
+          }
+        } catch {
+          // fall back to moment/log-linear check below
+        }
+        const lns = shifted.map(v => Math.log(v));
+        const m = lns.reduce((s, v) => s + v, 0) / lns.length;
+        const sd = Math.sqrt(lns.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, lns.length - 1));
+        const betaMom = Math.max(0.2, Math.PI / (Math.sqrt(6) * Math.max(1e-6, sd)));
+        const etaMom = Math.exp(m + 0.5772156649 / betaMom);
+        return [
+          gammaBase + etaMom * Math.pow(w10Factor, 1 / betaMom),
+          gammaBase + etaMom * Math.pow(w50Factor, 1 / betaMom),
+        ];
+      };
       for (let m = 0; m < nBoot; m++) {
         const chi2Draw = sampleChi2(df, rng);
         const tScale = Math.min(10, Math.sqrt(df / Math.max(chi2Draw, 1e-12)));
@@ -946,20 +1000,19 @@ export function analyzeADT(data, {
           return val + tScale * delta;
         });
         const aDraw = cDraw.slice(1).map((cj, j) => cj / xScales[j]);
-        const drawTimes = [];
-        for (let uIdx = 0; uIdx < nUnits; uIdx++) {
-          const pr = pathResults[Math.floor(rng() * nUnits)];
-          let lnR = 0;
-          for (let j = 0; j < p; j++) lnR += aDraw[j] * (pr.xVals[j] - xUse[j]);
-          if (Math.abs(timeScalePower * lnR) > 35) continue;
-          const tD = calcUnitPseudoTime(pr, Math.exp(timeScalePower * lnR), threshold, direction, pathModel);
-          if (Number.isFinite(tD) && tD > 0) drawTimes.push(tD);
-        }
-        if (drawTimes.length >= 3) {
-          drawTimes.sort((a, b) => a - b);
-          b10Draws.push(quantileArr(drawTimes, 0.1));
-          b50Draws.push(quantileArr(drawTimes, 0.5));
-        }
+        // 데이터 중심(xMeans) 기준 사용조건 외삽 로그 가속계수 변동 (스트레스 간 인공 분산 증폭 방지)
+        let deltaLnR = 0;
+        for (let j = 0; j < p; j++) deltaLnR += (aDraw[j] - alphaCoefs[j]) * (xMeans[j] - xUse[j]);
+        const deltaLnAF = timeScalePower * deltaLnR;
+        if (!Number.isFinite(deltaLnAF) || Math.abs(deltaLnAF) > 35) continue;
+        const afMult = Math.exp(deltaLnAF);
+        const simSample = Array.from({ length: nUnits }, sampleFromFit).filter(v => Number.isFinite(v) && v > 0);
+        if (simSample.length < 3) continue;
+        const [b10Base, b50Base] = estimateBootQuantiles(simSample);
+        const b10D = b10Base * afMult;
+        const b50D = b50Base * afMult;
+        if (Number.isFinite(b10D) && b10D > 0) b10Draws.push(b10D);
+        if (Number.isFinite(b50D) && b50D > 0) b50Draws.push(b50D);
       }
       if (b10Draws.length >= Math.floor(nBoot * 0.5)) {
         b10Draws.sort((a, b) => a - b);
