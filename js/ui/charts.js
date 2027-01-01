@@ -211,14 +211,14 @@ function themePalette() {
   const isBlack = document.body.getAttribute('data-theme') === 'black';
   return {
     isBlack,
-    text: isBlack ? '#cbd5e1' : '#334155',
-    muted: isBlack ? '#94a3b8' : '#64748b',
-    grid: isBlack ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)',
-    accent: isBlack ? '#66fcf1' : '#1e3a8a',
-    accentBg: isBlack ? 'rgba(102,252,241,0.14)' : 'rgba(30,58,138,0.12)',
-    green: isBlack ? '#22c55e' : '#16a34a',
-    red: '#ef4444',
-    amber: isBlack ? '#f59e0b' : '#d97706',
+    text: isBlack ? '#c9d1d9' : '#334155',
+    muted: isBlack ? '#8b949e' : '#64748b',
+    grid: isBlack ? 'rgba(240,246,252,0.08)' : 'rgba(15,23,42,0.08)',
+    accent: isBlack ? '#60a5fa' : '#1e3a8a',
+    accentBg: isBlack ? 'rgba(96,165,250,0.16)' : 'rgba(30,58,138,0.12)',
+    green: isBlack ? '#34d399' : '#16a34a',
+    red: isBlack ? '#f87171' : '#ef4444',
+    amber: isBlack ? '#fbbf24' : '#d97706',
     purple: isBlack ? '#a78bfa' : '#7c3aed',
   };
 }
@@ -227,9 +227,9 @@ function baseOptions(xTitle, yTitle, extra = {}) {
   const p = themePalette();
   const baseLegend = { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } } };
   const baseTooltip = {
-    backgroundColor: p.isBlack ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.95)',
-    titleColor: p.isBlack ? '#f8fafc' : '#0f172a',
-    bodyColor: p.isBlack ? '#e2e8f0' : '#334155',
+    backgroundColor: p.isBlack ? 'rgba(22,27,34,0.95)' : 'rgba(255,255,255,0.95)',
+    titleColor: p.isBlack ? '#f0f6fc' : '#0f172a',
+    bodyColor: p.isBlack ? '#c9d1d9' : '#334155',
     borderColor: p.grid,
     borderWidth: 1,
   };
@@ -383,15 +383,15 @@ export const Charts = {
   applyTheme() {
     const p = themePalette();
     const whiteSeries = ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
-    const blackSeries = ['#38bdf8', '#4ade80', '#f87171', '#fbbf24', '#c084fc', '#2dd4bf', '#f472b6', '#fb923c'];
+    const blackSeries = ['#60a5fa', '#34d399', '#f87171', '#fbbf24', '#c084fc', '#2dd4bf', '#f472b6', '#fb923c'];
     const whiteExtras = ['#16a34a', '#d97706', '#7c3aed', '#64748b', '#4338ca'];
-    const blackExtras = ['#22c55e', '#f59e0b', '#a78bfa', '#94a3b8', '#818cf8'];
+    const blackExtras = ['#34d399', '#fbbf24', '#a78bfa', '#8b949e', '#818cf8'];
     const prevPalette = p.isBlack ? whiteSeries : blackSeries;
     const nextPalette = p.isBlack ? blackSeries : whiteSeries;
     const prevExtras = p.isBlack ? whiteExtras : blackExtras;
     const nextExtras = p.isBlack ? blackExtras : whiteExtras;
-    const prevAccent = p.isBlack ? '#1e3a8a' : '#66fcf1';
-    const prevAccentBg = p.isBlack ? 'rgba(30,58,138,0.12)' : 'rgba(102,252,241,0.14)';
+    const prevAccent = p.isBlack ? '#1e3a8a' : '#60a5fa';
+    const prevAccentBg = p.isBlack ? 'rgba(30,58,138,0.12)' : 'rgba(96,165,250,0.16)';
     const swapColor = (val) => {
       if (typeof val !== 'string') return val;
       const lower = val.toLowerCase();

@@ -1994,7 +1994,7 @@ check('v3.9.0 UX/chart/CSS guardrails across all modules (incl. renderGeneral co
   accViewSrc.includes('touchVerticalCancel') &&
   anaViewSrc.includes('js-ctx-reanalyze') &&
   sysViewSrc.includes('rg-clear-sheet') &&
-  indexHtml.includes('css/main.css?v=28') &&
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
 );
 
@@ -2151,6 +2151,29 @@ check('v3.9.4 P2+P3 math/chart audit locks: Gamma 50k, SR float ceil, AOQ dynami
   guideSrc.includes('accAdvOpen: true') &&
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ gamma50k, srExact2, aoqMaxP: aoqBig.curve[aoqBig.curve.length - 1].p, pwr: abTwoSided.observedPower, afNegEnd: afNeg[afNeg.length - 1]?.stress, degEst: degSmallT.summary.nLifetimesEstimated, rryBeta: rryW1.params.beta, cvm2: getCvMV394(2, 0.10), rgMultHi: rgFail5.achievedMTBFCI[1] / rgFail5.achievedMTBF })
+);
+
+// v3.9.6 첫 화면 가이드 시각 보강(안 1+2+3) & 다크 테마 Slate Blue 개편(1안) 회귀 잠금
+const allChoiceIdsV396 = DECISION_STEPS.flatMap(s => s.choices.map(c => c.id));
+const guideIconsBlock = guideSrc.slice(guideSrc.indexOf('const CHOICE_ICONS ='), guideSrc.indexOf('const CHOICE_PREVIEWS ='));
+const guidePreviewsBlock = guideSrc.slice(guideSrc.indexOf('const CHOICE_PREVIEWS ='), guideSrc.indexOf('function renderChoiceBtnHtml'));
+check('v3.9.6 guide hero visual polish (mini SVG previews, step flow, line icons) & Slate Blue dark theme',
+  guideSrc.includes('CHOICE_ICONS') &&
+  guideSrc.includes('CHOICE_PREVIEWS') &&
+  guideSrc.includes('renderChoiceBtnHtml') &&
+  guideSrc.includes('guide-step-num') &&
+  guideSrc.includes('guide-step-sep') &&
+  guideSrc.includes('guide-choice-icon') &&
+  guideSrc.includes('guide-rx-preview') &&
+  allChoiceIdsV396.length === 14 &&
+  allChoiceIdsV396.every(id => guideIconsBlock.includes(`${id}:`) && guidePreviewsBlock.includes(`${id}:`)) &&
+  !cssSrc.includes('#66fcf1') &&
+  !chartsSrc.includes('#66fcf1') &&
+  cssSrc.includes('#0d1117') &&
+  cssSrc.includes('#60a5fa') &&
+  chartsSrc.includes('#60a5fa') &&
+  indexHtml.includes('css/main.css?v=29') &&
+  indexHtml.includes('js/ui/main.js?v=396')
 );
 
 console.log('\n==========================================');

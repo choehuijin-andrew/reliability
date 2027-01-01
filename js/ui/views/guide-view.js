@@ -58,6 +58,50 @@ const guideState = {
   accAdvOpen: true,
 };
 
+const CHOICE_ICONS = {
+  sr: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5l5.2 2v4.1c0 3.2-2.2 5.7-5.2 6.9-3-1.2-5.2-3.7-5.2-6.9V3.5L8 1.5z"/><path d="M5.8 8.1l1.5 1.5 3-3.2"/></svg>',
+  wbx: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 13.5h12"/><path d="M2.5 12c2.2 0 3.6-2 5.2-5s3-4.5 5.8-4.5"/><circle cx="7.7" cy="7" r="1.2"/></svg>',
+  acc_design: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.1 1.5L3.5 9h4.1l-.7 5.5 5.6-7.5H8.4l.7-5.5z"/></svg>',
+  aql: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M6 6.5v7M10 6.5v7"/></svg>',
+  life_single: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5v11h11"/><path d="M4.5 11L12.5 4"/><circle cx="6.2" cy="9.6" r="0.9"/><circle cx="9.2" cy="6.8" r="0.9"/></svg>',
+  life_group: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5v11h11"/><path d="M4 11.2L11.5 5.5"/><path d="M4.5 8.8L12.5 3.2" stroke-dasharray="2 1.8"/></svg>',
+  alt_mle: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5v11h11"/><path d="M4.5 4.2l8.5 7.3"/><circle cx="5.8" cy="5.3" r="0.9"/><circle cx="9.2" cy="8.2" r="0.9"/><circle cx="12" cy="10.6" r="0.9"/></svg>',
+  burnin: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5c1.1 5.4 2.7 7.6 5.5 7.6h3c1.6 0 2.7-1.4 3.5-4.6"/><path d="M5.5 2.5v11" stroke-dasharray="1.8 1.8"/></svg>',
+  deg_general: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5v11h11"/><path d="M3.5 11.5l3.2-2.2 2.8-2.8 3.5-2.5"/><path d="M2.5 4.2h11" stroke-dasharray="2 1.8"/></svg>',
+  deg_adt: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5v11h11"/><path d="M3.5 11.8l9-8.3"/><path d="M3.5 12.2l9-5" opacity="0.6"/><path d="M3.5 12.5l9-2.2" opacity="0.4"/></svg>',
+  deg_dest: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5v11h11"/><path d="M3.5 5.2c3.5 0.6 6.2 2.4 9.5 6.3"/><circle cx="5" cy="4.2" r="0.8"/><circle cx="8" cy="7.6" r="0.8"/><circle cx="11.2" cy="9.2" r="0.8"/></svg>',
+  warranty: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v10h-11z"/><path d="M2.5 6.8h11M2.5 10.1h7.5M6.2 3.5v10M9.9 3.5v6.6"/></svg>',
+  rbd: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="6" width="3.8" height="4" rx="0.8"/><rect x="9.2" y="2.4" width="4.4" height="3.6" rx="0.8"/><rect x="9.2" y="10" width="4.4" height="3.6" rx="0.8"/><path d="M5.6 8h1.8M7.4 4.2v7.6M7.4 4.2h1.8M7.4 11.8h1.8"/></svg>',
+  growth: '<svg class="guide-choice-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5v11h11"/><path d="M3.5 11.5h2.3V9.3h2.4V7h2.4V4.5h2.4"/></svg>',
+};
+
+const CHOICE_PREVIEWS = {
+  sr: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M10 10c12 1 18 11 26 17s13 5 20 5.5" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><path d="M8 14h48" stroke="var(--text-muted)" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="2.5 2.5"/><circle cx="24" cy="14" r="2.3" fill="var(--accent-color)"/></svg>',
+  wbx: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M12 8c3 14 11 20 22 22.5s16 2 22 2.2" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><circle cx="29" cy="24.5" r="2.6" fill="var(--warning)"/></svg>',
+  acc_design: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M10 31c15-1 26-6 35-14 4-3.5 7-7 10-10" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><circle cx="42" cy="19.5" r="2.6" fill="var(--accent-color)"/></svg>',
+  aql: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><rect x="9" y="8" width="46" height="24" rx="2.5" stroke="var(--text-muted)" stroke-opacity="0.45" stroke-width="1.2"/><path d="M9 15.5h46M24 15.5V32M40 15.5V32" stroke="var(--text-muted)" stroke-opacity="0.3" stroke-width="1"/><rect x="26" y="18.5" width="12" height="5" rx="1" fill="var(--accent-color)" fill-opacity="0.75"/><rect x="42" y="25" width="10" height="4" rx="1" fill="var(--warning)" fill-opacity="0.75"/></svg>',
+  life_single: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M12 31L54 9" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><path d="M12 27.5L51 7M15 33L56 12" stroke="var(--text-muted)" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="2.5 2"/><circle cx="22" cy="25.8" r="1.9" fill="var(--accent-color)"/><circle cx="34" cy="19.5" r="1.9" fill="var(--accent-color)"/><circle cx="44" cy="14.2" r="1.9" fill="var(--accent-color)"/></svg>',
+  life_group: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M12 29L48 10" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><path d="M16 32L55 15" stroke="var(--warning)" stroke-width="1.6" stroke-dasharray="3 2" stroke-linecap="round"/><circle cx="25" cy="22.1" r="1.7" fill="var(--accent-color)"/><circle cx="40" cy="21.5" r="1.7" fill="var(--warning)"/></svg>',
+  alt_mle: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M14 11l32 16" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><path d="M46 27l9 4.5" stroke="var(--accent-color)" stroke-width="1.5" stroke-dasharray="2.5 2"/><circle cx="20" cy="14" r="1.8" fill="var(--text-muted)"/><circle cx="31" cy="19.5" r="1.8" fill="var(--text-muted)"/><path d="M55 29l2.4 4.2h-4.8z" fill="var(--warning)"/></svg>',
+  burnin: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M11 9c4 14 12 20 26 21.5 9 1 14-1.5 19-6" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><path d="M27 7v27" stroke="var(--warning)" stroke-width="1.2" stroke-dasharray="2.5 2"/><circle cx="27" cy="26.3" r="2.3" fill="var(--warning)"/></svg>',
+  deg_general: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M8 12h50" stroke="var(--text-muted)" stroke-opacity="0.6" stroke-width="1.1" stroke-dasharray="3 2.5"/><path d="M11 30l14-6 14-6.5 15-8" stroke="var(--accent-color)" stroke-width="1.6" stroke-linecap="round"/><path d="M11 32l14-4.5 14-5.5 15-6.5" stroke="var(--accent-color)" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  deg_adt: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M10 31l36-22" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><path d="M10 31.5l44-15" stroke="var(--text-muted)" stroke-opacity="0.65" stroke-width="1.3" stroke-linecap="round"/><path d="M10 32l44-7.5" stroke="var(--warning)" stroke-opacity="0.8" stroke-width="1.3" stroke-dasharray="2.5 2"/></svg>',
+  deg_dest: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M10 10c16 2 30 9 45 20" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><path d="M10 14c16 2 30 9 45 19" stroke="var(--accent-color)" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="2 2"/><path d="M8 26h50" stroke="var(--warning)" stroke-width="1.1" stroke-dasharray="3 2"/><circle cx="19" cy="11.5" r="1.6" fill="var(--text-muted)"/><circle cx="34" cy="17.8" r="1.6" fill="var(--text-muted)"/><circle cx="47" cy="24.2" r="1.6" fill="var(--text-muted)"/></svg>',
+  warranty: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M10 30h8v-4h8v-4h8v-5h8v-5h12" stroke="var(--accent-color)" stroke-width="1.7" stroke-linejoin="round"/><path d="M34 17L54 7.5v13L34 22z" fill="var(--accent-color)" fill-opacity="0.16"/><path d="M34 19l20-8.5" stroke="var(--warning)" stroke-width="1.2" stroke-dasharray="2.5 2"/></svg>',
+  rbd: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M6 20h6M26 20h6M32 12v16M32 12h6M32 28h6M50 12h4v16h-4M54 20h4" stroke="var(--text-muted)" stroke-opacity="0.7" stroke-width="1.2" stroke-linecap="round"/><rect x="12" y="15" width="14" height="10" rx="2" stroke="var(--accent-color)" stroke-width="1.5" fill="var(--accent-color)" fill-opacity="0.14"/><rect x="38" y="7" width="12" height="10" rx="2" stroke="var(--warning)" stroke-width="1.4" fill="var(--warning)" fill-opacity="0.14"/><rect x="38" y="23" width="12" height="10" rx="2" stroke="var(--accent-color)" stroke-width="1.4"/></svg>',
+  growth: '<svg viewBox="0 0 64 40" fill="none" aria-hidden="true"><path d="M8 6v28h50" stroke="var(--text-muted)" stroke-opacity="0.35" stroke-width="1.2"/><path d="M10 31l16-8.5 16-7 13-5.5" stroke="var(--accent-color)" stroke-width="1.8" stroke-linecap="round"/><path d="M10 31h10v-5h9v-4h10v-5h11" stroke="var(--text-muted)" stroke-opacity="0.55" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 13h50" stroke="var(--warning)" stroke-width="1" stroke-dasharray="2.5 2"/></svg>',
+};
+
+function renderChoiceBtnHtml(c, isActive) {
+  return `<button type="button" class="guide-choice-btn${isActive ? ' active' : ''}" data-choice="${escHtml(c.id)}">
+    ${CHOICE_ICONS[c.id] || ''}
+    <div class="guide-choice-text">
+      <strong>${escHtml(c.label)}</strong>
+      <span>${escHtml(c.subLabel)}</span>
+    </div>
+  </button>`;
+}
+
 function readResumeDraft() {
   try {
     const raw = localStorage.getItem('rea-autodraft-v2');
@@ -100,9 +144,12 @@ function renderRxCardHtml(choice) {
     : '';
   return `
     <div class="guide-rx-head">
-      <span class="badge-chip">${escHtml(choice.badge)}</span>
+      <div class="guide-rx-head-main">
+        <span class="badge-chip">${escHtml(choice.badge)}</span>
+        <h3 class="guide-rx-title">${escHtml(choice.label)}</h3>
+      </div>
+      <div class="guide-rx-preview" aria-hidden="true">${CHOICE_PREVIEWS[choice.id] || ''}</div>
     </div>
-    <h3 class="guide-rx-title">${escHtml(choice.label)}</h3>
     <p class="guide-rx-why">${escHtml(choice.why)}</p>
     <div class="guide-rx-meta">
       <div class="guide-rx-meta-row"><strong>입력</strong><span>${escHtml(choice.need)}</span></div>
@@ -455,13 +502,10 @@ export function mountGuideView(container, ctx) {
       <div class="guide-wizard-grid">
         <div class="guide-wizard-left">
           <div class="guide-step-pills" role="tablist" aria-label="업무 단계">
-            ${DECISION_STEPS.map(s => `<button type="button" class="guide-step-pill${s.id === step.id ? ' active' : ''}" data-step="${escHtml(s.id)}">${escHtml(s.label)}</button>`).join('')}
+            ${DECISION_STEPS.map((s, idx) => `<button type="button" class="guide-step-pill${s.id === step.id ? ' active' : ''}" data-step="${escHtml(s.id)}"><span class="guide-step-num">${String(idx + 1).padStart(2, '0')}</span>${escHtml(s.label)}</button>`).join('<span class="guide-step-sep" aria-hidden="true">›</span>')}
           </div>
           <div class="guide-choice-list" id="guide-choice-list">
-            ${step.choices.map(c => `<button type="button" class="guide-choice-btn${c.id === choice.id ? ' active' : ''}" data-choice="${escHtml(c.id)}">
-              <strong>${escHtml(c.label)}</strong>
-              <span>${escHtml(c.subLabel)}</span>
-            </button>`).join('')}
+            ${step.choices.map(c => renderChoiceBtnHtml(c, c.id === choice.id)).join('')}
           </div>
         </div>
         <div class="guide-rx-card" id="guide-rx-card">${renderRxCardHtml(choice)}</div>
@@ -835,10 +879,7 @@ export function mountGuideView(container, ctx) {
       container.querySelectorAll('.guide-step-pill').forEach(p => p.classList.toggle('active', p.dataset.step === st.id));
       const listEl = container.querySelector('#guide-choice-list');
       if (listEl) {
-        listEl.innerHTML = st.choices.map((c, idx) => `<button type="button" class="guide-choice-btn${idx === 0 ? ' active' : ''}" data-choice="${escHtml(c.id)}">
-          <strong>${escHtml(c.label)}</strong>
-          <span>${escHtml(c.subLabel)}</span>
-        </button>`).join('');
+        listEl.innerHTML = st.choices.map((c, idx) => renderChoiceBtnHtml(c, idx === 0)).join('');
       }
       const rxEl = container.querySelector('#guide-rx-card');
       if (rxEl) {
