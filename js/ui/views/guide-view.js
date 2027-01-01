@@ -493,8 +493,7 @@ export function mountGuideView(container, ctx) {
     <section class="guide-hero-workbench glass-card">
       <div class="guide-hero-top">
         <div>
-          <div class="hero-badge">ISO 2859-1 · JEDEC JESD91A · JMP / Weibull++</div>
-          <h2 class="hero-title" style="margin-top:0.35rem">무엇을 분석하시겠습니까?</h2>
+          <h2 class="hero-title">무엇을 분석하시겠습니까?</h2>
         </div>
         ${resume ? `<button type="button" id="guide-resume-btn" class="btn btn-secondary btn-sm guide-resume-btn">이전 작업 이어하기 (${escHtml(resume.label)}) →</button>` : ''}
       </div>

@@ -1,5 +1,5 @@
 /**
- * verify_insights_and_ui.mjs — Insights tests + static ES Module integrity check
+ * verify_insights_and_ui.mjs ??Insights tests + static ES Module integrity check
  * Run: node tests/verify_insights_and_ui.mjs
  */
 
@@ -61,14 +61,14 @@ const srIns = explainSamplePlan('success_run', { confidence: 90, reliability: 99
 check('Sample plan warns on large n > 100', srIns.risks.some(r => r.level === 'warning'));
 
 const aqlIns = explainSamplePlan('aql', { lotSize: 10, level: 'II', aql: 0.1, type: 'Normal' }, {
-  n: 125, effectiveN: 10, ac: 0, re: 1, code: 'B', usedCode: 'K', arrowDir: 'D', arrowPath: 'B → K',
+  n: 125, effectiveN: 10, ac: 0, re: 1, code: 'B', usedCode: 'K', arrowDir: 'D', arrowPath: 'B ??K',
   fullInspectionRequired: true, hasGap: false, gapNote: null,
 });
-check('AQL warns on fullInspectionRequired', aqlIns.risks.some(r => r.title.includes('전수검사')));
+check('AQL warns on fullInspectionRequired', aqlIns.risks.some(r => r.title.includes('?�수검??)));
 
 const aqlGapIns = explainSamplePlan('aql', { lotSize: 1000, level: 'II', aql: 1.0, type: 'Reduced', standard: 'z14' }, {
   n: 32, effectiveN: 32, ac: 1, re: 3, code: 'J', usedCode: 'J', arrowDir: null, arrowPath: null,
-  fullInspectionRequired: false, hasGap: true, gapNote: '불량 수가 2개이면 로트는 합격하되, 다음 로트부터 보통검사로 복귀합니다.',
+  fullInspectionRequired: false, hasGap: true, gapNote: '불량 ?��? 2개이�?로트???�격?�되, ?�음 로트부??보통검?�로 복�??�니??',
   standard: 'z14',
 });
 check('AQL reduced gap note is exposed directly in implications body',
@@ -82,15 +82,15 @@ const aqlIsoReducedIns = explainSamplePlan('aql', { lotSize: 1500, level: 'II', 
   standard: 'iso1999',
 });
 check('AQL ISO 2859-1:1999 reduced explains gap elimination without gap warning',
-  aqlIsoReducedIns.implications.some(l => l.includes('공백 구간을 폐지')) &&
+  aqlIsoReducedIns.implications.some(l => l.includes('공백 구간???��?')) &&
   !aqlIsoReducedIns.risks.some(r => r.title.includes('공백'))
 );
 
 const accIns = explainAccelerationDesign('arrhenius', { beta: 2, targetLife: 20000, bxPercent: 10, confidence: 0.9 }, 250, {
   goal: 'test_time', n: 10, requiredTestTime: 50, etaUse: 60000, allowedFailures: 0,
 }, { matchedInputs: true, verified: true, source: 'JEDEC', targetVal: 250, relError: 0 });
-check('Acceleration warns on over-acceleration (AF > 100)', accIns.risks.some(r => r.level === 'danger' && r.title.includes('과가속')));
-check('Acceleration reportText includes warning', accIns.reportText.includes('과가속'));
+check('Acceleration warns on over-acceleration (AF > 100)', accIns.risks.some(r => r.level === 'danger' && r.title.includes('과�???)));
+check('Acceleration reportText includes warning', accIns.reportText.includes('과�???));
 
 const lifeIns = explainLifeAnalysis({
   distribution: 'weibull',
@@ -105,10 +105,10 @@ const lifeIns = explainLifeAnalysis({
   dataSummary: { nFailures: 3, nCensored: 27, nTotal: 30 },
 });
 check('Life insight detects small failures, high censoring, wide CI, close AICc',
-  lifeIns.risks.some(r => r.title.includes('소표본')) &&
-  lifeIns.risks.some(r => r.title.includes('중도절단')) &&
-  lifeIns.risks.some(r => r.title.includes('넓은 B10')) &&
-  lifeIns.implications.some(l => l.includes('우열이 미미'))
+  lifeIns.risks.some(r => r.title.includes('?�표�?)) &&
+  lifeIns.risks.some(r => r.title.includes('중도?�단')) &&
+  lifeIns.risks.some(r => r.title.includes('?��? B10')) &&
+  lifeIns.implications.some(l => l.includes('?�열??미�?'))
 );
 
 const normNegIns = explainLifeAnalysis({
@@ -124,19 +124,19 @@ const normNegIns = explainLifeAnalysis({
   dataSummary: { nFailures: 10, nCensored: 0, nTotal: 10 },
 });
 check('Life insight warns when Normal 2P B10 lower bound is negative',
-  normNegIns.risks.some(r => r.level === 'warning' && r.title.includes('음수 수명 하한'))
+  normNegIns.risks.some(r => r.level === 'warning' && r.title.includes('?�수 ?�명 ?�한'))
 );
 
 const warIns = explainWarranty(
   { summary: { totalUnits: 10000, totalFailures: 50, failureRatePct: 0.5 } },
   { name: 'weibull', displayName: 'Weibull 2P', params: { beta: 2.1, eta: 40 } },
   { totalFailures: 18, totalFailures_PI: [10, 28], totalCost: 900000, totalCost_CI: [700000, 1100000], totalCost_PI: [500000, 1400000], peakMonth: 9, peakFailures: 3.1, monthly: Array(12).fill({}) },
-  { seasonalIndices: [1, 1, 1.35, 1, 1, 1, 1, 1, 1, 1, 1, 1], description: '3월 급증' },
-  { heatmapData: [{ cohortName: '2기 출하', rates: [{ age: 3, anomaly: true }] }] }
+  { seasonalIndices: [1, 1, 1.35, 1, 1, 1, 1, 1, 1, 1, 1, 1], description: '3??급증' },
+  { heatmapData: [{ cohortName: '2�?출하', rates: [{ age: 3, anomaly: true }] }] }
 );
 check('Warranty insight flags anomaly batch & seasonality',
-  warIns.risks.some(r => r.level === 'danger' && r.title.includes('이상 출하 배치')) &&
-  warIns.risks.some(r => r.title.includes('계절성'))
+  warIns.risks.some(r => r.level === 'danger' && r.title.includes('?�상 출하 배치')) &&
+  warIns.risks.some(r => r.title.includes('계절??))
 );
 
 const warBigIns = explainWarranty(
@@ -157,11 +157,11 @@ const warBigIns = explainWarranty(
   null
 );
 check('Warranty large KRW costs use comma formatting (no exponential e+)',
-  warBigIns.headline.includes('377,791,042원') &&
+  warBigIns.headline.includes('377,791,042??) &&
   !warBigIns.headline.includes('e+') &&
   !warBigIns.implications.join(' ').includes('e+') &&
   !warBigIns.implications.join(' ').includes('< Plug-in') &&
-  warBigIns.reportText.includes('377,791,042원') &&
+  warBigIns.reportText.includes('377,791,042??) &&
   !warBigIns.reportText.includes('e+'),
   `headline=${warBigIns.headline}`
 );
@@ -170,7 +170,7 @@ const altIns = explainALT({
   distribution: 'weibull',
   beta: 2.0,
   confidence: 0.95,
-  stressParameters: [{ symbol: 'Ea', name: '온도', label: 'Ea', unit: 'eV', value: 0.7, lower: 0.5, upper: 0.9 }],
+  stressParameters: [{ symbol: 'Ea', name: '?�도', label: 'Ea', unit: 'eV', value: 0.7, lower: 0.5, upper: 0.9 }],
   dataSummary: { nFailures: 20, nCensored: 0 },
   useCondition: { bxLife: { B10: { estimate: 50000, lower: 30000, upper: 80000 } }, groupAFs: [{ af: 40 }] },
 });
@@ -189,13 +189,13 @@ const adtIns = explainADT({
   distributionFit: { bxLife: { B10: { estimate: 25000 } } },
 });
 check('ADT insight warns on low Arrhenius R² and explains 2-stage CI limitation',
-  adtIns.risks.some(r => r.title.includes('Arrhenius 적합도')) &&
-  adtIns.implications.some(l => l.includes('2단계 근사법')) &&
-  adtIns.implications.some(l => l.includes('보수적 B10'))
+  adtIns.risks.some(r => r.title.includes('Arrhenius ?�합??)) &&
+  adtIns.implications.some(l => l.includes('2?�계 근사�?)) &&
+  adtIns.implications.some(l => l.includes('보수??B10'))
 );
 
 const rep = formatReportSummary({ title: 'T', headline: 'H', metrics: [{ label: 'A', value: '1' }], implications: ['I'], risks: [] });
-check('formatReportSummary outputs structured Korean text', rep.includes('■ 핵심 결론: H'));
+check('formatReportSummary outputs structured Korean text', rep.includes('???�심 결론: H'));
 
 const abIns = explainGroupComparison({
   distribution: 'weibull',
@@ -211,9 +211,9 @@ const abIns = explainGroupComparison({
   }],
 });
 check('explainGroupComparison flags significant difference with LRT p-value & ratio CI',
-  abIns.headline.includes('유의미한 수명 차이') &&
+  abIns.headline.includes('?�의미한 ?�명 차이') &&
   abIns.headline.includes('0.0020') &&
-  abIns.implications.some(l => l.includes('우도비 검정'))
+  abIns.implications.some(l => l.includes('?�도�?검??))
 );
 
 const crIns = explainCompetingRisks({
@@ -221,24 +221,24 @@ const crIns = explainCompetingRisks({
   summary: { nModes: 2, nEstimableModes: 2 },
   systemAll: { b10: 210 },
   modes: [
-    { mode: '솔더크랙', nFailures: 6, sharePct: 60, estimable: true, result: { bxLife: { B10: { estimate: 250 } }, mttf: 420 } },
-    { mode: 'IC소손', nFailures: 4, sharePct: 40, estimable: true, result: { bxLife: { B10: { estimate: 480 } }, mttf: 780 } },
+    { mode: '?�더?�랙', nFailures: 6, sharePct: 60, estimable: true, result: { bxLife: { B10: { estimate: 250 } }, mttf: 420 } },
+    { mode: 'IC?�손', nFailures: 4, sharePct: 40, estimable: true, result: { bxLife: { B10: { estimate: 480 } }, mttf: 780 } },
   ],
   whatIfByMode: [
-    { mode: '솔더크랙', b10Without: 480, gain: 270, ratio: 2.29, dominant: true },
-    { mode: 'IC소손', b10Without: 250, gain: 40, ratio: 1.19, dominant: false },
+    { mode: '?�더?�랙', b10Without: 480, gain: 270, ratio: 2.29, dominant: true },
+    { mode: 'IC?�손', b10Without: 250, gain: 40, ratio: 1.19, dominant: false },
   ],
 });
 check('explainCompetingRisks highlights dominant failure mode and improvement ratio',
-  crIns.headline.includes('솔더크랙') && crIns.headline.includes('2.29배')
+  crIns.headline.includes('?�더?�랙') && crIns.headline.includes('2.29�?)
 );
 
 const adtGllIns = explainADT({
   Ea: 0.65, EaCI: [0.58, 0.72], altR2: 0.96, useTemp: 40, b_use: 1e-4, confidence: 0.95,
-  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 40 }, { name: '전압(V)', type: 'log', useVal: 5 }],
+  stressSpecs: [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 40 }, { name: '?�압(V)', type: 'log', useVal: 5 }],
   stressParams: [
-    { shortLabel: 'Ea', label: '온도 활성화 에너지 (Ea)', unit: 'eV', value: 0.65, ci: [0.58, 0.72] },
-    { shortLabel: 'n', label: '전압 가속 지수 (n)', unit: '', value: 2.0, ci: [1.8, 2.2] },
+    { shortLabel: 'Ea', label: '?�도 ?�성???�너지 (Ea)', unit: 'eV', value: 0.65, ci: [0.58, 0.72] },
+    { shortLabel: 'n', label: '?�압 가??지??(n)', unit: '', value: 2.0, ci: [1.8, 2.2] },
   ],
   bootstrapSims: 300,
   bootstrapB10CI: [18000, 34000],
@@ -249,7 +249,7 @@ check('explainADT formats multi-stress GLL parameters and Bootstrap CI',
   adtGllIns.implications.some(l => l.includes('Parametric Bootstrap'))
 );
 
-// ── [2] Static Integrity Audit across ALL js/ files & index.html ──
+// ?�?� [2] Static Integrity Audit across ALL js/ files & index.html ?�?�
 console.log('\n[2] Static ES Module Integrity Audit');
 
 function walk(dir) {
@@ -328,10 +328,10 @@ check('Global table header th no longer forces uppercase symbols',
   Boolean(thBlockMatch) && !/text-transform\s*:\s*uppercase/i.test(thBlockMatch[0])
 );
 check('renderBetaBadge and termHelp return valid HTML badges/tooltips',
-  renderBetaBadge(0.6).includes('초기고장형') &&
-  renderBetaBadge(1.0).includes('우발고장형') &&
-  renderBetaBadge(2.1).includes('마모고장형') &&
-  termHelp('AICc', '설명').includes('term-tip-trigger')
+  renderBetaBadge(0.6).includes('초기고장??) &&
+  renderBetaBadge(1.0).includes('?�발고장??) &&
+  renderBetaBadge(2.1).includes('마모고장??) &&
+  termHelp('AICc', '?�명').includes('term-tip-trigger')
 );
 
 const noDirectLoadData = ['js/ui/views/analysis-view.js', 'js/ui/views/acceleration-view.js', 'js/ui/views/degradation-view.js']
@@ -353,7 +353,7 @@ check('drawWarrantyForecast uses calendarLabel on X-axis',
   chartSrc.includes('m.calendarLabel || `${m.month}개월`')
 );
 check('drawALTPlot plots interval/left-censored midpoints',
-  chartSrc.includes("구간/좌측 관측중단 중점 (ln t)")
+  chartSrc.includes("구간/좌측 관측중??중점 (ln t)")
 );
 check('drawMultiGroupProbPlot includes inverse-transform tooltip formatter',
   chartSrc.slice(chartSrc.indexOf('drawMultiGroupProbPlot')).includes('tooltip:')
@@ -363,7 +363,7 @@ const accViewSrc = fs.readFileSync('js/ui/views/acceleration-view.js', 'utf8');
 check('acceleration-view guards cycle models in FIT tab and prevents stress inversion on handoff',
   accViewSrc.includes('ensureValidStressBounds()') &&
   accViewSrc.includes('getAltSampleRows(') &&
-  accViewSrc.includes('failures / 10⁶ ${effUnit}')
+  accViewSrc.includes('failures / 10??${effUnit}')
 );
 
 const anaViewSrc = fs.readFileSync('js/ui/views/analysis-view.js', 'utf8');
@@ -383,18 +383,18 @@ check('analysis-view isolates grid buffer with _hotBufferKey and avoids minSpare
 check('analysis-view aligns import menu left, clears stale results on error, and reports valid/dropped paste counts',
   anaViewSrc.includes('compact-menu compact-menu-left') &&
   anaViewSrc.includes('ana-err-load-sample') &&
-  anaViewSrc.includes('유효 ${validCount}개 행을 불러와 분석했습니다 (${droppedCount}개 행 제외')
+  anaViewSrc.includes('?�효 ${validCount}�??�을 불러?� 분석?�습?�다 (${droppedCount}�????�외')
 );
 check('analysis-view distinguishes competing-risks What-if KPI labels and Mixture point-estimate chart titles',
-  anaViewSrc.includes('시뮬레이션 B10 (개선 후)') &&
-  anaViewSrc.includes('활성 모드 (시뮬레이션)') &&
-  anaViewSrc.includes('Mixture(혼합분포) CI 미지원') &&
+  anaViewSrc.includes('?��??�이??B10 (개선 ??') &&
+  anaViewSrc.includes('?�성 모드 (?��??�이??') &&
+  anaViewSrc.includes('Mixture(?�합분포) CI 미�???) &&
   anaViewSrc.includes('multi-cmp-table')
 );
 check('analysis-view sets explicit colWidths to prevent checkbox header clipping and shortens narrow inputs',
   anaViewSrc.includes('const colWidths = cols.length === 5') &&
-  anaViewSrc.includes('placeholder="미입력 시 생략"') &&
-  anaViewSrc.includes('양측 (Two-sided)')
+  anaViewSrc.includes('placeholder="미입?????�략"') &&
+  anaViewSrc.includes('?�측 (Two-sided)')
 );
 check('CSS includes multi-cmp-table compact padding rule',
   cssSrc.includes('.compact-ci-table.multi-cmp-table th')
@@ -404,7 +404,7 @@ const planViewSrc = fs.readFileSync('js/ui/views/planning-view.js', 'utf8');
 check('planning-view validates % inputs, clears stale results on error, and shortens AQL standard label',
   planViewSrc.includes('function assertPercentOpen(') &&
   planViewSrc.includes('function renderErrorPlaceholder(') &&
-  planViewSrc.includes('ISO 2859-1:1999 (현행 · 공백 폐지)') &&
+  planViewSrc.includes('ISO 2859-1:1999 (?�행 · 공백 ?��?)') &&
   planViewSrc.includes("renderErrorPlaceholder(body.querySelector('#aql-output')")
 );
 check('charts.js drawTradeoff clamps Y-axis minimum to 0',
@@ -412,8 +412,8 @@ check('charts.js drawTradeoff clamps Y-axis minimum to 0',
 );
 const accEngineSrc = fs.readFileSync('js/engines/acceleration.js', 'utf8');
 check('acceleration engine uses natural Korean particle in assertPositive/toKelvin',
-  !accEngineSrc.includes('${label}은(는)') &&
-  accEngineSrc.includes('${label} 값은 0보다 커야 합니다')
+  !accEngineSrc.includes('${label}?�(??') &&
+  accEngineSrc.includes('${label} 값�? 0보다 커야 ?�니??)
 );
 check('acceleration-view fixes ALT row bloat, colWidths overflow, dropdown layout, auto-rerun, and error clearing',
   accViewSrc.includes('minSpareRows: 0') &&
@@ -424,13 +424,13 @@ check('acceleration-view fixes ALT row bloat, colWidths overflow, dropdown layou
   accViewSrc.includes('alt-err-reset')
 );
 
-// ── Degradation / ADT v2.3 QA 회귀 테스트 ──
+// ?�?� Degradation / ADT v2.3 QA ?��? ?�스???�?�
 check('degradation-view fixes row bloat, import menu alignment, R² labels, threshold toggle, colWidths, and error clearing',
   degSrc.includes('minSpareRows: 0') &&
   !degSrc.includes('minSpareRows: 2') &&
   degSrc.includes('compact-menu compact-menu-left') &&
-  degSrc.includes('통합 R² (Pooled)') &&
-  degSrc.includes('평균 R² (시료별)') &&
+  degSrc.includes('?�합 R² (Pooled)') &&
+  degSrc.includes('?�균 R² (?�료�?') &&
   degSrc.includes('adt-show-thr') &&
   degSrc.includes("stretchH: totalCols <= 5 ? 'all' : 'none'") &&
   degSrc.includes('deg-err-reset') &&
@@ -443,11 +443,11 @@ const degZeroIns = explainDegradation({
   summary: { nUnits: 4, nLifetimesEstimated: 0, nCensoredUnits: 4, medianLifetime: null },
   globalModels: [{ label: 'Linear', r2: 0.99 }],
   lifetimeDist: null,
-}, '시간');
+}, '?�간');
 check('explainDegradation warns on 0 estimated lifetimes and omits unit after em-dash',
-  degZeroIns.risks.some(r => r.level === 'warning' && r.title.includes('도달 불가')) &&
-  !degZeroIns.headline.includes('—시간') &&
-  !JSON.stringify(degZeroIns.reportText).includes('—시간')
+  degZeroIns.risks.some(r => r.level === 'warning' && r.title.includes('?�달 불�?')) &&
+  !degZeroIns.headline.includes('?�시�?) &&
+  !JSON.stringify(degZeroIns.reportText).includes('?�시�?)
 );
 
 {
@@ -458,7 +458,7 @@ check('explainDegradation warns on 0 estimated lifetimes and omits unit after em
   }
   const iplRes = analyzeADT(iplRows, {
     threshold: 50, direction: 'increasing', pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.95,
-    stressSpecs: [{ name: '전압(V)', type: 'log', useVal: 5 }],
+    stressSpecs: [{ name: '?�압(V)', type: 'log', useVal: 5 }],
   });
   check('analyzeADT IPL produces conservativeB10 and conservativeParam based on n lower bound',
     Number.isFinite(iplRes.conservativeB10) && iplRes.conservativeB10 > 0 &&
@@ -484,14 +484,14 @@ check('explainDegradation warns on 0 estimated lifetimes and omits unit after em
   const gllRes = analyzeADT(gllRows, {
     threshold: 50, direction: 'increasing', pathModel: 'linear', lifetimeDist: 'weibull', confidence: 0.95,
     stressSpecs: [
-      { name: '온도(°C)', type: 'reciprocal_k', useVal: 30 },
-      { name: '습도(%RH)', type: 'log', useVal: 50 },
-      { name: '전압(V)', type: 'log', useVal: 5 },
+      { name: '?�도(°C)', type: 'reciprocal_k', useVal: 30 },
+      { name: '?�도(%RH)', type: 'log', useVal: 50 },
+      { name: '?�압(V)', type: 'log', useVal: 5 },
     ],
   });
-  check('analyzeADT 3-factor GLL distinguishes duplicate log symbols as n₁ / n₂ (latex n_1 / n_2)',
-    gllRes.stressParams[1].shortLabel === 'n₁' && gllRes.stressParams[1].latexSymbol === 'n_1' &&
-    gllRes.stressParams[2].shortLabel === 'n₂' && gllRes.stressParams[2].latexSymbol === 'n_2' &&
+  check('analyzeADT 3-factor GLL distinguishes duplicate log symbols as n??/ n??(latex n_1 / n_2)',
+    gllRes.stressParams[1].shortLabel === 'n?? && gllRes.stressParams[1].latexSymbol === 'n_1' &&
+    gllRes.stressParams[2].shortLabel === 'n?? && gllRes.stressParams[2].latexSymbol === 'n_2' &&
     gllRes.conservativeParam?.isMultiFactor === true
   );
 }
@@ -502,14 +502,14 @@ check('components/CSS support 3x2 metric-strip-grid and nowrap metric-value',
   cssSrc.includes('white-space: nowrap;')
 );
 
-// ── v2.4 대기업 실무 기준 통합 회귀 테스트 ──
+// ?�?� v2.4 ?�기업 ?�무 기�? ?�합 ?��? ?�스???�?�
 check('warranty evalCDF supports weibull3p and returns positive probability',
   evalCDF('weibull3p', { eta: 100, beta: 2, gamma: 20 }, 60) > 0 &&
   evalCDF('weibull3p', { eta: 100, beta: 2, gamma: 20 }, 10) === 0
 );
 
 {
-  // 10만 대 샘플(극저고장률) 검증: 좌측 중단 포함 시 weibull3p 자동 제외, 수렴/외삽 플래그, 예측 0건 아님
+  // 10�??� ?�플(극�?고장�? 검�? 좌측 중단 ?�함 ??weibull3p ?�동 ?�외, ?�렴/?�삽 ?�래�? ?�측 0�??�님
   const salesBig = [20000, 20000, 20000, 20000, 20000];
   const matBig = [
     [20000, 0, 1, 2, 3, 4, 5],
@@ -532,8 +532,8 @@ check('warranty evalCDF supports weibull3p and returns positive probability',
   const warShortIns = explainWarranty(prepBig, fitsBig[0], fcBig, seasShort, null);
   check('explainWarranty does not show green seasonality-stable chip when < 12 months',
     seasShort.canApplySeasonality === false &&
-    !warShortIns.risks.some(r => r.level === 'ok' && r.title.includes('계절성 안정')) &&
-    warShortIns.risks.some(r => r.title.includes('계절성 분석 불가'))
+    !warShortIns.risks.some(r => r.level === 'ok' && r.title.includes('계절???�정')) &&
+    warShortIns.risks.some(r => r.title.includes('계절??분석 불�?'))
   );
 }
 
@@ -551,26 +551,26 @@ check('warranty evalCDF supports weibull3p and returns positive probability',
 
 const peckIns = explainADT({
   Ea: 0.7, EaCI: [0.6, 0.8], altR2: 0.97, useTemp: 30, b_use: 1e-4, confidence: 0.95,
-  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '습도(%RH)', type: 'log', useVal: 60 }],
+  stressSpecs: [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '?�도(%RH)', type: 'log', useVal: 60 }],
   stressParams: [
-    { shortLabel: 'Ea', label: '온도 활성화 에너지 (Ea)', unit: 'eV', value: 0.7, ci: [0.6, 0.8] },
-    { shortLabel: 'n', label: '습도 가속 지수 (n)', unit: '', value: 2.5, ci: [2.1, 2.9] },
+    { shortLabel: 'Ea', label: '?�도 ?�성???�너지 (Ea)', unit: 'eV', value: 0.7, ci: [0.6, 0.8] },
+    { shortLabel: 'n', label: '?�도 가??지??(n)', unit: '', value: 2.5, ci: [2.1, 2.9] },
   ],
   distributionFit: { bxLife: { B10: { estimate: 25000 } } },
 });
 check('explainADT uses Peck model label instead of generic GLL',
-  peckIns.risks.some(r => r.title.includes('Peck 다중회귀'))
+  peckIns.risks.some(r => r.title.includes('Peck ?�중?��?'))
 );
 
-const peckHighT = explainAccelerationDesign('peck', { tStress: 120, rhStress: 95, targetLife: 20000, bxPercent: 10, confidence: 0.9, beta: 1.5 }, 50, { goal: 'test_time', n: 10, requiredTestTime: 400, allowedFailures: 0, etaUse: 50000 }, null, '시간');
-const arrHighT = explainAccelerationDesign('arrhenius', { tStress: 175, targetLife: 20000, bxPercent: 10, confidence: 0.9, beta: 1.5 }, 80, { goal: 'test_time', n: 10, requiredTestTime: 250, allowedFailures: 0, etaUse: 50000 }, null, '시간');
+const peckHighT = explainAccelerationDesign('peck', { tStress: 120, rhStress: 95, targetLife: 20000, bxPercent: 10, confidence: 0.9, beta: 1.5 }, 50, { goal: 'test_time', n: 10, requiredTestTime: 400, allowedFailures: 0, etaUse: 50000 }, null, '?�간');
+const arrHighT = explainAccelerationDesign('arrhenius', { tStress: 175, targetLife: 20000, bxPercent: 10, confidence: 0.9, beta: 1.5 }, 80, { goal: 'test_time', n: 10, requiredTestTime: 250, allowedFailures: 0, etaUse: 50000 }, null, '?�간');
 check('explainAccelerationDesign warns on physical stress limits (HAST >100°C, RH>=95%, Ts>150°C)',
   peckHighT.risks.some(r => r.title.includes('HAST')) &&
   peckHighT.risks.some(r => r.title.includes('결로')) &&
   arrHighT.risks.some(r => r.title.includes('150°C'))
 );
 
-const rateTest = computeReliabilityRates(t => 1 - Math.exp(-t / 100000), '시간', 8760);
+const rateTest = computeReliabilityRates(t => 1 - Math.exp(-t / 100000), '?�간', 8760);
 check('computeReliabilityRates and renderAuditMeta return valid outputs',
   rateTest && rateTest.avgFit > 9999 && rateTest.avgFit < 10001 &&
   renderAuditMeta(['A', 'B']).includes('audit-meta-bar')
@@ -579,7 +579,7 @@ check('computeReliabilityRates and renderAuditMeta return valid outputs',
 const warViewSrc = fs.readFileSync('js/ui/views/warranty-view.js', 'utf8');
 check('v2.4 UI views include expand toggle, negative warranty validation, 15m seasonal sample, Mixture KPI fix, and audit meta',
   warViewSrc.includes('makeSeasonalSampleNevada') &&
-  warViewSrc.includes('보증 기간은 1개월 이상의 정수를 입력하세요') &&
+  warViewSrc.includes('보증 기간?� 1개월 ?�상???�수�??�력?�세??) &&
   warViewSrc.includes('if (!localState.preprocessed)') &&
   warViewSrc.includes('formatFitParams') &&
   warViewSrc.includes("f.name === 'weibull3p'") &&
@@ -605,7 +605,7 @@ check('v2.4.1 hotfix: customCalculate signature, ADT sqrt preset & bootstrap 500
 
 check('v2.4.2 polish: one-sided LCB gateHint branch, weibull3p beta badge, eager adv-sum updates, ALT latexSymbol & session v2.4',
   anaViewSrc.includes("r.ciSided === 'one_lower'") &&
-  anaViewSrc.includes('시험시간 연장을 검토하세요') &&
+  anaViewSrc.includes('?�험?�간 ?�장??검?�하?�요') &&
   anaViewSrc.includes("r.distribution === 'weibull3p') ? renderBetaBadge") &&
   degSrc.indexOf("body.querySelector('#deg-adv-sum')") < degSrc.indexOf('analyzeGeneral(rows,') &&
   degSrc.indexOf("body.querySelector('#adt-adv-sum')") < degSrc.indexOf('analyzeADT(data,') &&
@@ -621,15 +621,15 @@ check('v2.4.3 UX & chart readability: resetDeg model/dropdown sync, ADT bootstra
   degSrc.includes("localState.model = 'auto';") &&
   degSrc.includes("if (sel) sel.value = 'linear';") &&
   degSrc.includes("if (modSel) modSel.value = 'auto';") &&
-  degSrc.includes('Student-t 회귀계수 + 시료 재샘플링 Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)') &&
-  !degSrc.includes('Parametric Bootstrap (300회)') &&
+  degSrc.includes('Student-t ?��?계수 + ?�료 ?�샘?�링 Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}??') &&
+  !degSrc.includes('Parametric Bootstrap (300??') &&
   degSrc.includes("clipTailByCdf: true, cdf: pd.cdf, showB10Line: true") &&
   chartsSrc.includes('altLinePalette') &&
-  chartsSrc.includes('사용 조건 외삽') &&
+  chartsSrc.includes('?�용 조건 ?�삽') &&
   chartsSrc.includes('selectNonOverlappingProbTicks') &&
-  chartsSrc.includes('β = 1 (우발/마모 경계)') &&
-  chartsSrc.includes('B10 기준 (F=10%)') &&
-  chartsSrc.includes('현재 시험 조건') &&
+  chartsSrc.includes('β = 1 (?�발/마모 경계)') &&
+  chartsSrc.includes('B10 기�? (F=10%)') &&
+  chartsSrc.includes('?�재 ?�험 조건') &&
   chartsSrc.includes("usePointStyle: true") &&
   chartsSrc.includes('autoZoomY') &&
   chartsSrc.includes('xMin = null') &&
@@ -638,7 +638,7 @@ check('v2.4.3 UX & chart readability: resetDeg model/dropdown sync, ADT bootstra
   accViewSrc.includes('currentPoint:') &&
   warViewSrc.includes('fc-y-zoom') &&
   warViewSrc.includes('warXMin') &&
-  warViewSrc.includes('▲ ${rt.rate.toFixed(2)}%') &&
+  warViewSrc.includes('??${rt.rate.toFixed(2)}%') &&
   cssSrc.includes('outline: 2px solid var(--danger)')
 );
 
@@ -653,7 +653,7 @@ const tieIns = explainLifeAnalysis({
   comparison: [{ dist: 'exponential', aic_c: 100 }],
 });
 check('Life insight warns on 100% tied failures (hasZeroVarianceFailures)',
-  tieIns.risks.some(r => r.level === 'warning' && r.title.includes('동일'))
+  tieIns.risks.some(r => r.level === 'warning' && r.title.includes('?�일'))
 );
 
 const allViewsUseParseNumericCell = [
@@ -672,12 +672,12 @@ const biInfantFit = analyzeLife([
   { time: 1350, event: 'F', count: 1 }, { time: 2000, event: 'C', count: 20 },
 ], { distribution: 'weibull' });
 const biOk = optimizeBurnIn(biInfantFit, { warrantyPeriod: 2000, afBurnIn: 10, fixedCost: 0, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000, targetFieldPpm: 200000 });
-const biOkIns = explainBurnIn(biOk, '시간');
+const biOkIns = explainBurnIn(biOk, '?�간');
 check('explainBurnIn eligible case shows optimal time, AF chamber time, target PPM, and comma format',
   biOk.eligible && biOk.economicallyBeneficial &&
   biOkIns.headline.includes('챔버') &&
   !biOkIns.headline.includes('e+') &&
-  biOkIns.implications.some(l => l.includes('목표 보증 불량률')),
+  biOkIns.implications.some(l => l.includes('목표 보증 불량�?)),
   biOkIns.headline
 );
 
@@ -687,13 +687,13 @@ const biWearFit = analyzeLife([
   { time: 540, event: 'F', count: 1 }, { time: 650, event: 'F', count: 1 },
 ], { distribution: 'weibull' });
 const biWear = optimizeBurnIn(biWearFit, { warrantyPeriod: 200, burnInCostPerUnitTime: 50, scrapCost: 50000, warrantyCost: 500000 });
-const biWearIns = explainBurnIn(biWear, '시간');
+const biWearIns = explainBurnIn(biWear, '?�간');
 check('explainBurnIn wearout guardrail blocks burn-in with danger risk',
-  !biWear.eligible && biWearIns.risks.some(r => r.level === 'danger' && r.title.includes('역효과'))
+  !biWear.eligible && biWearIns.risks.some(r => r.level === 'danger' && r.title.includes('??���?))
 );
 
 check('Phase 1 Burn-in UI & chart wiring intact',
-  anaViewSrc.includes("{ id: 'burnin', label: '5. 번인(Burn-in) 최적화' }") &&
+  anaViewSrc.includes("{ id: 'burnin', label: '5. 번인(Burn-in) 최적?? }") &&
   anaViewSrc.includes('ana-go-burnin') &&
   anaViewSrc.includes('optimizeBurnIn') &&
   anaViewSrc.includes('bi-tradeoff-chart') &&
@@ -719,10 +719,10 @@ for (const temp of [85, 105, 125]) {
 }
 const ddUnitRes = analyzeDestructiveDegradation(ddUnitData, {
   threshold: 70, direction: 'decreasing',
-  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  stressSpecs: [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 55 }],
   pathModel: 'linear', confidence: 0.95,
 });
-const ddUnitIns = explainDestructiveDegradation(ddUnitRes, '시간');
+const ddUnitIns = explainDestructiveDegradation(ddUnitRes, '?�간');
 check('explainDestructiveDegradation formats Arrhenius B10, CI, Ea, and 1-stage MLE note',
   ddUnitIns.headline.includes('Arrhenius') &&
   ddUnitIns.headline.includes('B10') &&
@@ -747,11 +747,11 @@ const rbdUnitRes = analyzeSystemRBD([
   { name: 'MCU', distribution: 'weibull', config: 'series', eta: 90000, beta: 1.8 },
   { name: 'Fan', distribution: 'weibull', config: 'k_of_n', n: 3, k: 2, eta: 36000, beta: 2.5 },
 ], { missionTime: 10000, targetSysR: 0.90, allocationMethod: 'arinc' });
-const rbdUnitIns = explainSystemRBD(rbdUnitRes, '시간');
+const rbdUnitIns = explainSystemRBD(rbdUnitRes, '?�간');
 const sysViewSrc = fs.readFileSync('js/ui/views/system-view.js', 'utf8');
 const mainSrc = fs.readFileSync('js/ui/main.js', 'utf8');
 check('explainSystemRBD reports R_sys, B10, bottleneck, and comma formatting',
-  rbdUnitIns.headline.includes('시스템 신뢰도') &&
+  rbdUnitIns.headline.includes('?�스???�뢰??) &&
   rbdUnitIns.headline.includes('B10') &&
   rbdUnitIns.implications.some(l => l.includes('Birnbaum')),
   rbdUnitIns.headline
@@ -778,11 +778,11 @@ check('Phase 3 System RBD tab, handoffs, charts, and CSS wired cleanly',
 const rgUnitRes = analyzeReliabilityGrowth([120, 290, 510, 820, 1250, 1800, 2480, 3260, 4190], {
   terminationType: 'time_terminated', totalTime: 5000, targetMTBF: 2000, confidence: 0.90,
 });
-const rgUnitIns = explainReliabilityGrowth(rgUnitRes, '시간');
+const rgUnitIns = explainReliabilityGrowth(rgUnitRes, '?�간');
 check('explainReliabilityGrowth reports growth status, MTBF, Laplace, CvM, and T_goal',
   rgUnitIns.headline.includes('Crow-AMSAA') &&
   rgUnitIns.implications.some(l => l.includes('Laplace')) &&
-  rgUnitIns.implications.some(l => l.includes('Cramér–von Mises')) &&
+  rgUnitIns.implications.some(l => l.includes('Cramér?�von Mises')) &&
   rgUnitIns.implications.some(l => l.includes('목표 MTBF')),
   rgUnitIns.headline
 );
@@ -809,7 +809,7 @@ check('v3.0 QA 10-item fixes: burnInWarranty reset, showGroupBar, dest stress mo
   sysViewSrc.includes('rbd-stage-count') &&
   sysViewSrc.includes('js-rbd-move') &&
   sysViewSrc.includes("status === 'unrealistic'") &&
-  sysViewSrc.includes('2열(누적 고장 시점)을 자동 인식') &&
+  sysViewSrc.includes('2???�적 고장 ?�점)???�동 ?�식') &&
   fs.readFileSync('js/ui/views/planning-view.js', 'utf8').includes("localState.ltfr.unit = 'perHour'") &&
   chartsSrc.includes('/^#[0-9a-f]{8}$/') &&
   cssSrc.includes('max-height: 460px;')
@@ -825,8 +825,8 @@ const ddNoLifeMock = {
   direction: 'decreasing',
   threshold: 60,
   confidence: 0.95,
-  stressSpecs: [{ name: '온도', type: 'reciprocal_k', useVal: 30 }],
-  stressParams: [{ name: '온도', type: 'reciprocal_k', shortLabel: 'Ea', symbol: 'Ea', unit: 'eV', value: 0.7 }],
+  stressSpecs: [{ name: '?�도', type: 'reciprocal_k', useVal: 30 }],
+  stressParams: [{ name: '?�도', type: 'reciprocal_k', shortLabel: 'Ea', symbol: 'Ea', unit: 'eV', value: 0.7 }],
   Ea: 0.7,
   beta0: 100,
   beta1Use: -0.05,
@@ -839,10 +839,10 @@ const ddNoLifeMock = {
   nObs: 24,
   bxLife: { B10: null, B50: null },
 };
-const ddNoLifeIns = explainDestructiveDegradation(ddNoLifeMock, '시간');
+const ddNoLifeIns = explainDestructiveDegradation(ddNoLifeMock, '?�간');
 check('explainDestructiveDegradation warns instead of ok badge when B10/B50 missing',
   !ddNoLifeIns.risks.some(r => r.level === 'ok') &&
-  ddNoLifeIns.risks.some(r => r.level === 'warning' && r.title.includes('임계값 도달 불가')),
+  ddNoLifeIns.risks.some(r => r.level === 'warning' && r.title.includes('?�계�??�달 불�?')),
   JSON.stringify(ddNoLifeIns.risks)
 );
 check('v3.0 final QA static checks (unit-tag removed, _skipSaveOnUnload, model-scoped stress bounds, dest-rdist, RBD FIT, sparse log ticks)',
@@ -868,10 +868,10 @@ const biUncIns = explainBurnIn({
   optimal: { tBurnIn: 50, chamberTime: 10, fieldPpm: 90000, scrapPct: 5, survival: 0.95, totalCost: 52000 },
   savings: { costPerUnit: 8000, costPct: 13.3, ppmReduction: 30000, ppmReductionPct: 25 },
   targetPpmResult: null,
-}, '시간');
+}, '?�간');
 check('explainBurnIn warns when β CI includes 1.0 and clarifies chamber-time cost basis',
-  biUncIns.risks.some(r => r.level === 'warning' && r.title.includes('통계적 불확실성')) &&
-  biUncIns.implications.some(l => l.includes('실제 챔버 가동 시간'))
+  biUncIns.risks.some(r => r.level === 'warning' && r.title.includes('?�계??불확?�성')) &&
+  biUncIns.implications.some(l => l.includes('?�제 챔버 가???�간'))
 );
 
 const ddWarnIns = explainDestructiveDegradation({
@@ -883,10 +883,10 @@ const ddWarnIns = explainDestructiveDegradation({
   pathMismatchWarning: true,
   linearR2: 0.99,
   r2: 0.91,
-}, '시간');
+}, '?�간');
 check('explainDestructiveDegradation warns on heteroscedasticity and sqrt path mismatch',
-  ddWarnIns.risks.some(r => r.title.includes('이분산 감지')) &&
-  ddWarnIns.risks.some(r => r.title.includes('경로 모델 불일치 주의'))
+  ddWarnIns.risks.some(r => r.title.includes('?�분??감�?')) &&
+  ddWarnIns.risks.some(r => r.title.includes('경로 모델 불일�?주의'))
 );
 
 const rgGrpUnit = analyzeGroupedReliabilityGrowth([
@@ -894,15 +894,15 @@ const rgGrpUnit = analyzeGroupedReliabilityGrowth([
   { start: 1000, end: 1500, failures: 2 }, { start: 1500, end: 2000, failures: 2 },
   { start: 2000, end: 2500, failures: 1 }, { start: 2500, end: 3000, failures: 1 },
 ], { targetMTBF: 2000, confidence: 0.90 });
-const rgGrpIns = explainReliabilityGrowth(rgGrpUnit, '시간');
-check('explainReliabilityGrowth cites Test-Find-Test & Pearson χ² for grouped mode',
+const rgGrpIns = explainReliabilityGrowth(rgGrpUnit, '?�간');
+check('explainReliabilityGrowth cites Test-Find-Test & Pearson ?² for grouped mode',
   rgGrpIns.implications.some(l => l.includes('Test-Find-Test')) &&
-  rgGrpIns.implications.some(l => l.includes('Pearson χ²'))
+  rgGrpIns.implications.some(l => l.includes('Pearson ?²'))
 );
 
 const rbdCcfIns = explainSystemRBD(analyzeSystemRBD([
   { name: 'PSU', distribution: 'exponential', config: 'parallel', n: 2, mttf: 50000, ccfBeta: 0.1 },
-], { missionTime: 10000, targetSysR: 0.95 }), '시간');
+], { missionTime: 10000, targetSysR: 0.95 }), '?�간');
 check('explainSystemRBD notes CCF β-factor when active',
   rbdCcfIns.risks.some(r => r.title.includes('CCF β-factor'))
 );
@@ -911,7 +911,7 @@ check('v3.0.1 static polish checks (_hasUserChanges, formula overflow-x, adaptiv
   mainSrc.includes('_hasUserChanges') &&
   cssSrc.includes('.formula-step-math') &&
   chartsSrc.includes('function makeAdaptiveLogTickCallback(') &&
-  sysViewSrc.includes("termHelp('등가 평균 FIT'") &&
+  sysViewSrc.includes("termHelp('?��? ?�균 FIT'") &&
   sysViewSrc.includes('ccfBetaPct') &&
   sysViewSrc.includes('analyzeGroupedReliabilityGrowth') &&
   fs.readFileSync('package.json', 'utf8').includes('"test":')
@@ -926,7 +926,7 @@ check('Sprint 2 static checks (@media print, tableToMatrix input extraction, ALT
   cssSrc.includes('color-scheme: dark') &&
   compSrc.includes("cell.querySelector('input, select')") &&
   accViewSrc.includes("['charts', 'fit', 'formula'].includes(localState.designPane)") &&
-  degSrc.includes("arrhenius_sqrt: 'Arrhenius (√t)'")
+  degSrc.includes("arrhenius_sqrt: 'Arrhenius (?�t)'")
 );
 
 // v3.0.5 Sprint 4 checks
@@ -955,21 +955,21 @@ const destPeckIns = explainDestructiveDegradation({
   hasCov: true,
   directionMismatch: false,
   Ea: 0.7,
-  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '습도(%)', type: 'log', useVal: 50 }],
+  stressSpecs: [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 30 }, { name: '?�도(%)', type: 'log', useVal: 50 }],
   stressParams: [
-    { name: '온도(°C)', type: 'reciprocal_k', shortLabel: 'Ea', symbol: 'Ea', value: 0.7, unit: 'eV' },
-    { name: '습도(%)', type: 'log', shortLabel: 'n', symbol: 'n', value: 2.5, unit: '' },
+    { name: '?�도(°C)', type: 'reciprocal_k', shortLabel: 'Ea', symbol: 'Ea', value: 0.7, unit: 'eV' },
+    { name: '?�도(%)', type: 'log', shortLabel: 'n', symbol: 'n', value: 2.5, unit: '' },
   ],
   bxLife: { B10: { estimate: 25000, lower: 20000, upper: 31000 }, B50: { estimate: 30000, lower: 25000, upper: 36000 } },
-}, '시간');
-check('explainDestructiveDegradation labels Peck 2-stress as Peck (온도+습도) 파괴 열화',
-  destPeckIns.headline.includes('[Peck (온도+습도) 파괴 열화]')
+}, '?�간');
+check('explainDestructiveDegradation labels Peck 2-stress as Peck (?�도+?�도) ?�괴 ?�화',
+  destPeckIns.headline.includes('[Peck (?�도+?�도) ?�괴 ?�화]')
 );
 check('termHelp attaches aria-label without duplicate native title tooltip',
-  termHelp('등가 평균 FIT', '임무시간 평균').includes('aria-label="임무시간 평균"') &&
-  !termHelp('등가 평균 FIT', '임무시간 평균').includes('title=')
+  termHelp('?��? ?�균 FIT', '?�무?�간 ?�균').includes('aria-label="?�무?�간 ?�균"') &&
+  !termHelp('?��? ?�균 FIT', '?�무?�간 ?�균').includes('title=')
 );
-check('v3.0.6 static checks (mobile touch-action/zoom-toggle, jump bar, unit-fixed, sample badge, β_ccf, 습도(%), 예제 불러오기)',
+check('v3.0.6 static checks (mobile touch-action/zoom-toggle, jump bar, unit-fixed, sample badge, β_ccf, ?�도(%), ?�제 불러?�기)',
   chartsSrc.includes('isCoarsePointer()') &&
   chartsSrc.includes('js-zoom-toggle') &&
   chartsSrc.includes('buildNarrowLogTicks(') &&
@@ -979,8 +979,8 @@ check('v3.0.6 static checks (mobile touch-action/zoom-toggle, jump bar, unit-fix
   indexHtml.includes('id="mobile-jump-bar"') &&
   indexHtml.includes('id="global-unit-fixed"') &&
   sysViewSrc.includes('β<sub>ccf</sub>') &&
-  degSrc.includes("name: '습도(%)'") &&
-  degSrc.includes('예제 불러오기')
+  degSrc.includes("name: '?�도(%)'") &&
+  degSrc.includes('?�제 불러?�기')
 );
 
 // Phase 2 (v3.1.0) Statistical Significance explainer & UI static checks
@@ -988,18 +988,18 @@ const altWarnIns = explainALT({
   distribution: 'weibull',
   beta: 2.0,
   confidence: 0.95,
-  stressParameters: [{ symbol: 'Ea', name: '온도', label: 'Ea', unit: 'eV', value: 0.7, lower: 0.5, upper: 0.9 }],
+  stressParameters: [{ symbol: 'Ea', name: '?�도', label: 'Ea', unit: 'eV', value: 0.7, lower: 0.5, upper: 0.9 }],
   dataSummary: { nFailures: 20, nCensored: 0 },
   useCondition: { bxLife: { B10: { estimate: 50000, lower: 30000, upper: 80000 } }, groupAFs: [{ af: 40 }] },
   significance: {
-    factorTests: [{ name: '습도', pValue: 0.42, significant: false }],
+    factorTests: [{ name: '?�도', pValue: 0.42, significant: false }],
     parallelism: { available: true, pValue: 0.008, suspectMechanismShift: true },
     lackOfFit: { available: true, pValue: 0.012, lackOfFitDetected: true },
   },
 });
 check('explainALT warns on non-significant factor, parallelism failure, and lack-of-fit',
-  altWarnIns.risks.some(r => r.title.includes('비유의 스트레스')) &&
-  altWarnIns.risks.some(r => r.title.includes('평행성 기각')) &&
+  altWarnIns.risks.some(r => r.title.includes('비유???�트?�스')) &&
+  altWarnIns.risks.some(r => r.title.includes('?�행??기각')) &&
   altWarnIns.risks.some(r => r.title.includes('Lack-of-Fit'))
 );
 
@@ -1007,12 +1007,12 @@ const warChiIns = explainWarranty(
   { summary: { totalUnits: 50000, totalFailures: 300, failureRatePct: 0.6 } },
   { name: 'weibull', displayName: 'Weibull 2P', params: { beta: 1.5, eta: 50 } },
   null,
-  { canApplySeasonality: true, seasonalIndices: Array(12).fill(1.0), description: '테스트', chi2Test: { available: true, stat: 25.4, df: 11, pValue: 0.008, significant: true } },
+  { canApplySeasonality: true, seasonalIndices: Array(12).fill(1.0), description: '?�스??, chi2Test: { available: true, stat: 25.4, df: 11, pValue: 0.008, significant: true } },
   { heatmapData: [], homogeneityTest: { available: true, stat: 31.2, df: 14, pValue: 0.005, significant: true } }
 );
 check('explainWarranty flags seasonality chi2 and batch homogeneity chi2 significance',
-  warChiIns.risks.some(r => r.title.includes('χ² 유의')) &&
-  warChiIns.risks.some(r => r.title.includes('이질성 유의'))
+  warChiIns.risks.some(r => r.title.includes('?² ?�의')) &&
+  warChiIns.risks.some(r => r.title.includes('?�질???�의'))
 );
 
 const abNpIns = explainGroupComparison({
@@ -1037,10 +1037,10 @@ check('explainGroupComparison includes Log-Rank p, Wilcoxon p, and P(T_B > T_A)'
 );
 
 check('Phase 2 (v3.1.0) UI static wiring checks across 5 views',
-  accViewSrc.includes('alt-significance.csv') && accViewSrc.includes('형상모수 평행성 검정') &&
+  accViewSrc.includes('alt-significance.csv') && accViewSrc.includes('?�상모수 ?�행??검??) &&
   degSrc.includes('degradation-adt-params.csv') && degSrc.includes('Breusch-Pagan') &&
   anaViewSrc.includes('AD p-value') && anaViewSrc.includes('Weibull 3P vs 2P') && anaViewSrc.includes('Log-Rank p') &&
-  warViewSrc.includes('배치 이질성') &&
+  warViewSrc.includes('배치 ?�질??) &&
   planViewSrc.includes('ab_test') && planViewSrc.includes('compareTwoProportions') && planViewSrc.includes('compareTwoPoissonRates')
 );
 
@@ -1061,7 +1061,7 @@ check('v3.2.0 P2 checks: CSV exports, Warranty badge & date modal, KPI units, 4 
   warViewSrc.includes('warranty-distribution-comparison.csv') &&
   warViewSrc.includes('warranty-sensitivity.csv') &&
   warViewSrc.includes('warranty-batch-heatmap.csv') &&
-  warViewSrc.includes('적용 분포:') &&
+  warViewSrc.includes('?�용 분포:') &&
   warViewSrc.includes('war-date-preview') &&
   warViewSrc.includes('js-fill-sample') &&
   anaViewSrc.includes('ht-invalid-cell') &&
@@ -1078,7 +1078,7 @@ check('v3.3.0 checks: Gate-First ALT UI, Minitab-style parallelism prob plot, fi
   chartsSrc.includes('drawALTProbPlot(') &&
   accViewSrc.includes('alt-gate-bar') &&
   accViewSrc.includes('alt-prob-chart') &&
-  accViewSrc.includes('1. 가속 검정 · 평행성 확률지') &&
+  accViewSrc.includes('1. 가??검??· ?�행???�률지') &&
   accViewSrc.includes('helpTooltip(') &&
   degSrc.includes('helpTooltip(') &&
   compSrc.includes('tooltip-fixed') &&
@@ -1091,7 +1091,7 @@ check('v3.4.0 checks: ALT distribution comparison (Weibull/Lognormal/Exponential
   accViewSrc.includes('compareALTDistributions') &&
   accViewSrc.includes('alt-dist-comparison.csv') &&
   accViewSrc.includes('js-alt-pick-dist') &&
-  accViewSrc.includes('자동 (최적 AICc)') &&
+  accViewSrc.includes('?�동 (최적 AICc)') &&
   accViewSrc.includes('Exponential 1P')
 );
 
@@ -1151,13 +1151,12 @@ check('v3.4.3 mobile QA checks: CSS v16, scroll shadows (table & katex), wide-ta
   JSON.stringify({ allRowHeightHits })
 );
 
-// v3.5.0 실무자 보완 1~3단계 단위 & 정적 검증
-check('v3.5.0 parser strips engineering units safely without breaking dates or F/C codes',
+// v3.5.0 ?�무??보완 1~3?�계 ?�위 & ?�적 검�?check('v3.5.0 parser strips engineering units safely without breaking dates or F/C codes',
   parseNumericCell('1,200 h') === 1200 &&
-  parseNumericCell(' 85℃ ') === 85 &&
+  parseNumericCell(' 85??') === 85 &&
   parseNumericCell('85%RH') === 85 &&
   parseNumericCell('12.5V') === 12.5 &&
-  parseNumericCell('2000 사이클') === 2000 &&
+  parseNumericCell('2000 ?�이??) === 2000 &&
   Number.isNaN(parseNumericCell('2024-01-10')) &&
   Number.isNaN(parseNumericCell('F')) &&
   Number.isNaN(parseNumericCell('C'))
@@ -1231,14 +1230,14 @@ const altLowGroups = [
 ];
 const altLowRes = fitALT(
   altLowGroups,
-  [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 55 }],
   { distribution: 'weibull', confidence: 0.95 }
 );
-const altLowIns = explainALT(altLowRes, '시간');
+const altLowIns = explainALT(altLowRes, '?�간');
 check('v3.5.0 ALT flags lowPower parallelism when group failures < 3',
   altLowRes.significance.parallelism.available &&
   altLowRes.significance.parallelism.lowPower === true &&
-  altLowIns.risks.some(r => r.title.includes('검정력 낮음'))
+  altLowIns.risks.some(r => r.title.includes('검?�력 ??��'))
 );
 
 check('v3.5.0 UI wiring: std presets, duty cycle, invert stress, estmethod, N_surv, report meta, sales lag, cycle rate note',
@@ -1248,11 +1247,11 @@ check('v3.5.0 UI wiring: std presets, duty cycle, invert stress, estmethod, N_su
   accViewSrc.includes('STD_TEST_PRESETS') &&
   accViewSrc.includes('acc-mp-duty') &&
   accViewSrc.includes('value="required_stress"') &&
-  accViewSrc.includes('검정력 낮음') &&
+  accViewSrc.includes('검?�력 ??��') &&
   anaViewSrc.includes('id="ana-estmethod"') &&
   anaViewSrc.includes('id="cond-nsurv-in"') &&
   warViewSrc.includes('id="war-lag"') &&
-  sysViewSrc.includes('연간 사용량 미지정 — AFR·FIT 생략')
+  sysViewSrc.includes('?�간 ?�용??미�?????AFR·FIT ?�략')
 );
 
 const invIns = explainAccelerationDesign(
@@ -1261,21 +1260,21 @@ const invIns = explainAccelerationDesign(
   77.65,
   reqAfRes,
   null,
-  '시간',
+  '?�간',
   invArr
 );
 check('v3.5.1 checks: required_af headline/metrics/summary table, MP stopPropagation & Arrhenius hint, Sales Lag note, report author',
-  invIns.headline.includes('필요 가속계수') &&
-  invIns.headline.includes('필요 시험 온도') &&
-  !invIns.headline.includes('까지 인정') &&
-  invIns.reportText.includes('필요 AF') &&
+  invIns.headline.includes('?�요 가?�계??) &&
+  invIns.headline.includes('?�요 ?�험 ?�도') &&
+  !invIns.headline.includes('까�? ?�정') &&
+  invIns.reportText.includes('?�요 AF') &&
   accViewSrc.includes('js-mp-toggle-wrap') &&
   accViewSrc.includes('e.stopPropagation()') &&
-  accViewSrc.includes('Arrhenius (온도)</strong> 모델에서 지원합니다.') &&
-  accViewSrc.includes('필요 AF (AF_req)') &&
-  warViewSrc.includes('보정 후 최적 분포 및 모수가 적절한지 함께 확인하세요.') &&
+  accViewSrc.includes('Arrhenius (?�도)</strong> 모델?�서 지?�합?�다.') &&
+  accViewSrc.includes('?�요 AF (AF_req)') &&
+  warViewSrc.includes('보정 ??최적 분포 �?모수가 ?�절?��? ?�께 ?�인?�세??') &&
   compSrc.includes('id="rm-author"') &&
-  compSrc.includes('작성자:')
+  compSrc.includes('?�성??')
 );
 
 check('v3.5.2 checks: Duty AF curve scaling, modal 90dvh, MP responsive row, estMethod adv header, stale isConnected guard, Duane tGoal, stepped N(t), external handoff select, CR CI disabled',
@@ -1283,24 +1282,24 @@ check('v3.5.2 checks: Duty AF curve scaling, modal 90dvh, MP responsive row, est
   cssSrc.includes('max-height: 90dvh;') &&
   cssSrc.includes('overflow-y: auto;') &&
   cssSrc.includes('.acc-mp-row') &&
-  chartsSrc.includes("seriesLabel = '가속계수 (AF)'") &&
+  chartsSrc.includes("seriesLabel = '가?�계??(AF)'") &&
   chartsSrc.includes('pointLabel = null') &&
   chartsSrc.includes('hasReachableGoal && proj.tGoal > tMax') &&
   chartsSrc.includes("stepped: 'before'") &&
   compSrc.includes('if (!root.isConnected) return;') &&
   compSrc.includes('if (e?.target && !e.target.isConnected) return;') &&
-  accViewSrc.includes('유효 가속계수 (AF_eff)') &&
+  accViewSrc.includes('?�효 가?�계??(AF_eff)') &&
   accViewSrc.includes('data-allow-negative="1" class="js-mp-t"') &&
-  accViewSrc.includes('현재 설정 AF(') &&
-  anaViewSrc.includes('— 외부 연계 / 직접 입력 —') &&
-  anaViewSrc.includes("'RRY 추정치'") &&
-  anaViewSrc.includes('MLE 기준') &&
+  accViewSrc.includes('?�재 ?�정 AF(') &&
+  anaViewSrc.includes('???��? ?�계 / 직접 ?�력 ??) &&
+  anaViewSrc.includes("'RRY 추정�?") &&
+  anaViewSrc.includes('MLE 기�?') &&
   anaViewSrc.includes('disableConfidence: isCRSys') &&
   sysViewSrc.includes('[72, 72, 78]') &&
   sysViewSrc.includes('rgStaleGuard?.clearStale()')
 );
 
-// v3.5.3 Sprint A regression checks (P0 12건 + 핵심 P1 6건)
+// v3.5.3 Sprint A regression checks (P0 12�?+ ?�심 P1 6�?
 const mdPlan = AQLStandards.getMultiDefectPlan(10, 'II', [
   { name: 'Critical', aql: 0.1 },
   { name: 'Major', aql: 6.5 },
@@ -1331,7 +1330,7 @@ for (const [temp, slope] of [[85, 0.02], [105, 0.05], [125, 0.12]]) {
 }
 const adtDupRes = analyzeADT(adtDupRows, {
   threshold: 50, direction: 'increasing',
-  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  stressSpecs: [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 55 }],
   pathModel: 'linear', bootstrapSims: 0,
 });
 check('v3.5.3 ADT splits identical raw unit IDs across stress conditions',
@@ -1391,16 +1390,16 @@ const rgContraMock = {
   statisticallySignificantGrowth: true,
   laplace: { available: true, U: -1.1, pValue: 0.27, trend: 'stable' },
 };
-const rgContraIns = explainReliabilityGrowth(rgContraMock, '시간');
+const rgContraIns = explainReliabilityGrowth(rgContraMock, '?�간');
 check('v3.5.3 explainReliabilityGrowth Laplace verdict matches laplace.pValue independently',
-  rgContraIns.implications.some(l => l.includes('Laplace 추세 미확정')),
+  rgContraIns.implications.some(l => l.includes('Laplace 추세 미확??)),
   JSON.stringify(rgContraIns.implications.filter(l => l.includes('Laplace')))
 );
 
 check('v3.5.3 static checks: A/B layout, ALT altRate null, RBD svg max-width none, text-muted, toast-banner, CSS v18, mjump targets',
   !planViewSrc.includes('split-layout') &&
   accViewSrc.includes('computeReliabilityRates(altCdfFn, unit, null)') &&
-  accViewSrc.includes("const shapeSym = result.distribution === 'lognormal' ? 'σ' : 'β';") &&
+  accViewSrc.includes("const shapeSym = result.distribution === 'lognormal' ? '?' : 'β';") &&
   cssSrc.includes('.rbd-svg-wrap svg { display: block; margin: 0 auto; max-width: none;') &&
   !cssSrc.includes('var(--text-tertiary)') &&
   cssSrc.includes('.toast-banner,') &&
@@ -1413,16 +1412,16 @@ check('v3.5.3 static checks: A/B layout, ALT altRate null, RBD svg max-width non
 );
 
 // v3.6.0 Sprint B checks: UX, mobile/tablet, tooltips, Undo-safe grids, print/PDF, Escape modals
-const lwhHtml = labelWithHelp('시료 수', '투입 수량 설명', 'sample-n');
-const htHtml = helpTooltip('도움말 본문');
-const thHtml = termHelp('AICc', '정보량 기준');
+const lwhHtml = labelWithHelp('?�료 ??, '?�입 ?�량 ?�명', 'sample-n');
+const htHtml = helpTooltip('?��?�?본문');
+const thHtml = termHelp('AICc', '?�보??기�?');
 check('v3.6.0 tooltips remove tabindex=0 double-focus while adding mini ? button and preserving title',
   !lwhHtml.includes('tabindex="0"') &&
   !htHtml.includes('tabindex="0"') &&
   !thHtml.includes('tabindex="0"') &&
   lwhHtml.includes('help-btn-mini') &&
   htHtml.includes('tabindex="-1"') &&
-  thHtml.includes('aria-label="정보량 기준"') &&
+  thHtml.includes('aria-label="?�보??기�?"') &&
   !thHtml.includes('title=')
 );
 
@@ -1492,7 +1491,7 @@ check('v3.7.0 fitALT returns standardized residuals and predictALTCondition matc
 
 const ddCmpRows = compareDestructiveModels(ddUnitData, {
   threshold: 70, direction: 'decreasing',
-  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  stressSpecs: [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 55 }],
   pathModel: 'linear', responseDist: 'normal', confidence: 0.95,
 });
 check('v3.7.0 compareDestructiveModels ranks 4 path models with single best flag',
@@ -1545,13 +1544,13 @@ check('v3.7.0 Sprint C UI static wiring intact',
   degSrc.includes('js-dest-pick-path') &&
   anaViewSrc.includes('parallelismLRT') &&
   anaViewSrc.includes('computeInfluenceB10') &&
-  warViewSrc.includes('안전재고 버퍼') &&
-  warViewSrc.includes('기출하(건)') &&
+  warViewSrc.includes('?�전?�고 버퍼') &&
+  warViewSrc.includes('기출??�?') &&
   chartsSrc.includes('drawResidualPlot') &&
-  chartsSrc.includes('기출하 확정분')
+  chartsSrc.includes('기출???�정�?)
 );
 
-// v3.7.1 (B안) checks: #calc-sided-sel disabled, 4-in-1 probability plot, AQL AOQ/AOQL
+// v3.7.1 (B?? checks: #calc-sided-sel disabled, 4-in-1 probability plot, AQL AOQ/AOQL
 const fourItemsCheck = buildFourInOneProbPlots(outBase);
 check('v3.7.1 buildFourInOneProbPlots returns 4 distributions with valid probPlot coords',
   fourItemsCheck.length === 4 &&
@@ -1580,14 +1579,14 @@ check('v3.7.1 UI static wiring: calc-sided-sel disabled, 4-in-1 toggle, AQL AOQ 
 // v3.8.0 checks: Phase 1 (mobile slider + unit sync), Phase 2 (6 minor fixes), Phase 3 (top 4 upgrades)
 const ltfrInsV38 = explainSamplePlan('ltfr', { targetFR: 0.001, frUnit: 'perHour', testTime: 2303, confidence: 0.9 }, { n: 10, totalTime: 23030, mtbf: 1000 });
 check('v3.8.0 Phase 3 translation helpers return human-readable Korean summaries',
-  formatLifeTranslation(17520, '시간').includes('연속 2.0년') &&
-  formatLifeTranslation(17520, '시간').includes('8h 기준 6.0년') &&
-  formatAFTranslation(60, false).includes('실사용 2.0개월') &&
+  formatLifeTranslation(17520, '?�간').includes('?�속 2.0??) &&
+  formatLifeTranslation(17520, '?�간').includes('8h 기�? 6.0??) &&
+  formatAFTranslation(60, false).includes('?�사??2.0개월') &&
   formatAFTranslation(50, true) === '' &&
-  formatFITTranslation(0.5).includes('약 5.0대')
+  formatFITTranslation(0.5).includes('??5.0?�')
 );
-check('v3.8.0 Phase 2 LTFR wording uses 대·시간 instead of unit·h',
-  ltfrInsV38.headline.includes('대·시간') &&
+check('v3.8.0 Phase 2 LTFR wording uses ?�·?�간 instead of unit·h',
+  ltfrInsV38.headline.includes('?�·?�간') &&
   !ltfrInsV38.headline.includes('unit·h')
 );
 check('v3.8.0 static wiring: Phase 1, 2, 3 complete across CSS/JS views',
@@ -1603,16 +1602,16 @@ check('v3.8.0 static wiring: Phase 1, 2, 3 complete across CSS/JS views',
   accViewSrc.includes('id="acc-adv-conf"') &&
   accViewSrc.includes('id="alt-health-bar"') &&
   accViewSrc.includes('id="acc-handoff-src"') &&
-  mainSrc.includes('단위 라벨만 변경되며 입력 수치는 자동 환산되지 않습니다') &&
+  mainSrc.includes('?�위 ?�벨�?변경되�??�력 ?�치???�동 ?�산?��? ?�습?�다') &&
   mainSrc.includes("addEventListener('rea:stale'") &&
-  mainSrc.includes('↻ 재계산 & 결과') &&
+  mainSrc.includes('???�계??& 결과') &&
   compSrc.includes("new CustomEvent('rea:stale'") &&
   chartsSrc.includes('chart-zoom-active') &&
   sysViewSrc.includes('0~50%') &&
   degSrc.includes('data-allow-negative="1"') &&
   anaViewSrc.includes('id="ana-health-bar"') &&
   anaViewSrc.includes('id="ana-switch-lr"') &&
-  anaViewSrc.includes('표준 MLE 기준입니다.') &&
+  anaViewSrc.includes('?��? MLE 기�??�니??') &&
   planViewSrc.includes('<span><strong>')
 );
 
@@ -1664,9 +1663,9 @@ check('v3.8.1 all flex .info-box banners wrap inline <strong>/text in a single b
 );
 
 // v3.8.2 full QA 32-item regression checks
-const msHtml = renderMetricStrip([{ label: 'B10', value: '120 h', sub: '[40 ~ 300]', sub2: '연속 5.0일' }]);
+const msHtml = renderMetricStrip([{ label: 'B10', value: '120 h', sub: '[40 ~ 300]', sub2: '?�속 5.0?? }]);
 check('v3.8.2 renderMetricStrip supports escaped sub2 without raw HTML in analysis B10 KPI',
-  msHtml.includes('연속 5.0일') &&
+  msHtml.includes('?�속 5.0??) &&
   (msHtml.match(/class="metric-sub"/g) || []).length === 2 &&
   !anaViewSrc.includes('<br><span class="muted-text">${escHtml(b10Trans)}')
 );
@@ -1701,14 +1700,14 @@ const invMetIns = explainAccelerationDesign(
   12,
   { goal: 'required_af', n: 10, testTime: 500, requiredAF: 2.0, requiredEqUseTime: 10000 },
   null,
-  '사이클',
+  '?�이??,
   invNLMet
 );
 check('v3.8.2 invertRequiredStress handles Eyring non-thermal drag and NL alreadyMet cleanly',
   !invEyrNeg.alreadyMet && Math.abs(computeAF('eyring', { ea: 0.7, tUse: 55, tStress: invEyrNeg.requiredValue, b: 1.2, sUse: 1.5, sStress: 1.0 }) - 50) < 1e-4 &&
   invNLMet.alreadyMet === true &&
-  !invMetIns.headline.includes('≤ 1') &&
-  invMetIns.reportText.includes('추가 가속 불필요 (고정 조건 충족)'),
+  !invMetIns.headline.includes('??1') &&
+  invMetIns.reportText.includes('추�? 가??불필??(고정 조건 충족)'),
   JSON.stringify({ invEyrNeg, invNLMet })
 );
 
@@ -1726,7 +1725,7 @@ check('v3.8.2 customCalculate CI matches summary MLE-based CI under unbiased_mle
 const rg50 = analyzeReliabilityGrowth([10, 25, 50, 90, 140], { totalTime: 200, confidence: 0.5 });
 const dd50 = analyzeDestructiveDegradation(ddUnitData, {
   threshold: 70, direction: 'decreasing',
-  stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 55 }],
+  stressSpecs: [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 55 }],
   pathModel: 'linear', responseDist: 'normal', confidence: 0.5,
 });
 check('v3.8.2 confidence 50% boundary accepted by reliability-growth and destructive degradation',
@@ -1750,7 +1749,7 @@ check('v3.8.2 static wiring: CSS v22, form-row/group/compact-toolbar, mp-row ord
   planViewSrc.includes("body.querySelector('#ltfr-time-unit')") &&
   (planViewSrc.match(/bindCommonInteractions\(body\);/g) || []).length >= 6 &&
   warViewSrc.includes('let lastFittedConf =') &&
-  warViewSrc.includes('평균+3σ') &&
+  warViewSrc.includes('?�균+3?') &&
   sysViewSrc.includes('rgStaleGuard?.clearStale();') &&
   sysViewSrc.includes('rbdStaleGuard?.clearStale();') &&
   sysViewSrc.includes('step="0.1"')
@@ -1833,7 +1832,7 @@ check('v3.8.5 UI wiring: recovery skipSave, WeakMap stale snapshot, confBar stop
   anaViewSrc.includes('activeGroupName = null') &&
   warViewSrc.includes('localState.warrantyMonths = prevWM;') &&
   warViewSrc.includes('const seasonChk = body.querySelector(\'#fc-use-season\');') &&
-  degSrc.includes('${res.distributionFit.comparison.length}개 분포') &&
+  degSrc.includes('${res.distributionFit.comparison.length}�?분포') &&
   degSrc.includes('const nonEmptyCur =') &&
   /css\/main\.css\?v=\d+/.test(indexHtml) &&
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
@@ -1934,8 +1933,8 @@ const invDropIns = explainLifeAnalysis({
   comparison: [{ dist: 'weibull', aic_c: 100 }],
 });
 check('v3.8.8 explainLifeAnalysis replaces data-quality-ok badge when invalid rows were dropped',
-  !invDropIns.risks.some(r => r.title === '데이터 품질 양호') &&
-  invDropIns.risks.some(r => r.level === 'warning' && r.title.includes('입력 오류 2행 자동 제외됨')),
+  !invDropIns.risks.some(r => r.title === '?�이???�질 ?�호') &&
+  invDropIns.risks.some(r => r.level === 'warning' && r.title.includes('?�력 ?�류 2???�동 ?�외??)),
   JSON.stringify(invDropIns.risks)
 );
 
@@ -1960,15 +1959,14 @@ check('v3.8.8 guide workbench, input padding, and cache-bust v26/v388 wired clea
 check('v3.8.9 guide decluttered: no glossary drawer, no duplicate 6-card grid, integrated quickLinks & inputType handoff',
   !guideSrc.includes('glossary-drawer') &&
   !guideSrc.includes('guide-grid') &&
-  !guideSrc.includes('3초 안에') &&
+  !guideSrc.includes('3�??�에') &&
   guideSrc.includes('guide-rx-links') &&
   anaViewSrc.includes('payload?.inputType && INPUT_TYPES[payload.inputType]') &&
   /css\/main\.css\?v=\d+/.test(indexHtml) &&
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
 );
 
-// v3.9.0 UX·차트 가시성·조작성 21건 통합 가드레일
-const advisorSrcV390 = fs.readFileSync('js/insights/advisor.js', 'utf8');
+// v3.9.0 UX·차트 가?�성·조작??21�??�합 가?�레??const advisorSrcV390 = fs.readFileSync('js/insights/advisor.js', 'utf8');
 const degGeneralSlice = degSrc.slice(degSrc.indexOf('function renderGeneral('), degSrc.indexOf('function renderADT('));
 check('v3.9.0 UX/chart/CSS guardrails across all modules (incl. renderGeneral confidence fix)',
   !degGeneralSlice.includes('adtConfidence') &&
@@ -1998,14 +1996,14 @@ check('v3.9.0 UX/chart/CSS guardrails across all modules (incl. renderGeneral co
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
 );
 
-// v3.9.1 첫 화면 판독 기준 제거 및 시료수·가속시험 2카드 퀵 계산기 개편
-check('v3.9.1 guide removes cheat-sheet & FIT↔MTBF, adds 2-card sample/acceleration quick calculators & handoffs',
-  !guideSrc.includes('판독 기준') &&
-  !guideSrc.includes('FIT↔MTBF') &&
+// v3.9.1 �??�면 ?�독 기�? ?�거 �??�료?�·�??�시??2카드 ??계산�?개편
+check('v3.9.1 guide removes cheat-sheet & FIT?�MTBF, adds 2-card sample/acceleration quick calculators & handoffs',
+  !guideSrc.includes('?�독 기�?') &&
+  !guideSrc.includes('FIT?�MTBF') &&
   !guideSrc.includes('guide-cheat-body') &&
   !guideSrc.includes('EA_BENCHMARKS') &&
-  guideSrc.includes('시료수 퀵 계산기') &&
-  guideSrc.includes('가속 시험 퀵 계산기') &&
+  guideSrc.includes('?�료????계산�?) &&
+  guideSrc.includes('가???�험 ??계산�?) &&
   guideSrc.includes('calculateWeibullBxSampleSize') &&
   guideSrc.includes('data-stab="sr"') &&
   guideSrc.includes('data-stab="wbx"') &&
@@ -2018,7 +2016,7 @@ check('v3.9.1 guide removes cheat-sheet & FIT↔MTBF, adds 2-card sample/acceler
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
 );
 
-// v3.9.2 첫 화면 가속 퀵 계산기에 시험시간·시료수·보증수명 산출(c=0) 통합
+// v3.9.2 �??�면 가????계산기에 ?�험?�간·?�료?�·보증수�??�출(c=0) ?�합
 check('v3.9.2 guide acceleration quick calc integrates designTest (test_time/sample_size/life, c=0) & full handoff',
   guideSrc.includes('designTest') &&
   guideSrc.includes('data-agoal="test_time"') &&
@@ -2032,7 +2030,7 @@ check('v3.9.2 guide acceleration quick calc integrates designTest (test_time/sam
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
 );
 
-// v3.9.3 수식·차트 정밀 감사 P1 10건 회귀 잠금
+// v3.9.3 ?�식·차트 ?��? 감사 P1 10�??��? ?�금
 import { computeADPValue, computeNonParametricGroupTests } from '../js/core/inference.js';
 import { evalCDF as warEvalCDF } from '../js/engines/warranty.js';
 import { analyzeADT as analyzeADTV393 } from '../js/engines/degradation.js';
@@ -2079,13 +2077,13 @@ const adtExpCheck = analyzeADTV393([
   { id: 'U9', stress: 125, stresses: [125], time: 0, value: 0 },
   { id: 'U9', stress: 125, stresses: [125], time: 100, value: 2.2 },
   { id: 'U9', stress: 125, stresses: [125], time: 200, value: 4.6 },
-], { threshold: 20, direction: 'increasing', stressSpecs: [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }], pathModel: 'linear', lifetimeDist: 'exponential', confidence: 0.95, bootstrapSims: 200 });
+], { threshold: 20, direction: 'increasing', stressSpecs: [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 25 }], pathModel: 'linear', lifetimeDist: 'exponential', confidence: 0.95, bootstrapSims: 200 });
 const adtExpB10 = adtExpCheck.distributionFit?.bxLife?.B10?.estimate;
 const altSevCheck = fitALTV393([
   { stressValues: [85], failures: [1000, 1200, 1400], censored: [] },
   { stressValues: [105], failures: [400, 500, 600], censored: [] },
   { stressValues: [125], failures: [150, 180, 220], censored: [] },
-], [{ name: '온도(°C)', type: 'reciprocal_k', useVal: 25 }], { distribution: 'weibull' });
+], [{ name: '?�도(°C)', type: 'reciprocal_k', useVal: 25 }], { distribution: 'weibull' });
 
 check('v3.9.3 P1 math/chart audit locks: stepped=before, R_LCB/R_sys B10=90%, Log-Rank blocks interval, Exp AD Table 4.11 monotonic, Warranty Normal truncates consistently, ADT bootstrap matches lifetimeDist, ALT SEV bounds & °C tooltip, Z1.4 Re-1, SR dynamic OC',
   !chartsSrc.includes("stepped: 'after'") &&
@@ -2107,7 +2105,7 @@ check('v3.9.3 P1 math/chart audit locks: stepped=before, R_LCB/R_sys B10=90%, Lo
   JSON.stringify({ expAdAt05, expAdLow: expAdLow.pValue, expAdHi: expAdHi.pValue, npMixed, wB10: wDoaNormal?.b10, adtExpB10, adtBoot: adtExpCheck.bootstrapB10CI, altBounds: altSevCheck.residuals?.bounds })
 );
 
-// v3.9.4 수식·차트 정밀 감사 P2 11건 + P3 11건 회귀 잠금
+// v3.9.4 ?�식·차트 ?��? 감사 P2 11�?+ P3 11�??��? ?�금
 import { regularizedGammaP as regGammaPV394 } from '../js/core/special-math.js';
 import { calculateSuccessRun as calcSRV394 } from '../js/engines/sample-planning.js';
 import { generateAFvsStress as genAFV394 } from '../js/engines/acceleration.js';
@@ -2144,8 +2142,8 @@ check('v3.9.4 P2+P3 math/chart audit locks: Gamma 50k, SR float ceil, AOQ dynami
   (rgFail5.achievedMTBFCI[1] / rgFail5.achievedMTBF) > 4.5 &&
   chartsSrc.includes('...(isExp ? { min: 0 } : {})') &&
   chartsSrc.includes('y: { min: isExp ? 0 : -10') &&
-  chartsSrc.includes("!t.includes('개별 σ')") &&
-  chartsSrc.includes('중앙값 exp(μ)') &&
+  chartsSrc.includes("!t.includes('개별 ?')") &&
+  chartsSrc.includes('중앙�?exp(μ)') &&
   !degAdtSlice.includes('localState.confidence') &&
   sysViewSrc.includes('800구간') &&
   guideSrc.includes('accAdvOpen: true') &&
@@ -2153,7 +2151,7 @@ check('v3.9.4 P2+P3 math/chart audit locks: Gamma 50k, SR float ceil, AOQ dynami
   JSON.stringify({ gamma50k, srExact2, aoqMaxP: aoqBig.curve[aoqBig.curve.length - 1].p, pwr: abTwoSided.observedPower, afNegEnd: afNeg[afNeg.length - 1]?.stress, degEst: degSmallT.summary.nLifetimesEstimated, rryBeta: rryW1.params.beta, cvm2: getCvMV394(2, 0.10), rgMultHi: rgFail5.achievedMTBFCI[1] / rgFail5.achievedMTBF })
 );
 
-// v3.9.6 첫 화면 가이드 시각 보강(안 1+2+3) & 다크 테마 Slate Blue 개편(1안) 회귀 잠금
+// v3.9.6 �??�면 가?�드 ?�각 보강(??1+2+3) & ?�크 ?�마 Slate Blue 개편(1?? ?��? ?�금
 const allChoiceIdsV396 = DECISION_STEPS.flatMap(s => s.choices.map(c => c.id));
 const guideIconsBlock = guideSrc.slice(guideSrc.indexOf('const CHOICE_ICONS ='), guideSrc.indexOf('const CHOICE_PREVIEWS ='));
 const guidePreviewsBlock = guideSrc.slice(guideSrc.indexOf('const CHOICE_PREVIEWS ='), guideSrc.indexOf('function renderChoiceBtnHtml'));
@@ -2173,7 +2171,7 @@ check('v3.9.6 guide hero visual polish (mini SVG previews, step flow, line icons
   cssSrc.includes('#60a5fa') &&
   chartsSrc.includes('#60a5fa') &&
   indexHtml.includes('css/main.css?v=29') &&
-  indexHtml.includes('js/ui/main.js?v=396')
+  indexHtml.includes('js/ui/main.js?v=397')
 );
 
 console.log('\n==========================================');
