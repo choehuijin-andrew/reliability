@@ -207,6 +207,7 @@ export const DECISION_STEPS = [
           { label: '무고장 (R, C)', subTab: 'success_run' },
           { label: 'LTPD', subTab: 'ltpd' },
           { label: 'LTFR / FIT', subTab: 'ltfr' },
+          { label: 'A/B 유의성 검정', subTab: 'ab_test' },
         ],
       },
       {
@@ -281,6 +282,9 @@ export const DECISION_STEPS = [
         why: '설계·공정 변경 전후의 수명 차이를 LRT, B10 배수 CI, Contour로 비교합니다.',
         need: '그룹명(A, B…)이 포함된 고장/중단 데이터',
         output: '확률지 오버레이 · LRT p-value · Contour 비교',
+        quickLinks: [
+          { label: '단순 불량률/MTBF A/B 검정', tab: 'planning', subTab: 'ab_test' },
+        ],
       },
       {
         id: 'alt_mle',

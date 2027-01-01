@@ -965,8 +965,9 @@ const destPeckIns = explainDestructiveDegradation({
 check('explainDestructiveDegradation labels Peck 2-stress as Peck (온도+습도) 파괴 열화',
   destPeckIns.headline.includes('[Peck (온도+습도) 파괴 열화]')
 );
-check('termHelp attaches native title tooltip attribute',
-  termHelp('등가 평균 FIT', '임무시간 평균').includes('title="임무시간 평균"')
+check('termHelp attaches aria-label without duplicate native title tooltip',
+  termHelp('등가 평균 FIT', '임무시간 평균').includes('aria-label="임무시간 평균"') &&
+  !termHelp('등가 평균 FIT', '임무시간 평균').includes('title=')
 );
 check('v3.0.6 static checks (mobile touch-action/zoom-toggle, jump bar, unit-fixed, sample badge, β_ccf, 습도(%), 예제 불러오기)',
   chartsSrc.includes('isCoarsePointer()') &&
@@ -1421,7 +1422,8 @@ check('v3.6.0 tooltips remove tabindex=0 double-focus while adding mini ? button
   !thHtml.includes('tabindex="0"') &&
   lwhHtml.includes('help-btn-mini') &&
   htHtml.includes('tabindex="-1"') &&
-  thHtml.includes('title="정보량 기준"')
+  thHtml.includes('aria-label="정보량 기준"') &&
+  !thHtml.includes('title=')
 );
 
 check('v3.6.0 print/PDF, reportMeta session persistence, confirm reset modal, and PNG white export',
@@ -1961,8 +1963,39 @@ check('v3.8.9 guide decluttered: no glossary drawer, no duplicate 6-card grid, i
   !guideSrc.includes('3초 안에') &&
   guideSrc.includes('guide-rx-links') &&
   anaViewSrc.includes('payload?.inputType && INPUT_TYPES[payload.inputType]') &&
-  indexHtml.includes('css/main.css?v=27') &&
-  indexHtml.includes('js/ui/main.js?v=389')
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+// v3.9.0 UX·차트 가시성·조작성 21건 통합 가드레일
+const advisorSrcV390 = fs.readFileSync('js/insights/advisor.js', 'utf8');
+const degGeneralSlice = degSrc.slice(degSrc.indexOf('function renderGeneral('), degSrc.indexOf('function renderADT('));
+check('v3.9.0 UX/chart/CSS guardrails across all modules (incl. renderGeneral confidence fix)',
+  !degGeneralSlice.includes('adtConfidence') &&
+  degGeneralSlice.includes('localState.confidence / 100') &&
+  chartsSrc.includes('isZoomedOrPanned') &&
+  chartsSrc.includes('zoomScale(') &&
+  chartsSrc.includes('ctx.raw?.label') &&
+  chartsSrc.includes('legend.labels') &&
+  chartsSrc.includes('prevPalette') &&
+  compSrc.includes("classList.add('unit-sm')") &&
+  compSrc.includes('topSafe') &&
+  cssSrc.includes('scroll-padding-top') &&
+  cssSrc.includes('.input-with-unit.unit-sm input') &&
+  cssSrc.includes('.alt-gate-val') &&
+  cssSrc.includes('.aql-full-table td:nth-child(2)') &&
+  cssSrc.includes('.war-sticky-first') &&
+  mainSrc.includes("hash !== '#guide'") &&
+  advisorSrcV390.includes('ab_test') &&
+  warViewSrc.includes('fcPane') &&
+  warViewSrc.includes('fixedColumnsStart: 1') &&
+  warViewSrc.includes('class="war-sticky-first"') &&
+  accViewSrc.includes('altPane') &&
+  accViewSrc.includes('touchVerticalCancel') &&
+  anaViewSrc.includes('js-ctx-reanalyze') &&
+  sysViewSrc.includes('rg-clear-sheet') &&
+  indexHtml.includes('css/main.css?v=28') &&
+  indexHtml.includes('js/ui/main.js?v=390')
 );
 
 console.log('\n==========================================');

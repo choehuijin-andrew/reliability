@@ -225,30 +225,42 @@ function themePalette() {
 
 function baseOptions(xTitle, yTitle, extra = {}) {
   const p = themePalette();
+  const baseLegend = { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } } };
+  const baseTooltip = {
+    backgroundColor: p.isBlack ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.95)',
+    titleColor: p.isBlack ? '#f8fafc' : '#0f172a',
+    bodyColor: p.isBlack ? '#e2e8f0' : '#334155',
+    borderColor: p.grid,
+    borderWidth: 1,
+  };
+  const baseZoom = isCoarsePointer()
+    ? {
+        pan: { enabled: false, mode: 'xy' },
+        zoom: { wheel: { enabled: false }, pinch: { enabled: false }, mode: 'xy' },
+      }
+    : {
+        pan: { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
+        zoom: { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
+      };
+  const exPlugins = extra.plugins || {};
   return {
     responsive: true,
     maintainAspectRatio: false,
     animation: false,
     interaction: { mode: 'nearest', intersect: false },
     plugins: {
-      legend: { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } } },
-      tooltip: {
-        backgroundColor: p.isBlack ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.95)',
-        titleColor: p.isBlack ? '#f8fafc' : '#0f172a',
-        bodyColor: p.isBlack ? '#e2e8f0' : '#334155',
-        borderColor: p.grid,
-        borderWidth: 1,
+      ...exPlugins,
+      legend: {
+        ...baseLegend,
+        ...(exPlugins.legend || {}),
+        labels: { ...baseLegend.labels, ...(exPlugins.legend?.labels || {}) },
       },
-      zoom: isCoarsePointer()
-        ? {
-            pan: { enabled: false, mode: 'xy' },
-            zoom: { wheel: { enabled: false }, pinch: { enabled: false }, mode: 'xy' },
-          }
-        : {
-            pan: { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
-            zoom: { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
-          },
-      ...(extra.plugins || {}),
+      tooltip: {
+        ...baseTooltip,
+        ...(exPlugins.tooltip || {}),
+        callbacks: { ...(exPlugins.tooltip?.callbacks || {}) },
+      },
+      zoom: { ...baseZoom, ...(exPlugins.zoom || {}) },
     },
     scales: {
       x: {
@@ -322,10 +334,32 @@ function attachChartToolbar(canvas, canvasId) {
         z.zoom = { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' };
       }
       // chartjs-plugin-zoom은 Hammer 인식기를 최초 생성 시 1회만 등록하므로 재생성해야 핀치/터치 팬이 실제 동작함
+      // 재생성 직전 줌/팬 범위 및 숨겨진 범례 상태를 스냅샷으로 보존 후 복원
       if (targetCanvas && typeof window.Chart !== 'undefined') {
+        const savedBounds = {};
+        const isZoomed = Boolean(chart?.isZoomedOrPanned?.());
+        if (isZoomed && chart?.scales) {
+          for (const [k, sc] of Object.entries(chart.scales)) {
+            if (sc && Number.isFinite(sc.min) && Number.isFinite(sc.max) && sc.max > sc.min) {
+              savedBounds[k] = { min: sc.min, max: sc.max };
+            }
+          }
+        }
+        const visList = Array.isArray(chart?.data?.datasets)
+          ? chart.data.datasets.map((_, i) => chart.isDatasetVisible(i))
+          : null;
         if (chart) chart.destroy();
         const nextChart = new window.Chart(targetCanvas, cfg);
         _charts.set(canvasId, nextChart);
+        if (visList) {
+          visList.forEach((vis, i) => { if (!vis) nextChart.setDatasetVisibility(i, false); });
+        }
+        if (Object.keys(savedBounds).length > 0 && typeof nextChart.zoomScale === 'function') {
+          for (const [k, b] of Object.entries(savedBounds)) {
+            try { nextChart.zoomScale(k, b, 'none'); } catch { /* 무시 */ }
+          }
+        }
+        try { nextChart.update('none'); } catch { /* 무시 */ }
         syncZoomToggleUI(targetCanvas, canvasId, next);
       }
     } else if (chart?.options?.plugins?.zoom) {
@@ -350,18 +384,24 @@ export const Charts = {
     const p = themePalette();
     const whiteSeries = ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
     const blackSeries = ['#38bdf8', '#4ade80', '#f87171', '#fbbf24', '#c084fc', '#2dd4bf', '#f472b6', '#fb923c'];
+    const whiteExtras = ['#16a34a', '#d97706', '#7c3aed', '#64748b', '#4338ca'];
+    const blackExtras = ['#22c55e', '#f59e0b', '#a78bfa', '#94a3b8', '#818cf8'];
     const prevPalette = p.isBlack ? whiteSeries : blackSeries;
     const nextPalette = p.isBlack ? blackSeries : whiteSeries;
+    const prevExtras = p.isBlack ? whiteExtras : blackExtras;
+    const nextExtras = p.isBlack ? blackExtras : whiteExtras;
     const prevAccent = p.isBlack ? '#1e3a8a' : '#66fcf1';
     const prevAccentBg = p.isBlack ? 'rgba(30,58,138,0.12)' : 'rgba(102,252,241,0.14)';
     const swapColor = (val) => {
       if (typeof val !== 'string') return val;
       const lower = val.toLowerCase();
+      const idx = prevPalette.indexOf(lower);
+      if (idx !== -1) return nextPalette[idx];
       if (lower === prevAccent) return p.accent;
       if (lower === prevAccentBg.toLowerCase()) return p.accentBg;
       if (lower === (p.isBlack ? '#1e293b' : '#e2e8f0')) return p.isBlack ? '#e2e8f0' : '#1e293b';
-      const idx = prevPalette.indexOf(lower);
-      if (idx !== -1) return nextPalette[idx];
+      const exIdx = prevExtras.indexOf(lower);
+      if (exIdx !== -1) return nextExtras[exIdx];
       // 8자리 hex+alpha (#rrggbbaa) 앞 6자리 스왑 지원
       if (/^#[0-9a-f]{8}$/.test(lower)) {
         const base6 = lower.slice(0, 7);
@@ -369,6 +409,8 @@ export const Charts = {
         const ai = prevPalette.indexOf(base6);
         if (ai !== -1) return `${nextPalette[ai]}${alpha2}`;
         if (base6 === prevAccent) return `${p.accent}${alpha2}`;
+        const aei = prevExtras.indexOf(base6);
+        if (aei !== -1) return `${nextExtras[aei]}${alpha2}`;
       }
       return val;
     };
@@ -853,21 +895,21 @@ export const Charts = {
     const lifeExtra = {
       xScale: xScaleCfg,
       yScale: yScaleCfg,
-    };
-    if (clippedUpper && yCap !== null) {
-      lifeExtra.plugins = {
+      plugins: {
         tooltip: {
           callbacks: {
             label: (ctx) => {
               if (ctx.raw && ctx.raw._clipped) {
                 return `${ctx.dataset.label}: ${fmtClippedRawVal(ctx.raw._rawY)} (Y축 상한 ${fmtClippedRawVal(yCap)}에서 표시 제한)`;
               }
-              return `${ctx.dataset.label}: ${fmtClippedRawVal(ctx.parsed.y)}`;
+              const val = ctx.parsed.y;
+              if (yAsPercent) return `${ctx.dataset.label}: ${Number.isFinite(val) ? val.toFixed(2) : '—'}%`;
+              return `${ctx.dataset.label}: ${fmtClippedRawVal(val)}`;
             },
           },
         },
-      };
-    }
+      },
+    };
 
     this.createOrUpdate(canvasId, {
       type: 'line',
@@ -1217,21 +1259,26 @@ export const Charts = {
         },
       },
       yScale: yAsPercent ? { min: 0, max: 100 } : (clippedUpper && yCap !== null ? { min: 0, max: yCap } : { beginAtZero: true }),
-    };
-    if (clippedUpper && yCap !== null) {
-      mgExtra.plugins = {
+      plugins: {
+        legend: {
+          labels: {
+            filter: (item) => !String(item.text || '').includes('하한 CI'),
+          },
+        },
         tooltip: {
           callbacks: {
             label: (ctx) => {
               if (ctx.raw && ctx.raw._clipped) {
                 return `${ctx.dataset.label}: ${fmtClippedRawVal(ctx.raw._rawY)} (Y축 상한 ${fmtClippedRawVal(yCap)}에서 표시 제한)`;
               }
-              return `${ctx.dataset.label}: ${fmtClippedRawVal(ctx.parsed.y)}`;
+              const val = ctx.parsed.y;
+              if (yAsPercent) return `${ctx.dataset.label}: ${Number.isFinite(val) ? val.toFixed(2) : '—'}%`;
+              return `${ctx.dataset.label}: ${fmtClippedRawVal(val)}`;
             },
           },
         },
-      };
-    }
+      },
+    };
     this.createOrUpdate(canvasId, {
       type: 'line',
       data: { datasets },
@@ -1522,7 +1569,23 @@ export const Charts = {
     this.createOrUpdate(canvasId, {
       type: 'scatter',
       data: { datasets },
-      options: baseOptions(xLabel, `ln(수명, ${unit})`),
+      options: baseOptions(xLabel, `ln(수명, ${unit})`, {
+        plugins: {
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const xv = ctx.parsed.x;
+                const yv = ctx.parsed.y;
+                const lifeReal = Math.exp(yv);
+                const xReal = String(xLabel || '').includes('1000/T')
+                  ? `${(1000 / xv - 273.15).toFixed(1)}°C`
+                  : `${xv.toFixed(3)}`;
+                return `${ctx.dataset.label}: ${xReal} · 수명 ${fmtNiceLogVal(lifeReal)}${unit === '시간' ? 'h' : unit}`;
+              },
+            },
+          },
+        },
+      }),
     });
   },
 
@@ -1684,7 +1747,17 @@ export const Charts = {
     });
     baseOpts.plugins.legend = {
       ...baseOpts.plugins.legend,
-      labels: { ...baseOpts.plugins.legend.labels, font: { size: 10.5 }, boxWidth: 14, usePointStyle: false },
+      labels: {
+        ...baseOpts.plugins.legend.labels,
+        font: { size: 10.5 },
+        boxWidth: 12,
+        padding: 6,
+        usePointStyle: false,
+        filter: (item) => {
+          const t = String(item.text || '');
+          return !t.includes('관측점') && !t.includes('개별 β');
+        },
+      },
     };
     baseOpts.plugins.tooltip = {
       ...baseOpts.plugins.tooltip,
@@ -1800,6 +1873,20 @@ export const Charts = {
       options: baseOptions('예측 월', cfg.title, {
         xScale: { type: 'category' },
         yScale: autoZoomY ? { beginAtZero: false, grace: '10%' } : { beginAtZero: true },
+        plugins: {
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const v = ctx.parsed.y;
+                const isCost = mode === 'cost' || mode === 'cumCost';
+                const valStr = isCost
+                  ? `${Math.round(v).toLocaleString('ko-KR')}원`
+                  : `${Number(v.toFixed(2)).toLocaleString('ko-KR')}건`;
+                return `${ctx.dataset.label}: ${valStr}`;
+              },
+            },
+          },
+        },
       }),
     });
   },
@@ -1887,7 +1974,20 @@ export const Charts = {
     this.createOrUpdate(canvasId, {
       type: 'scatter',
       data: { datasets },
-      options: baseOptions(formatTimeAxis(unit), '측정 열화량'),
+      options: baseOptions(formatTimeAxis(unit), '측정 열화량', {
+        plugins: {
+          legend: {
+            labels: {
+              filter: (item) => {
+                const t = String(item.text || '');
+                if (t.includes('임계값')) return true;
+                if (units.length > 8) return false;
+                return !t.includes(' 적합');
+              },
+            },
+          },
+        },
+      }),
     });
   },
 
@@ -2080,7 +2180,22 @@ export const Charts = {
           },
         ],
       },
-      options: baseOptions(xLabel, 'ln(|열화 속도 b|)'),
+      options: baseOptions(xLabel, 'ln(|열화 속도 b|)', {
+        plugins: {
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const xv = ctx.parsed.x;
+                const yv = ctx.parsed.y;
+                const xReal = sp0.type === 'reciprocal_k'
+                  ? `${(1000 / xv - 273.15).toFixed(1)}°C`
+                  : `${xv.toFixed(3)}`;
+                return `${ctx.dataset.label}: ${xReal} · |b|=${fmtClippedRawVal(Math.exp(yv))}`;
+              },
+            },
+          },
+        },
+      }),
     });
   },
 
@@ -2320,6 +2435,14 @@ export const Charts = {
             },
           },
           plugins: {
+            legend: {
+              labels: {
+                filter: (item) => {
+                  const t = String(item.text || '');
+                  return !t.includes('관측점') && !t.includes('CI 하한');
+                },
+              },
+            },
             zoom: {
               pan: isCoarsePointer() ? { enabled: false, mode: 'xy' } : { enabled: true, mode: 'xy', modifierKey: 'ctrl' },
               zoom: isCoarsePointer()
@@ -2949,7 +3072,18 @@ export const Charts = {
     this.createOrUpdate(canvasId, {
       type: 'scatter',
       data: { datasets },
-      options: baseOptions(xLabel, yLabel),
+      options: baseOptions(xLabel, yLabel, {
+        plugins: {
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const lbl = ctx.raw?.label || ctx.dataset.label;
+                return `${lbl}: 잔차 ${Number.isFinite(ctx.parsed.y) ? ctx.parsed.y.toFixed(2) : '—'}`;
+              },
+            },
+          },
+        },
+      }),
     });
   },
 };

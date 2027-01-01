@@ -51,6 +51,7 @@ const localState = {
     standard: 'iso1999',
     mode: 'single',
     multiEvalMode: 'separate',
+    aoqOpen: false,
     defects: [
       { enabled: true, name: '치명 결점 (Critical)', aql: 0.1 },
       { enabled: true, name: '중 결점 (Major)', aql: 0.65 },
@@ -271,6 +272,7 @@ function renderShell(container, ctx) {
 
   container.querySelectorAll('.sub-tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      flushPlanningInputsForUnitChange(container.querySelector('#plan-sub-body'));
       Charts.destroyAll();
       localState.subTab = btn.dataset.subtab;
       if (ctx.syncSubTab) ctx.syncSubTab('planning', localState.subTab);
@@ -940,6 +942,7 @@ function renderAQL(body, ctx) {
               ? `<strong>판정 주의:</strong> 발취는 max(n)=<strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 수행하되, 각 결점 등급은 <strong>지정 시료수(n)만큼만 검사</strong>해 개별 Ac/Re를 적용합니다 (원래 Ac/Re를 더 큰 max(n) 전체에 그대로 적용하면 과잉 불합격이 발생합니다).`
               : `<strong>일괄 검사 기준:</strong> 발취한 <strong>${fmtInt(multi.maxSampleSize)}개</strong>(코드 ${escHtml(multi.unifiedLookupCode || multi.maxUsedCode)}) 전체에서 모든 결점 등급을 판정할 수 있도록 각 등급의 Ac/Re를 코드 ${escHtml(multi.unifiedLookupCode || multi.maxUsedCode)} 기준으로 재조회했습니다.`}</div>
           </div>` : '';
+        const multiReport = `[AQL 다중 결점 샘플링 (${stdTitle})] 로트 N=${fmtInt(lotSize)}, 검사수준 ${level}, 엄격도 ${type}, 발취 max(n)=${fmtInt(multi.maxSampleSize)}개 | ${multi.plans.map(p => `${p.name}(AQL ${p.aql}%): n=${fmtInt(p.effectiveN)}, Ac/Re=${p.ac}/${p.re}`).join(' · ')}`;
         outEl.innerHTML = `
           ${renderMetricStrip([
             { label: '기본 코드 문자', value: multi.code, tone: 'accent', sub: `로트 ${multi.range}` },
@@ -947,6 +950,10 @@ function renderAQL(body, ctx) {
             { label: '적용 결점 등급', value: `${multi.plans.length}종` },
             { label: '전수검사 여부', value: multi.fullInspectionRequired ? '필요 (100%)' : '샘플링', tone: multi.fullInspectionRequired ? 'danger' : 'success' },
           ])}
+          <div class="aql-summary-bar">
+            <p class="aql-summary-text">현장 발취 수량은 <strong>${fmtInt(multi.maxSampleSize)}개</strong>입니다 (${stdTitle}).</p>
+            <button type="button" class="btn btn-secondary btn-xs js-copy-report" data-copy-text="${escHtml(multiReport)}">보고서 요약 복사</button>
+          </div>
           ${multiAlert}
           ${diffNToggleHtml}
           <div class="table-wrapper" style="margin-top:0.5rem">
@@ -1049,7 +1056,7 @@ function renderAQL(body, ctx) {
         ${urgentHtml}
         <div class="aql-table-caption">표 1 — 샘플문자 (로트 크기 × 검사수준)</div>
         ${renderCodeLetterTableHtml(lotSize, level)}
-        <details class="accordion-details" id="aql-aoq-acc" style="margin-top:0.75rem">
+        <details class="accordion-details" id="aql-aoq-acc" style="margin-top:0.75rem"${localState.aql.aoqOpen ? ' open' : ''}>
           <summary class="accordion-summary">출하 품질 보증(AOQL) · AOQ 곡선 보기 — 평균 유출 불량률 최대 <strong>${aoqRes.aoqlPct.toFixed(2)}%</strong>${aoqRes.finiteFactor === 0 ? ' (전수검사)' : ''}</summary>
           <div class="accordion-content">
             <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.5rem">불합격 로트를 전수 선별·교체(Rectifying Inspection)한다는 전제 하에, 어떤 불량 로트가 입고되어도 장기 평균 유출 불량률은 <strong>${aoqRes.aoqlPct.toFixed(2)}% 이하</strong>(피크 입고 불량률 ${aoqRes.pAtAoqlPct.toFixed(2)}%)로 통제됩니다.</p>
@@ -1057,7 +1064,9 @@ function renderAQL(body, ctx) {
           </div>
         </details>
       `;
+      if (localState.aql.aoqOpen) Charts.drawAOQCurve('aql-aoq-chart', aoqRes, aql);
       outEl.querySelector('#aql-aoq-acc')?.addEventListener('toggle', (ev) => {
+        localState.aql.aoqOpen = Boolean(ev.target.open);
         if (ev.target.open) Charts.drawAOQCurve('aql-aoq-chart', aoqRes, aql);
       });
 
@@ -1117,6 +1126,7 @@ function renderAQL(body, ctx) {
                 </tbody>
               </table>
             </div>
+            <div class="muted-text" style="font-size:0.73rem;margin-top:0.45rem">표기: <code>Ac-Re</code> · <code>↓ / ↑</code> 화살표 방향 첫 샘플링 계획 사용 · 점선 셀: 출발 코드</div>
           </div>
         </details>
       `;
@@ -1237,7 +1247,7 @@ function renderABTest(body, ctx) {
         <div id="ab-error" style="display:none;margin-top:0.75rem"></div>
         <button type="button" id="ab-run" class="btn btn-primary" style="width:100%;margin-top:1rem">유의성 검정 실행</button>
       </div>
-      <div id="ab-result"></div>
+      <div id="ab-result" class="glass-card"></div>
     </div>
   `;
 
@@ -1309,7 +1319,6 @@ function renderABTest(body, ctx) {
           ...(powerLine ? [powerLine] : []),
         ];
         resEl.innerHTML = `
-          <div class="glass-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
               <h3 class="section-title" style="margin:0">2-표본 불량률 검정 결과</h3>
               ${verdictBadge}
@@ -1342,7 +1351,6 @@ function renderABTest(body, ctx) {
               <summary class="accordion-summary">검정 수식 보기 (KaTeX)</summary>
               <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
             </details>
-          </div>
         `;
       } else {
         const readReqNum = (sel, label) => {
@@ -1371,7 +1379,6 @@ function renderABTest(body, ctx) {
           : `두 조건의 고장률/MTBF 차이는 신뢰수준 ${confPct}%에서 통계적으로 유의하지 않습니다 (${fmtPEq(r.pExact, 'Exact p')}).`;
         const formulaHtml = formulaStep('2-표본 포아송 고장률 조건부 정확 이항 검정', `k_2 \\mid (k_1+k_2=K) \\sim \\text{Binomial}\\!\\left(K,\\; \\pi_0 = \\frac{T_2}{T_1+T_2}\\right)`);
         resEl.innerHTML = `
-          <div class="glass-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem">
               <h3 class="section-title" style="margin:0">2-표본 고장률 / MTBF 검정 결과</h3>
               ${verdictBadge}
@@ -1407,7 +1414,6 @@ function renderABTest(body, ctx) {
               <summary class="accordion-summary">검정 수식 보기 (KaTeX)</summary>
               <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
             </details>
-          </div>
         `;
       }
       bindCommonInteractions(resEl);

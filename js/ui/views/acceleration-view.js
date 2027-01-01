@@ -100,6 +100,7 @@ const localState = {
   fitMissionHours: 1000,
   // ALT Analysis
   designPane: 'charts',
+  altPane: 'sig',
   altDist: 'auto',
   altPreset: 'arrhenius',
   altDataMode: 'standard',
@@ -788,10 +789,12 @@ function renderDesign(body, ctx) {
       <details class="adv-panel">
         <summary>보증 기준 (<span id="acc-adv-sum">β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}</span>)</summary>
         <div class="adv-panel-body">
-          <div class="grid-3">
+          <div class="grid-2">
             <div>${labelWithHelp('형상모수 (β)', 'Weibull 형상모수', 'acc-beta')}<input type="number" id="acc-beta" value="${localState.beta}" min="0.1" step="0.1"></div>
             <div>${labelWithHelp('Bx 기준 (%)', 'B10 = 10%', 'acc-bx')}<div class="input-with-unit"><input type="number" id="acc-bx" value="${localState.bxPercent}" min="0.1" max="50" step="0.5"><span class="input-unit">%</span></div></div>
-            <div>${labelWithHelp('허용 고장수 (c)', '0 = 무고장 보증', 'acc-c')}<input type="number" id="acc-c" value="${localState.allowedFailures}" min="0" max="20" step="1"></div>
+          </div>
+          <div style="margin-top:0.55rem">
+            ${labelWithHelp('허용 고장수 (c)', '0 = 무고장 보증', 'acc-c')}<input type="number" id="acc-c" value="${localState.allowedFailures}" min="0" max="20" step="1">
           </div>
           <div class="muted-text" style="font-size:0.74rem;margin-top:0.5rem">※ 신뢰수준(현재 <span id="acc-adv-conf">${localState.confidence}</span>%)은 우측 결과 상단 바에서 바로 변경할 수 있습니다.</div>
         </div>
@@ -867,14 +870,14 @@ function renderDesign(body, ctx) {
     let touchStartX = null;
     let touchStartY = null;
     let touchStartVal = null;
-    let touchConfirmedH = false;
+    let touchVerticalCancel = false;
     slider.addEventListener('touchstart', (ev) => {
       const t = ev.touches?.[0];
       if (!t) return;
       touchStartX = t.clientX;
       touchStartY = t.clientY;
       touchStartVal = slider.value;
-      touchConfirmedH = false;
+      touchVerticalCancel = false;
     }, { passive: true });
     slider.addEventListener('touchmove', (ev) => {
       if (touchStartX === null) return;
@@ -882,15 +885,15 @@ function renderDesign(body, ctx) {
       if (!t) return;
       const dx = Math.abs(t.clientX - touchStartX);
       const dy = Math.abs(t.clientY - touchStartY);
-      if (dx > 6 && dx > dy) touchConfirmedH = true;
+      if (dy > 6 && dy > dx) touchVerticalCancel = true;
     }, { passive: true });
     slider.addEventListener('input', () => {
-      if (touchStartX !== null && !touchConfirmedH) return;
+      if (touchVerticalCancel) return;
       applyN(parseInt(slider.value, 10), false);
     });
     slider.addEventListener('change', () => {
-      if (touchStartX !== null && !touchConfirmedH) {
-        slider.value = touchStartVal;
+      if (touchVerticalCancel) {
+        if (touchStartVal !== null) slider.value = touchStartVal;
         touchStartX = null;
         return;
       }
@@ -898,10 +901,11 @@ function renderDesign(body, ctx) {
       applyN(parseInt(slider.value, 10), true);
     });
     slider.addEventListener('touchend', () => {
-      if (touchStartX !== null && !touchConfirmedH && touchStartVal !== null) {
+      if (touchVerticalCancel && touchStartVal !== null) {
         slider.value = touchStartVal;
       }
       touchStartX = null;
+      touchVerticalCancel = false;
     }, { passive: true });
     sliderArea.querySelector('#acc-slider-dec')?.addEventListener('click', () => applyN(readCurrentN() - 1, true));
     sliderArea.querySelector('#acc-slider-inc')?.addEventListener('click', () => applyN(readCurrentN() + 1, true));
@@ -920,10 +924,12 @@ function renderDesign(body, ctx) {
         <div>${labelWithHelp(isCycleModel ? '가속 시험 사이클' : '가속 시험시간', '진행할 양', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div></div>
       </div>`;
     } else if (localState.goal === 'required_stress') {
-      gf.innerHTML = `<div class="grid-3">
+      gf.innerHTML = `<div class="grid-2">
         <div>${labelWithHelp(`목표 B${localState.bxPercent} 수명`, '보증 목표', 'acc-life')}<div class="input-with-unit"><input type="number" id="acc-life" value="${localState.targetLife}" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div></div>
         <div>${labelWithHelp('시료 수 (n)', '고정 투입 수량', 'acc-n')}<input type="number" id="acc-n" value="${localState.nSample}" min="1" step="1"></div>
-        <div>${labelWithHelp(isCycleModel ? '고정 사이클' : '고정 시험시간', '진행 가능 시간', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div></div>
+      </div>
+      <div style="margin-top:0.55rem">
+        ${labelWithHelp(isCycleModel ? '고정 사이클' : '고정 시험시간', '진행 가능 시간', 'acc-time')}<div class="input-with-unit"><input type="number" id="acc-time" value="${localState.testTime}" step="100"><span class="input-unit">${escHtml(effUnit)}</span></div>
       </div>`;
     } else {
       gf.innerHTML = `<div class="grid-2">
@@ -1169,6 +1175,7 @@ function renderDesign(body, ctx) {
           </table>
         </div>`;
 
+      const prevOpenDetails = [...detailArea.querySelectorAll('details')].map(d => d.open);
       detailArea.innerHTML = `
         ${renderInsightCard(insight, 'acc-design')}
         ${isCycleModel ? `<div class="muted-text" style="font-size:0.75rem;margin-top:0.5rem">참고: ${termHelp('AF_cycles', '열사이클 모델(Coffin-Manson, Norris-Landzberg)은 시험 시간 대신 사이클 수 기준으로 가속계수를 계산합니다.')} 적용됨</div>` : ''}
@@ -1274,6 +1281,11 @@ function renderDesign(body, ctx) {
         </div>
         ${(!isCycleModel && af > 1) ? `<div style="margin-top:0.85rem;display:flex;justify-content:flex-end"><button type="button" id="acc-to-burnin" class="btn btn-secondary btn-sm">${isInvStressGoal ? `현재 설정 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →` : `이 AF(${af.toFixed(1)}×)를 번인 최적화에 적용 →`}</button></div>` : ''}
       `;
+      if (prevOpenDetails.length > 0) {
+        detailArea.querySelectorAll('details').forEach((d, idx) => {
+          if (prevOpenDetails[idx]) d.open = true;
+        });
+      }
 
       bindCommonInteractions(detailArea);
       detailArea.querySelector('#acc-to-burnin')?.addEventListener('click', () => {
@@ -1354,7 +1366,8 @@ function renderDesign(body, ctx) {
       if (kpiArea) kpiArea.innerHTML = '';
       if (sliderArea) sliderArea.innerHTML = '';
       if (detailArea) {
-        detailArea.innerHTML = `
+        const prevOpenDetails = [...detailArea.querySelectorAll('details')].map(d => d.open);
+      detailArea.innerHTML = `
           <div class="ana-empty-guide">
             <div class="ana-empty-badge" style="color:var(--danger);border-color:rgba(239,68,68,0.35);background:var(--danger-bg)">입력 오류</div>
             <h3 class="section-title" style="margin:0.5rem 0 0.35rem">계산을 완료할 수 없습니다</h3>
@@ -1978,7 +1991,7 @@ function renderALTAnalysis(body, ctx) {
 
       const gateBarHtml = `
         <div class="alt-gate-bar" id="alt-gate-bar">
-          <div class="alt-gate-item ${gateFactorCls}" data-goto-pane="sig">
+          <div class="alt-gate-item ${gateFactorCls}" data-goto-pane="sig" data-goto-target="#alt-sig-params">
             <div class="alt-gate-head">
               <span>① 인자 유의성</span>
               ${helpTooltip(`의미: 각 스트레스 인자(Ea, n 등)가 실제로 수명에 영향을 주는지 검정합니다.\n기준: p < α(${alphaStr})이면 유의(PASS), p ≥ α이면 과적합 또는 데이터 부족을 의심합니다.`)}
@@ -1986,7 +1999,7 @@ function renderALTAnalysis(body, ctx) {
             <div class="alt-gate-val">${gateFactorVal}</div>
             <div class="alt-gate-sub">기준: p &lt; ${alphaStr}</div>
           </div>
-          <div class="alt-gate-item ${gateParCls}" data-goto-pane="sig">
+          <div class="alt-gate-item ${gateParCls}" data-goto-pane="sig" data-goto-target="#alt-prob-chart">
             <div class="alt-gate-head">
               <span>② 형상모수 평행성 (${shapeSym})</span>
               ${helpTooltip(`의미: 스트레스 수준별 고장 메커니즘(${shapeSym})이 동일한지 검정합니다.\n기준: p ≥ 0.05이면 공통 ${shapeSym} 가정 충족(PASS). 소표본(조건당 5~8건)은 검정력이 낮으므로 아래 확률지 직선이 나란한지 꼭 함께 보세요.`)}
@@ -1994,7 +2007,7 @@ function renderALTAnalysis(body, ctx) {
             <div class="alt-gate-val">${gateParVal}</div>
             <div class="alt-gate-sub">${par?.lowPower ? `⚠ 조건당 최소 ${par.minGroupFailures}건 (&lt;3) · 확률지 필수 확인` : '기준: p ≥ 0.05 · 확률지 병행'}</div>
           </div>
-          <div class="alt-gate-item ${gateLofCls}" data-goto-pane="sig">
+          <div class="alt-gate-item ${gateLofCls}" data-goto-pane="sig" data-goto-target="#alt-lof-box">
             <div class="alt-gate-head">
               <span>③ 가속선 적합도 (LoF)</span>
               ${helpTooltip('의미: 수명-스트레스 관계가 직선(Arrhenius/IPL 등)으로 잘 설명되는지 검정합니다.\n기준: p ≥ 0.05이면 선형 가속식 타당(PASS). p < 0.05이면 과가속·비선형 변곡을 의심합니다. (1요인 2수준은 포화 모델로 검정 불가)')}
@@ -2052,40 +2065,41 @@ function renderALTAnalysis(body, ctx) {
         ${altRateHtml}
         ${renderInsightCard(insight, 'alt-mle')}
         <div class="seg-tabs">
-          <button type="button" class="seg-btn active" data-pane="sig">1. 가속 검정 · 평행성 확률지${sigSummaryBadge}</button>
-          <button type="button" class="seg-btn" data-pane="plot">2. ALT 관계 플롯 (외삽)</button>
-          <button type="button" class="seg-btn" data-pane="formula">3. 수식 (KaTeX)</button>
+          <button type="button" class="seg-btn${localState.altPane === 'sig' ? ' active' : ''}" data-pane="sig">1. 가속 검정 · 평행성 확률지${sigSummaryBadge}</button>
+          <button type="button" class="seg-btn${localState.altPane === 'plot' ? ' active' : ''}" data-pane="plot">2. ALT 관계 플롯 (외삽)</button>
+          <button type="button" class="seg-btn${localState.altPane === 'formula' ? ' active' : ''}" data-pane="formula">3. 수식 (KaTeX)</button>
         </div>
-        <div class="seg-pane active" data-pane="sig">
-          <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
-            수명 분포 적합도 비교 (행을 클릭해 분포 전환)
-            ${helpTooltip('ALT는 가속 시간 스케일 모델(AFT)이므로 Weibull 2P · Lognormal 2P · Exponential 1P(β=1) 3종을 비교합니다.\n• AD 통계량은 다중 스트레스에서 단일 값이 정의되지 않아 제외했습니다.\n• BIC·-2LL은 3번 수식 탭 하단에서 참조값으로 확인할 수 있습니다.')}
-          </h4>
-          <div class="table-wrapper" style="margin-bottom:0.9rem">
-            <table class="compact-ci-table" data-export-table="alt-dist-comparison.csv">
-              <thead><tr>
-                <th>분포 (행 클릭으로 변경)</th>
-                <th>AICc ↓ ${helpTooltip('표본 수·파라미터 수를 보정한 적합도 지표(JMP 표준)입니다.\n• 낮을수록 더 적합합니다.\n• 1위와 ΔAICc < 2이면 통계적 우열이 미미하므로 물리적 고장 메커니즘(마모/절연=Weibull, 화학/확산=Lognormal)으로 결정하세요.')}</th>
-                <th>공통 형상 (β/σ)</th>
-                <th>평행성 p ${helpTooltip('각 분포의 스트레스별 형상모수 평행성 LRT p-value입니다. p ≥ 0.05 권장. (Exponential은 β=1 고정)')}</th>
-                <th>사용조건 B10 (${escHtml(altUnitShort)})</th>
-              </tr></thead>
-              <tbody>${cmp.comparison.map(c => {
-                const isSel = c.dist === result.distribution;
-                const dLbl = altDistNames[c.dist] || c.dist;
-                const pTxt = c.parallelismP !== null && Number.isFinite(c.parallelismP)
-                  ? (c.parallelismP < 0.0001 ? '< 0.0001' : c.parallelismP.toFixed(4))
-                  : (c.dist === 'exponential' ? '고정 (β=1)' : '—');
-                return `<tr class="js-alt-pick-dist${isSel ? ' row-selected' : ''}" data-dist="${escHtml(c.dist)}" style="cursor:pointer">
-                  <td class="nowrap-cell"><strong>${escHtml(dLbl)}</strong>${c.best ? ' <span class="badge-star">최적</span>' : ''}${isSel ? ' <span class="badge-sel">선택</span>' : ''}</td>
-                  <td class="nowrap-cell">${Number.isFinite(c.aicc) ? c.aicc.toFixed(2) : '—'}</td>
-                  <td class="nowrap-cell">${escHtml(c.shapeLabel)}</td>
-                  <td class="nowrap-cell">${pTxt}</td>
-                  <td class="nowrap-cell">${c.b10 && Number.isFinite(c.b10) ? fmtInt(c.b10) : '—'}</td>
-                </tr>`;
-              }).join('')}</tbody>
-            </table>
-          </div>
+        <div class="seg-pane${localState.altPane === 'sig' ? ' active' : ''}" data-pane="sig">
+          <details class="adv-panel" style="margin:0 0 0.8rem">
+            <summary>수명 분포 적합도 비교 (현재: <strong>${escHtml(altDistName)}</strong> · 클릭해 펼치기/변경)</summary>
+            <div class="adv-panel-body" style="padding-top:0.55rem">
+              <div class="table-wrapper">
+                <table class="compact-ci-table" data-export-table="alt-dist-comparison.csv">
+                  <thead><tr>
+                    <th>분포 (행 클릭으로 변경)</th>
+                    <th>AICc ↓ ${helpTooltip('표본 수·파라미터 수를 보정한 적합도 지표(JMP 표준)입니다.\n• 낮을수록 더 적합합니다.\n• 1위와 ΔAICc < 2이면 통계적 우열이 미미하므로 물리적 고장 메커니즘(마모/절연=Weibull, 화학/확산=Lognormal)으로 결정하세요.')}</th>
+                    <th>공통 형상 (β/σ)</th>
+                    <th>평행성 p ${helpTooltip('각 분포의 스트레스별 형상모수 평행성 LRT p-value입니다. p ≥ 0.05 권장. (Exponential은 β=1 고정)')}</th>
+                    <th>사용조건 B10 (${escHtml(altUnitShort)})</th>
+                  </tr></thead>
+                  <tbody>${cmp.comparison.map(c => {
+                    const isSel = c.dist === result.distribution;
+                    const dLbl = altDistNames[c.dist] || c.dist;
+                    const pTxt = c.parallelismP !== null && Number.isFinite(c.parallelismP)
+                      ? (c.parallelismP < 0.0001 ? '< 0.0001' : c.parallelismP.toFixed(4))
+                      : (c.dist === 'exponential' ? '고정 (β=1)' : '—');
+                    return `<tr class="js-alt-pick-dist${isSel ? ' row-selected' : ''}" data-dist="${escHtml(c.dist)}" style="cursor:pointer">
+                      <td class="nowrap-cell"><strong>${escHtml(dLbl)}</strong>${c.best ? ' <span class="badge-star">최적</span>' : ''}${isSel ? ' <span class="badge-sel">선택</span>' : ''}</td>
+                      <td class="nowrap-cell">${Number.isFinite(c.aicc) ? c.aicc.toFixed(2) : '—'}</td>
+                      <td class="nowrap-cell">${escHtml(c.shapeLabel)}</td>
+                      <td class="nowrap-cell">${pTxt}</td>
+                      <td class="nowrap-cell">${c.b10 && Number.isFinite(c.b10) ? fmtInt(c.b10) : '—'}</td>
+                    </tr>`;
+                  }).join('')}</tbody>
+                </table>
+              </div>
+            </div>
+          </details>
 
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
             <h4 class="chart-title" style="margin:0;display:inline-flex;align-items:center;gap:0.3rem">
@@ -2103,7 +2117,7 @@ function renderALTAnalysis(body, ctx) {
           </div>
           <div class="chart-container" style="height:290px;margin-bottom:0.95rem"><canvas id="alt-prob-chart"></canvas></div>
 
-          <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
+          <h4 id="alt-sig-params" class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
             ① 스트레스 인자별 유의성 검정 (α = ${alphaStr})
             ${helpTooltip(`선택한 신뢰수준(${Math.round(result.confidence * 100)}%)의 유의수준 α = ${alphaStr}를 기준으로 각 가속 인자(Ea, n 등)가 수명에 미치는 효과가 우연이 아닌지 판정합니다.`)}
           </h4>
@@ -2121,7 +2135,7 @@ function renderALTAnalysis(body, ctx) {
               <tbody>${factorSigRows}</tbody>
             </table>
           </div>
-          <h4 class="chart-title">② 형상모수 평행성 검정 &amp; ③ 가속 모델 Lack-of-Fit</h4>
+          <h4 id="alt-lof-box" class="chart-title">② 형상모수 평행성 검정 &amp; ③ 가속 모델 Lack-of-Fit</h4>
           ${parHtml}
           ${lofHtml}
           ${result.residuals?.points?.length > 0 ? `
@@ -2174,7 +2188,7 @@ function renderALTAnalysis(body, ctx) {
               <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:flex-end">
                 ${result.stressSpecs.map((sp, i) => `
                   <label style="font-size:0.78rem;display:flex;flex-direction:column;gap:0.2rem">${escHtml(sp.name)}
-                    <input type="number" class="js-alt-wi-s" data-idx="${i}" value="${sp.useVal}" step="any" inputmode="decimal" style="width:92px;height:32px">
+                    <input type="number" data-allow-negative="1" class="js-alt-wi-s" data-idx="${i}" value="${sp.useVal}" step="any" style="width:92px;height:32px">
                   </label>`).join('')}
                 <label style="font-size:0.78rem;display:flex;flex-direction:column;gap:0.2rem">확인 시점 (${escHtml(altUnitShort)})
                   <input type="number" id="alt-wi-t" value="${b10?.estimate > 0 ? Math.max(1, Math.round(b10.estimate)) : 1000}" min="0.1" step="any" inputmode="decimal" style="width:110px;height:32px">
@@ -2211,6 +2225,7 @@ function renderALTAnalysis(body, ctx) {
       });
       bindCommonInteractions(resEl);
       initSegmentTabs(resEl, (paneId) => {
+        localState.altPane = paneId;
         if (paneId === 'plot') {
           Charts.drawALTPlot('alt-plot-chart', result, unit);
           Charts.resizeAll();
@@ -2218,6 +2233,13 @@ function renderALTAnalysis(body, ctx) {
         if (paneId === 'sig') Charts.resizeAll();
         if (paneId === 'formula') renderKaTeX(resEl);
       });
+      if (localState.altPane === 'plot') {
+        const plotBtn = resEl.querySelector('.seg-btn[data-pane="plot"]');
+        if (plotBtn) plotBtn.click();
+      } else if (localState.altPane === 'formula') {
+        const fBtn = resEl.querySelector('.seg-btn[data-pane="formula"]');
+        if (fBtn) fBtn.click();
+      }
       const redrawAltProb = () => Charts.drawALTProbPlot('alt-prob-chart', result, unit, {
         showFreeLines: localState.altShowFreeLines,
         showUseLine: localState.altShowUseLine,
@@ -2260,6 +2282,11 @@ function renderALTAnalysis(body, ctx) {
         }
       };
       resEl.querySelector('#alt-wi-calc')?.addEventListener('click', calcAltWhatIf);
+      resEl.querySelectorAll('.js-alt-wi-s, #alt-wi-t').forEach(el => {
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') { ev.preventDefault(); calcAltWhatIf(); }
+        });
+      });
       resEl.querySelector('#alt-whatif-acc')?.addEventListener('toggle', (ev) => {
         if (ev.target.open) calcAltWhatIf();
       });
@@ -2268,7 +2295,8 @@ function renderALTAnalysis(body, ctx) {
           if (ev.target.closest('.tooltip-container')) return;
           const tabBtn = resEl.querySelector(`.seg-btn[data-pane="${card.dataset.gotoPane}"]`);
           if (tabBtn) tabBtn.click();
-          resEl.querySelector('#alt-prob-chart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          const targetSel = card.dataset.gotoTarget || '#alt-prob-chart';
+          resEl.querySelector(targetSel)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         });
       });
       resEl.querySelectorAll('.js-alt-pick-dist').forEach(tr => {
@@ -2450,11 +2478,29 @@ function renderALTAnalysis(body, ctx) {
   });
   body.querySelector('#alt-load-iv-sample').addEventListener('click', () => {
     localState.altDataMode = 'interval';
-    localState.altPreset = 'temp_volt';
-    localState.altStresses = ALT_PRESETS.temp_volt.stresses.map(s => ({ ...s }));
-    localState.altRows = getAltSampleRows('temp_volt', 'interval');
+    localState.altRows = getAltSampleRows(localState.altPreset, 'interval');
     renderALTAnalysis(body, ctx);
-    showToast('복합(온도+전압) 구간 관측중단 샘플을 불러왔습니다.');
+    showToast(`${ALT_PRESETS[localState.altPreset]?.label || localState.altPreset} 구간 관측중단 샘플을 불러왔습니다.`);
+  });
+  body.querySelectorAll('.js-sp-name').forEach(el => {
+    el.addEventListener('change', () => {
+      const idx = Number(el.dataset.idx);
+      if (!localState.altStresses[idx]) return;
+      localState.altStresses[idx].name = el.value.trim() || `S${idx + 1}`;
+      if (_altHot) {
+        const isInt = localState.altDataMode === 'interval';
+        const altUShort = unit === '시간' ? 'h' : unit;
+        const colHeaders = isInt
+          ? [...localState.altStresses.map(s => s.name), `Start (${altUShort})`, '종료 (*=중단)', '수량', '제외']
+          : [...localState.altStresses.map(s => s.name), `시간 (${altUShort})`, 'F/C', '수량', '제외'];
+        _altHot.updateSettings({ colHeaders });
+      }
+    });
+  });
+  body.querySelectorAll('.js-sp-use').forEach(el => {
+    el.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); run(); }
+    });
   });
   body.querySelector('#alt-preset').addEventListener('change', (e) => {
     localState.altPreset = e.target.value;

@@ -214,7 +214,9 @@ export function positionTooltipPopup(popup) {
   }
   const rect = popup.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return;
-  if (rect.top < 8) {
+  const topBarH = (typeof document !== 'undefined' && document.querySelector('.topbar')?.offsetHeight) || 54;
+  const topSafe = topBarH + 8;
+  if (rect.top < topSafe) {
     popup.classList.add('tooltip-below');
   }
   const margin = 8;
@@ -246,7 +248,7 @@ export function labelWithHelp(labelText, helpText, forId = '') {
  * 인라인 용어 점선 밑줄 툴팁 (표 헤더/라벨 내부용, ? 아이콘 없이 미니멀 표시)
  */
 export function termHelp(labelText, tipText) {
-  return `<span class="tooltip-container term-tip-wrap"><span class="term-tip-trigger" title="${escHtml(tipText)}">${escHtml(labelText)}</span><div class="tooltip-popup">${escHtml(tipText)}</div></span>`;
+  return `<span class="tooltip-container term-tip-wrap"><span class="term-tip-trigger" aria-label="${escHtml(tipText)}">${escHtml(labelText)}</span><div class="tooltip-popup">${escHtml(tipText)}</div></span>`;
 }
 
 /**
@@ -899,6 +901,15 @@ export function bindCommonInteractions(root) {
         || inp.id.includes('conf')
         || inp.classList.contains('js-bx-in');
       inp.setAttribute('inputmode', hasDecimalHint ? 'decimal' : 'numeric');
+    }
+  });
+  root.querySelectorAll('.input-with-unit').forEach(wrap => {
+    const unitEl = wrap.querySelector('.input-unit');
+    const txt = (unitEl?.textContent || '').trim();
+    if (txt && txt.length <= 2) {
+      wrap.classList.add('unit-sm');
+    } else {
+      wrap.classList.remove('unit-sm');
     }
   });
   root.querySelectorAll('select').forEach(sel => {

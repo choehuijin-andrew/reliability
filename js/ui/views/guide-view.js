@@ -63,7 +63,7 @@ function renderRxCardHtml(choice) {
     ? `<div class="guide-rx-links">
         ${choice.quickLinks.map(lk => `
           <button type="button" class="guide-link-btn js-go"
-            data-tab="${escHtml(choice.tab)}"
+            data-tab="${escHtml(lk.tab || choice.tab)}"
             data-subtab="${escHtml(lk.subTab || choice.subTab || '')}"
             data-model="${escHtml(lk.model || '')}"
             data-inputtype="${escHtml(lk.inputType || '')}">${escHtml(lk.label)}</button>`).join('')}
@@ -310,17 +310,23 @@ export function mountGuideView(container, ctx) {
       const outEl = qBody.querySelector('#gq-fit-out');
       const syncFit = (src) => {
         let mtbf = guideState.mtbf;
+        const setInvalid = (msg) => {
+          if (src !== 'mtbf') mEl.value = '';
+          if (src !== 'fit') fEl.value = '';
+          if (src !== 'afr') aEl.value = '';
+          if (outEl) outEl.textContent = msg;
+        };
         if (src === 'mtbf') {
           const v = parseFloat(mEl.value);
-          if (!Number.isFinite(v) || v <= 0) return;
+          if (!Number.isFinite(v) || v <= 0) { setInvalid('—'); return; }
           mtbf = v;
         } else if (src === 'fit') {
           const v = parseFloat(fEl.value);
-          if (!Number.isFinite(v) || v <= 0) return;
+          if (!Number.isFinite(v) || v <= 0) { setInvalid('—'); return; }
           mtbf = 1e9 / v;
         } else {
           const v = parseFloat(aEl.value);
-          if (!Number.isFinite(v) || v <= 0 || v >= 100) return;
+          if (!Number.isFinite(v) || v <= 0 || v >= 100) { setInvalid('0% 초과 100% 미만'); return; }
           mtbf = -8760 / Math.log(1 - v / 100);
         }
         guideState.mtbf = mtbf;
@@ -328,8 +334,16 @@ export function mountGuideView(container, ctx) {
         const afr = (1 - Math.exp(-8760 / mtbf)) * 100;
         if (src !== 'mtbf') mEl.value = mtbf >= 10 ? String(Math.round(mtbf)) : String(Number(mtbf.toPrecision(4)));
         if (src !== 'fit') fEl.value = fit >= 10 ? String(Math.round(fit)) : String(Number(fit.toPrecision(4)));
-        if (src !== 'afr') aEl.value = String(Number(afr.toFixed(afr < 0.1 ? 4 : 3)));
-        if (outEl) outEl.textContent = formatFITTranslation(afr) || `FIT ${Math.round(fit).toLocaleString('ko-KR')}`;
+        if (src !== 'afr') aEl.value = afr < 0.001 ? String(Number(afr.toExponential(2))) : String(Number(afr.toFixed(afr < 0.1 ? 4 : 3)));
+        if (outEl) {
+          const per1k = (afr / 100) * 1000;
+          if (per1k < 0.1) {
+            const per100k = (afr / 100) * 100000;
+            outEl.textContent = per100k >= 0.1 ? `연간 10만 대당 약 ${per100k.toFixed(1)}대` : `FIT ${fit.toFixed(1)}`;
+          } else {
+            outEl.textContent = formatFITTranslation(afr) || `FIT ${Math.round(fit).toLocaleString('ko-KR')}`;
+          }
+        }
       };
       mEl?.addEventListener('input', () => syncFit('mtbf'));
       fEl?.addEventListener('input', () => syncFit('fit'));
@@ -342,16 +356,25 @@ export function mountGuideView(container, ctx) {
       const upd = () => {
         const c = parseFloat(cEl.value);
         const r = parseFloat(rEl.value);
+        const goBtn = qBody.querySelector('#gq-sr-go');
         if (!Number.isFinite(c) || !Number.isFinite(r) || c <= 0 || c >= 100 || r <= 0 || r >= 100) {
           outEl.textContent = '—';
           subEl.textContent = '0% 초과 100% 미만';
+          if (goBtn) goBtn.disabled = true;
           return;
         }
-        guideState.srConf = c;
-        guideState.srRel = r;
         const n = calculateBinomialSampleSize(c / 100, r / 100, 0);
-        outEl.textContent = n > 0 ? `${fmtInt(n)}대` : '—';
-        subEl.textContent = n > 0 ? `c=0 · C=${c}% · R=${r}%` : '탐색 한도(100,000개) 초과';
+        if (n > 0) {
+          guideState.srConf = c;
+          guideState.srRel = r;
+          outEl.textContent = `${fmtInt(n)}대`;
+          subEl.textContent = `c=0 · C=${c}% · R=${r}%`;
+          if (goBtn) goBtn.disabled = false;
+        } else {
+          outEl.textContent = '—';
+          subEl.textContent = '탐색 한도(100,000개) 초과';
+          if (goBtn) goBtn.disabled = true;
+        }
       };
       cEl?.addEventListener('input', upd);
       rEl?.addEventListener('input', upd);
@@ -368,22 +391,26 @@ export function mountGuideView(container, ctx) {
         const ea = parseFloat(eaEl.value);
         const tu = parseFloat(tuEl.value);
         const ts = parseFloat(tsEl.value);
+        const goBtn = qBody.querySelector('#gq-af-go');
         if (!Number.isFinite(ea) || !Number.isFinite(tu) || !Number.isFinite(ts)) {
           outEl.textContent = '—';
           subEl.textContent = '유효한 숫자 입력';
+          if (goBtn) goBtn.disabled = true;
           return;
         }
-        guideState.afEa = ea;
-        guideState.afTu = tu;
-        guideState.afTs = ts;
         try {
           const af = computeAF('arrhenius', { ea, tUse: tu, tStress: ts });
+          guideState.afEa = ea;
+          guideState.afTu = tu;
+          guideState.afTs = ts;
           const tr = formatAFTranslation(af, false);
-          outEl.textContent = `${af.toLocaleString('ko-KR', { maximumFractionDigits: af >= 100 ? 1 : 2 })}×`;
+          outEl.textContent = af >= 1e6 ? `${af.toExponential(2)}×` : `${af.toLocaleString('ko-KR', { maximumFractionDigits: af >= 100 ? 1 : 2 })}×`;
           subEl.textContent = `${tr || 'Arrhenius 기준'}${af > 100 ? ' · 과가속 주의' : ''}`;
+          if (goBtn) goBtn.disabled = false;
         } catch (err) {
           outEl.textContent = '—';
           subEl.textContent = err.message;
+          if (goBtn) goBtn.disabled = true;
         }
       };
       eaEl?.addEventListener('input', upd);

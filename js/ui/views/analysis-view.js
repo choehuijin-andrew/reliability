@@ -391,6 +391,7 @@ function syncInputType(typeKey, groupFmt = localState.groupFormat) {
   resetGroupViewState();
   resetCalcTimeState();
   localState.isDirty = false;
+  localState.invalidCellCoords = new Set();
   localState.lastFittedRows = null;
   localState.result = null;
   localState.weibayesResult = null;
@@ -402,7 +403,8 @@ function syncInputType(typeKey, groupFmt = localState.groupFormat) {
 function recomputeFromState() {
   localState.confidence = clampConfidence(localState.confidence);
   localState.weibayesResult = null;
-  const sourceRows = Array.isArray(localState.lastFittedRows) && localState.lastFittedRows.length > 0
+  const usedLastFitted = Array.isArray(localState.lastFittedRows) && localState.lastFittedRows.length > 0;
+  const sourceRows = usedLastFitted
     ? localState.lastFittedRows
     : localState.rawRows;
   if (localState.dataMode === 'competing') {
@@ -419,7 +421,7 @@ function recomputeFromState() {
     localState.activeModes = kept.length > 0 ? kept : validDefaults.slice();
     localState.groupResult = null;
     localState.result = localState.competingResult.modes.find(m => m.estimable)?.result || null;
-    localState.isDirty = false;
+    if (!usedLastFitted) localState.isDirty = false;
     return;
   }
   localState.competingResult = null;
@@ -437,7 +439,7 @@ function recomputeFromState() {
       ciSided: localState.ciSided,
     });
     localState.result = localState.groupResult.groups[0].result;
-    localState.isDirty = false;
+    if (!usedLastFitted) localState.isDirty = false;
   } else {
     localState.groupResult = null;
     const hasFail = single.some(o => o.event === 'F' || o.type === 'left' || o.type === 'interval');
@@ -447,7 +449,7 @@ function recomputeFromState() {
         beta: localState.weibayesBeta,
         confidence: localState.confidence / 100,
       });
-      localState.isDirty = false;
+      if (!usedLastFitted) localState.isDirty = false;
       return;
     }
     localState.result = analyze(single, {
@@ -460,7 +462,7 @@ function recomputeFromState() {
     if (localState.result?.dataSummary) {
       localState.result.dataSummary.invalidDroppedCount = invalidDroppedCount;
     }
-    localState.isDirty = false;
+    if (!usedLastFitted) localState.isDirty = false;
   }
 }
 
@@ -583,7 +585,7 @@ function renderContextBarHtml(r, { extraLeft = '', idPrefix = 'ctx', showGroupBa
     </div>` : '';
 
   const dirtyBanner = localState.isDirty
-    ? `<div class="ana-dirty-banner">※ 1단계 입력 데이터가 변경되었습니다. 1단계에서 <strong>재분석</strong>을 실행해 최신 결과로 갱신하세요.</div>`
+    ? `<div class="ana-dirty-banner stale-badge-action"><span>※ 1단계 입력 데이터가 변경되었습니다. 1단계에서 <strong>재분석</strong>을 실행해 최신 결과로 갱신하세요.</span><button type="button" class="btn btn-primary btn-xs js-ctx-reanalyze">수정 데이터로 지금 재분석</button></div>`
     : '';
 
   const isMixSingle = !gctx.isMulti && r.distribution === 'weibull_mixture';
@@ -683,6 +685,18 @@ function bindContextBar(body, idPrefix, onUpdate, { activeGroupName = null } = {
       localState.selectedGroupNames = checked;
       onUpdate();
     });
+  });
+  body.querySelector('.js-ctx-reanalyze')?.addEventListener('click', () => {
+    try {
+      localState.lastFittedRows = localState.rawRows.map(r => r.slice());
+      localState.isDirty = false;
+      recomputeFromState();
+      showToast('수정된 입력 데이터로 재분석을 완료했습니다.');
+      onUpdate();
+    } catch (err) {
+      localState.isDirty = true;
+      showToast(`재분석 오류: ${err.message}`);
+    }
   });
   bindConfControl(body, idPrefix, onUpdate);
   bindGroupSwitcher(body, onUpdate);
@@ -1250,6 +1264,12 @@ function renderInputTab(body, shellContainer, ctx) {
         const data = _hot.getData().map(r => r.slice());
         localState.rawRows = data;
         localState.rowsByType[getBufferKey(localState.inputType)] = data;
+        localState.invalidCellCoords = new Set();
+        if (localState.result || localState.weibayesResult || localState.groupResult || localState.competingResult) {
+          localState.isDirty = true;
+          const badge = body.querySelector('#ana-dirty-badge');
+          if (badge) badge.style.display = 'block';
+        }
         notifyDraftDirty();
         anaStaleGuard?.markStale();
         renderAnaHealth();
@@ -1259,6 +1279,12 @@ function renderInputTab(body, shellContainer, ctx) {
         const data = _hot.getData().map(r => r.slice());
         localState.rawRows = data;
         localState.rowsByType[getBufferKey(localState.inputType)] = data;
+        localState.invalidCellCoords = new Set();
+        if (localState.result || localState.weibayesResult || localState.groupResult || localState.competingResult) {
+          localState.isDirty = true;
+          const badge = body.querySelector('#ana-dirty-badge');
+          if (badge) badge.style.display = 'block';
+        }
         notifyDraftDirty();
         anaStaleGuard?.markStale();
         renderAnaHealth();
@@ -2116,6 +2142,7 @@ function renderInputTab(body, shellContainer, ctx) {
     resetGroupViewState();
     resetCalcTimeState();
     localState.isDirty = false;
+    localState.invalidCellCoords = new Set();
     localState.result = null;
     localState.weibayesResult = null;
     localState.groupResult = null;
@@ -2192,6 +2219,7 @@ function renderInputTab(body, shellContainer, ctx) {
     localState.rowsByType[getBufferKey(localState.inputType)] = copied;
     localState.rawRows = copied;
     localState.selectedDist = 'auto';
+    localState.invalidCellCoords = new Set();
     resetGroupViewState();
     resetCalcTimeState();
     initGrid(localState.rawRows);
@@ -2241,6 +2269,8 @@ function renderInputTab(body, shellContainer, ctx) {
           syncInputType('standard');
           localState.handoffNote = null;
           localState.sampleKey = '';
+          localState.selectedDist = 'auto';
+          localState.invalidCellCoords = new Set();
           localState.rowsByType.standard = copy;
           localState.rawRows = copy;
           showToast(`${loadedCount}개 날짜 행을 ${effectiveDateUnit} 단위로 변환해 일반 수명 탭에 분석했습니다.${res.skippedCount > 0 ? ` (${res.skippedCount}행 스킵)` : ''}`);
@@ -2249,6 +2279,8 @@ function renderInputTab(body, shellContainer, ctx) {
         }
         localState.handoffNote = null;
         localState.sampleKey = '';
+        localState.selectedDist = 'auto';
+        localState.invalidCellCoords = new Set();
         localState.rowsByType[getBufferKey(localState.inputType)] = copy;
         localState.rawRows = copy;
         resetCalcTimeState();
@@ -2287,6 +2319,7 @@ function renderInputTab(body, shellContainer, ctx) {
           localState.invalidCellCoords = badCoords;
           localState.handoffNote = null;
           localState.sampleKey = '';
+          localState.selectedDist = 'auto';
           localState.rowsByType[getBufferKey(localState.inputType)] = copy;
           localState.rawRows = copy;
           resetGroupViewState();
@@ -2325,6 +2358,8 @@ function renderInputTab(body, shellContainer, ctx) {
       const droppedCount = copy.length - validCount;
       localState.handoffNote = null;
       localState.sampleKey = '';
+      localState.selectedDist = 'auto';
+      localState.invalidCellCoords = new Set();
       localState.rowsByType[getBufferKey(localState.inputType)] = copy;
       localState.rawRows = copy;
       resetGroupViewState();
@@ -2415,7 +2450,8 @@ function renderChartsTab(body, ctx) {
     bindContextBar(body, 'charts', () => renderChartsTab(body, ctx));
     Charts.drawCompetingRisks('ana-prob', cr, sysNow, unit);
     Charts.drawLifeCurve('ana-pdf', { x: grid, y: sysPdf, label: 'f_sys(t) 시스템 고장밀도', color: '#d97706', unit, yTitle: 'f_sys(t)', clipTailByCdf: true, cdf: sysCdf });
-    Charts.drawLifeCurve('ana-hf', { x: grid, y: sysHf, label: 'h_sys(t) 시스템 고장률', color: '#7c3aed', unit, yTitle: 'h_sys(t)', clipTailByCdf: true, cdf: sysCdf });
+    const hfThemeColor = document.body.getAttribute('data-theme') === 'black' ? '#c084fc' : '#7c3aed';
+    Charts.drawLifeCurve('ana-hf', { x: grid, y: sysHf, label: 'h_sys(t) 시스템 고장률', color: hfThemeColor, unit, yTitle: 'h_sys(t)', clipTailByCdf: true, cdf: sysCdf });
     Charts.drawLifeCurve('ana-cdf', { x: grid, y: sysCdf, label: 'F_sys(t) 시스템 불신뢰도', color: '#ef4444', unit, yAsPercent: true, yTitle: 'F_sys(t) (%)', showB10Line: true, targetB10 });
     Charts.drawLifeCurve('ana-sf', { x: grid, y: sysSf, label: 'R_sys(t) 시스템 신뢰도', color: '#16a34a', unit, yAsPercent: true, yTitle: 'R_sys(t) (%)', showB10Line: true, targetB10 });
     return;
@@ -2566,7 +2602,8 @@ function renderChartsTab(body, ctx) {
     Charts.drawLifeCurve('ana-cdf', { x: pd.x, y: pd.cdf, lower: showCI ? pd.cdfLower : null, upper: showCI ? pd.cdfUpper : null, label: `F(t) 불신뢰도${curveLabelTag}`, color: singleGroupColor || '#ef4444', unit, yAsPercent: true, yTitle: 'F(t) (%)', kmStep: kmF, showB10Line: true, targetB10 });
     Charts.drawLifeCurve('ana-sf', { x: pd.x, y: pd.sf, lower: showCI ? pd.relLower : null, upper: showCI ? pd.relUpper : null, label: `R(t) 신뢰도${curveLabelTag}`, color: singleGroupColor || '#16a34a', unit, yAsPercent: true, yTitle: 'R(t) (%)', kmStep: kmR, showB10Line: true, targetB10 });
     Charts.drawLifeCurve('ana-pdf', { x: pd.x, y: pd.pdf, label: 'f(t) 고장밀도', color: singleGroupColor || '#d97706', unit, yTitle: 'f(t)', clipTailByCdf: true, cdf: pd.cdf });
-    hfClipRes = Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: showCI ? pd.hfLower : null, upper: showCI ? pd.hfUpper : null, label: `h(t) 고장률${curveLabelTag}`, color: singleGroupColor || '#7c3aed', unit, yTitle: 'h(t)', clipTailByCdf: true, cdf: pd.cdf, clipUpperToMainFactor: 5 });
+    const hfThemeColor = document.body.getAttribute('data-theme') === 'black' ? '#c084fc' : '#7c3aed';
+    hfClipRes = Charts.drawLifeCurve('ana-hf', { x: pd.x, y: pd.hf, lower: showCI ? pd.hfLower : null, upper: showCI ? pd.hfUpper : null, label: `h(t) 고장률${curveLabelTag}`, color: singleGroupColor || hfThemeColor, unit, yTitle: 'h(t)', clipTailByCdf: true, cdf: pd.cdf, clipUpperToMainFactor: 5 });
     if (isFourInOne && fourItems.length > 0) {
       for (const it of fourItems) {
         Charts.drawProbabilityPlot(`ana-prob-${it.dist}`, it.probPlot, DIST_LABELS[it.dist] || it.dist, unit, {
@@ -3131,11 +3168,11 @@ function renderCalculatorTab(body, ctx) {
         <h3 class="section-title" style="margin:0">조건부 신뢰도 &amp; 기대 잔여수명(MRL) 계산기</h3>
         <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;font-size:0.8rem">
           <label for="cond-t0-in" style="margin:0;white-space:nowrap">현재 사용 t₀:</label>
-          <div class="input-with-unit" style="width:110px"><input type="number" id="cond-t0-in" class="calc-inline-input" value="${localState.condT0}" min="0" step="10"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">${escHtml(unitShort)}</span></div>
+          <div class="input-with-unit" style="width:120px"><input type="number" id="cond-t0-in" class="calc-inline-input" value="${localState.condT0}" min="0" step="10"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">${escHtml(unitShort)}</span></div>
           <label for="cond-dt-in" style="margin:0;white-space:nowrap">추가 운용 Δt:</label>
-          <div class="input-with-unit" style="width:110px"><input type="number" id="cond-dt-in" class="calc-inline-input" value="${localState.condDeltaT}" min="0.01" step="10"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">${escHtml(unitShort)}</span></div>
+          <div class="input-with-unit" style="width:120px"><input type="number" id="cond-dt-in" class="calc-inline-input" value="${localState.condDeltaT}" min="0.01" step="10"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">${escHtml(unitShort)}</span></div>
           <label for="cond-nsurv-in" style="margin:0;white-space:nowrap">생존 시료 N:</label>
-          <div class="input-with-unit" style="width:86px"><input type="number" inputmode="numeric" id="cond-nsurv-in" class="calc-inline-input" value="${localState.condNSurv}" min="1" step="1"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">개</span></div>
+          <div class="input-with-unit" style="width:96px"><input type="number" inputmode="numeric" id="cond-nsurv-in" class="calc-inline-input" value="${localState.condNSurv}" min="1" step="1"><span class="input-unit" style="right:0.35rem;font-size:0.72rem">개</span></div>
         </div>
       </div>
       <div id="calc-cond-wrap">${renderConditionalHtml()}</div>
@@ -3192,21 +3229,37 @@ function renderCalculatorTab(body, ctx) {
     localState.calcBxRows.push(20);
     renderCalculatorTab(body, ctx);
   });
-  body.querySelectorAll('.js-bx-in').forEach(el => {
-    const update = () => {
-      localState.calcBxRows[Number(el.dataset.idx)] = parseFloat(el.value);
-      renderCalculatorTab(body, ctx);
-    };
-    el.addEventListener('change', update);
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); update(); } });
-  });
-  body.querySelectorAll('.js-bx-del').forEach(btn => {
-    btn.addEventListener('click', () => {
-      if (localState.calcBxRows.length <= 1) return;
-      localState.calcBxRows.splice(Number(btn.dataset.idx), 1);
-      renderCalculatorTab(body, ctx);
+  const refreshBxWrap = (focusIdx = null) => {
+    const wrap = body.querySelector('#calc-bx-wrap');
+    if (!wrap) { renderCalculatorTab(body, ctx); return; }
+    wrap.innerHTML = renderBxTableHtml();
+    bindCommonInteractions(wrap);
+    bindBxRows();
+    if (focusIdx !== null) {
+      wrap.querySelector(`.js-bx-in[data-idx="${focusIdx}"]`)?.focus();
+    }
+  };
+  const bindBxRows = () => {
+    body.querySelectorAll('.js-bx-in').forEach(el => {
+      const update = () => {
+        const idx = Number(el.dataset.idx);
+        localState.calcBxRows[idx] = parseFloat(el.value);
+        const ae = document.activeElement;
+        const keepFocus = ae && ae.classList?.contains('js-bx-in') ? Number(ae.dataset.idx) : null;
+        refreshBxWrap(keepFocus);
+      };
+      el.addEventListener('change', update);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); update(); } });
     });
-  });
+    body.querySelectorAll('.js-bx-del').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (localState.calcBxRows.length <= 1) return;
+        localState.calcBxRows.splice(Number(btn.dataset.idx), 1);
+        refreshBxWrap();
+      });
+    });
+  };
+  bindBxRows();
 
   body.querySelectorAll('.js-calc-metric').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -3216,29 +3269,45 @@ function renderCalculatorTab(body, ctx) {
   });
   body.querySelector('#btn-time-reset').addEventListener('click', () => {
     localState.calcTimeRows = makeDefaultTimes(r);
-    renderCalculatorTab(body, ctx);
+    refreshTimeWrap();
   });
   body.querySelector('#btn-time-add').addEventListener('click', () => {
     if (localState.calcTimeRows.length >= 12) { showToast('최대 12행까지 추가할 수 있습니다.'); return; }
     const last = localState.calcTimeRows[localState.calcTimeRows.length - 1];
     localState.calcTimeRows.push(Number.isFinite(last) && last > 0 ? Math.round(last * 1.5) : 100);
-    renderCalculatorTab(body, ctx);
+    refreshTimeWrap();
   });
-  body.querySelectorAll('.js-time-in').forEach(el => {
-    const update = () => {
-      localState.calcTimeRows[Number(el.dataset.idx)] = parseFloat(el.value);
-      renderCalculatorTab(body, ctx);
-    };
-    el.addEventListener('change', update);
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); update(); } });
-  });
-  body.querySelectorAll('.js-time-del').forEach(btn => {
-    btn.addEventListener('click', () => {
-      if (localState.calcTimeRows.length <= 1) return;
-      localState.calcTimeRows.splice(Number(btn.dataset.idx), 1);
-      renderCalculatorTab(body, ctx);
+  const refreshTimeWrap = (focusIdx = null) => {
+    const wrap = body.querySelector('#calc-time-wrap');
+    if (!wrap) { renderCalculatorTab(body, ctx); return; }
+    wrap.innerHTML = renderTimeTableHtml();
+    bindCommonInteractions(wrap);
+    bindTimeRows();
+    if (focusIdx !== null) {
+      wrap.querySelector(`.js-time-in[data-idx="${focusIdx}"]`)?.focus();
+    }
+  };
+  const bindTimeRows = () => {
+    body.querySelectorAll('.js-time-in').forEach(el => {
+      const update = () => {
+        const idx = Number(el.dataset.idx);
+        localState.calcTimeRows[idx] = parseFloat(el.value);
+        const ae = document.activeElement;
+        const keepFocus = ae && ae.classList?.contains('js-time-in') ? Number(ae.dataset.idx) : null;
+        refreshTimeWrap(keepFocus);
+      };
+      el.addEventListener('change', update);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); update(); } });
     });
-  });
+    body.querySelectorAll('.js-time-del').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (localState.calcTimeRows.length <= 1) return;
+        localState.calcTimeRows.splice(Number(btn.dataset.idx), 1);
+        refreshTimeWrap();
+      });
+    });
+  };
+  bindTimeRows();
   bindCommonInteractions(body);
 }
 

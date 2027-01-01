@@ -36,6 +36,7 @@ import {
   renderInlineError,
   clearInlineError,
   bindCommonInteractions,
+  bindStaleResultGuard,
   openPasteModal,
   showToast,
   notifyDraftDirty,
@@ -107,6 +108,8 @@ const localState = {
   startYearMonth: '',
   seed: '',
   isSampleData: true,
+  isDirty: false,
+  fcPane: 'trend',
   matrix: makeSampleNevada(),
   preprocessed: null,
   sales: [],
@@ -209,7 +212,44 @@ function renderShell(container, ctx) {
   const body = container.querySelector('#war-body');
   if (localState.step === 'input') renderInputStep(body, container, ctx);
   else if (localState.step === 'fitted') renderFittedStep(body, container, ctx);
-  else renderForecastStep(body, ctx);
+  else renderForecastStep(body, container, ctx);
+}
+
+function refitCurrentMatrix() {
+  const raw = localState.matrix || [];
+  const sales = [];
+  const returnsMatrix = [];
+  let lastActiveIdx = -1;
+  for (let i = 0; i < raw.length; i++) {
+    const sVal = parseNumericCell(raw[i][0]);
+    const hasReturn = raw[i].slice(1).some(v => {
+      const n = parseNumericCell(v);
+      return Number.isFinite(n) && n > 0;
+    });
+    if ((Number.isFinite(sVal) && sVal > 0) || hasReturn) lastActiveIdx = i;
+  }
+  for (let i = 0; i <= lastActiveIdx; i++) {
+    const rawSale = parseNumericCell(raw[i][0]);
+    const sVal = Number.isFinite(rawSale) && rawSale > 0 ? rawSale : 0;
+    sales.push(sVal);
+    returnsMatrix.push(raw[i].map((v, colIdx) => {
+      if (colIdx === 0) return sVal;
+      if (colIdx - 1 < i) return null;
+      if (v === '' || v === null || v === undefined) return null;
+      const n = parseNumericCell(v);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    }));
+  }
+  const prep = preprocessNevada(sales, returnsMatrix, localState.warrantyMonths, { ageMode: localState.ageMode, salesLagMonths: localState.salesLagMonths });
+  const fits = fitDistributions(prep, localState.confidence / 100);
+  localState.sales = sales;
+  localState.returnsMatrix = returnsMatrix;
+  localState.preprocessed = prep;
+  localState.fits = fits;
+  localState.selectedFit = fits[0];
+  localState.seasonality = analyzeSeasonality(sales, returnsMatrix, fits[0], { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths, warrantyMonths: localState.warrantyMonths });
+  localState.heatmap = generateBatchHeatmap(sales, returnsMatrix, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths });
+  localState.isDirty = false;
 }
 
 function renderInputStep(body, shellContainer, ctx) {
@@ -292,6 +332,7 @@ function renderInputStep(body, shellContainer, ctx) {
         colHeaders,
         rowHeaders: (idx) => formatCohortLabel(idx, ym),
         rowHeaderWidth: 82,
+        fixedColumnsStart: 1,
         rowHeights: getGridRowHeight(),
         height: 300,
         width: '100%',
@@ -308,18 +349,21 @@ function renderInputStep(body, shellContainer, ctx) {
         afterChange(changes, source) {
           if (source === 'loadData' || !changes) return;
           setSampleBadge(false);
+          if (localState.fits && localState.fits.length > 0) localState.isDirty = true;
           notifyDraftDirty();
         },
         afterCreateRow() {
           if (!_hot) return;
           localState.matrix = _hot.getData().map(r => r.slice());
           setSampleBadge(false);
+          if (localState.fits && localState.fits.length > 0) localState.isDirty = true;
           notifyDraftDirty();
         },
         afterRemoveRow() {
           if (!_hot) return;
           localState.matrix = _hot.getData().map(r => r.slice());
           setSampleBadge(false);
+          if (localState.fits && localState.fits.length > 0) localState.isDirty = true;
           notifyDraftDirty();
         },
       });
@@ -375,10 +419,12 @@ function renderInputStep(body, shellContainer, ctx) {
     }
     localState.salesLagMonths = lv;
     e.target.value = String(lv);
+    if (localState.fits && localState.fits.length > 0) localState.isDirty = true;
     syncWarAdvSummary();
   });
   body.querySelector('#war-agemode').addEventListener('change', (e) => {
     localState.ageMode = e.target.value;
+    if (localState.fits && localState.fits.length > 0) localState.isDirty = true;
     syncWarAdvSummary();
     if (_hot) {
       localState.matrix = _hot.getData();
@@ -439,15 +485,15 @@ function renderInputStep(body, shellContainer, ctx) {
         <button type="button" class="btn btn-secondary btn-xs js-close" aria-label="닫기">×</button>
       </div>
       <p class="muted-text" style="margin:0.45rem 0 0.65rem;font-size:0.8rem">출하 내역과 반품 로그(<code>YYYY-MM-DD</code> 또는 <code>YYYY-MM</code>)를 붙여넣으면 월별 Nevada 상삼각 표와 시작 연월이 자동 생성됩니다.</p>
-      <label class="field-label" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+      <div class="field-label" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
         <span>1. 월별 출하 내역 (출하연월/일자, 출하수량)</span>
         <label class="btn btn-secondary btn-xs" style="margin:0;cursor:pointer">CSV 불러오기<input type="file" class="js-ship-csv" accept=".csv,.txt" style="display:none"></label>
-      </label>
+      </div>
       <textarea class="paste-area js-ship-txt" style="height:110px" placeholder="2024-01&#9;10000&#10;2024-02&#9;12000&#10;2024-03&#9;11000"></textarea>
-      <label class="field-label" style="margin-top:0.65rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+      <div class="field-label" style="margin-top:0.65rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
         <span>2. 반품/고장 로그 (출하일, 고장/반품일, [수량=1])</span>
         <label class="btn btn-secondary btn-xs" style="margin:0;cursor:pointer">CSV 불러오기<input type="file" class="js-ret-csv" accept=".csv,.txt" style="display:none"></label>
-      </label>
+      </div>
       <textarea class="paste-area js-ret-txt" style="height:125px" placeholder="2024-01-12&#9;2024-02-18&#9;5&#10;2024-01-20&#9;2024-03-04&#9;8&#10;2024-02-05&#9;2024-03-11&#9;7"></textarea>
       <div id="war-date-preview" class="muted-text" style="font-size:0.76rem;margin-top:0.4rem">미리보기: 출하 0건 · 반품 로그 0건</div>
       <div id="war-date-err" style="display:none;margin-top:0.5rem"></div>
@@ -631,6 +677,7 @@ function renderInputStep(body, shellContainer, ctx) {
       localState.selectedFit = fits[0];
       localState.seasonality = analyzeSeasonality(sales, returnsMatrix, fits[0], { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths, warrantyMonths: localState.warrantyMonths });
       localState.heatmap = generateBatchHeatmap(sales, returnsMatrix, { ageMode: localState.ageMode, startYearMonth: localState.startYearMonth || null, salesLagMonths: localState.salesLagMonths });
+      localState.isDirty = false;
       localState.step = 'fitted';
       if (ctx.syncSubTab) ctx.syncSubTab('warranty', localState.step);
       renderShell(shellContainer, ctx);
@@ -703,7 +750,12 @@ function renderFittedStep(body, shellContainer, ctx) {
     failedDists.length > 0 ? `수렴 실패 제외: ${failedDists.join(', ')}` : '후보 분포 전량 수렴',
   ]);
 
+  const dirtyBannerHtml = localState.isDirty
+    ? `<div class="ana-dirty-banner stale-badge-action" style="margin-bottom:0.85rem"><span>※ 1단계 Nevada 입력 데이터 또는 전처리 옵션이 변경되었습니다.</span><button type="button" class="btn btn-primary btn-xs" id="war-fit-refit">재적합 실행</button></div>`
+    : '';
+
   body.innerHTML = `
+    ${dirtyBannerHtml}
     <div id="war-fit-res" class="glass-card" style="margin-bottom:1rem">
       <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('war-fit-res', localState.confidence)}</div>
       ${renderMetricStrip([
@@ -719,7 +771,7 @@ function renderFittedStep(body, shellContainer, ctx) {
         <h3 class="section-title">분포 적합도 비교 (${prep.ageMode === 'jmp_next_month' ? 'JMP 표준 Nevada' : '단순 기준'})</h3>
         <div class="table-wrapper">
           <table class="compact-ci-table" data-export-table="warranty-distribution-comparison.csv">
-            <thead><tr><th class="nowrap-cell">분포</th><th class="nowrap-cell">${termHelp('AICc ↓', '표본 크기를 보정한 정보량 기준입니다. 값이 작을수록 데이터에 더 잘 적합합니다.')}</th><th class="nowrap-cell">MTTF</th><th class="nowrap-cell">B10</th></tr></thead>
+            <thead><tr><th class="nowrap-cell">분포 (행 클릭으로 변경)</th><th class="nowrap-cell">${termHelp('AICc ↓', '표본 크기를 보정한 정보량 기준입니다. 값이 작을수록 데이터에 더 잘 적합합니다.')}</th><th class="nowrap-cell">MTTF</th><th class="nowrap-cell">B10</th></tr></thead>
             <tbody>${compRows}</tbody>
           </table>
         </div>
@@ -746,6 +798,15 @@ function renderFittedStep(body, shellContainer, ctx) {
     </div>
   `;
 
+  body.querySelector('#war-fit-refit')?.addEventListener('click', () => {
+    try {
+      refitCurrentMatrix();
+      showToast('수정된 Nevada 데이터로 재적합을 완료했습니다.');
+      renderFittedStep(body, shellContainer, ctx);
+    } catch (err) {
+      showToast(`재적합 오류: ${err.message}`);
+    }
+  });
   bindConfidenceBar(body, 'war-fit-res', (num) => {
     localState.confidence = num;
     const fits = fitDistributions(prep, num / 100);
@@ -788,7 +849,7 @@ function renderFittedStep(body, shellContainer, ctx) {
   });
 }
 
-function renderForecastStep(body) {
+function renderForecastStep(body, shellContainer, ctx) {
   const prep = localState.preprocessed;
   const fit = localState.selectedFit;
   if (!prep || !fit) {
@@ -799,8 +860,12 @@ function renderForecastStep(body) {
   const intTxt = localState.intervalType === 'plugin' ? 'Plug-in' : localState.intervalType === 'expected_ci' ? 'Expected CI' : 'PI';
   const simTxt = localState.usePoissonApprox ? 'Poisson' : 'Multinomial';
   const seedTxt = localState.seed ? ` · Seed ${localState.seed}` : '';
+  const fcDirtyBanner = localState.isDirty
+    ? `<div class="ana-dirty-banner stale-badge-action" style="margin-bottom:0.85rem"><span>※ 1단계 Nevada 입력 데이터 또는 전처리 옵션이 변경되었습니다.</span><button type="button" class="btn btn-primary btn-xs" id="war-fc-refit">재적합 실행</button></div>`
+    : '';
 
   body.innerHTML = `
+    ${fcDirtyBanner}
     <div id="war-fc-panel" class="glass-card" style="margin-bottom:1rem">
       <div class="grid-5" style="align-items:end">
         <div>${labelWithHelp('예측 기간 (개월)', '향후 몇 개월을 예측할지 설정합니다.', 'fc-months')}<input type="number" id="fc-months" value="${localState.forecastMonths}" min="1" max="120" step="1"></div>
@@ -1020,6 +1085,7 @@ function renderForecastStep(body) {
     const formulaHtml = formulaStep('기존 생존 코호트 조건부 구간 고장 확률', `p_{i,m} = \\frac{F(T_i + m) - F(T_i + m - 1)}{1 - F(T_i)}`) +
       formulaStep('다항분포 예측 시뮬레이션', `(N_{i,1},\\dots,N_{i,M},\\text{surv}) \\sim \\text{Multinomial}(n_i^*;\\, p_{i,1},\\dots,p_{i,M}, 1-\\textstyle\\sum p_{i,m})`);
 
+    const activePane = ['trend', 'monthly', 'season', 'heatmap'].includes(localState.fcPane) ? localState.fcPane : 'trend';
     const outEl = body.querySelector('#fc-output');
     outEl.innerHTML = `
       <div class="glass-card">
@@ -1037,13 +1103,13 @@ function renderForecastStep(body) {
         ${renderInsightCard(insight, 'war-fc')}
 
         <div class="seg-tabs">
-          <button type="button" class="seg-btn active" data-pane="trend">예측 추이</button>
-          <button type="button" class="seg-btn" data-pane="monthly">월별 상세 표</button>
-          <button type="button" class="seg-btn" data-pane="season">계절성 · 보증 민감도</button>
-          <button type="button" class="seg-btn" data-pane="heatmap">배치 히트맵</button>
+          <button type="button" class="seg-btn${activePane === 'trend' ? ' active' : ''}" data-pane="trend">예측 추이</button>
+          <button type="button" class="seg-btn${activePane === 'monthly' ? ' active' : ''}" data-pane="monthly">월별 상세 표</button>
+          <button type="button" class="seg-btn${activePane === 'season' ? ' active' : ''}" data-pane="season">계절성 · 보증 민감도</button>
+          <button type="button" class="seg-btn${activePane === 'heatmap' ? ' active' : ''}" data-pane="heatmap">배치 히트맵</button>
         </div>
 
-        <div class="seg-pane active" data-pane="trend">
+        <div class="seg-pane${activePane === 'trend' ? ' active' : ''}" data-pane="trend">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem">
             <h4 class="chart-title" style="margin:0">예측 추이 (${bandName === 'PI' ? termHelp('PI', 'Prediction Interval: 모수 추정 불확실성과 미래 우발 변동을 모두 반영한 실제 발생 범위입니다.') : bandName === 'Plug-in' ? termHelp('Plug-in', '분포 모수를 고정한 상태에서 미래 고장수의 우발 변동만 반영한 구간입니다.') : termHelp('CI', 'Expected CI: 모수 추정 불확실성만 반영한 기대값 범위입니다.')} / 기대값 ${termHelp('CI', '모수 추정 불확실성만 반영한 기대 고장수 범위입니다.')})</h4>
             <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap">
@@ -1071,9 +1137,9 @@ function renderForecastStep(body) {
           </details>
         </div>
 
-        <div class="seg-pane" data-pane="monthly">
+        <div class="seg-pane${activePane === 'monthly' ? ' active' : ''}" data-pane="monthly">
           <div class="table-wrapper">
-            <table data-export-table="warranty-monthly-forecast.csv">
+            <table class="war-sticky-first" data-export-table="warranty-monthly-forecast.csv">
               <thead>
                 <tr>
                   <th class="nowrap-cell">월</th>
@@ -1107,7 +1173,7 @@ function renderForecastStep(body) {
           </div>
         </div>
 
-        <div class="seg-pane" data-pane="season">
+        <div class="seg-pane${activePane === 'season' ? ' active' : ''}" data-pane="season">
           <div class="grid-2">
             <div>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.25rem">
@@ -1128,7 +1194,7 @@ function renderForecastStep(body) {
           </div>
         </div>
 
-        <div class="seg-pane" data-pane="heatmap">
+        <div class="seg-pane${activePane === 'heatmap' ? ' active' : ''}" data-pane="heatmap">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.35rem">
             <h4 class="chart-title" style="margin:0">배치(Cohort)별 누적 고장률 (진한 음영: 고장률 높음 · ▲ 빨간 테두리: 평균+3σ 이상치)</h4>
             ${hm?.homogeneityTest?.available
@@ -1148,6 +1214,7 @@ function renderForecastStep(body) {
 
     bindCommonInteractions(outEl);
     initSegmentTabs(outEl, (paneId) => {
+      localState.fcPane = paneId;
       if (paneId === 'trend' || paneId === 'season') Charts.resizeAll();
     });
     Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType, { autoZoomY: localState.fcAutoZoom });
@@ -1160,6 +1227,7 @@ function renderForecastStep(body) {
       localState.fcAutoZoom = Boolean(e.target.checked);
       Charts.drawWarrantyForecast('war-fc-chart', fc.monthly, localState.chartMode, localState.intervalType, { autoZoomY: localState.fcAutoZoom });
     });
+    fcStaleGuard?.clearStale();
     } catch (e) {
       localState.warrantyMonths = prevWM;
       Charts.destroy('war-fc-chart');
@@ -1191,10 +1259,15 @@ function renderForecastStep(body) {
     const seedEl = body.querySelector('#fc-seed');
     if (seedEl) localState.seed = seedEl.value.trim();
   };
+  let fcStaleGuard = null;
+  const AUTO_RUN_SELS = new Set(['#fc-inttype', '#fc-simdist', '#fc-use-season', '#fc-future-same']);
   ['#fc-months', '#fc-wm', '#fc-prod', '#fc-cost', '#fc-conf', '#fc-seed', '#fc-inttype', '#fc-simdist', '#fc-nsims', '#fc-use-season', '#fc-future-same'].forEach(sel => {
     const el = body.querySelector(sel);
     if (!el) return;
-    el.addEventListener('change', syncForecastInputs);
+    el.addEventListener('change', () => {
+      syncForecastInputs();
+      if (AUTO_RUN_SELS.has(sel)) runForecast();
+    });
     if (sel === '#fc-wm') el.addEventListener('input', syncForecastInputs);
     if (el.tagName === 'INPUT' && el.type !== 'checkbox') {
       el.addEventListener('keydown', (e) => {
@@ -1203,6 +1276,15 @@ function renderForecastStep(body) {
     }
   });
 
+  body.querySelector('#war-fc-refit')?.addEventListener('click', () => {
+    try {
+      refitCurrentMatrix();
+      showToast('수정된 Nevada 데이터로 재적합을 완료했습니다.');
+      renderForecastStep(body, shellContainer, ctx);
+    } catch (err) {
+      showToast(`재적합 오류: ${err.message}`);
+    }
+  });
   bindConfidenceBar(body, 'war-fc-res', (num) => {
     localState.confidence = num;
     const cIn = body.querySelector('#fc-conf');
@@ -1210,6 +1292,7 @@ function renderForecastStep(body) {
     runForecast();
   });
   body.querySelector('#fc-run').addEventListener('click', runForecast);
+  fcStaleGuard = bindStaleResultGuard(body, '#fc-run', '#fc-output', { onRun: runForecast });
   bindCommonInteractions(body);
   runForecast();
 }

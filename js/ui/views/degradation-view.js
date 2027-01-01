@@ -529,7 +529,7 @@ function renderGeneral(body, ctx) {
               </select>
             </div>
           </div>
-          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.adtConfidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
         </div>
       </details>
 
@@ -657,7 +657,7 @@ function renderGeneral(body, ctx) {
         direction: localState.direction,
         selectedModel: localState.model,
         lifetimeDistModel: localState.dist,
-        confidence: localState.adtConfidence / 100,
+        confidence: localState.confidence / 100,
       });
       const insight = explainDegradation(res, unit);
       const b10 = res.lifetimeDist?.bxLife?.B10;
@@ -929,7 +929,7 @@ function renderGeneral(body, ctx) {
   run();
 }
 
-function renderADT(body, ctx) {
+function renderADT(body, ctx, { skipAutoRun = false } = {}) {
   const unit = ctx.state.unit;
   const unitShort = unit === '시간' ? 'h' : unit;
   if (!Array.isArray(localState.adtStresses) || localState.adtStresses.length === 0) {
@@ -1025,7 +1025,7 @@ function renderADT(body, ctx) {
               <option value="weibull3p"${localState.adtDist === 'weibull3p' ? ' selected' : ''}>Weibull 3P</option>
             </select>
           </div>
-          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.adtConfidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
           <div style="margin-top:0.65rem">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;cursor:pointer;margin:0">
               <input type="checkbox" id="adt-boot"${localState.adtBootstrap ? ' checked' : ''} style="width:auto">
@@ -1520,7 +1520,8 @@ function renderADT(body, ctx) {
       return next;
     });
     localState.adtStresses.push({ name: `스트레스${oldP + 1}`, type: 'log', useVal: 1 });
-    renderADT(body, ctx);
+    renderADT(body, ctx, { skipAutoRun: true });
+    showToast('새 스트레스 열이 추가되었습니다. 각 행에 실제 스트레스 값을 입력한 뒤 분석을 실행하세요.');
   });
   body.querySelector('#adt-del-stress')?.addEventListener('click', () => {
     if (localState.adtStresses.length <= 1) return;
@@ -1652,10 +1653,33 @@ function renderADT(body, ctx) {
       if (e.key === 'Enter') { e.preventDefault(); run(); }
     });
   });
+  body.querySelectorAll('.js-adt-sp-name').forEach(el => {
+    el.addEventListener('change', () => {
+      syncSpecs();
+      if (_hot) {
+        _hot.updateSettings({
+          colHeaders: ['시료ID', ...localState.adtStresses.map(s => s.name), `시간 (${unitShort})`, '열화량', '제외'],
+        });
+      }
+      adtStaleGuard?.markStale();
+    });
+  });
+  body.querySelectorAll('.js-adt-sp-use').forEach(el => {
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); run(); }
+    });
+  });
   body.querySelector('#adt-run').addEventListener('click', () => { run(); adtStaleGuard?.clearStale(); scrollToResultOnMobile(body.querySelector('#adt-result')); });
   adtStaleGuard = bindStaleResultGuard(body, '#adt-run', '#adt-result', { onRun: () => { run(); adtStaleGuard?.clearStale(); } });
   bindCommonInteractions(body);
-  run();
+  if (skipAutoRun) {
+    const resEl = body.querySelector('#adt-result');
+    if (resEl) {
+      resEl.innerHTML = `<div class="ana-empty-guide"><h3 class="section-title" style="margin:0 0 0.35rem">새 스트레스 요인이 추가되었습니다</h3><p class="muted-text" style="margin:0;font-size:0.86rem">좌측 입력표의 새 스트레스 열에 2개 이상의 수준 값을 입력한 뒤 <strong>ADT 가속 열화 분석 실행</strong>을 눌러 주세요.</p></div>`;
+    }
+  } else {
+    run();
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1717,7 +1741,7 @@ function renderDestructive(body, ctx) {
           </div>
         </div>
 
-        <details class="accordion-details" style="margin-bottom:0.75rem" open>
+        <details class="accordion-details" style="margin-bottom:0.75rem">
           <summary class="accordion-summary">모델 옵션 (<span id="dest-adv-sum">${escHtml(pathLabelMap[localState.destPath] || localState.destPath)} · ${localState.destResponseDist === 'lognormal' ? 'Lognormal' : 'Normal'} · ${localState.destConfidence}%</span>)</summary>
           <div class="accordion-content">
             <div class="form-row">
@@ -1762,6 +1786,7 @@ function renderDestructive(body, ctx) {
             </div>
           </details>
           <button type="button" id="dest-paste-top" class="btn btn-secondary btn-xs">엑셀 붙여넣기</button>
+          <button type="button" id="dest-sample" class="btn btn-secondary btn-xs">예제 불러오기</button>
           <button type="button" id="dest-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
           <button type="button" id="dest-add-row" class="btn btn-secondary btn-xs">행 +</button>
           <button type="button" id="dest-del-row" class="btn btn-secondary btn-xs">행 −</button>
@@ -2282,6 +2307,17 @@ function renderDestructive(body, ctx) {
     renderDestructive(body, ctx);
   });
   body.querySelector('#dest-paste-top')?.addEventListener('click', () => body.querySelector('#dest-paste')?.click());
+  body.querySelector('#dest-sample')?.addEventListener('click', () => {
+    const pr = DEST_PRESETS[localState.destPreset] || DEST_PRESETS.shear_arrhenius;
+    localState.destStresses = pr.stresses.map(s => ({ ...s }));
+    localState.destThreshold = pr.threshold;
+    localState.destDirection = pr.direction;
+    localState.destPath = pr.pathModel;
+    localState.destRows = pr.makeRows();
+    localState.isDestSample = true;
+    renderDestructive(body, ctx);
+    showToast('현재 프리셋의 기본 예제를 불러왔습니다.');
+  });
   body.querySelector('#dest-clear-sheet')?.addEventListener('click', () => {
     Charts.destroyAll();
     destStaleGuard?.clearStale();
@@ -2367,7 +2403,14 @@ function renderDestructive(body, ctx) {
   });
   body.querySelector('#dest-stress-mode')?.addEventListener('change', (e) => {
     const prevKey = localState.destPreset;
-    if (_hot) localState.destRowsByMode[prevKey] = _hot.getData().map(r => r.slice());
+    if (_hot) {
+      localState.destRowsByMode[prevKey] = {
+        rows: _hot.getData().map(r => r.slice()),
+        threshold: localState.destThreshold,
+        direction: localState.destDirection,
+        path: localState.destPath,
+      };
+    }
     const mode = e.target.value;
     const modeMap = {
       single: 'adhesion_single',
@@ -2377,15 +2420,28 @@ function renderDestructive(body, ctx) {
     };
     const prKey = modeMap[mode] || 'shear_arrhenius';
     const pr = DEST_PRESETS[prKey];
+    const saved = localState.destRowsByMode[prKey];
     localState.destPreset = prKey;
     localState.destStresses = pr.stresses.map(s => ({ ...s }));
-    localState.destThreshold = pr.threshold;
-    localState.destDirection = pr.direction;
-    localState.destPath = pr.pathModel;
-    localState.destRows = localState.destRowsByMode[prKey]
-      ? localState.destRowsByMode[prKey].map(r => r.slice())
-      : pr.makeRows();
-    localState.isDestSample = !localState.destRowsByMode[prKey];
+    if (saved && !Array.isArray(saved) && Array.isArray(saved.rows)) {
+      localState.destThreshold = Number.isFinite(saved.threshold) ? saved.threshold : pr.threshold;
+      localState.destDirection = saved.direction || pr.direction;
+      localState.destPath = saved.path || pr.pathModel;
+      localState.destRows = saved.rows.map(r => r.slice());
+      localState.isDestSample = false;
+    } else if (Array.isArray(saved)) {
+      localState.destThreshold = pr.threshold;
+      localState.destDirection = pr.direction;
+      localState.destPath = pr.pathModel;
+      localState.destRows = saved.map(r => r.slice());
+      localState.isDestSample = false;
+    } else {
+      localState.destThreshold = pr.threshold;
+      localState.destDirection = pr.direction;
+      localState.destPath = pr.pathModel;
+      localState.destRows = pr.makeRows();
+      localState.isDestSample = true;
+    }
     renderDestructive(body, ctx);
   });
   body.querySelectorAll('.js-dest-sname').forEach(el => {

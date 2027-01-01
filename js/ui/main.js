@@ -279,11 +279,21 @@ function collectSessionData() {
       views[key] = def.getSnap();
     }
   }
+  let savedHash = window.location.hash || `#${currentTab || 'guide'}`;
+  if (currentTab === 'guide' || savedHash === '#guide') {
+    try {
+      const prevRaw = localStorage.getItem(AUTO_DRAFT_KEY);
+      const prev = prevRaw ? JSON.parse(prevRaw) : null;
+      if (typeof prev?.hash === 'string' && prev.hash.startsWith('#') && prev.hash !== '#guide') {
+        savedHash = prev.hash;
+      }
+    } catch { /* 무시 */ }
+  }
   return {
     version: '3.0',
     state: { ...state },
     reportMeta: getReportMeta(),
-    hash: window.location.hash || `#${currentTab || 'guide'}`,
+    hash: savedHash,
     views,
   };
 }

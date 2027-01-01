@@ -322,6 +322,8 @@ function renderGrowthTab(body, shellContainer, ctx) {
               <button type="button" id="rg-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
             </div>
           </details>
+          <button type="button" id="rg-sample" class="btn btn-secondary btn-xs">예제 불러오기</button>
+          <button type="button" id="rg-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
           <button type="button" id="rg-add-row" class="btn btn-secondary btn-xs">행 +</button>
           <button type="button" id="rg-del-row" class="btn btn-secondary btn-xs">행 −</button>
         </div>
@@ -774,6 +776,28 @@ function renderGrowthTab(body, shellContainer, ctx) {
       },
     });
   });
+  body.querySelector('#rg-sample')?.addEventListener('click', () => {
+    resetGrowth();
+    showToast('기본 예제를 불러왔습니다.');
+  });
+  body.querySelector('#rg-clear-sheet')?.addEventListener('click', () => {
+    Charts.destroyAll();
+    rgStaleGuard?.clearStale();
+    if (isGrouped) {
+      localState.growthGroupedRows = Array.from({ length: 4 }, () => ['', '', '']);
+      initGrid(localState.growthGroupedRows);
+    } else {
+      localState.growthRows = Array.from({ length: 5 }, () => ['']);
+      initGrid(localState.growthRows);
+    }
+    notifyDraftDirty();
+    clearInlineError(body.querySelector('#rg-err'));
+    const resEl = body.querySelector('#rg-result');
+    if (resEl) {
+      resEl.innerHTML = `<div class="ana-empty-guide"><h3 class="section-title" style="margin:0 0 0.35rem">데이터가 비워졌습니다</h3><p class="muted-text" style="margin:0;font-size:0.86rem">엑셀 데이터를 붙여넣거나 좌측 시트에 직접 입력한 뒤 분석을 실행하세요.</p></div>`;
+    }
+    showToast('Crow-AMSAA 시트를 비웠습니다.');
+  });
   body.querySelector('#rg-file').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file || typeof window.XLSX === 'undefined' || !_growthHot) { e.target.value = ''; return; }
@@ -788,12 +812,26 @@ function renderGrowthTab(body, shellContainer, ctx) {
         run();
       }
     } else {
-      const dataOnly = rows.filter(r => r.length >= 1 && Number.isFinite(parseNumericCell(r[0]))).map(r => [r[0]]);
-      if (dataOnly.length > 0) {
-        localState.growthRows = dataOnly;
-        initGrid(dataOnly);
-        showToast(`${file.name}에서 ${dataOnly.length}개 행을 불러와 분석했습니다.`);
-        run();
+      const numRows = rows.filter(r => r.length >= 1 && (Number.isFinite(parseNumericCell(r[0])) || (r.length >= 2 && Number.isFinite(parseNumericCell(r[1])))));
+      if (numRows.length > 0) {
+        let useCol = 0;
+        const twoColRows = numRows.filter(r => r.length >= 2 && Number.isFinite(parseNumericCell(r[1])) && parseNumericCell(r[1]) > 0);
+        if (twoColRows.length >= Math.max(2, numRows.length * 0.8)) {
+          const col0Seq = twoColRows.every((r, idx) => {
+            const v0 = parseNumericCell(r[0]);
+            return !Number.isFinite(v0) || (Number.isInteger(v0) && Math.abs(v0 - (idx + 1)) <= 1);
+          });
+          if (col0Seq) useCol = 1;
+        }
+        const dataOnly = numRows.map(r => [r[useCol] ?? r[0]]).filter(r => Number.isFinite(parseNumericCell(r[0])));
+        if (dataOnly.length > 0) {
+          localState.growthRows = dataOnly;
+          initGrid(dataOnly);
+          showToast(useCol === 1
+            ? `${file.name}에서 2열(누적 고장 시점)을 자동 인식해 ${dataOnly.length}개 행을 불러왔습니다.`
+            : `${file.name}에서 ${dataOnly.length}개 행을 불러와 분석했습니다.`);
+          run();
+        }
       }
     }
     e.target.value = '';
@@ -850,21 +888,27 @@ function renderRbdSvg(res) {
       const h = 64;
       const x = curX;
       const cx = x + w / 2;
+      const singleName = st.name.length > 9 ? `${st.name.slice(0, 8)}…` : st.name;
       parts.push(`<line x1="${prevEndX}" y1="${midY}" x2="${x}" y2="${midY}" stroke="var(--text-muted)" stroke-width="2"/>`);
       if (st.isBottleneck) {
         parts.push(`<rect x="${cx - 22}" y="${midY - h / 2 - 21}" width="44" height="16" rx="8" fill="var(--danger)"/><text x="${cx}" y="${midY - h / 2 - 9.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff">병목</text>`);
       }
       parts.push(`
+        <g><title>${escHtml(st.name)}</title>
         <rect x="${x}" y="${midY - h / 2}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${st.isBottleneck ? 2.2 : 1.5}"/>
-        <text x="${cx}" y="${midY - 11}" text-anchor="middle" font-size="11.2" font-weight="700" fill="var(--text-primary)">${escHtml(shortName)}</text>
+        <text x="${cx}" y="${midY - 11}" text-anchor="middle" font-size="11.2" font-weight="700" fill="var(--text-primary)">${escHtml(singleName)}</text>
         <text x="${cx}" y="${midY + 4}" text-anchor="middle" font-size="9.8" fill="var(--text-muted)">단일</text>
         <text x="${cx}" y="${midY + 21}" text-anchor="middle" font-size="11.2" font-weight="700" fill="${valColor}">${(st.rStageMission * 100).toFixed(2)}%</text>
+        </g>
       `);
       prevEndX = x + w;
       curX = prevEndX + gap;
     } else {
-      const frameW = 184;
-      const boxW = 146;
+      const cfgTag = st.config === 'parallel' ? `병렬 1-of-${st.n}` : `${st.k}-of-${st.n} 중복`;
+      const ccfTag = st.ccfBeta > 0 ? ` · CCF ${Number((st.ccfBeta * 100).toFixed(1))}%` : '';
+      const bottomText = `${cfgTag}${ccfTag} · R ${(st.rStageMission * 100).toFixed(2)}%`;
+      const frameW = Math.max(184, Math.min(260, Math.ceil(bottomText.length * 6.4 + 24)));
+      const boxW = Math.min(180, frameW - 38);
       const railL = curX + 10;
       const railR = curX + frameW - 10;
       const boxX = curX + (frameW - boxW) / 2;
@@ -879,8 +923,6 @@ function renderRbdSvg(res) {
       const frameTop = stackTop - 22;
       const frameH = stackH + 44;
 
-      const cfgTag = st.config === 'parallel' ? `병렬 1-of-${st.n}` : `${st.k}-of-${st.n} 중복`;
-      const ccfTag = st.ccfBeta > 0 ? ` · CCF ${Number((st.ccfBeta * 100).toFixed(1))}%` : '';
       const unitLbl = st.name.length > 14 ? `${st.name.slice(0, 13)}…` : st.name;
 
       // 이전 스테이지 -> 좌측 분기 레일
@@ -923,7 +965,7 @@ function renderRbdSvg(res) {
       });
 
       // 하단 합산 신뢰도 및 구조 표기
-      parts.push(`<text x="${cx}" y="${frameTop + frameH - 7}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${valColor}">${escHtml(cfgTag + ccfTag)} · R ${(st.rStageMission * 100).toFixed(2)}%</text>`);
+      parts.push(`<text x="${cx}" y="${frameTop + frameH - 7}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${valColor}">${escHtml(bottomText)}</text>`);
 
       prevEndX = railR;
       curX = curX + frameW + gap;
@@ -1039,7 +1081,12 @@ function renderRbdTab(body, shellContainer, ctx) {
         const i = parseInt(el.dataset.idx, 10);
         const f = el.dataset.field;
         if (!localState.stages[i]) return;
-        if (f === 'name' || f === 'distribution' || f === 'config') {
+        if (f === 'name') {
+          localState.stages[i].name = el.value;
+          run();
+          return;
+        }
+        if (f === 'distribution' || f === 'config') {
           localState.stages[i][f] = el.value;
           if (f === 'distribution') {
             if (el.value === 'exponential' && !(localState.stages[i].mttf > 0)) localState.stages[i].mttf = 100000;
@@ -1357,6 +1404,12 @@ function renderRbdTab(body, shellContainer, ctx) {
     notifyDraftDirty();
     paintBlocks();
     run();
+    const nameInputs = blocksWrap.querySelectorAll('.js-rbd-f[data-field="name"]');
+    const lastInput = nameInputs[nameInputs.length - 1];
+    if (lastInput) {
+      lastInput.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      lastInput.focus();
+    }
   });
   ['#rbd-tm', '#rbd-tr'].forEach(sel => {
     body.querySelector(sel)?.addEventListener('change', run);
