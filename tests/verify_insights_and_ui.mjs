@@ -1944,8 +1944,8 @@ check('v3.8.8 guide workbench, input padding, and cache-bust v26/v388 wired clea
   EA_BENCHMARKS.length === 5 &&
   guideSrc.includes('guide-hero-workbench') &&
   guideSrc.includes('guide-rx-card') &&
-  guideSrc.includes('guide-quick-body') &&
-  guideSrc.includes('guide-cheat-body') &&
+  guideSrc.includes('guide-sample-body') &&
+  guideSrc.includes('guide-acc-body') &&
   guideSrc.includes('guide-resume-btn') &&
   guideSrc.includes('calculateBinomialSampleSize') &&
   guideSrc.includes('computeAF') &&
@@ -1995,7 +1995,27 @@ check('v3.9.0 UX/chart/CSS guardrails across all modules (incl. renderGeneral co
   anaViewSrc.includes('js-ctx-reanalyze') &&
   sysViewSrc.includes('rg-clear-sheet') &&
   indexHtml.includes('css/main.css?v=28') &&
-  indexHtml.includes('js/ui/main.js?v=390')
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+// v3.9.1 첫 화면 판독 기준 제거 및 시료수·가속시험 2카드 퀵 계산기 개편
+check('v3.9.1 guide removes cheat-sheet & FIT↔MTBF, adds 2-card sample/acceleration quick calculators & handoffs',
+  !guideSrc.includes('판독 기준') &&
+  !guideSrc.includes('FIT↔MTBF') &&
+  !guideSrc.includes('guide-cheat-body') &&
+  !guideSrc.includes('EA_BENCHMARKS') &&
+  guideSrc.includes('시료수 퀵 계산기') &&
+  guideSrc.includes('가속 시험 퀵 계산기') &&
+  guideSrc.includes('calculateWeibullBxSampleSize') &&
+  guideSrc.includes('data-stab="sr"') &&
+  guideSrc.includes('data-stab="wbx"') &&
+  guideSrc.includes('data-atab="arrhenius"') &&
+  guideSrc.includes('data-atab="peck"') &&
+  guideSrc.includes('data-atab="coffin_manson"') &&
+  planViewSrc.includes("g.mode === 'wbx'") &&
+  accViewSrc.includes("g.model === 'peck'") &&
+  accViewSrc.includes("g.model === 'coffin_manson'") &&
+  indexHtml.includes('js/ui/main.js?v=391')
 );
 
 console.log('\n==========================================');

@@ -311,8 +311,19 @@ export function mountAccelerationView(container, ctx, subTab = null, payload = n
     if (Number.isFinite(g.ea) && g.ea > 0) localState.ea = g.ea;
     if (Number.isFinite(g.tUse)) localState.tUse = g.tUse;
     if (Number.isFinite(g.tStress)) localState.tStress = g.tStress;
+    if (Number.isFinite(g.nPeck) && g.nPeck > 0) localState.nPeck = g.nPeck;
+    if (Number.isFinite(g.rhUse) && g.rhUse > 0 && g.rhUse <= 100) localState.rhUse = g.rhUse;
+    if (Number.isFinite(g.rhStress) && g.rhStress > 0 && g.rhStress <= 100) localState.rhStress = g.rhStress;
+    if (Number.isFinite(g.m) && g.m > 0) localState.m = g.m;
+    if (Number.isFinite(g.dtUse) && g.dtUse > 0) localState.dtUse = g.dtUse;
+    if (Number.isFinite(g.dtStress) && g.dtStress > 0) localState.dtStress = g.dtStress;
     localState.subTab = 'design';
-    setTimeout(() => showToast(`가이드 조건(Ea=${localState.ea} eV, ${localState.tUse}°C → ${localState.tStress}°C)을 가속 시험 설계에 적용했습니다.`), 80);
+    const guideToast = g.model === 'peck'
+      ? `가이드 조건(Peck: Ea=${localState.ea} eV, n=${localState.nPeck}, ${localState.tUse}°C/${localState.rhUse}% → ${localState.tStress}°C/${localState.rhStress}%)을 가속 시험 설계에 적용했습니다.`
+      : g.model === 'coffin_manson'
+      ? `가이드 조건(Coffin-Manson: m=${localState.m}, ΔT ${localState.dtUse}°C → ${localState.dtStress}°C)을 가속 시험 설계에 적용했습니다.`
+      : `가이드 조건(Ea=${localState.ea} eV, ${localState.tUse}°C → ${localState.tStress}°C)을 가속 시험 설계에 적용했습니다.`;
+    setTimeout(() => showToast(guideToast), 80);
   }
   if (payload?.fromSuccessRun) {
     const f = payload.fromSuccessRun;

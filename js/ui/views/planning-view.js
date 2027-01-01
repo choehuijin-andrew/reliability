@@ -168,11 +168,23 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   }
   if (payload?.fromGuide) {
     const g = payload.fromGuide;
-    if (Number.isFinite(g.conf) && g.conf > 0 && g.conf < 100) localState.sr.conf = g.conf;
-    if (Number.isFinite(g.rel) && g.rel > 0 && g.rel < 100) localState.sr.rel = g.rel;
-    localState.sr.c = 0;
-    localState.subTab = 'success_run';
-    setTimeout(() => showToast(`가이드 조건(C=${localState.sr.conf}%, R=${localState.sr.rel}%, c=0)을 무고장 보증에 적용했습니다.`), 80);
+    if (g.mode === 'wbx') {
+      if (Number.isFinite(g.beta) && g.beta > 0) localState.wbx.beta = g.beta;
+      if (Number.isFinite(g.life) && g.life > 0) localState.wbx.life = g.life;
+      if (Number.isFinite(g.bx) && g.bx > 0 && g.bx < 100) localState.wbx.bx = g.bx;
+      if (Number.isFinite(g.time) && g.time > 0) localState.wbx.time = g.time;
+      if (Number.isFinite(g.conf) && g.conf > 0 && g.conf < 100) localState.wbx.conf = g.conf;
+      if (Number.isInteger(g.c) && g.c >= 0) localState.wbx.c = g.c;
+      localState.wbx.type = 'type1_binomial';
+      localState.subTab = 'weibull_bx';
+      setTimeout(() => showToast(`가이드 조건(B${localState.wbx.bx}=${localState.wbx.life}, β=${localState.wbx.beta}, C=${localState.wbx.conf}%, c=${localState.wbx.c})을 Weibull Bx에 적용했습니다.`), 80);
+    } else {
+      if (Number.isFinite(g.conf) && g.conf > 0 && g.conf < 100) localState.sr.conf = g.conf;
+      if (Number.isFinite(g.rel) && g.rel > 0 && g.rel < 100) localState.sr.rel = g.rel;
+      localState.sr.c = Number.isInteger(g.c) && g.c >= 0 ? g.c : 0;
+      localState.subTab = 'success_run';
+      setTimeout(() => showToast(`가이드 조건(C=${localState.sr.conf}%, R=${localState.sr.rel}%, c=${localState.sr.c})을 무고장 보증에 적용했습니다.`), 80);
+    }
   }
   if (payload?.ltpdFromAql) {
     localState.lastAqlLink = payload.ltpdFromAql;
