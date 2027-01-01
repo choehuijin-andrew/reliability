@@ -2148,7 +2148,8 @@ check('v3.9.4 P2+P3 math/chart audit locks: Gamma 50k, SR float ceil, AOQ dynami
   chartsSrc.includes('중앙값 exp(μ)') &&
   !degAdtSlice.includes('localState.confidence') &&
   sysViewSrc.includes('800구간') &&
-  indexHtml.includes('js/ui/main.js?v=394'),
+  guideSrc.includes('accAdvOpen: true') &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ gamma50k, srExact2, aoqMaxP: aoqBig.curve[aoqBig.curve.length - 1].p, pwr: abTwoSided.observedPower, afNegEnd: afNeg[afNeg.length - 1]?.stress, degEst: degSmallT.summary.nLifetimesEstimated, rryBeta: rryW1.params.beta, cvm2: getCvMV394(2, 0.10), rgMultHi: rgFail5.achievedMTBFCI[1] / rgFail5.achievedMTBF })
 );
 

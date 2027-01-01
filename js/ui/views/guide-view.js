@@ -55,7 +55,7 @@ const guideState = {
   accTargetLife: 20000,
   accNSample: 10,
   accTestTime: 500,
-  accAdvOpen: false,
+  accAdvOpen: true,
 };
 
 function readResumeDraft() {
