@@ -4,7 +4,7 @@
 
 import { Charts } from './charts.js';
 import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js';
-import { mountGuideView, unmountGuideView } from './views/guide-view.js';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=397';
 import {
   mountPlanningView,
   unmountPlanningView,

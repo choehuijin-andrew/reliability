@@ -16,7 +16,7 @@ export const SCENARIOS = [
       { label: '불량률 상한 (LTPD)', subTab: 'ltpd' },
       { label: '목표 Bx 수명 보증', subTab: 'weibull_bx' },
       { label: '고장률 / FIT 보증', subTab: 'ltfr' },
-      { label: '로트 검사 (ISO AQL)', subTab: 'aql' },
+      { label: '로트 검사 (AQL)', subTab: 'aql' },
     ],
   },
   {
@@ -241,7 +241,7 @@ export const DECISION_STEPS = [
       {
         id: 'aql',
         label: '로트 샘플링 (AQL)',
-        subLabel: 'ISO 2859-1 / Z1.4',
+        subLabel: '로트 크기 · 검사수준 · AQL',
         tab: 'planning',
         subTab: 'aql',
         badge: '시료수 계획 · AQL',

@@ -2,7 +2,7 @@
  * guide-view.js — 첫 화면(모듈 선택 · 시료수/가속시험 퀵 계산기)
  */
 
-import { DECISION_STEPS } from '../../insights/advisor.js';
+import { DECISION_STEPS } from '../../insights/advisor.js?v=397';
 import { calculateBinomialSampleSize, calculateWeibullBxSampleSize } from '../../engines/sample-planning.js';
 import { computeAF, designTest } from '../../engines/acceleration.js';
 import {

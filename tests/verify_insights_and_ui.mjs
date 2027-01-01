@@ -284,7 +284,7 @@ for (const file of jsFiles) {
   const importRe = /from\s+['"](\.[^'"]+)['"]/g;
   let m;
   while ((m = importRe.exec(src)) !== null) {
-    const target = path.resolve(path.dirname(file), m[1]);
+    const target = path.resolve(path.dirname(file), m[1].split('?')[0]);
     if (!fs.existsSync(target)) {
       brokenImports.push({ file, importPath: m[1] });
     }
