@@ -1318,7 +1318,7 @@ function renderRbdTab(body, shellContainer, ctx) {
           ${renderAuditMeta([
             `블록 수: ${res.stages.length}개 · 임무시간: ${fmtInt(res.missionTime)}${unitShort}`,
             `목표 R_sys*: ${(res.targetSysR * 100).toFixed(1)}% · 배분: ${res.allocationMethod}`,
-            `MTTF: 로그-Simpson 400구간 수치적분`,
+            `MTTF: 로그-Simpson 800구간 수치적분`,
           ])}
         </div>
       `;

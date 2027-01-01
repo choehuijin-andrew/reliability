@@ -66,10 +66,11 @@ export function gamma(z) {
  */
 function gammaPSeries(a, x) {
   const gln = logGamma(a);
+  const maxIter = Math.min(10000, Math.max(MAX_ITER, Math.ceil(a + 20 * Math.sqrt(Math.max(1, a)))));
   let ap = a;
   let sum = 1 / a;
   let del = sum;
-  for (let n = 1; n <= MAX_ITER; n++) {
+  for (let n = 1; n <= maxIter; n++) {
     ap += 1;
     del *= x / ap;
     sum += del;
@@ -85,11 +86,12 @@ function gammaPSeries(a, x) {
  */
 function gammaQCF(a, x) {
   const gln = logGamma(a);
+  const maxIter = Math.min(10000, Math.max(MAX_ITER, Math.ceil(a + 20 * Math.sqrt(Math.max(1, a)))));
   let b = x + 1 - a;
   let c = 1 / TINY;
   let d = Math.abs(b) < TINY ? 1 / TINY : 1 / b;
   let h = d;
-  for (let i = 1; i <= MAX_ITER; i++) {
+  for (let i = 1; i <= maxIter; i++) {
     const an = -i * (i - a);
     b += 2;
     d = an * d + b;
@@ -319,14 +321,17 @@ export function chi2PPF(p, df) {
   const cube = Math.max(0.01, 1 - w + z * Math.sqrt(w));
   let x = Math.max(1e-8, df * cube * cube * cube);
 
-  // 브래킷 설정
+  // 브래킷 설정 (상단 꼬리에서는 Q(a, x) 기반 비교로 소거 오차 회피)
+  const isUpper = p > 0.5;
+  const qTarget = 1 - p;
   let lo = 0;
   let hi = Math.max(x * 2, df + 10);
-  while (chi2CDF(hi, df) < p && hi < 1e12) hi *= 2;
+  while ((isUpper ? regularizedGammaQ(df / 2, hi / 2) > qTarget : chi2CDF(hi, df) < p) && hi < 1e12) hi *= 2;
 
-  for (let iter = 0; iter < 100; iter++) {
-    const f = chi2CDF(x, df) - p;
-    if (Math.abs(f) <= 1e-13) return x;
+  for (let iter = 0; iter < 120; iter++) {
+    const f = isUpper ? (qTarget - regularizedGammaQ(df / 2, x / 2)) : (chi2CDF(x, df) - p);
+    const tolF = isUpper ? 1e-14 * Math.max(1e-14, qTarget) : 1e-14 * Math.max(1e-14, p);
+    if (Math.abs(f) <= tolF) return x;
     if (f < 0) lo = x;
     else hi = x;
 
@@ -335,7 +340,7 @@ export function chi2PPF(p, df) {
     if (xNew <= lo || xNew >= hi || !Number.isFinite(xNew)) {
       xNew = 0.5 * (lo + hi);
     }
-    if (Math.abs(xNew - x) <= 1e-12 * Math.max(1, x)) return xNew;
+    if (Math.abs(xNew - x) <= 1e-12 * Math.max(1e-30, Math.abs(x))) return xNew;
     x = xNew;
   }
   return x;
@@ -434,15 +439,17 @@ export function tPPF(p, df) {
   const z = normalPPF(pUpper);
   let t = z + (z * z * z + z) / (4 * df);
 
-  // 단조 브래킷 탐색
+  // 단조 브래킷 탐색 (상단 꼬리 qUpper = 1 - pUpper 직접 비교로 소거 오차 회피)
+  const qUpper = 1 - pUpper;
   let lo = 0;
   let hi = Math.max(t * 2, 2);
-  while (tCDF(hi, df) < pUpper && hi < 1e9) hi *= 2;
+  while (0.5 * regularizedBeta(df / (df + hi * hi), 0.5 * df, 0.5) > qUpper && hi < 1e9) hi *= 2;
 
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 120; i++) {
     const mid = 0.5 * (lo + hi);
-    const f = tCDF(mid, df) - pUpper;
-    if (Math.abs(f) <= 1e-13 || (hi - lo) <= 1e-12 * Math.max(1, mid)) {
+    const tail = 0.5 * regularizedBeta(df / (df + mid * mid), 0.5 * df, 0.5);
+    const f = qUpper - tail;
+    if (Math.abs(f) <= 1e-14 * Math.max(1e-14, qUpper) || (hi - lo) <= 1e-12 * Math.max(1e-12, mid)) {
       t = mid;
       break;
     }

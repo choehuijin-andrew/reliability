@@ -978,6 +978,7 @@ export const Charts = {
           },
         },
         yScale: {
+          ...(isExp ? { min: 0 } : {}),
           afterBuildTicks: (axis) => {
             const filtered = selectNonOverlappingProbTicks(tickObjs, axis.min, axis.max);
             if (filtered.length >= 2) axis.ticks = filtered.map(t => ({ value: t.value }));
@@ -988,7 +989,7 @@ export const Charts = {
             callback: (val) => {
               const hit = tickObjs.find(t => Math.abs(t.value - val) < 0.03);
               if (hit) return hit.label;
-              const f = fromY(val);
+              const f = Math.max(0, Math.min(1, fromY(val)));
               return fmtProbPercentTick(f);
             },
           },
@@ -1001,14 +1002,14 @@ export const Charts = {
               : { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
             limits: {
               x: isLogX ? { min: -25, max: 35, minRange: 0.05 } : { min: isExp ? 0 : undefined, minRange: 1e-6 },
-              y: { min: -10, max: 10, minRange: 0.05 },
+              y: { min: isExp ? 0 : -10, max: 10, minRange: 0.05 },
             },
           },
           tooltip: {
             callbacks: {
               label: (ctx) => {
                 const y = ctx.parsed.y;
-                const fPct = fromY(y) * 100;
+                const fPct = Math.max(0, Math.min(1, fromY(y))) * 100;
                 const fStr = Number.isFinite(fPct) ? `${fPct.toFixed(2)}%` : `y=${y.toFixed(2)}`;
                 return `${ctx.dataset.label}: ${fmtTickTime(ctx.parsed.x)} ${unit} (${fStr})`;
               },
@@ -1018,6 +1019,8 @@ export const Charts = {
       }
     );
 
+    const isCurvedDist = distKey === 'weibull3p' || distKey === 'weibull_mixture';
+    const fitLineWord = isCurvedDist ? '적합 곡선' : '적합 직선';
     const datasets = [
       {
         label: groupName ? `${groupName} 관측점` : '관측 데이터 (Median Ranks)',
@@ -1028,7 +1031,7 @@ export const Charts = {
         showLine: false,
       },
       {
-        label: groupName ? `${groupName} 적합 직선` : `${distName} 적합 직선`,
+        label: groupName ? `${groupName} ${fitLineWord}` : `${distName} ${fitLineWord}`,
         data: probPlot.xLine.map((x, i) => ({ x, y: probPlot.yLine[i] })),
         borderColor: lineColor,
         borderWidth: 2.2,
@@ -1760,7 +1763,7 @@ export const Charts = {
         usePointStyle: false,
         filter: (item) => {
           const t = String(item.text || '');
-          return !t.includes('관측점') && !t.includes('개별 β');
+          return !t.includes('관측점') && !t.includes('개별 β') && !t.includes('개별 σ');
         },
       },
     };
@@ -2425,6 +2428,7 @@ export const Charts = {
             ticks: { color: p.muted, callback: (val) => fmtTickTime(val) },
           },
           yScale: {
+            ...(isExp ? { min: 0 } : {}),
             afterBuildTicks: (axis) => {
               const filtered = selectNonOverlappingProbTicks(tickObjs, axis.min, axis.max);
               if (filtered.length >= 2) axis.ticks = filtered.map(t => ({ value: t.value }));
@@ -2435,7 +2439,7 @@ export const Charts = {
               callback: (val) => {
                 const hit = tickObjs.find(t => Math.abs(t.value - val) < 0.03);
                 if (hit) return hit.label;
-                return fmtProbPercentTick(fromY(val));
+                return fmtProbPercentTick(Math.max(0, Math.min(1, fromY(val))));
               },
             },
           },
@@ -2455,14 +2459,14 @@ export const Charts = {
                 : { wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: false }, mode: 'xy' },
               limits: {
                 x: isLogX ? { min: -25, max: 35, minRange: 0.05 } : { min: isExp ? 0 : undefined, minRange: 1e-6 },
-                y: { min: -10, max: 10, minRange: 0.05 },
+                y: { min: isExp ? 0 : -10, max: 10, minRange: 0.05 },
               },
             },
             tooltip: {
               callbacks: {
                 label: (ctx) => {
                   const y = ctx.parsed.y;
-                  const fPct = fromY(y) * 100;
+                  const fPct = Math.max(0, Math.min(1, fromY(y))) * 100;
                   const fStr = Number.isFinite(fPct) ? `${fPct.toFixed(2)}%` : `y=${y.toFixed(2)}`;
                   return `${ctx.dataset.label}: ${fmtTickTime(ctx.parsed.x)} ${unit} (${fStr})`;
                 },
@@ -2693,8 +2697,9 @@ export const Charts = {
         pointStyle: 'circle',
         showLine: false,
       });
+      const isLnDist = destResult.responseDist === 'lognormal';
       datasets.push({
-        label: `${lbl} μ(t)`,
+        label: isLnDist ? `${lbl} 중앙값 exp(μ)` : `${lbl} μ(t)`,
         data: g.curve.map(c => ({ x: c.time, y: c.mean })),
         borderColor: color,
         borderWidth: 2.2,
@@ -2705,7 +2710,7 @@ export const Charts = {
       });
       if (showBands) {
         datasets.push({
-          label: `${lbl} +2σ`,
+          label: isLnDist ? `${lbl} exp(μ+2σ)` : `${lbl} +2σ`,
           data: g.curve.map(c => ({ x: c.time, y: c.upper2s })),
           borderColor: `${color}66`,
           borderWidth: 1.1,
@@ -2716,7 +2721,7 @@ export const Charts = {
           backgroundColor: `${color}14`,
         });
         datasets.push({
-          label: `${lbl} -2σ`,
+          label: isLnDist ? `${lbl} exp(μ-2σ)` : `${lbl} -2σ`,
           data: g.curve.map(c => ({ x: c.time, y: c.lower2s })),
           borderColor: `${color}66`,
           borderWidth: 1.1,

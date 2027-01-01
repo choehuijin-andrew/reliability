@@ -13,7 +13,7 @@
  */
 
 import { chi2CDF, normalPPF } from '../core/special-math.js';
-import { cholesky } from '../core/optimizer.js';
+import { cholesky, invMatrix } from '../core/optimizer.js';
 import { Weibull, Weibull3P, Lognormal, Normal, Exponential } from '../core/distributions.js';
 import { analyze as analyzeLife } from './life-analysis.js';
 
@@ -992,7 +992,7 @@ export function analyzeSeasonality(salesByPeriod, returnsMatrix, fittedDist = nu
       const exposed = Math.max(0, sales - pastF);
       const curF = Number(row[j]) || 0;
 
-      if (salesLagMonths > 0 && age <= 0 && curF === 0) {
+      if (salesLagMonths > 0 && age <= 0) {
         continue;
       }
 
@@ -1185,55 +1185,64 @@ export function generateBatchHeatmap(salesByPeriod, returnsMatrix, options = {})
     }
   }
 
-  // 배치(출하 코호트) 간 이질성 Pearson χ² 검정 (전 활성 경과월 풀링 기반 동일 연령 누적 고장률 O_i vs E_i)
+  // 배치(출하 코호트) 간 이질성 경과월 층화 비모수 Log-Rank / CMH χ² 검정 (df = K - 1, 정확한 5% 제1종 오류)
   let homogeneityTest = { available: false, stat: null, df: 0, pValue: null, significant: false };
-  const pooledByAge = new Map();
+  const activeCohortIndices = [];
   for (let i = 0; i < nCohorts; i++) {
-    const sales = Number(salesByPeriod[i]) || 0;
-    if (sales <= 0) continue;
-    for (const r of heatmapData[i].rates) {
-      if (!r.isActive || r.failures === null) continue;
-      const entry = pooledByAge.get(r.age) || { sumF: 0, sumN: 0 };
-      entry.sumF += r.failures;
-      entry.sumN += sales;
-      pooledByAge.set(r.age, entry);
-    }
+    if ((Number(salesByPeriod[i]) || 0) > 0) activeCohortIndices.push(i);
   }
-  const cohortObsExp = [];
-  for (let i = 0; i < nCohorts; i++) {
-    const sales = Number(salesByPeriod[i]) || 0;
-    if (sales <= 0) continue;
-    const comparable = heatmapData[i].rates.filter(r => {
-      if (!r.isActive || r.failures === null) return false;
-      const grp = pooledByAge.get(r.age);
-      return grp && grp.sumN > sales;
-    });
-    if (comparable.length === 0) continue;
-    const refCell = comparable[comparable.length - 1];
-    cohortObsExp.push({ sales, obsF: refCell.failures, refAge: refCell.age });
-  }
-  if (cohortObsExp.length >= 2) {
-    const sumAllF = cohortObsExp.reduce((s, c) => s + c.obsF, 0);
-    let chi2H = 0;
-    const expList = cohortObsExp.map(c => {
-      const grp = pooledByAge.get(c.refAge);
-      const pRef = grp && grp.sumN > 0 ? (grp.sumF / grp.sumN) : 0;
-      return { obs: c.obsF, exp: c.sales * pRef };
-    });
-    const sumExp = expList.reduce((s, x) => s + x.exp, 0);
-    const scaleH = sumExp > 0 ? sumAllF / sumExp : 1;
-    let validC = 0;
-    for (const item of expList) {
-      const eAdj = item.exp * scaleH;
-      if (eAdj > 0) {
-        chi2H += ((item.obs - eAdj) ** 2) / eAdj;
-        validC++;
+  const K = activeCohortIndices.length;
+  if (K >= 2) {
+    const Z = new Array(K).fill(0);
+    const V = Array.from({ length: K }, () => new Array(K).fill(0));
+    let totalEvents = 0;
+    for (let ageIdx = 0; ageIdx < maxServiceAge; ageIdx++) {
+      const nVec = new Array(K).fill(0);
+      const dVec = new Array(K).fill(0);
+      for (let g = 0; g < K; g++) {
+        const ci = activeCohortIndices[g];
+        const rates = heatmapData[ci].rates;
+        const cur = rates[ageIdx];
+        if (!cur || !cur.isActive || cur.failures === null) continue;
+        const prevF = ageIdx > 0 && rates[ageIdx - 1]?.failures !== null ? rates[ageIdx - 1].failures : 0;
+        const atRisk = Math.max(0, heatmapData[ci].sales - prevF);
+        const fail = Math.max(0, Math.min(atRisk, cur.failures - prevF));
+        nVec[g] = atRisk;
+        dVec[g] = fail;
+      }
+      const nTot = nVec.reduce((s, v) => s + v, 0);
+      const dTot = dVec.reduce((s, v) => s + v, 0);
+      if (dTot <= 0 || nTot <= 1) continue;
+      totalEvents += dTot;
+      for (let g = 0; g < K; g++) {
+        Z[g] += dVec[g] - dTot * (nVec[g] / nTot);
+      }
+      const factor = (dTot * (nTot - dTot)) / (nTot * nTot * (nTot - 1));
+      for (let i = 0; i < K; i++) {
+        for (let j = 0; j < K; j++) {
+          const delta = i === j ? 1 : 0;
+          V[i][j] += factor * nVec[i] * (delta * nTot - nVec[j]);
+        }
       }
     }
-    if (sumAllF > 0 && validC >= 2) {
-      const dfH = validC - 1;
-      const pH = Math.max(0, Math.min(1, 1 - chi2CDF(chi2H, dfH)));
-      homogeneityTest = { available: true, stat: chi2H, df: dfH, pValue: pH, significant: pH < 0.05 };
+    if (totalEvents > 0) {
+      const dfH = K - 1;
+      let statH = 0;
+      const zSub = Z.slice(0, dfH);
+      if (dfH === 1) {
+        statH = V[0][0] > 1e-12 ? (zSub[0] * zSub[0]) / V[0][0] : 0;
+      } else {
+        const vSub = V.slice(0, dfH).map(r => r.slice(0, dfH));
+        const vInv = invMatrix(vSub);
+        if (vInv) {
+          for (let i = 0; i < dfH; i++) {
+            for (let j = 0; j < dfH; j++) statH += zSub[i] * vInv[i][j] * zSub[j];
+          }
+        }
+      }
+      statH = Math.max(0, statH);
+      const pH = Math.max(0, Math.min(1, 1 - chi2CDF(statH, dfH)));
+      homogeneityTest = { available: true, stat: statH, df: dfH, pValue: pH, significant: pH < 0.05 };
     }
   }
 

@@ -329,20 +329,31 @@ export function fitDistribution(distName, obs) {
 }
 
 /**
- * 단순 선형회귀 OLS (y = slope * x + intercept) 및 R²
+ * 단순 선형회귀 OLS / WLS (y = slope * x + intercept) 및 R²
  */
-function simpleOLS(xs, ys) {
+function simpleOLS(xs, ys, weights = null) {
   const n = xs.length;
   if (n < 2) return null;
-  const mx = xs.reduce((a, b) => a + b, 0) / n;
-  const my = ys.reduce((a, b) => a + b, 0) / n;
+  let wSum = 0;
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < n; i++) {
+    const w = Array.isArray(weights) && Number.isFinite(weights[i]) && weights[i] > 0 ? weights[i] : 1;
+    wSum += w;
+    mx += w * xs[i];
+    my += w * ys[i];
+  }
+  if (wSum <= 0) return null;
+  mx /= wSum;
+  my /= wSum;
   let sxx = 0, sxy = 0, syy = 0;
   for (let i = 0; i < n; i++) {
+    const w = Array.isArray(weights) && Number.isFinite(weights[i]) && weights[i] > 0 ? weights[i] : 1;
     const dx = xs[i] - mx;
     const dy = ys[i] - my;
-    sxx += dx * dx;
-    sxy += dx * dy;
-    syy += dy * dy;
+    sxx += w * dx * dx;
+    sxy += w * dx * dy;
+    syy += w * dy * dy;
   }
   if (sxx <= 1e-18) return null;
   const slope = sxy / sxx;
@@ -352,23 +363,26 @@ function simpleOLS(xs, ys) {
 }
 
 /**
- * Benard Median Ranks 기반 RRY (Rank Regression on Y) 적합
+ * Benard Median Ranks 기반 RRY (Rank Regression on Y, 동점/수량 count 가중 WLS) 적합
  */
 function fitDistributionRRY(distName, obs) {
   const mr = computeMedianRanks(obs);
   if (!mr || mr.times.length < 2) return null;
   const times = mr.times;
   const fVals = mr.fValues;
+  const counts = Array.isArray(mr.counts) ? mr.counts : null;
   if (distName === 'weibull') {
     const xs = [];
     const ys = [];
+    const ws = [];
     for (let i = 0; i < times.length; i++) {
       if (times[i] > 0 && fVals[i] > 0 && fVals[i] < 1) {
         xs.push(Math.log(times[i]));
         ys.push(Math.log(-Math.log1p(-fVals[i])));
+        ws.push(counts ? counts[i] : 1);
       }
     }
-    const ols = simpleOLS(xs, ys);
+    const ols = simpleOLS(xs, ys, ws);
     if (!ols || !Number.isFinite(ols.slope) || ols.slope <= 0) return null;
     const beta = ols.slope;
     const alpha = Math.exp(-ols.intercept / beta);
@@ -381,13 +395,15 @@ function fitDistributionRRY(distName, obs) {
   if (distName === 'lognormal') {
     const xs = [];
     const ys = [];
+    const ws = [];
     for (let i = 0; i < times.length; i++) {
       if (times[i] > 0 && fVals[i] > 0 && fVals[i] < 1) {
         xs.push(Math.log(times[i]));
         ys.push(normalPPF(fVals[i]));
+        ws.push(counts ? counts[i] : 1);
       }
     }
-    const ols = simpleOLS(xs, ys);
+    const ols = simpleOLS(xs, ys, ws);
     if (!ols || !Number.isFinite(ols.slope) || ols.slope <= 0) return null;
     const sigma = 1 / ols.slope;
     const mu = -ols.intercept * sigma;
@@ -400,13 +416,15 @@ function fitDistributionRRY(distName, obs) {
   if (distName === 'normal') {
     const xs = [];
     const ys = [];
+    const ws = [];
     for (let i = 0; i < times.length; i++) {
       if (fVals[i] > 0 && fVals[i] < 1) {
         xs.push(times[i]);
         ys.push(normalPPF(fVals[i]));
+        ws.push(counts ? counts[i] : 1);
       }
     }
-    const ols = simpleOLS(xs, ys);
+    const ols = simpleOLS(xs, ys, ws);
     if (!ols || !Number.isFinite(ols.slope) || ols.slope <= 0) return null;
     const sigma = 1 / ols.slope;
     const mu = -ols.intercept * sigma;
@@ -420,10 +438,11 @@ function fitDistributionRRY(distName, obs) {
     let sxx = 0, sxy = 0;
     for (let i = 0; i < times.length; i++) {
       if (times[i] > 0 && fVals[i] > 0 && fVals[i] < 1) {
+        const w = counts && Number.isFinite(counts[i]) && counts[i] > 0 ? counts[i] : 1;
         const x = times[i];
         const y = -Math.log1p(-fVals[i]);
-        sxx += x * x;
-        sxy += x * y;
+        sxx += w * x * x;
+        sxy += w * x * y;
       }
     }
     if (sxx <= 1e-18 || sxy <= 0) return null;
@@ -525,7 +544,10 @@ export function analyze(dataRows, options = {}) {
     estimationLabel = '비편향 MLE';
     if (selectedFit.dist === 'weibull') {
       if (nFailuresEffective >= 3) {
-        const cBias = (nFailuresEffective - 2) / (nFailuresEffective - 0.68);
+        // 완전 표본: Ross(1996) (r-2)/(r-0.68), 중도절단 포함: 절단율 반영 Ross/Hirose 보정
+        const cBias = nTotal > nFailuresEffective
+          ? 1 / (1 + (1.37 / Math.max(0.5, nFailuresEffective - 1.92)) * Math.sqrt(Math.min(4, nTotal / nFailuresEffective)))
+          : (nFailuresEffective - 2) / (nFailuresEffective - 0.68);
         const betaU = Math.max(0.05, selectedFit.params.beta * cBias);
         let alphaU = selectedFit.params.alpha;
         if (nInterval === 0 && nLeft === 0) {
@@ -662,7 +684,7 @@ export function analyze(dataRows, options = {}) {
   let probPlot = null;
 
   if (generatePlots) {
-    plotData = buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds, ciSided);
+    plotData = buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds, ciSided, mleFit);
 
     const mr = computeMedianRanks(obs);
     probPlot = buildProbPlotForDist(selectedFit.dist, selectedFit.params, mr, selectedFit.cdfFn);
@@ -754,9 +776,13 @@ function buildProbPlotForDist(distName, params, mr, cdfFn = null) {
   if (!mr || !params) return null;
   const pp = getProbPlotCoords(distName, mr.times, mr.fValues);
   if (pp.x.length < 2) return null;
-  const rawXMin = Math.min(...pp.x) - 0.3;
+  const minP = Math.min(...pp.x);
+  const maxP = Math.max(...pp.x);
+  const isLinearX = distName === 'normal' || distName === 'exponential';
+  const pad = isLinearX ? Math.max((maxP - minP) * 0.1, Math.abs(maxP) * 0.05, 1e-6) : 0.3;
+  const rawXMin = minP - pad;
   const xMin = distName === 'exponential' ? Math.max(0, rawXMin) : rawXMin;
-  const xMax = Math.max(...pp.x) + 0.3;
+  const xMax = maxP + pad;
   let xLine = Array.from({ length: 50 }, (_, i) => xMin + ((xMax - xMin) * i) / 49);
   let yLine;
   let xLabel;
@@ -833,7 +859,10 @@ export function buildFourInOneProbPlots(result) {
   for (const dist of targets) {
     const entry = cmp.find(c => c.dist === dist);
     if (!entry || !entry.params) continue;
-    const pp = buildProbPlotForDist(dist, entry.params, mr);
+    const useParams = (dist === result.distribution && result.estimationMethod && result.estimationMethod !== 'mle' && !result.estimationFallback && result.params)
+      ? result.params
+      : entry.params;
+    const pp = buildProbPlotForDist(dist, useParams, mr);
     if (!pp) continue;
     items.push({
       dist,
@@ -847,8 +876,9 @@ export function buildFourInOneProbPlots(result) {
   return items;
 }
 
-function buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds = null, ciSided = 'two') {
+function buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds = null, ciSided = 'two', ciRefFit = null) {
   const ciConf = getEffectiveConf(confidence, ciSided);
+  const refFit = ciRefFit || selectedFit;
   let minX;
   let maxX;
   if (Array.isArray(xGridBounds) && xGridBounds.length === 2 && Number.isFinite(xGridBounds[0]) && Number.isFinite(xGridBounds[1]) && xGridBounds[0] > 0 && xGridBounds[1] > xGridBounds[0]) {
@@ -877,15 +907,15 @@ function buildPlotDataForFit(selectedFit, obs, fisherCI, confidence, xGridBounds
   let cdfCI = { lower: xVals.map(() => null), upper: xVals.map(() => null) };
   let hfCI = { lower: xVals.map(() => null), upper: xVals.map(() => null) };
   if (fisherCI?.covMatrix) {
-    if (selectedFit.dist === 'weibull3p') {
-      const g = selectedFit.params.gamma;
-      const p2 = { alpha: selectedFit.params.alpha, beta: selectedFit.params.beta };
+    if (refFit.dist === 'weibull3p') {
+      const g = refFit.params.gamma;
+      const p2 = { alpha: refFit.params.alpha, beta: refFit.params.beta };
       const shiftedX = xVals.map(t => t - g);
       cdfCI = computeDeltaCDFCI('weibull', p2, fisherCI.covMatrix, shiftedX, ciConf);
       hfCI = computeDeltaHazardCI('weibull', p2, fisherCI.covMatrix, shiftedX, ciConf);
     } else {
-      cdfCI = computeDeltaCDFCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, ciConf);
-      hfCI = computeDeltaHazardCI(selectedFit.dist, selectedFit.params, fisherCI.covMatrix, xVals, ciConf);
+      cdfCI = computeDeltaCDFCI(refFit.dist, refFit.params, fisherCI.covMatrix, xVals, ciConf);
+      hfCI = computeDeltaHazardCI(refFit.dist, refFit.params, fisherCI.covMatrix, xVals, ciConf);
     }
   }
 
@@ -1509,15 +1539,20 @@ export function computeCompetingConditional(modeItems, activeModeNames, t0, delt
     if (evaluateCompetingSystemAt(modeItems, activeModeNames, tHi).rSys < 1e-6 * r0) break;
     tHi *= 1.8;
   }
+  // 로그-시간 치환 u = t0 + exp(v) Simpson 400구간 적분 (전 모드 저형상 β < 1 꼬리 정밀도 확보)
+  const vLo = Math.log(Math.max(1e-12, Math.min(deltaT, refB50 > 0 ? refB50 : deltaT) * 1e-6));
+  const vHi = Math.log(Math.max(1e-6, tHi - t0));
   const nSeg = 400; // 짝수
-  const h = (tHi - t0) / nSeg;
-  let sum = evaluateCompetingSystemAt(modeItems, activeModeNames, t0).rSys
-          + evaluateCompetingSystemAt(modeItems, activeModeNames, tHi).rSys;
+  const hv = (vHi - vLo) / nSeg;
+  const rAt = (dt) => evaluateCompetingSystemAt(modeItems, activeModeNames, t0 + dt).rSys;
+  let logSum = Math.exp(vLo) * rAt(Math.exp(vLo)) + Math.exp(vHi) * rAt(Math.exp(vHi));
   for (let i = 1; i < nSeg; i++) {
-    const u = t0 + i * h;
-    sum += (i % 2 === 1 ? 4 : 2) * evaluateCompetingSystemAt(modeItems, activeModeNames, u).rSys;
+    const v = vLo + i * hv;
+    const ev = Math.exp(v);
+    logSum += (i % 2 === 1 ? 4 : 2) * ev * rAt(ev);
   }
-  const mrl = Math.max(0, ((h / 3) * sum) / r0);
+  const leadDt = Math.exp(vLo);
+  const mrl = Math.max(0, (leadDt * 0.5 * (r0 + rAt(leadDt)) + (hv / 3) * logSum) / r0);
   return { rCond, fCond: 1 - rCond, mrl, rLower: null, rUpper: null };
 }
 

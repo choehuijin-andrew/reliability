@@ -3536,7 +3536,9 @@ function renderBurnInTab(body, shellContainer, ctx) {
         <div class="info-box warning" style="margin-bottom:0.85rem">
           <div>
             <strong>초기고장형(β &lt; 1) 통계적 불확실성 주의</strong>
-            <p style="margin:0.3rem 0 0;font-size:0.83rem">점추정치(β̂ = ${bi.params.beta.toFixed(3)})는 1 미만이지만 ${Math.round((bi.confidence ?? 0.95) * 100)}% 신뢰구간 [${bi.betaCI[0].toFixed(3)}, ${bi.betaCI[1].toFixed(3)}]이 1.0을 포함합니다. 실제 우발/마모형일 가능성을 배제할 수 없으므로 추가 시료 검증 후 번인을 결정하세요.</p>
+            <p style="margin:0.3rem 0 0;font-size:0.83rem">${localState.ciSided === 'one_lower'
+              ? `점추정치(β̂ = ${bi.params.beta.toFixed(3)})는 1 미만이지만 ${Math.round((bi.confidence ?? 0.95) * 100)}% 단측 상한(UCB = ${bi.betaCI[1].toFixed(3)})이 1.0 이상입니다. 실제 우발/마모형일 가능성을 배제할 수 없으므로 추가 시료 검증 후 번인을 결정하세요.`
+              : `점추정치(β̂ = ${bi.params.beta.toFixed(3)})는 1 미만이지만 ${Math.round((bi.confidence ?? 0.95) * 100)}% 신뢰구간 [${bi.betaCI[0].toFixed(3)}, ${bi.betaCI[1].toFixed(3)}]이 1.0을 포함합니다. 실제 우발/마모형일 가능성을 배제할 수 없으므로 추가 시료 검증 후 번인을 결정하세요.`}</p>
           </div>
         </div>` : '';
 

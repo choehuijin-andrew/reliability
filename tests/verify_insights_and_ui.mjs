@@ -2103,8 +2103,53 @@ check('v3.9.3 P1 math/chart audit locks: stepped=before, R_LCB/R_sys B10=90%, Lo
   accViewSrc.includes('lowerBound: rb.lower') &&
   planViewSrc.includes('const effAc = plan.hasGap ? (plan.re - 1) : plan.ac;') &&
   planViewSrc.includes('const ocMaxP = Math.min(1, Math.max((1 - R / 100) * 3.5, 0.005));') &&
-  indexHtml.includes('js/ui/main.js?v=393'),
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ expAdAt05, expAdLow: expAdLow.pValue, expAdHi: expAdHi.pValue, npMixed, wB10: wDoaNormal?.b10, adtExpB10, adtBoot: adtExpCheck.bootstrapB10CI, altBounds: altSevCheck.residuals?.bounds })
+);
+
+// v3.9.4 수식·차트 정밀 감사 P2 11건 + P3 11건 회귀 잠금
+import { regularizedGammaP as regGammaPV394 } from '../js/core/special-math.js';
+import { calculateSuccessRun as calcSRV394 } from '../js/engines/sample-planning.js';
+import { generateAFvsStress as genAFV394 } from '../js/engines/acceleration.js';
+import { analyzeGeneral as analyzeGenV394 } from '../js/engines/degradation.js';
+import { analyzeReliabilityGrowth as analyzeRGV394, getCvMCritical as getCvMV394 } from '../js/engines/reliability-growth.js';
+
+const srExact2 = calcSRV394(0.19, 0.9);
+const aoqBig = calculateAOQCurve(2000, 0, 500000);
+const abTwoSided = compareTwoProportions({ x1: 12, n1: 500, x2: 11, n2: 500, confidence: 0.95 });
+const afNeg = genAFV394('arrhenius', { ea: 0.7, tUse: -40, tStress: -10 });
+const degSmallT = analyzeGenV394([
+  { id: 'U1', time: 0, value: 1 }, { id: 'U1', time: 0.005, value: Math.exp(5) }, { id: 'U1', time: 0.01, value: Math.exp(10) },
+  { id: 'U2', time: 0, value: 1 }, { id: 'U2', time: 0.005, value: Math.exp(4.8) }, { id: 'U2', time: 0.01, value: Math.exp(9.6) },
+  { id: 'U3', time: 0, value: 1 }, { id: 'U3', time: 0.005, value: Math.exp(5.2) }, { id: 'U3', time: 0.01, value: Math.exp(10.4) },
+], { threshold: 1e6, direction: 'increasing', selectedModel: 'exponential', lifetimeDistModel: 'weibull' });
+const rgFail5 = analyzeRGV394([10, 28, 55, 95, 160], { terminationType: 'failure_terminated', confidence: 0.90 });
+const rryW1 = analyzeLife([
+  { time: 100, event: 'F', count: 10 },
+  { time: 200, event: 'F', count: 1 },
+  { time: 300, event: 'F', count: 1 },
+], { distribution: 'weibull', estimationMethod: 'rry', includeMixture: false, computeProfileLR: false, generatePlots: false });
+const gamma50k = regGammaPV394(50000, 49999);
+const degAdtSlice = degSrc.slice(degSrc.indexOf('function renderADT('), degSrc.indexOf('function renderDestructive('));
+
+check('v3.9.4 P2+P3 math/chart audit locks: Gamma 50k, SR float ceil, AOQ dynamic maxP, 2-sided power, neg-temp AF curve, small-t Exp deg, weighted RRY, Crow-AMSAA exact FT CI & CvM M=2, Exp prob min:0, ADT conf var, RBD 800seg',
+  Math.abs(gamma50k - 0.49881) < 0.002 &&
+  srExact2 === 2 &&
+  aoqBig.curve[aoqBig.curve.length - 1].p < 0.01 &&
+  abTwoSided.observedPower >= 0.05 &&
+  afNeg.length > 0 && afNeg[afNeg.length - 1].stress >= -10 &&
+  degSmallT.summary.nLifetimesEstimated === 3 &&
+  Math.abs(rryW1.params.beta - 1.609878) < 1e-4 &&
+  Math.abs(getCvMV394(2, 0.10) - 0.162) < 1e-6 &&
+  (rgFail5.achievedMTBFCI[1] / rgFail5.achievedMTBF) > 4.5 &&
+  chartsSrc.includes('...(isExp ? { min: 0 } : {})') &&
+  chartsSrc.includes('y: { min: isExp ? 0 : -10') &&
+  chartsSrc.includes("!t.includes('개별 σ')") &&
+  chartsSrc.includes('중앙값 exp(μ)') &&
+  !degAdtSlice.includes('localState.confidence') &&
+  sysViewSrc.includes('800구간') &&
+  indexHtml.includes('js/ui/main.js?v=394'),
+  JSON.stringify({ gamma50k, srExact2, aoqMaxP: aoqBig.curve[aoqBig.curve.length - 1].p, pwr: abTwoSided.observedPower, afNegEnd: afNeg[afNeg.length - 1]?.stress, degEst: degSmallT.summary.nLifetimesEstimated, rryBeta: rryW1.params.beta, cvm2: getCvMV394(2, 0.10), rgMultHi: rgFail5.achievedMTBFCI[1] / rgFail5.achievedMTBF })
 );
 
 console.log('\n==========================================');

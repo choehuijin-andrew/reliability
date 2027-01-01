@@ -154,6 +154,7 @@ export function solveLinear(A, b) {
  */
 export function cholesky(A) {
   const n = A.length;
+  const maxDiag = Math.max(1, ...A.map((r, idx) => Math.abs(r[idx] || 0)));
   const L = Array.from({ length: n }, () => new Array(n).fill(0));
   for (let i = 0; i < n; i++) {
     for (let j = 0; j <= i; j++) {
@@ -161,7 +162,7 @@ export function cholesky(A) {
       for (let k = 0; k < j; k++) s += L[i][k] * L[j][k];
       if (i === j) {
         const val = A[i][i] - s;
-        if (val < -1e-12 || Number.isNaN(val)) return null;
+        if (val < -1e-12 * maxDiag || Number.isNaN(val)) return null;
         L[i][j] = Math.sqrt(Math.max(val, 0));
       } else {
         if (L[j][j] === 0) {
@@ -202,7 +203,7 @@ export function centralGradient(f, x, relEps = 1e-6) {
  * 대칭 중앙차분 Hessian 행렬 (O(h²))
  * Ref: Nocedal & Wright (2006), Ch. 8
  */
-export function centralHessian(f, x, relEps = 1e-5) {
+export function centralHessian(f, x, relEps = 1e-4) {
   const n = x.length;
   const H = Array.from({ length: n }, () => new Array(n).fill(0));
   const f0 = f(x);

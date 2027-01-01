@@ -665,8 +665,8 @@ function renderGeneral(body, ctx) {
       const degAdv = body.querySelector('#deg-adv-sum');
       if (degAdv) degAdv.textContent = `${localState.model} · ${localState.dist} · ${localState.confidence}%`;
 
-      const bestG = res.globalModels[0];
-      const degFormula = formulaStep('최적 글로벌 모델', formatGeneralModelLatex(bestG));
+      const activeG = res.globalModels.find(m => m.selected) || res.globalModels[0];
+      const degFormula = formulaStep('선택 글로벌 모델', formatGeneralModelLatex(activeG));
 
       const resEl = body.querySelector('#deg-result');
       resEl.innerHTML = `
@@ -675,7 +675,7 @@ function renderGeneral(body, ctx) {
           { label: '시료 / 추정 수', value: `${res.summary.nUnits} / ${res.summary.nLifetimesEstimated}` },
           { label: '중앙 수명', value: Number.isFinite(res.summary.medianLifetime) ? `${fmtNum(res.summary.medianLifetime, 1)} ${unitShort}` : '—', tone: 'accent' },
           { label: 'B10 수명', value: b10 ? `${fmtNum(b10.estimate, 1)} ${unitShort}` : '—', sub: b10 ? formatLifeTranslation(b10.estimate, unit) : '', tone: 'success' },
-          { label: '통합 R² (Pooled)', value: bestG ? bestG.r2.toFixed(4) : '—', sub: bestG ? `시료별 평균 ${(bestG.meanR2 ?? bestG.r2).toFixed(4)}` : '' },
+          { label: '통합 R² (Pooled)', value: activeG ? activeG.r2.toFixed(4) : '—', sub: activeG ? `시료별 평균 ${(activeG.meanR2 ?? activeG.r2).toFixed(4)}` : '' },
         ])}
         ${renderInsightCard(insight, 'deg')}
 
@@ -1025,7 +1025,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
               <option value="weibull3p"${localState.adtDist === 'weibull3p' ? ' selected' : ''}>Weibull 3P</option>
             </select>
           </div>
-          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.adtConfidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
           <div style="margin-top:0.65rem">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;cursor:pointer;margin:0">
               <input type="checkbox" id="adt-boot"${localState.adtBootstrap ? ' checked' : ''} style="width:auto">

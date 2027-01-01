@@ -220,10 +220,15 @@ function fitGompertzModel(points) {
  */
 function checkDirection(model, fit, tMin, tMax, direction) {
   const tLo = Math.max(tMin, 1e-6);
-  const tHi = Math.max(tMax, tLo + 1);
+  const tHi = tMax > tLo ? tMax : tLo + 1;
   const yLo = evalPathModel(model, fit, tLo);
   const yHi = evalPathModel(model, fit, tHi);
-  const slope = yHi - yLo;
+  let slope = yHi - yLo;
+  if (!Number.isFinite(slope)) {
+    if (model === 'lloyd') slope = -fit.b;
+    else if (model === 'gompertz') slope = fit.b * Math.log(fit.c);
+    else slope = fit.b;
+  }
   if (!Number.isFinite(slope) || Math.abs(slope) < 1e-15) return false;
   return direction === 'increasing' ? slope > 0 : slope < 0;
 }

@@ -114,11 +114,12 @@ export function computeKaplanMeier(obs) {
  */
 export function computeMedianRanks(obs) {
   const { buckets, totalN } = buildTimeBuckets(obs);
-  if (totalN <= 0) return { times: [], fValues: [] };
+  if (totalN <= 0) return { times: [], fValues: [], counts: [] };
 
   const hasCensoring = buckets.some(b => b.censored > 0);
   const times = [];
   const fValues = [];
+  const counts = [];
 
   if (!hasCensoring) {
     let cumCount = 0;
@@ -130,10 +131,11 @@ export function computeMedianRanks(obs) {
         const midRank = 0.5 * (firstRank + lastRank);
         times.push(b.t);
         fValues.push((midRank - 0.3) / (totalN + 0.4));
+        counts.push(b.failures);
         cumCount += b.failures;
       }
     }
-    return { times, fValues };
+    return { times, fValues, counts };
   }
 
   // 우측 관측중단이 있는 경우: Herd-Johnson adjusted order number
@@ -153,11 +155,12 @@ export function computeMedianRanks(obs) {
       const avgOrder = sumRank / b.failures;
       times.push(b.t);
       fValues.push((avgOrder - 0.3) / (totalN + 0.4));
+      counts.push(b.failures);
     }
     remaining -= b.censored;
   }
 
-  return { times, fValues };
+  return { times, fValues, counts };
 }
 
 /**

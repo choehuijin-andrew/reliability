@@ -7,11 +7,12 @@
  * Ref: Crow, L. H. (1974), Reliability Analysis for Complex, Repairable Systems
  */
 
-import { normalCDF, normalPPF, chi2CDF, chi2PPF } from '../core/special-math.js';
+import { normalCDF, normalPPF, chi2CDF, chi2PPF, regularizedGammaP, logGamma } from '../core/special-math.js';
+import { brentq } from '../core/optimizer.js';
 
 // IEC 61164 Table 3 / MIL-HDBK-189C Table X — Cramér–von Mises (C_M^2) 임계값
 const CVM_TABLE = [
-  { M: 2,        a10: 0.141, a05: 0.175 },
+  { M: 2,        a10: 0.162, a05: 0.175 },
   { M: 3,        a10: 0.154, a05: 0.184 },
   { M: 4,        a10: 0.157, a05: 0.191 },
   { M: 5,        a10: 0.160, a05: 0.199 },
@@ -23,6 +24,50 @@ const CVM_TABLE = [
   { M: 50,       a10: 0.172, a05: 0.219 },
   { M: Infinity, a10: 0.173, a05: 0.220 },
 ];
+
+/**
+ * 고장 중단(Failure-Terminated) Crow-AMSAA 달성 순간 MTBF 정확 비대칭 CI
+ * W = (χ²(2N)/(2N)) * (χ²(2N-2)/(2N)) => M_true / M_hat = 1 / W
+ * Ref: Crow (1974), IEC 61164 Table 5, MIL-HDBK-189C §5.2.3.3
+ */
+function failureTermMtbfCI(achievedMTBF, N, alpha) {
+  const aY = N - 1;
+  const muU = Math.log(2 * aY);
+  const sdU = Math.sqrt(1 / Math.max(1, aY));
+  const uLo = muU - 8 * sdU;
+  const uHi = muU + 8 * sdU;
+  const nGrid = 160;
+  const du = (uHi - uLo) / nGrid;
+  const logGammaAY = logGamma(aY);
+  const ys = [];
+  const weights = [];
+  for (let i = 0; i <= nGrid; i++) {
+    const u = uLo + i * du;
+    const y = Math.exp(u);
+    const logPdf = aY * u - y / 2 - aY * Math.LN2 - logGammaAY;
+    const w = (i === 0 || i === nGrid ? 0.5 : 1) * du * Math.exp(Math.max(-700, logPdf));
+    ys.push(y);
+    weights.push(w);
+  }
+  const scaleW = 4 * N * N;
+  const cdfW = (w) => {
+    let s = 0;
+    for (let i = 0; i < ys.length; i++) {
+      s += weights[i] * regularizedGammaP(N, (scaleW * w) / (2 * ys[i]));
+    }
+    return s;
+  };
+  let hiBracket = 4;
+  while (cdfW(hiBracket) < 1 - alpha / 2 && hiBracket < 1000) hiBracket *= 2;
+  const wLo = brentq((w) => cdfW(w) - alpha / 2, 1e-7, hiBracket, 1e-7, 120);
+  const wHi = brentq((w) => cdfW(w) - (1 - alpha / 2), 1e-7, hiBracket, 1e-7, 120);
+  if (wLo && wHi && wLo > 0 && wHi > wLo) {
+    return [achievedMTBF / wHi, achievedMTBF / wLo];
+  }
+  const zCrit = normalPPF(1 - alpha / 2);
+  const seLnMtbf = Math.sqrt(1 / N + 1 / Math.max(1, N - 1));
+  return [achievedMTBF * Math.exp(-zCrit * seLnMtbf), achievedMTBF * Math.exp(zCrit * seLnMtbf)];
+}
 
 export function getCvMCritical(M, alpha = 0.05) {
   const key = alpha >= 0.08 ? 'a10' : 'a05';
@@ -117,10 +162,12 @@ export function analyzeReliabilityGrowth(rawFailureTimes, {
     (chi2PPF(1 - alpha / 2, dfBeta) / (2 * N)) * betaMLE,
   ];
   const seLnMtbf = Math.sqrt(2 / N);
-  const achievedMTBFCI = [
-    achievedMTBF * Math.exp(-zCrit * seLnMtbf),
-    achievedMTBF * Math.exp(zCrit * seLnMtbf),
-  ];
+  const achievedMTBFCI = terminationType === 'failure_terminated'
+    ? failureTermMtbfCI(achievedMTBF, N, alpha)
+    : [
+        achievedMTBF * Math.exp(-zCrit * seLnMtbf),
+        achievedMTBF * Math.exp(zCrit * seLnMtbf),
+      ];
 
   // 성장 유의성 판정 (β 상한 < 1 이면 통계적 유의 성장)
   const growthStatus = betaMLE >= 1.05

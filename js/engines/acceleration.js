@@ -568,8 +568,10 @@ export function generateTradeoff({ af, beta, targetLife, bxPercent = 10, confide
 export function generateAFvsStress(model, params, steps = 25) {
   const data = [];
   if (model === 'arrhenius' || model === 'eyring' || model === 'arrhenius_power') {
-    const tMin = params.tUse + 5;
-    const tMax = Math.max(params.tStress * 1.15, params.tUse + 20);
+    const tMin = model === 'arrhenius'
+      ? Math.min(params.tUse + 5, 0.5 * (params.tUse + params.tStress))
+      : params.tUse;
+    const tMax = params.tStress + Math.max(15, 0.15 * Math.max(10, params.tStress - params.tUse));
     for (let i = 0; i <= steps; i++) {
       const t = tMin + ((tMax - tMin) * i) / steps;
       try {

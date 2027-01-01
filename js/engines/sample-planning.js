@@ -33,7 +33,7 @@ function assertNonNegInt(val, name) {
 export function calculateSuccessRun(confidence, reliability) {
   assertUnitOpen(confidence, '신뢰수준(C)');
   assertUnitOpen(reliability, '목표 신뢰도(R)');
-  return Math.ceil(Math.log1p(-confidence) / Math.log(reliability));
+  return Math.ceil(Math.log1p(-confidence) / Math.log(reliability) - 1e-12);
 }
 
 /**
@@ -269,7 +269,7 @@ export function calculateAOQCurve(n, c, lotSize = null, maxP = null, points = 12
     } catch {
       ltpdRef = 0;
     }
-    effMaxP = Math.min(1, Math.max(0.05, pAtAoql * 3.5, ltpdRef * 1.2));
+    effMaxP = Math.min(1, Math.max(0.001, pAtAoql * 3.5, ltpdRef * 1.2));
   }
 
   const curve = [];
@@ -735,7 +735,10 @@ export function compareTwoProportions({ x1, n1, x2, n2, confidence = 0.95 }) {
   if (Math.abs(diff) > 1e-9) {
     const seAlt = Math.sqrt(Math.max(0, (p1 * (1 - p1)) / m1 + (p2 * (1 - p2)) / m2));
     observedPower = seAlt > 0
-      ? Math.max(0, Math.min(1, normalCDF((Math.abs(diff) - zCrit * sePool) / seAlt)))
+      ? Math.max(0, Math.min(1,
+          normalCDF((Math.abs(diff) - zCrit * sePool) / seAlt) +
+          normalCDF((-Math.abs(diff) - zCrit * sePool) / seAlt)
+        ))
       : (pValue < (1 - confidence) ? 1 : 0);
     const zBeta = normalPPF(0.8);
     const pBar = 0.5 * (p1 + p2);

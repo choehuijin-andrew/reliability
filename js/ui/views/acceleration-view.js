@@ -709,7 +709,9 @@ function buildAccDerivationLatex(model, p, af, dRes, unit, dutyCyclePct = null) 
     afStep = formulaStep('1. 복합 (Arrhenius × IPL) 가속 계수', `AF = AF_{\\text{Arr}} \\times AF_{\\text{IPL}} = ${af.toFixed(4)}`);
   }
 
-  const etaStep = formulaStep('2. 목표 특성수명(η_use) 역산', `\\eta_{\\text{use}} = \\frac{L_{B${localState.bxPercent}}}{(-\\ln(1-${(localState.bxPercent / 100).toFixed(3)}))^{1/${localState.beta}}} = ${dRes.etaUse.toFixed(1)}\\,\\text{${escHtml(unit)}}`);
+  const etaStep = dRes.goal === 'life'
+    ? formulaStep('2. 보증 특성수명(η_cert) 산출', `\\eta_{\\text{cert}} = \\frac{t_{\\text{test}} \\cdot AF}{(-\\ln(1 - p_{\\max}))^{1/${localState.beta}}} = ${dRes.etaUse.toFixed(1)}\\,\\text{${escHtml(unit)}}`)
+    : formulaStep('2. 목표 특성수명(η_use) 역산', `\\eta_{\\text{use}} = \\frac{L_{B${localState.bxPercent}}}{(-\\ln(1-${(localState.bxPercent / 100).toFixed(3)}))^{1/${localState.beta}}} = ${dRes.etaUse.toFixed(1)}\\,\\text{${escHtml(unit)}}`);
   const goalStep = dRes.goal === 'test_time'
     ? formulaStep('3. 필요 가속 시험 시간', `t_{\\text{test}} = ${dRes.requiredTestTime.toFixed(2)}\\,\\text{${escHtml(unit)}} \\quad (n=${dRes.n},\\; c=${dRes.allowedFailures})`)
     : dRes.goal === 'sample_size'
@@ -1942,10 +1944,16 @@ function renderALTAnalysis(body, ctx) {
         },
       ];
 
+      const stressDefLatex = result.stressSpecs.map((sp, i) => {
+        if (sp.type === 'reciprocal_k') return `X_${i + 1} = \\frac{1000}{T_{${i + 1},^\\circ\\text{C}} + 273.15}`;
+        if (sp.type === 'log') return `X_${i + 1} = \\ln S_${i + 1}`;
+        if (sp.type === 'reciprocal') return `X_${i + 1} = \\frac{1}{S_${i + 1}}`;
+        return `X_${i + 1} = S_${i + 1}`;
+      }).join(',\\quad ');
       const formulaHtml = formulaStep(
         `${altDistName}–${modelTitle} 수명-스트레스 모형`,
         `${result.distribution === 'lognormal' ? '\\mu' : '\\ln\\eta'} = ${result.a0.toFixed(4)} ${result.aCoefs.map((a, i) => `${a >= 0 ? '+' : '-'}${Math.abs(a).toFixed(4)}\\,X_${i + 1}`).join(' ')}`
-      ) + result.stressParameters.map(sp => formulaStep(sp.label, `${sp.latexSymbol || sp.symbol} = ${sp.value.toFixed(4)}${sp.unit ? `\\,\\text{${escHtml(sp.unit)}}` : ''}`)).join('');
+      ) + formulaStep('변환 스트레스 변수 정의', stressDefLatex) + result.stressParameters.map(sp => formulaStep(sp.label, `${sp.latexSymbol || sp.symbol} = ${sp.value.toFixed(4)}${sp.unit ? `\\,\\text{${escHtml(sp.unit)}}` : ''}`)).join('');
 
       const resEl = body.querySelector('#alt-result');
       const altUnitShort = unit === '시간' ? 'h' : unit;
