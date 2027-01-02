@@ -40,8 +40,10 @@ import {
   openPasteModal,
   showToast,
   notifyDraftDirty,
-} from '../components.js?v=406';
-import { Charts } from '../charts.js?v=404';
+  scrollToResultOnMobile,
+  syncTableScrollHints,
+} from '../components.js?v=407';
+import { Charts } from '../charts.js?v=407';
 
 let _hot = null;
 
@@ -339,12 +341,13 @@ function renderInputStep(body, shellContainer, ctx) {
     const ym = localState.startYearMonth || null;
     const colHeaders = ['출하량', ...Array.from({ length: maxCols - 1 }, (_, i) => formatCalendarColLabel(i + 1, ym))];
     if (typeof window.Handsontable !== 'undefined') {
+      const isMobileW = typeof window !== 'undefined' && window.innerWidth <= 768;
       _hot = new window.Handsontable(el, {
         data: norm,
         colHeaders,
         rowHeaders: (idx) => formatCohortLabel(idx, ym),
-        rowHeaderWidth: 82,
-        fixedColumnsStart: 1,
+        rowHeaderWidth: isMobileW ? 56 : 82,
+        fixedColumnsStart: isMobileW ? 0 : 1,
         rowHeights: getGridRowHeight(),
         height: 300,
         width: '100%',
@@ -379,6 +382,7 @@ function renderInputStep(body, shellContainer, ctx) {
           notifyDraftDirty();
         },
       });
+      syncTableScrollHints(body);
     }
   };
   const setSampleBadge = (flag) => {
@@ -530,12 +534,12 @@ function renderInputStep(body, shellContainer, ctx) {
         <button type="button" class="btn btn-secondary btn-xs js-close" aria-label="닫기">×</button>
       </div>
       <p class="muted-text" style="margin:0.45rem 0 0.65rem;font-size:0.8rem">출하 내역과 반품 로그(<code>YYYY-MM-DD</code> 또는 <code>YYYY-MM</code>)를 붙여넣으면 월별 Nevada 상삼각 표와 시작 연월이 자동 생성됩니다.</p>
-      <div class="field-label" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+      <div class="field-label" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap">
         <span>1. 월별 출하 내역 (출하연월/일자, 출하수량)</span>
         <label class="btn btn-secondary btn-xs" style="margin:0;cursor:pointer">CSV 불러오기<input type="file" class="js-ship-csv" accept=".csv,.txt" style="display:none"></label>
       </div>
       <textarea class="paste-area js-ship-txt" style="height:110px" placeholder="2024-01&#9;10000&#10;2024-02&#9;12000&#10;2024-03&#9;11000"></textarea>
-      <div class="field-label" style="margin-top:0.65rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+      <div class="field-label" style="margin-top:0.65rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap">
         <span>2. 반품/고장 로그 (출하일, 고장/반품일, [수량=1])</span>
         <label class="btn btn-secondary btn-xs" style="margin:0;cursor:pointer">CSV 불러오기<input type="file" class="js-ret-csv" accept=".csv,.txt" style="display:none"></label>
       </div>
@@ -894,6 +898,7 @@ function renderFittedStep(body, shellContainer, ctx) {
     localState.step = 'forecast';
     if (ctx.syncSubTab) ctx.syncSubTab('warranty', localState.step);
     renderShell(shellContainer, ctx);
+    window.scrollTo?.({ top: 0, behavior: 'smooth' });
   });
 }
 
@@ -1339,7 +1344,10 @@ function renderForecastStep(body, shellContainer, ctx) {
     if (cIn) cIn.value = String(num);
     runForecast();
   });
-  body.querySelector('#fc-run').addEventListener('click', runForecast);
+  body.querySelector('#fc-run').addEventListener('click', () => {
+    runForecast();
+    scrollToResultOnMobile(body.querySelector('#fc-output'));
+  });
   fcStaleGuard = bindStaleResultGuard(body, '#fc-run', '#fc-output', { onRun: runForecast });
   bindCommonInteractions(body);
   runForecast();

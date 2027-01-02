@@ -1705,6 +1705,7 @@ body[data-theme="black"] .risk-danger .risk-badge { color: #0b1120; }
   position: fixed; inset: 0; background: rgba(15,23,42,0.55);
   display: flex; align-items: center; justify-content: center;
   padding: 1rem; z-index: 9000;
+  overscroll-behavior: contain;
 }
 .modal-dialog {
   width: 100%; max-width: 560px;
@@ -1712,6 +1713,7 @@ body[data-theme="black"] .risk-danger .risk-badge { color: #0b1120; }
   max-height: 90dvh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 14px;
@@ -1864,13 +1866,13 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
   .mobile-jump-bar {
     position: fixed;
     right: 12px;
-    bottom: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
     z-index: 550;
     display: flex;
     gap: 0.35rem;
   }
   .mobile-jump-bar button {
-    min-height: 38px;
+    min-height: 40px;
     padding: 0.35rem 0.7rem;
     border-radius: 999px;
     border: 1px solid var(--border-color-hover);
@@ -2231,6 +2233,9 @@ body[data-theme="black"] .logo-icon-sm {
   right: 0;
   top: calc(100% + 5px);
   min-width: 158px;
+  max-width: calc(100vw - 16px);
+  max-height: 60dvh;
+  overflow-y: auto;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 9px;
@@ -3493,15 +3498,46 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
   margin-bottom: 0.35rem;
 }
 
-@media (max-width: 768px) {
-  .glass-card { padding: 0.75rem; }
-  /* iOS Safari 자동 화면 확대(16px 미만) 방지 */
+@media (max-width: 768px), (pointer: coarse) {
+  /* iOS Safari 자동 화면 확대(16px 미만) 방지 — 가로모드/태블릿 포함 */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   select,
   .topbar-actions .unit-select,
   .toolbar-compact .toolbar-select,
   textarea {
     font-size: 16px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .glass-card { padding: 0.75rem; }
+  .modal-backdrop {
+    align-items: flex-start;
+    padding-top: 1.25rem;
+    padding-bottom: 40vh;
+    overflow-y: auto;
+  }
+  .paste-area {
+    min-height: 120px;
+  }
+  .adt-model-row {
+    grid-template-columns: 1fr;
+  }
+  .param-summary-chip {
+    max-width: 100%;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .rbd-block-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .multi-aql-row {
+    grid-template-columns: 1fr 116px;
+  }
+  .multi-aql-row select {
+    padding-left: 0.45rem;
+    padding-right: 0.45rem;
   }
   .toast-banner {
     bottom: 72px;
@@ -3552,6 +3588,12 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
     padding: 0.35rem 0.5rem 0;
     gap: 0.25rem 0.4rem;
   }
+  .topbar-brand .version-pill {
+    display: none;
+  }
+  .topbar-nav {
+    margin: 0 -0.5rem;
+  }
   .topbar-title {
     font-size: 0.9rem;
   }
@@ -3560,7 +3602,14 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
   }
   .topbar-actions .unit-select {
     min-width: 68px;
+    max-width: 92px;
+    min-height: 38px !important;
+    height: 38px !important;
     padding: 0 0.3rem !important;
+  }
+  #print-report-btn {
+    padding: 0.2rem 0.45rem;
+    font-size: 0.72rem;
   }
 }
 
@@ -4328,22 +4377,74 @@ body[data-theme="black"] .guide-step-pill.active {
   color: var(--warning);
 }
 
-/* ═══ v3.10.3 모바일/터치 기기 퀵 계산기 타깃 40px 보장 ═══ */
+/* ═══ v3.11.2 모바일 사용 편의성 보강 (안전 폭 · ADT 2열 · 가이드 A/B 2열 · 터치 타깃 40px) ═══ */
+select {
+  max-width: 100%;
+}
+
+.adt-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.95fr);
+  gap: 0.65rem;
+}
+
+.guide-ab-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+@media (max-width: 768px) {
+  .adt-model-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ═══ v3.10.3 / v3.11.2 모바일/터치 기기 타깃 40px 보장 ═══ */
 @media (max-width: 768px), (pointer: coarse) {
   .guide-tradeoff-chip,
   .guide-conf-chip,
   .guide-pin-btn,
   .btn-xs,
+  .btn-group-inline .btn,
+  .slider-controls .btn,
   .seg-btn,
+  .sub-tab-btn,
+  .chart-toolbar button,
+  .guide-qs-btn,
+  .menu-item,
+  .ana-type-btn,
+  .whatif-chip,
+  .group-chip,
+  .guide-step-pill,
+  .radio-option,
+  .mobile-jump-bar button,
   .param-preset-item,
   .guide-quick-paste-row input {
     min-height: 40px;
   }
-  .param-preset-btn {
+  .slider-controls .btn {
+    min-width: 40px;
+  }
+  .guide-link-btn {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.4rem;
+  }
+  .param-preset-btn,
+  .help-btn {
+    position: relative;
     min-width: 28px;
     min-height: 28px;
     width: 28px;
     height: 28px;
     font-size: 0.74rem;
+  }
+  .param-preset-btn::after,
+  .help-btn::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
   }
 }

@@ -52,8 +52,8 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=406';
-import { Charts } from '../charts.js?v=404';
+} from '../components.js?v=407';
+import { Charts } from '../charts.js?v=407';
 
 let _hot = null;
 let _hotBufferKey = null;
@@ -1135,6 +1135,7 @@ function renderInputTab(body, shellContainer, ctx) {
           ${typeSamples.map(([k, s]) => `<option value="${k}"${k === localState.sampleKey ? ' selected' : ''}>${escHtml(s.label)}</option>`).join('')}
         </select>
         <button type="button" id="ana-load-sample" class="btn btn-secondary btn-xs">예제 불러오기</button>
+        <button type="button" id="ana-paste-top" class="btn btn-secondary btn-xs">엑셀 붙여넣기</button>
         <button type="button" id="ana-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
         <details class="compact-menu compact-menu-left">
           <summary class="btn btn-secondary btn-xs">가져오기 ▾</summary>
@@ -2324,6 +2325,7 @@ function renderInputTab(body, shellContainer, ctx) {
       },
     });
   });
+  body.querySelector('#ana-paste-top')?.addEventListener('click', () => body.querySelector('#ana-paste')?.click());
   body.querySelector('#ana-paste').addEventListener('click', () => {
     openPasteModal({
       title: '수명 데이터 붙여넣기',

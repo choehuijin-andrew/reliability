@@ -259,7 +259,12 @@ function themePalette() {
 
 function baseOptions(xTitle, yTitle, extra = {}) {
   const p = themePalette();
-  const baseLegend = { labels: { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } } };
+  const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const baseLegend = {
+    labels: isNarrow
+      ? { color: p.text, boxWidth: 12, boxHeight: 8, padding: 6, font: { family: "'Inter', sans-serif", size: 10 } }
+      : { color: p.text, font: { family: "'Inter', sans-serif", size: 11 } },
+  };
   const baseTooltip = {
     backgroundColor: p.isBlack ? 'rgba(22,27,34,0.95)' : 'rgba(255,255,255,0.95)',
     titleColor: p.isBlack ? '#f0f6fc' : '#0f172a',
@@ -1594,7 +1599,10 @@ export const Charts = {
                   : spec0.type === 'reciprocal'
                   ? `${fmtNiceLogVal(1 / xv)}`
                   : `${xv.toFixed(3)}`;
-                return `${ctx.dataset.label}: ${xReal} · 수명 ${fmtNiceLogVal(lifeReal)}${unit === '시간' ? 'h' : unit}`;
+                const txt = `${ctx.dataset.label}: ${xReal} · 수명 ${fmtNiceLogVal(lifeReal)}${unit === '시간' ? 'h' : unit}`;
+                return (typeof window !== 'undefined' && window.innerWidth <= 768 && txt.length > 26)
+                  ? [`${ctx.dataset.label}: ${xReal}`, `수명 ${fmtNiceLogVal(lifeReal)}${unit === '시간' ? 'h' : unit}`]
+                  : txt;
               },
             },
           },
@@ -1888,6 +1896,11 @@ export const Charts = {
         xScale: { type: 'category' },
         yScale: autoZoomY ? { beginAtZero: false, grace: '10%' } : { beginAtZero: true },
         plugins: {
+          legend: {
+            labels: {
+              filter: (item) => !String(item.text || '').includes('하한'),
+            },
+          },
           tooltip: {
             callbacks: {
               label: (ctx) => {
@@ -1896,7 +1909,10 @@ export const Charts = {
                 const valStr = isCost
                   ? `${Math.round(v).toLocaleString('ko-KR')}원`
                   : `${Number(v.toFixed(2)).toLocaleString('ko-KR')}건`;
-                return `${ctx.dataset.label}: ${valStr}`;
+                const txt = `${ctx.dataset.label}: ${valStr}`;
+                return (typeof window !== 'undefined' && window.innerWidth <= 768 && txt.length > 26)
+                  ? [`${ctx.dataset.label}:`, valStr]
+                  : txt;
               },
             },
           },

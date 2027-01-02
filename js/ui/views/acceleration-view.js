@@ -48,8 +48,8 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=406';
-import { Charts } from '../charts.js?v=404';
+} from '../components.js?v=407';
+import { Charts } from '../charts.js?v=407';
 
 let _altHot = null;
 let _accUnitHandler = null;
@@ -1751,6 +1751,8 @@ function renderALTAnalysis(body, ctx) {
             <button type="button" id="alt-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
           </div>
         </details>
+        <button type="button" id="alt-paste-top" class="btn btn-secondary btn-xs">엑셀 붙여넣기</button>
+        <button type="button" id="alt-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
         <button type="button" id="alt-load-sample" class="btn btn-secondary btn-xs">샘플 복원</button>
         <button type="button" id="alt-load-iv-sample" class="btn btn-secondary btn-xs">구간 샘플</button>
         <div class="btn-group-inline" style="margin-left:auto">
@@ -2613,6 +2615,25 @@ function renderALTAnalysis(body, ctx) {
       ? cached.map(r => r.slice())
       : getAltSampleRows(localState.altPreset, localState.altDataMode);
     renderALTAnalysis(body, ctx);
+  });
+  body.querySelector('#alt-paste-top')?.addEventListener('click', () => body.querySelector('#alt-paste')?.click());
+  body.querySelector('#alt-clear-sheet')?.addEventListener('click', () => {
+    Charts.destroyAll();
+    altStaleGuard?.clearStale();
+    const colsCount = localState.altStresses.length + 4;
+    localState.altRows = Array.from({ length: 5 }, () => {
+      const row = Array(colsCount).fill('');
+      row[colsCount - 1] = false;
+      return row;
+    });
+    localState.altResult = null;
+    localState.altComparison = null;
+    initGrid(localState.altRows);
+    notifyDraftDirty();
+    clearInlineError(body.querySelector('#alt-err'));
+    const resEl = body.querySelector('#alt-result');
+    if (resEl) resEl.innerHTML = `<div class="ana-empty-guide"><h3 class="section-title" style="margin:0 0 0.35rem">데이터가 비워졌습니다</h3><p class="muted-text" style="margin:0;font-size:0.86rem">엑셀 데이터를 붙여넣거나 좌측 시트에 직접 입력한 뒤 분석을 실행하세요.</p></div>`;
+    showToast('ALT 시트를 비웠습니다.');
   });
   body.querySelector('#alt-load-iv-sample').addEventListener('click', () => {
     localState.altDataMode = 'interval';

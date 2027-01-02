@@ -1988,7 +1988,7 @@ check('v3.9.0 UX/chart/CSS guardrails across all modules (incl. renderGeneral co
   mainSrc.includes("hash !== '#guide'") &&
   advisorSrcV390.includes('ab_test') &&
   warViewSrc.includes('fcPane') &&
-  warViewSrc.includes('fixedColumnsStart: 1') &&
+  (warViewSrc.includes('fixedColumnsStart: 1') || warViewSrc.includes('fixedColumnsStart: isMobileW ? 0 : 1')) &&
   warViewSrc.includes('class="war-sticky-first"') &&
   accViewSrc.includes('altPane') &&
   accViewSrc.includes('touchVerticalCancel') &&
@@ -2457,7 +2457,7 @@ check('v3.10.6 QA B-plan 20 fixes: parser CSV/thousands, snapshots, RBD DOM vali
   accViewSrc.includes('const expectedCols = localState.altStresses.length + 4;') &&
   accViewSrc.includes('dRes.requiredSampleSize > 0') &&
   cssSrc.includes('--bg-glass: #ffffff !important;') &&
-  indexHtml.includes('css/main.css?v=34') &&
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ qCsvPlus, qCsvDec1, tIvCsv, warKeepPane: warKeepPane.fcPane, sysNull6: sysNull6.stages[0], expLtfr995: expLtfr995.headline })
 );
@@ -2550,7 +2550,7 @@ check('v3.11.1 UI copy cleanup: zero (KaTeX) labels, Korean internal keys, plain
   allViewSrcs.every(s => !s.includes('(KaTeX)')) &&
   indexHtml.includes('작업 저장') &&
   indexHtml.includes('보고서 기본정보 설정') &&
-  indexHtml.includes('js/ui/main.js?v=406') &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml) &&
   !planViewSrc.includes('자동 폴백') &&
   !warViewSrc.includes("labelWithHelp('Random Seed") &&
   !accViewSrc.includes('그리드가 준비되지') &&
@@ -2559,6 +2559,40 @@ check('v3.11.1 UI copy cleanup: zero (KaTeX) labels, Korean internal keys, plain
   !degSrc.includes('AF_time') &&
   sysViewSrc.includes('ARINC 비례') &&
   !compSrc.includes('보고서 복사 메타 헤더 설정')
+);
+
+// v3.11.2 모바일 사용 편의성 QA B안 20건 일괄 개선 회귀 잠금
+check('v3.11.2 mobile UX B-plan 20 fixes: Bp conf-inline-bar, 40px touch specificity, topbar 480px, adt-model-row, negative temps, warranty mobile scroll/cols, ALT/analysis/RG toolbar, charts legend, iOS landscape 16px, modal overscroll, safe-area, v35/v407',
+  degSrc.includes('function renderBxSelectorBar(') &&
+  !degSrc.includes('class="conf-chip') &&
+  degSrc.includes('class="adt-model-row"') &&
+  degSrc.includes('data-allow-negative="1" class="js-adt-sp-use"') &&
+  degSrc.includes('data-allow-negative="1" class="js-dest-suse"') &&
+  degSrc.includes('\\\\begin{aligned} T &\\\\sim \\\\text{Weibull}') &&
+  cssSrc.includes('.btn-group-inline .btn,') &&
+  cssSrc.includes('.adt-model-row {') &&
+  cssSrc.includes('.guide-ab-grid {') &&
+  cssSrc.includes('overscroll-behavior: contain;') &&
+  cssSrc.includes('safe-area-inset-bottom') &&
+  cssSrc.includes('.rbd-block-list {\n    max-height: none;') &&
+  cssSrc.includes('select {\n  max-width: 100%;') &&
+  cssSrc.includes('@media (max-width: 768px), (pointer: coarse) {\n  /* iOS Safari') &&
+  warViewSrc.includes('scrollToResultOnMobile(') &&
+  warViewSrc.includes('fixedColumnsStart: isMobileW ? 0 : 1') &&
+  warViewSrc.includes('syncTableScrollHints(body);') &&
+  warViewSrc.includes('gap:0.5rem;flex-wrap:wrap') &&
+  accViewSrc.includes('id="alt-clear-sheet"') &&
+  accViewSrc.includes('id="alt-paste-top"') &&
+  anaViewSrc.includes('id="ana-paste-top"') &&
+  sysViewSrc.includes('id="rg-paste-top"') &&
+  compSrc.includes("'acc-ey-b'") &&
+  compSrc.includes("pop.style.bottom = 'calc(100% + 5px)';") &&
+  mainSrc.includes('scrollIntoView({ inline:') &&
+  chartsSrc.includes('boxWidth: 12, boxHeight: 8, padding: 6') &&
+  guideSrc.includes('class="guide-ab-grid"') &&
+  guideSrc.includes('style="width:104px"') &&
+  indexHtml.includes('css/main.css?v=35') &&
+  indexHtml.includes('js/ui/main.js?v=407')
 );
 
 console.log('\n==========================================');

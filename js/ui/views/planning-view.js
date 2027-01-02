@@ -36,8 +36,8 @@ import {
   showToast,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=406';
-import { Charts } from '../charts.js?v=404';
+} from '../components.js?v=407';
+import { Charts } from '../charts.js?v=407';
 
 const localState = {
   subTab: 'success_run',

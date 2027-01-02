@@ -43,7 +43,7 @@ const PARAM_PRESETS = {
 };
 
 const NEGATIVE_ALLOWED_IDS = new Set([
-  'acc-tu', 'acc-ts', 'acc-tmu', 'acc-tms', 'deg-thr', 'adt-thr', 'dest-thr',
+  'acc-tu', 'acc-ts', 'acc-tmu', 'acc-tms', 'acc-ey-b', 'acc-ey-su', 'acc-ey-ss', 'deg-thr', 'adt-thr', 'dest-thr',
 ]);
 
 function closeAllTooltips() {
@@ -51,20 +51,23 @@ function closeAllTooltips() {
   document.querySelectorAll('.tooltip-popup.show').forEach(p => p.classList.remove('show'));
 }
 
-function clampPopoverToViewport(det) {
+export function clampPopoverToViewport(det) {
   if (!det || typeof window === 'undefined') return;
   const pop = det.querySelector('.menu-popover');
   if (!pop) return;
   pop.style.left = '';
   pop.style.right = '';
+  pop.style.top = '';
+  pop.style.bottom = '';
   pop.style.transform = '';
   if (!det.open) return;
   const pad = 8;
   const vw = window.innerWidth || 360;
+  const vh = window.innerHeight || 640;
+  const detRect = det.getBoundingClientRect();
   const rect = pop.getBoundingClientRect();
   if (rect.width <= 0) return;
   if (rect.left < pad) {
-    const detRect = det.getBoundingClientRect();
     pop.style.right = 'auto';
     pop.style.left = `${Math.max(-detRect.left + pad, 0)}px`;
     const r2 = pop.getBoundingClientRect();
@@ -72,7 +75,6 @@ function clampPopoverToViewport(det) {
       pop.style.left = `${Math.round(pad - detRect.left)}px`;
     }
   } else if (rect.right > vw - pad) {
-    const detRect = det.getBoundingClientRect();
     pop.style.left = 'auto';
     pop.style.right = `${Math.max(detRect.right - (vw - pad), 0)}px`;
     const r2 = pop.getBoundingClientRect();
@@ -80,6 +82,13 @@ function clampPopoverToViewport(det) {
       pop.style.left = `${Math.round(pad - detRect.left)}px`;
       pop.style.right = 'auto';
     }
+  }
+  const rV = pop.getBoundingClientRect();
+  const spaceAbove = detRect.top - pad;
+  const spaceBelow = vh - detRect.bottom - pad;
+  if (rV.bottom > vh - pad && spaceAbove > spaceBelow) {
+    pop.style.top = 'auto';
+    pop.style.bottom = 'calc(100% + 5px)';
   }
 }
 
@@ -1082,14 +1091,15 @@ export function openPasteModal({ title, placeholder, onApply }) {
     }
     close();
   });
-  modal.querySelector('.paste-area').focus();
+  const isTouch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches;
+  if (!isTouch) modal.querySelector('.paste-area').focus();
 }
 
 export function getGridRowHeight() {
   return (typeof window !== 'undefined' && window.innerWidth <= 768) ? 36 : 24;
 }
 
-function syncTableScrollHints(root) {
+export function syncTableScrollHints(root) {
   if (!root || typeof window === 'undefined') return;
   const update = () => {
     root.querySelectorAll('.table-wrapper, .rbd-svg-wrap').forEach(wrap => {

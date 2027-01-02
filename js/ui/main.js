@@ -2,45 +2,45 @@
  * main.js — REA 애플리케이션 진입점 및 탭 라우터
  */
 
-import { Charts } from './charts.js?v=404';
-import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=406';
-import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=406';
+import { Charts } from './charts.js?v=407';
+import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, clampPopoverToViewport, escHtml } from './components.js?v=407';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=407';
 import {
   mountPlanningView,
   unmountPlanningView,
   getSessionSnapshot as getPlanningSnap,
   restoreSessionSnapshot as restorePlanningSnap,
-} from './views/planning-view.js?v=406';
+} from './views/planning-view.js?v=407';
 import {
   mountAccelerationView,
   unmountAccelerationView,
   getSessionSnapshot as getAccelerationSnap,
   restoreSessionSnapshot as restoreAccelerationSnap,
-} from './views/acceleration-view.js?v=406';
+} from './views/acceleration-view.js?v=407';
 import {
   mountAnalysisView,
   unmountAnalysisView,
   getSessionSnapshot as getAnalysisSnap,
   restoreSessionSnapshot as restoreAnalysisSnap,
-} from './views/analysis-view.js?v=406';
+} from './views/analysis-view.js?v=407';
 import {
   mountWarrantyView,
   unmountWarrantyView,
   getSessionSnapshot as getWarrantySnap,
   restoreSessionSnapshot as restoreWarrantySnap,
-} from './views/warranty-view.js?v=406';
+} from './views/warranty-view.js?v=407';
 import {
   mountDegradationView,
   unmountDegradationView,
   getSessionSnapshot as getDegradationSnap,
   restoreSessionSnapshot as restoreDegradationSnap,
-} from './views/degradation-view.js?v=406';
+} from './views/degradation-view.js?v=407';
 import {
   mountSystemView,
   unmountSystemView,
   getSessionSnapshot as getSystemSnap,
   restoreSessionSnapshot as restoreSystemSnap,
-} from './views/system-view.js?v=406';
+} from './views/system-view.js?v=407';
 
 const VIEWS = {
   guide: { mount: mountGuideView, unmount: unmountGuideView },
@@ -119,7 +119,11 @@ function applyTheme(theme) {
 
 function updateActiveNav(tabId) {
   document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.tab === tabId);
+    const active = btn.dataset.tab === tabId;
+    btn.classList.toggle('active', active);
+    if (active && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
   });
 }
 
@@ -378,6 +382,9 @@ function init() {
   }
 
   const headerMenu = document.getElementById('header-menu');
+  if (headerMenu) {
+    headerMenu.addEventListener('toggle', () => clampPopoverToViewport(headerMenu));
+  }
   const closeHeaderMenu = () => {
     if (headerMenu) headerMenu.removeAttribute('open');
   };

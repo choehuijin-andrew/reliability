@@ -39,8 +39,8 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=406';
-import { Charts } from '../charts.js?v=404';
+} from '../components.js?v=407';
+import { Charts } from '../charts.js?v=407';
 
 let _hot = null;
 let _hotTab = null;
@@ -596,31 +596,33 @@ function formatLifeDistLatex(distFit, bxPct, uShort) {
   const unitTex = escHtml(uShort || 'h');
   const distName = distFit.distribution;
   if (distName === 'weibull') {
-    return `T \\sim \\text{Weibull}(\\eta=${p.alpha.toFixed(1)},\\; \\beta=${p.beta.toFixed(3)}), \\quad B_{${bxPct}} = \\eta\\,\\left(-\\ln(1-${q})\\right)^{1/\\beta} \\;(\\text{${unitTex}})`;
+    return `\\begin{aligned} T &\\sim \\text{Weibull}(\\eta=${p.alpha.toFixed(1)},\\; \\beta=${p.beta.toFixed(3)}) \\\\ B_{${bxPct}} &= \\eta\\,\\left(-\\ln(1-${q})\\right)^{1/\\beta} \\;(\\text{${unitTex}}) \\end{aligned}`;
   }
   if (distName === 'weibull3p') {
-    return `T \\sim \\text{Weibull 3P}(\\gamma=${(p.gamma || 0).toFixed(1)},\\; \\eta=${p.alpha.toFixed(1)},\\; \\beta=${p.beta.toFixed(3)}), \\quad B_{${bxPct}} = \\gamma + \\eta\\,\\left(-\\ln(1-${q})\\right)^{1/\\beta} \\;(\\text{${unitTex}})`;
+    return `\\begin{aligned} T &\\sim \\text{Weibull 3P}(\\gamma=${(p.gamma || 0).toFixed(1)},\\; \\eta=${p.alpha.toFixed(1)},\\; \\beta=${p.beta.toFixed(3)}) \\\\ B_{${bxPct}} &= \\gamma + \\eta\\,\\left(-\\ln(1-${q})\\right)^{1/\\beta} \\;(\\text{${unitTex}}) \\end{aligned}`;
   }
   if (distName === 'lognormal') {
-    return `\\ln T \\sim N(\\mu=${p.mu.toFixed(4)},\\; \\sigma=${p.sigma.toFixed(4)}), \\quad B_{${bxPct}} = \\exp\\!\\left(\\mu + z_{${q}}\\,\\sigma\\right) \\;(\\text{${unitTex}})`;
+    return `\\begin{aligned} \\ln T &\\sim N(\\mu=${p.mu.toFixed(4)},\\; \\sigma=${p.sigma.toFixed(4)}) \\\\ B_{${bxPct}} &= \\exp\\!\\left(\\mu + z_{${q}}\\,\\sigma\\right) \\;(\\text{${unitTex}}) \\end{aligned}`;
   }
   if (distName === 'normal') {
-    return `T \\sim N(\\mu=${p.mu.toFixed(1)},\\; \\sigma=${p.sigma.toFixed(1)}), \\quad B_{${bxPct}} = \\mu + z_{${q}}\\,\\sigma \\;(\\text{${unitTex}})`;
+    return `\\begin{aligned} T &\\sim N(\\mu=${p.mu.toFixed(1)},\\; \\sigma=${p.sigma.toFixed(1)}) \\\\ B_{${bxPct}} &= \\mu + z_{${q}}\\,\\sigma \\;(\\text{${unitTex}}) \\end{aligned}`;
   }
   if (distName === 'exponential') {
-    return `T \\sim \\text{Exp}(\\lambda=${p.lambda.toExponential(3)}), \\quad B_{${bxPct}} = \\frac{-\\ln(1-${q})}{\\lambda} \\;(\\text{${unitTex}})`;
+    return `\\begin{aligned} T &\\sim \\text{Exp}(\\lambda=${p.lambda.toExponential(3)}) \\\\ B_{${bxPct}} &= \\frac{-\\ln(1-${q})}{\\lambda} \\;(\\text{${unitTex}}) \\end{aligned}`;
   }
   return `B_{${bxPct}} = F^{-1}(${q})`;
 }
 
 function renderBxSelectorBar(prefix, bxPct) {
   const chips = [1, 5, 10, 50];
-  return `<div class="conf-bar" style="gap:0.3rem;flex-wrap:wrap">
+  return `<div class="conf-inline-bar">
     <span class="muted-text" style="font-size:0.78rem;white-space:nowrap">목표 B<sub>p</sub>:</span>
-    ${chips.map(c => `<button type="button" class="conf-chip${Math.abs(bxPct - c) < 1e-6 ? ' active' : ''}" data-bx-chip="${c}">B${c}</button>`).join('')}
-    <div class="input-with-unit" style="width:76px;min-width:76px">
-      <input type="number" inputmode="decimal" id="${prefix}-bx-inp" value="${bxPct}" min="0.1" max="99" step="any" style="padding:0.2rem 1.35rem 0.2rem 0.4rem;font-size:0.78rem" aria-label="목표 Bp 백분율">
-      <span class="input-unit" style="font-size:0.72rem;right:0.35rem">%</span>
+    <div class="btn-group-inline">
+      ${chips.map(c => `<button type="button" class="btn btn-secondary btn-xs${Math.abs(bxPct - c) < 1e-6 ? ' active-preset' : ''}" data-bx-chip="${c}">B${c}</button>`).join('')}
+    </div>
+    <div class="input-with-unit" style="width:82px">
+      <input type="number" inputmode="decimal" id="${prefix}-bx-inp" value="${bxPct}" min="0.1" max="99" step="any" style="height:30px;padding:0.2rem 1.7rem 0.2rem 0.45rem;font-size:0.8rem" aria-label="목표 Bp 백분율">
+      <span class="input-unit" style="font-size:0.75rem;right:0.4rem">%</span>
     </div>
   </div>`;
 }
@@ -1240,7 +1242,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
               <option value="linear"${s.type === 'linear' ? ' selected' : ''}>지수 (S)</option>
               <option value="reciprocal"${s.type === 'reciprocal' ? ' selected' : ''}>역수 (1/S)</option>
             </select>
-            <input type="number" class="js-adt-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
+            <input type="number" data-allow-negative="1" class="js-adt-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1" title="사용 조건 값">
           </div>`).join('')}
       </div>`
     : `
@@ -1248,7 +1250,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
         ${localState.adtStresses.map((s, idx) => `
           <div>
             ${labelWithHelp(`사용 조건: ${s.name}`, '외삽할 현장 사용 조건 값입니다.', `adt-use-${idx}`)}
-            <input type="number" id="adt-use-${idx}" class="js-adt-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1">
+            <input type="number" data-allow-negative="1" id="adt-use-${idx}" class="js-adt-sp-use" data-idx="${idx}" value="${s.useVal}" step="0.1">
           </div>`).join('')}
       </div>`;
 
@@ -1261,7 +1263,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
         </div>
         <button type="button" class="btn btn-secondary btn-xs js-expand-grid">입력표 넓게 보기 ⤢</button>
       </div>
-      <div style="display:grid;grid-template-columns:1.55fr 0.95fr;gap:0.65rem">
+      <div class="adt-model-row">
         <div>
           ${labelWithHelp('가속 모델', 'Arrhenius, IPL, Peck, 복합 모델 또는 자유 조합 GLL(커스텀)을 선택합니다.', 'adt-preset')}
           <select id="adt-preset">
@@ -2064,7 +2066,7 @@ function renderDestructive(body, ctx) {
         ${stresses.map((s, idx) => `
           <div class="form-row" style="margin-bottom:0.35rem">
             <input type="text" class="js-dest-sname" data-idx="${idx}" value="${escHtml(s.name)}" aria-label="스트레스 이름" style="font-size:0.8rem">
-            <input type="number" class="js-dest-suse" data-idx="${idx}" value="${s.useVal}" step="any" placeholder="사용조건" aria-label="사용 조건" style="font-size:0.8rem">
+            <input type="number" data-allow-negative="1" class="js-dest-suse" data-idx="${idx}" value="${s.useVal}" step="any" placeholder="사용조건" aria-label="사용 조건" style="font-size:0.8rem">
           </div>`).join('')}
       </div>`;
 

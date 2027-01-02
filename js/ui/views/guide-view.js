@@ -21,7 +21,7 @@ import {
   renderParamPresetBtn,
   copyTextToClipboard,
   bindCommonInteractions,
-} from '../components.js?v=406';
+} from '../components.js?v=407';
 
 const TAB_LABELS = {
   planning: '시료수 계획',
@@ -374,7 +374,7 @@ function renderSampleCalcBody(unit = '시간') {
       subTxt = 'n ≥ 1, 0 ≤ r ≤ n 정수, 신뢰수준 50~99.9% 입력';
     }
     return `
-      <div class="grid-2">
+      <div class="guide-ab-grid">
         <div>
           <label for="gq-ab-n1" style="font-size:0.78rem">기존 시료 (n₁)</label>
           <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-ab-n1" value="${n1}" min="1" step="1"><span class="input-unit">대</span></div>
@@ -384,7 +384,7 @@ function renderSampleCalcBody(unit = '시간') {
           <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-ab-r1" value="${r1}" min="0" step="1"><span class="input-unit">개</span></div>
         </div>
       </div>
-      <div class="grid-2" style="margin-top:0.55rem">
+      <div class="guide-ab-grid" style="margin-top:0.55rem">
         <div>
           <label for="gq-ab-n2" style="font-size:0.78rem">개선 시료 (n₂)</label>
           <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-ab-n2" value="${n2}" min="1" step="1"><span class="input-unit">대</span></div>
@@ -397,7 +397,7 @@ function renderSampleCalcBody(unit = '시간') {
       <div class="guide-ab-conf-row">
         <label for="gq-ab-conf" style="font-size:0.78rem;margin:0;white-space:nowrap">신뢰수준 (C)</label>
         <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap">
-          <div class="input-with-unit" style="width:88px"><input type="number" inputmode="decimal" id="gq-ab-conf" value="${abConf}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div>
+          <div class="input-with-unit" style="width:104px"><input type="number" inputmode="decimal" id="gq-ab-conf" value="${abConf}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div>
           <div class="guide-conf-chips">
             ${[90, 95, 99].map(cv => `<button type="button" class="guide-conf-chip${abConf === cv ? ' active' : ''}" data-abconf="${cv}">${cv}%</button>`).join('')}
           </div>

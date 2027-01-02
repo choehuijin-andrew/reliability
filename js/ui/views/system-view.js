@@ -34,8 +34,8 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=406';
-import { Charts } from '../charts.js?v=404';
+} from '../components.js?v=407';
+import { Charts } from '../charts.js?v=407';
 
 const RBD_PRESETS = {
   ev_inverter: {
@@ -370,6 +370,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
               <button type="button" id="rg-csv-tpl" class="menu-item">샘플 양식(CSV) 다운로드</button>
             </div>
           </details>
+          <button type="button" id="rg-paste-top" class="btn btn-secondary btn-xs">엑셀 붙여넣기</button>
           <button type="button" id="rg-sample" class="btn btn-secondary btn-xs">예제 불러오기</button>
           <button type="button" id="rg-clear-sheet" class="btn btn-secondary btn-xs">시트 비우기</button>
           <button type="button" id="rg-add-row" class="btn btn-secondary btn-xs">행 +</button>
@@ -826,6 +827,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
       },
     });
   });
+  body.querySelector('#rg-paste-top')?.addEventListener('click', () => body.querySelector('#rg-paste')?.click());
   body.querySelector('#rg-sample')?.addEventListener('click', () => {
     resetGrowth();
     showToast('기본 예제를 불러왔습니다.');
