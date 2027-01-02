@@ -40,7 +40,7 @@ import {
   openPasteModal,
   showToast,
   notifyDraftDirty,
-} from '../components.js?v=402';
+} from '../components.js?v=406';
 import { Charts } from '../charts.js?v=404';
 
 let _hot = null;
@@ -316,7 +316,7 @@ function renderInputStep(body, shellContainer, ctx) {
               ${labelWithHelp('Nevada 경과월 기준', 'JMP Reliability Forecast 기본은 출하 익월을 1개월([0,1])로 계산합니다.', 'war-agemode')}
               <select id="war-agemode">
                 <option value="jmp_next_month"${localState.ageMode === 'jmp_next_month' ? ' selected' : ''}>JMP 표준 (익월=1개월)</option>
-                <option value="same_month_age1"${localState.ageMode === 'same_month_age1' ? ' selected' : ''}>단순 기준 (j - i)</option>
+                <option value="same_month_age1"${localState.ageMode === 'same_month_age1' ? ' selected' : ''}>단순 기준 (출하 당월=0개월)</option>
               </select>
             </div>
             <div>${labelWithHelp('출하~실사용 지연 (Lag)', '출하 후 고객 설치/판매까지 걸리는 평균 개월 수 (0 = 즉시 사용)', 'war-lag')}<div class="input-with-unit"><input type="number" inputmode="numeric" id="war-lag" value="${localState.salesLagMonths ?? 0}" min="0" max="24" step="1"><span class="input-unit">개월</span></div></div>
@@ -667,7 +667,7 @@ function renderInputStep(body, shellContainer, ctx) {
     const errEl = body.querySelector('#war-err');
     clearInlineError(errEl);
     try {
-      if (!_hot) throw new Error('그리드가 준비되지 않았습니다.');
+      if (!_hot) throw new Error('입력표가 준비되지 않았습니다.');
       const raw = _hot.getData();
       localState.matrix = raw;
       localState.ageMode = body.querySelector('#war-agemode').value;
@@ -793,7 +793,7 @@ function renderFittedStep(body, shellContainer, ctx) {
       <span class="rate-note">1개월 = 730h 환산 기준</span>
     </div>` : '';
   const auditHtml = renderAuditMeta([
-    `Nevada 기준: ${prep.ageMode === 'jmp_next_month' ? 'JMP 표준(익월=1개월)' : '단순 기준(j-i)'}`,
+    `Nevada 기준: ${prep.ageMode === 'jmp_next_month' ? 'JMP 표준(익월=1개월)' : '단순 기준(출하 당월=0개월)'}`,
     `신뢰수준: ${Math.round(localState.confidence)}% (Wald Fisher)`,
     failedDists.length > 0 ? `수렴 실패 제외: ${failedDists.join(', ')}` : '후보 분포 전량 수렴',
   ]);
@@ -907,7 +907,7 @@ function renderForecastStep(body, shellContainer, ctx) {
 
   const intTxt = localState.intervalType === 'plugin' ? 'Plug-in' : localState.intervalType === 'expected_ci' ? 'Expected CI' : 'PI';
   const simTxt = localState.usePoissonApprox ? 'Poisson' : 'Multinomial';
-  const seedTxt = localState.seed ? ` · Seed ${localState.seed}` : '';
+  const seedTxt = localState.seed ? ` · 시드 ${localState.seed}` : '';
   const fcDirtyBanner = localState.isDirty
     ? `<div class="ana-dirty-banner stale-badge-action" style="margin-bottom:0.85rem"><span>※ 1단계 Nevada 입력 데이터 또는 전처리 옵션이 변경되었습니다.</span><button type="button" class="btn btn-primary btn-xs" id="war-fc-refit">재적합 실행</button></div>`
     : '';
@@ -952,7 +952,7 @@ function renderForecastStep(body, shellContainer, ctx) {
                 <option value="5000"${localState.nSims === 5000 ? ' selected' : ''}>5,000회 (정밀)</option>
               </select>
             </div>
-            <div>${labelWithHelp('Random Seed (선택)', '비워두면 고정 기본 시드(20260401)로 항상 동일한 재현 결과를 계산합니다.', 'fc-seed')}<input type="number" id="fc-seed" value="${escHtml(localState.seed)}" placeholder="20260401 (고정 기본)"></div>
+            <div>${labelWithHelp('고정 시드 (재현용, 선택)', '비워두면 고정 기본 시드(20260401)로 항상 동일한 재현 결과를 계산합니다.', 'fc-seed')}<input type="number" id="fc-seed" value="${escHtml(localState.seed)}" placeholder="20260401 (고정 기본)"></div>
           </div>
           <div style="margin-top:0.65rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;cursor:pointer;margin:0">
@@ -1127,7 +1127,7 @@ function renderForecastStep(body, shellContainer, ctx) {
     const fcAdv = body.querySelector('#fc-adv-sum');
     if (fcAdv) {
       const sTxt = localState.usePoissonApprox ? 'Poisson' : 'Multinomial';
-      fcAdv.textContent = `${bandName} · ${sTxt} · ${localState.confidence}% · N=${fmtInt(fc.nSims)}${localState.seed ? ` · Seed ${localState.seed}` : ''}`;
+      fcAdv.textContent = `${bandName} · ${sTxt} · ${localState.confidence}% · N=${fmtInt(fc.nSims)}${localState.seed ? ` · 시드 ${localState.seed}` : ''}`;
     }
 
     const formulaHtml = formulaStep('기존 생존 코호트 조건부 구간 고장 확률', `p_{i,m} = \\frac{F(T_i + m) - F(T_i + m - 1)}{1 - F(T_i)}`) +
@@ -1254,7 +1254,7 @@ function renderForecastStep(body, shellContainer, ctx) {
         ${renderAuditMeta([
           `적합 분포: ${activeFit.displayName}`,
           `구간 방식: ${bandName} (${Math.round(fc.confidence * 100)}%, ${localState.usePoissonApprox ? 'Poisson 근사' : 'Multinomial 정밀'})`,
-          `시뮬레이션: N=${fmtInt(fc.nSims)}${localState.seed ? `, Seed=${localState.seed}` : ''}`,
+          `시뮬레이션: N=${fmtInt(fc.nSims)}${localState.seed ? `, 시드=${localState.seed}` : ''}`,
           `보증 기간: ${localState.warrantyMonths ? `${localState.warrantyMonths}개월` : '전체'}`,
         ])}
       </div>

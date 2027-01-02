@@ -52,7 +52,7 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=402';
+} from '../components.js?v=406';
 import { Charts } from '../charts.js?v=404';
 
 let _hot = null;
@@ -1883,7 +1883,7 @@ function renderInputTab(body, shellContainer, ctx) {
       <div class="seg-tabs">
         <button type="button" class="seg-btn active" data-pane="comp">분포 적합도 비교</button>
         <button type="button" class="seg-btn" data-pane="km">Kaplan-Meier 실측표</button>
-        <button type="button" class="seg-btn" data-pane="formula">수식 (KaTeX)</button>
+        <button type="button" class="seg-btn" data-pane="formula">수식</button>
       </div>
       <div class="seg-pane active" data-pane="comp">
         <div class="table-wrapper">
@@ -3617,7 +3617,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
             <button type="button" class="seg-btn${activePane === 'tradeoff' ? ' active' : ''}" data-pane="tradeoff">PPM · 폐기율 차트</button>
             <button type="button" class="seg-btn${activePane === 'cost' ? ' active' : ''}" data-pane="cost">비용 최적화 곡선</button>
             <button type="button" class="seg-btn${activePane === 'table' ? ' active' : ''}" data-pane="table">시나리오 비교 표</button>
-            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
+            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식</button>
           </div>
 
           <div class="seg-pane${activePane === 'tradeoff' ? ' active' : ''}" data-pane="tradeoff">
@@ -3671,7 +3671,7 @@ function renderBurnInTab(body, shellContainer, ctx) {
           ${renderAuditMeta([
             `적합 분포: ${isCRSys ? '경쟁 위험 전체 시스템 (R_sys)' : (DIST_LABELS[r.distribution] || r.distribution)}`,
             `보증 기간: ${fmtIntKR(bi.inputs.warrantyPeriod)}${unitShort} · AF=${bi.inputs.afBurnIn}×`,
-            `탐색 범위: 0 ~ ${fmtIntKR(bi.tMax)}${unitShort} (200점 + Golden Section 정밀화)`,
+            `탐색 범위: 0 ~ ${fmtIntKR(bi.tMax)}${unitShort} (정밀 최적화)`,
           ])}
         </div>
       `;

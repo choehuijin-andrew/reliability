@@ -39,7 +39,7 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=402';
+} from '../components.js?v=406';
 import { Charts } from '../charts.js?v=404';
 
 let _hot = null;
@@ -346,6 +346,27 @@ const DIST_LABELS_DEG = {
   exponential: 'Exponential 1P',
   weibull3p: 'Weibull 3P',
 };
+
+const DEG_PATH_LABELS = {
+  auto: '자동',
+  linear: '선형(t)',
+  sqrt: '확산(√t)',
+  log: '로그(ln t)',
+  power: '멱함수(tᵖ)',
+  exponential: '지수(exp)',
+  lloyd: 'Lloyd-Lipow',
+  gompertz: 'Gompertz',
+  log1p: '로그(ln(t+1))',
+  log1p_time: '로그 시간가속',
+};
+
+function fmtDegPathLabel(k) {
+  return DEG_PATH_LABELS[k] || k;
+}
+
+function fmtDegDistLabel(k) {
+  return k === 'auto' ? '자동' : (DIST_LABELS_DEG[k] || k);
+}
 
 const localState = {
   subTab: 'general',
@@ -690,7 +711,7 @@ function renderGeneral(body, ctx) {
       </div>
 
       <details class="adv-panel">
-        <summary>모델 옵션 (<span id="deg-adv-sum">${escHtml(localState.model)} · ${escHtml(localState.dist)} · ${localState.confidence}%</span>)</summary>
+        <summary>모델 옵션 (<span id="deg-adv-sum">${escHtml(fmtDegPathLabel(localState.model))} · ${escHtml(fmtDegDistLabel(localState.dist))} · ${localState.confidence}%</span>)</summary>
         <div class="adv-panel-body">
           <div class="grid-2">
             <div>${labelWithHelp('경로 모델', '자동(R² 최고) 또는 특정 모델 선택', 'deg-mod')}
@@ -826,7 +847,7 @@ function renderGeneral(body, ctx) {
       localState.model = body.querySelector('#deg-mod').value;
       localState.dist = body.querySelector('#deg-dist').value;
       const degAdvPre = body.querySelector('#deg-adv-sum');
-      if (degAdvPre) degAdvPre.textContent = `${localState.model} · ${localState.dist} · ${localState.confidence}%`;
+      if (degAdvPre) degAdvPre.textContent = `${fmtDegPathLabel(localState.model)} · ${fmtDegDistLabel(localState.dist)} · ${localState.confidence}%`;
       const degConfNote = body.querySelector('#deg-conf-note');
       if (degConfNote) degConfNote.textContent = String(localState.confidence);
       flushGrid();
@@ -859,7 +880,7 @@ function renderGeneral(body, ctx) {
       const degConfPct = Number(Number(localState.confidence).toFixed(2));
 
       const degAdv = body.querySelector('#deg-adv-sum');
-      if (degAdv) degAdv.textContent = `${localState.model} · ${actualDistLabel}${localState.dist === 'auto' ? '(자동)' : ''} · ${degConfPct}%`;
+      if (degAdv) degAdv.textContent = `${fmtDegPathLabel(res.selectedCommonModel || localState.model)}${localState.model === 'auto' ? '(자동)' : ''} · ${actualDistLabel}${localState.dist === 'auto' ? '(자동)' : ''} · ${degConfPct}%`;
 
       const activeG = res.globalModels.find(m => m.selected) || res.globalModels[0];
       const degFormula =
@@ -887,7 +908,7 @@ function renderGeneral(body, ctx) {
         <div class="seg-tabs">
           <button type="button" class="seg-btn${activeDegPane === 'paths' ? ' active' : ''}" data-pane="paths">열화 경로 · 추정 F(t)</button>
           <button type="button" class="seg-btn${activeDegPane === 'models' ? ' active' : ''}" data-pane="models">모델 · 분포 진단 · 시료별 수명</button>
-          <button type="button" class="seg-btn${activeDegPane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
+          <button type="button" class="seg-btn${activeDegPane === 'formula' ? ' active' : ''}" data-pane="formula">수식</button>
         </div>
 
         <div class="seg-pane${activeDegPane === 'paths' ? ' active' : ''}" data-pane="paths">
@@ -938,7 +959,7 @@ function renderGeneral(body, ctx) {
           ${res.lifetimeDist?.bxLife ? `
           <h4 class="chart-title">③ 핵심 수명 분위수 표 (B1 · B5 · B10 · B50)</h4>
           ${renderQuantileTableHtml(res.lifetimeDist, res.targetBx, unitShort, degConfPct)}` : ''}
-          <h4 class="chart-title">④ 시료별 적합 결과 및 추정 수명 (공통 모델: ${escHtml(res.selectedCommonModel || localState.model)})</h4>
+          <h4 class="chart-title">④ 시료별 적합 결과 및 추정 수명 (공통 모델: ${escHtml(fmtDegPathLabel(res.selectedCommonModel || localState.model))})</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-general-units.csv">
               <thead><tr><th>시료</th><th>적용 모델</th><th>R²</th><th>추정 수명 (${escHtml(unit === '시간' ? 'h' : unit)})</th></tr></thead>
@@ -961,7 +982,7 @@ function renderGeneral(body, ctx) {
         </div>` : ''}
         ${renderAuditMeta([
           `제외 체크 행: ${excludedCount}건`,
-          `공통 경로 모델: ${res.selectedCommonModel || localState.model}`,
+          `공통 경로 모델: ${fmtDegPathLabel(res.selectedCommonModel || localState.model)}`,
           Array.isArray(res.excludedModels) && res.excludedModels.length > 0 ? `제외 모델: ${res.excludedModels.map(x => x.label).join(', ')}` : '7개 모델 전량 적합',
           `신뢰수준: ${degConfPct}% (${actualDistLabel})`,
         ])}
@@ -1252,7 +1273,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
       ${stressEditorHtml}
 
       <details class="adv-panel">
-        <summary>모델 옵션 (<span id="adt-adv-sum">${escHtml(localState.adtPath)} · ${escHtml(localState.adtDist)} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}</span>)</summary>
+        <summary>모델 옵션 (<span id="adt-adv-sum">${escHtml(fmtDegPathLabel(localState.adtPath))} · ${escHtml(fmtDegDistLabel(localState.adtDist))} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · 부트스트랩' : ''}</span>)</summary>
         <div class="adv-panel-body">
           <div class="grid-2">
             <div>${labelWithHelp('열화 경로 모델', '시료별 시간에 따른 열화 형태. 자동 선택 시 Pooled AICc 최적 경로를 선정합니다.', 'adt-path')}
@@ -1423,7 +1444,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
       localState.adtDirection = body.querySelector('#adt-dir').value;
       localState.adtBootstrap = Boolean(body.querySelector('#adt-boot')?.checked);
       const adtAdvPre = body.querySelector('#adt-adv-sum');
-      if (adtAdvPre) adtAdvPre.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
+      if (adtAdvPre) adtAdvPre.textContent = `${fmtDegPathLabel(localState.adtPath)} · ${fmtDegDistLabel(localState.adtDist)} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · 부트스트랩' : ''}`;
       const adtConfNote = body.querySelector('#adt-conf-note');
       if (adtConfNote) adtConfNote.textContent = String(localState.adtConfidence);
       flushGrid();
@@ -1483,7 +1504,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
       const useSummary = res.stressSpecs.map(s => `${s.name}=${s.useVal}`).join(', ');
 
       const adtAdv = body.querySelector('#adt-adv-sum');
-      if (adtAdv) adtAdv.textContent = `${res.pathModel}${localState.adtPath === 'auto' ? '(자동)' : ''} · ${actualAdtDistLabel}${localState.adtDist === 'auto' ? '(자동)' : ''} · ${adtConfPct}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
+      if (adtAdv) adtAdv.textContent = `${fmtDegPathLabel(res.pathModel)}${localState.adtPath === 'auto' ? '(자동)' : ''} · ${actualAdtDistLabel}${localState.adtDist === 'auto' ? '(자동)' : ''} · ${adtConfPct}%${localState.adtBootstrap ? ' · 부트스트랩' : ''}`;
 
       const gllTerms = res.coefVector.slice(1).map((a, j) => `${a >= 0 ? '+' : '-'}${Math.abs(a).toFixed(4)}\\,X_{${j + 1},i}`).join(' ');
       const adtFormula = formulaStep(
@@ -1505,7 +1526,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
           tone: 'accent',
           sub: `CI ${fmtCI(sp.ci?.[0], sp.ci?.[1], 3)}`,
         })),
-        { label: `${modelTitle} R²`, value: res.altR2.toFixed(4), sub: `경로: ${res.pathModel}` },
+        { label: `${modelTitle} R²`, value: res.altR2.toFixed(4), sub: `경로: ${fmtDegPathLabel(res.pathModel)}` },
         {
           label: `${bxLabel} / B50 (사용 조건)`,
           value: bTarget ? `${fmtInt(bTarget.estimate)} ${unitShort}` : '—',
@@ -1693,7 +1714,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
         </div>
         ${renderAuditMeta([
           `제외 체크 행: ${excludedCount}건`,
-          `가속 모델: ${modelTitle} (${res.pathModel} 경로 · ${actualAdtDistLabel})`,
+          `가속 모델: ${modelTitle} (${fmtDegPathLabel(res.pathModel)} · ${actualAdtDistLabel})`,
           `신뢰수준: ${adtConfPct}% (${res.bootstrapSims >= 50 ? `Student-t 회귀계수 + 시료 재샘플링 Bootstrap ${res.bootstrapSims}회` : '2단계 근사'})`,
         ])}
       `;
@@ -2364,7 +2385,7 @@ function renderDestructive(body, ctx) {
           <div class="seg-tabs">
             <button type="button" class="seg-btn${activePane === 'charts' ? ' active' : ''}" data-pane="charts">파괴 열화 차트</button>
             <button type="button" class="seg-btn${activePane === 'params' ? ' active' : ''}" data-pane="params">모수 · 분위수 · AF 표</button>
-            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
+            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식</button>
           </div>
 
           <div class="seg-pane${activePane === 'charts' ? ' active' : ''}" data-pane="charts">
@@ -2457,11 +2478,11 @@ function renderDestructive(body, ctx) {
               </table>
             </div>
             ${!isSingle ? `
-              <h4 class="chart-title">${localState.destPath === 'log1p' ? '스트레스 조건별 기울기 배율 (비시간가속)' : '스트레스 조건별 가속계수 (AF_time)'}</h4>
-              ${localState.destPath === 'log1p' ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.25rem 0 0.4rem">※ 로그(<code>ln(t+1)</code>) 경로는 로그 진폭 가속 모델이므로 아래 배율은 시간 가속계수(<code>AF_time</code>)가 아닌 <strong>기울기 배율</strong>입니다.</p>` : ''}
+              <h4 class="chart-title">${localState.destPath === 'log1p' ? '스트레스 조건별 기울기 배율 (비시간가속)' : '스트레스 조건별 시간 가속계수 (AF)'}</h4>
+              ${localState.destPath === 'log1p' ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.25rem 0 0.4rem">※ 로그(<code>ln(t+1)</code>) 경로는 로그 진폭 가속 모델이므로 아래 배율은 시간 가속계수(AF)가 아닌 <strong>기울기 배율</strong>입니다.</p>` : ''}
               <div class="table-wrapper">
                 <table class="compact-ci-table" data-export-table="destructive-af.csv">
-                  <thead><tr><th class="nowrap-cell">조건</th><th class="nowrap-cell">관측수</th><th class="nowrap-cell">기울기 (β₁)</th><th class="nowrap-cell">${localState.destPath === 'log1p' ? '기울기 배율' : 'AF_time'}</th></tr></thead>
+                  <thead><tr><th class="nowrap-cell">조건</th><th class="nowrap-cell">관측수</th><th class="nowrap-cell">기울기 (β₁)</th><th class="nowrap-cell">${localState.destPath === 'log1p' ? '기울기 배율' : '가속계수 (AF)'}</th></tr></thead>
                   <tbody>${res.scatterGroups.map(g => `<tr>
                     <td class="nowrap-cell">${escHtml(g.rawStresses.map((v, j) => res.stressSpecs[j]?.type === 'reciprocal_k' ? `${v}°C` : `${res.stressSpecs[j]?.name}=${v}`).join(' / '))}</td>
                     <td class="nowrap-cell">${g.nObs}</td>
@@ -2481,7 +2502,7 @@ function renderDestructive(body, ctx) {
 
           ${renderAuditMeta([
             `관측치: ${res.nObs}건 (${res.nGroups}개 조건) · 제외 체크: ${excludedCount}건`,
-            `경로: ${localState.destPath} · 응답 분포: ${isLogN ? 'Lognormal' : 'Normal'} · AICc: ${Number.isFinite(res.aicc) ? res.aicc.toFixed(2) : '—'}`,
+            `경로: ${fmtDegPathLabel(localState.destPath)} · 응답 분포: ${isLogN ? '로그정규(Lognormal)' : '정규(Normal)'} · AICc: ${Number.isFinite(res.aicc) ? res.aicc.toFixed(2) : '—'}`,
             `CI: ${confPct}% z-공간 Delta Method (관측 Fisher Hessian)`,
           ])}
         </div>

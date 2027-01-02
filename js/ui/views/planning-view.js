@@ -36,7 +36,7 @@ import {
   showToast,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=402';
+} from '../components.js?v=406';
 import { Charts } from '../charts.js?v=404';
 
 const localState = {
@@ -1381,7 +1381,7 @@ function renderABTest(body, ctx) {
           <button type="button" class="seg-btn${!isProp ? ' active' : ''}" data-abmode="poisson">고장률 / MTBF (Poisson)</button>
         </div>
         ${isProp ? `
-          <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">기존(A)과 개선(B) 공정·설계의 불량 건수 차이를 양측 Fisher's Exact 정확 검정으로 판정합니다 (초대형 표본은 Wald Z 자동 폴백, 참고용 Wald p 병기).</p>
+          <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">기존(A)과 개선(B) 공정·설계의 불량 건수 차이를 양측 Fisher's Exact 정확 검정으로 판정합니다 (초대형 표본은 정규근사(Wald Z) 자동 전환, 참고용 Wald p 병기).</p>
           <div class="grid-2">
             <div>
               ${labelWithHelp('기존(A) 불량 수 x₁', '기존 조건에서 발생한 불량/고장 개수', 'ab-x1')}
@@ -1557,7 +1557,7 @@ function renderABTest(body, ctx) {
           : r.verdict === 'worsened'
           ? '<span class="goal-badge goal-fail">✕ 오히려 악화 (B &gt; A)</span>'
           : '<span class="goal-badge goal-warn">△ 차이 미입증 (우연 범위)</span>';
-        const mainMethod = r.methodUsed === 'fisher_exact' ? "Fisher's Exact (양측 정확)" : 'Wald Z (초대형 표본 폴백)';
+        const mainMethod = r.methodUsed === 'fisher_exact' ? "Fisher's Exact (양측 정확)" : 'Wald Z (대표본 정규근사)';
         const verdictBanner = r.verdict === 'improved'
           ? `<div class="info-box ok" style="margin-bottom:0.75rem"><div><strong>✓ 통계적 개선 입증</strong> — 개선(B) 불량 <strong>${fmtInt(r.x2)}개</strong>가 유의 합격선(≤ ${fmtInt(maxInfo.maxX2)}개, ≤ ${(maxInfo.maxRate * 100).toFixed(2)}%) 이하입니다.${maxInfo.maxX2 - r.x2 > 0 ? ` (여유 ${fmtInt(maxInfo.maxX2 - r.x2)}개)` : ''}</div></div>`
           : r.verdict === 'worsened'
@@ -1574,10 +1574,10 @@ function renderABTest(body, ctx) {
           : '';
         const abRisks = [{
           level: 'ok',
-          title: r.methodUsed === 'fisher_exact' ? "Fisher's Exact 정확 검정 주 판정" : '초대형 표본 Wald Z 폴백',
+          title: r.methodUsed === 'fisher_exact' ? "Fisher's Exact 정확 검정 주 판정" : '대표본 정규근사(Wald Z) 적용',
           detail: r.methodUsed === 'fisher_exact'
             ? `상용(Minitab/JMP) 보수적 기준에 따라 표본 크기와 무관하게 양측 Fisher's Exact를 주 판정으로 사용했습니다 (참고 Wald ${fmtPEq(r.pWald, 'p')}).`
-            : `초기하 지지집합이 50,000을 초과하여 대표본 Wald Z로 자동 폴백했습니다.`,
+            : `표본이 매우 커서 대표본 정규근사(Wald Z)로 자동 전환했습니다.`,
         }];
         if (!r.significant && Number.isFinite(r.observedPower) && r.observedPower < 0.8) {
           abRisks.push({
@@ -1625,7 +1625,7 @@ function renderABTest(body, ctx) {
               </table>
             </div>
             <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
-              <summary class="accordion-summary">검정 수식 보기 (KaTeX)</summary>
+              <summary class="accordion-summary">검정 수식 보기</summary>
               <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
             </details>
         `;
@@ -1698,7 +1698,7 @@ function renderABTest(body, ctx) {
               </table>
             </div>
             <details class="accordion-details js-katex-accordion" style="margin-top:0.85rem">
-              <summary class="accordion-summary">검정 수식 보기 (KaTeX)</summary>
+              <summary class="accordion-summary">검정 수식 보기</summary>
               <div class="accordion-content"><div class="formula-section">${formulaHtml}</div></div>
             </details>
         `;

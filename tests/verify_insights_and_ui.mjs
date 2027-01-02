@@ -2533,7 +2533,7 @@ check('v3.11.0 General & ADT Bp input, auto path/dist comparison, bootstrap Bx C
   degSrc.includes('id="adt-dist-diag"') &&
   degSrc.includes('formatGeneralInverseLatex(') &&
   degSrc.includes('formatLifeDistLatex(') &&
-  indexHtml.includes('js/ui/main.js?v=405'),
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({
     genTarget: genRes311.targetBx?.estimate,
     genDist: genRes311.selectedDist,
@@ -2542,6 +2542,23 @@ check('v3.11.0 General & ADT Bp input, auto path/dist comparison, bootstrap Bx C
     adtB5: adtRes311.targetBx?.estimate,
     adtBootB5: adtRes311.bootstrapBxCI,
   })
+);
+
+// v3.11.1 UI 문구 순화 회귀 잠금 — (KaTeX) 제거, 내부 코드 키 한글화, 개발자 용어 순화, v406 정합
+const allViewSrcs = [accViewSrc, anaViewSrc, degSrc, guideSrc, planViewSrc, sysViewSrc, warViewSrc, indexHtml];
+check('v3.11.1 UI copy cleanup: zero (KaTeX) labels, Korean internal keys, plain settings/warranty/AB labels, v406',
+  allViewSrcs.every(s => !s.includes('(KaTeX)')) &&
+  indexHtml.includes('작업 저장') &&
+  indexHtml.includes('보고서 기본정보 설정') &&
+  indexHtml.includes('js/ui/main.js?v=406') &&
+  !planViewSrc.includes('자동 폴백') &&
+  !warViewSrc.includes("labelWithHelp('Random Seed") &&
+  !accViewSrc.includes('그리드가 준비되지') &&
+  !warViewSrc.includes('그리드가 준비되지') &&
+  degSrc.includes('const DEG_PATH_LABELS =') &&
+  !degSrc.includes('AF_time') &&
+  sysViewSrc.includes('ARINC 비례') &&
+  !compSrc.includes('보고서 복사 메타 헤더 설정')
 );
 
 console.log('\n==========================================');

@@ -764,7 +764,7 @@ export function openReportMetaModal() {
   modal.setAttribute('aria-modal', 'true');
   modal.innerHTML = `<div class="modal-dialog" style="max-width:440px">
     <div class="modal-head">
-      <h3>보고서 복사 메타 헤더 설정</h3>
+      <h3>보고서 기본정보 설정</h3>
       <button type="button" class="btn btn-secondary btn-xs js-close">닫기</button>
     </div>
     <p class="muted-text" style="margin:0.4rem 0 0.7rem;font-size:0.8rem">입력한 항목은 모든 분석 탭의 <strong>보고서 요약 복사</strong> 최상단에 자동으로 포함됩니다. 비워두면 생략됩니다.</p>
@@ -800,7 +800,7 @@ export function openReportMetaModal() {
   modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
   modal.querySelector('.js-clear').addEventListener('click', () => {
     setReportMeta({ model: '', spec: '', lot: '', author: '' });
-    showToast('보고서 메타 헤더를 비웠습니다.');
+    showToast('보고서 기본정보를 비웠습니다.');
     close();
   });
   modal.querySelector('.js-save').addEventListener('click', () => {
@@ -811,7 +811,7 @@ export function openReportMetaModal() {
       author: modal.querySelector('#rm-author').value,
     });
     const hasAny = saved.model || saved.spec || saved.lot || saved.author;
-    showToast(hasAny ? '보고서 메타 헤더를 저장했습니다.' : '보고서 메타 헤더를 비웠습니다.');
+    showToast(hasAny ? '보고서 기본정보를 저장했습니다.' : '보고서 기본정보를 비웠습니다.');
     close();
   });
 }

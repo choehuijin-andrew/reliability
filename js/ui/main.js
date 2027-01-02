@@ -3,44 +3,44 @@
  */
 
 import { Charts } from './charts.js?v=404';
-import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=402';
-import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=404';
+import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=406';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=406';
 import {
   mountPlanningView,
   unmountPlanningView,
   getSessionSnapshot as getPlanningSnap,
   restoreSessionSnapshot as restorePlanningSnap,
-} from './views/planning-view.js?v=405';
+} from './views/planning-view.js?v=406';
 import {
   mountAccelerationView,
   unmountAccelerationView,
   getSessionSnapshot as getAccelerationSnap,
   restoreSessionSnapshot as restoreAccelerationSnap,
-} from './views/acceleration-view.js?v=405';
+} from './views/acceleration-view.js?v=406';
 import {
   mountAnalysisView,
   unmountAnalysisView,
   getSessionSnapshot as getAnalysisSnap,
   restoreSessionSnapshot as restoreAnalysisSnap,
-} from './views/analysis-view.js?v=405';
+} from './views/analysis-view.js?v=406';
 import {
   mountWarrantyView,
   unmountWarrantyView,
   getSessionSnapshot as getWarrantySnap,
   restoreSessionSnapshot as restoreWarrantySnap,
-} from './views/warranty-view.js?v=405';
+} from './views/warranty-view.js?v=406';
 import {
   mountDegradationView,
   unmountDegradationView,
   getSessionSnapshot as getDegradationSnap,
   restoreSessionSnapshot as restoreDegradationSnap,
-} from './views/degradation-view.js?v=405';
+} from './views/degradation-view.js?v=406';
 import {
   mountSystemView,
   unmountSystemView,
   getSessionSnapshot as getSystemSnap,
   restoreSessionSnapshot as restoreSystemSnap,
-} from './views/system-view.js?v=405';
+} from './views/system-view.js?v=406';
 
 const VIEWS = {
   guide: { mount: mountGuideView, unmount: unmountGuideView },
@@ -437,7 +437,7 @@ function init() {
     saveBtn.addEventListener('click', () => {
       closeHeaderMenu();
       downloadJSON('rea-session.json', collectSessionData());
-      showToast('현재 입력 데이터와 설정이 JSON 세션으로 저장되었습니다.');
+      showToast('현재 입력 데이터와 설정이 작업 파일로 저장되었습니다.');
     });
   }
 
@@ -472,9 +472,9 @@ function init() {
         }
         const { tab, subTab } = parseHash();
         navigateTo(tab, subTab, null, false);
-        showToast('세션 데이터와 설정을 복원했습니다.');
+        showToast('저장된 작업 파일과 설정을 복원했습니다.');
       } catch {
-        showToast('올바른 JSON 세션 파일이 아닙니다.');
+        showToast('올바른 작업 파일(.json)이 아닙니다.');
       }
       loadInput.value = '';
     });

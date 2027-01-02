@@ -21,7 +21,7 @@ import {
   renderParamPresetBtn,
   copyTextToClipboard,
   bindCommonInteractions,
-} from '../components.js?v=402';
+} from '../components.js?v=406';
 
 const TAB_LABELS = {
   planning: '시료수 계획',

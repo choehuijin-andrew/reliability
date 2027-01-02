@@ -34,7 +34,7 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=402';
+} from '../components.js?v=406';
 import { Charts } from '../charts.js?v=404';
 
 const RBD_PRESETS = {
@@ -615,7 +615,7 @@ function renderGrowthTab(body, shellContainer, ctx) {
             <button type="button" class="seg-btn${activePane === 'duane' ? ' active' : ''}" data-pane="duane">Duane 로그-로그 플롯</button>
             <button type="button" class="seg-btn${activePane === 'cum' ? ' active' : ''}" data-pane="cum">누적 고장수 N(t)</button>
             <button type="button" class="seg-btn${activePane === 'table' ? ' active' : ''}" data-pane="table">${isGrouped ? '구간 집계 표' : '고장 이력 표'}</button>
-            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
+            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식</button>
           </div>
 
           <div class="seg-pane${activePane === 'duane' ? ' active' : ''}" data-pane="duane">
@@ -1325,7 +1325,7 @@ function renderRbdTab(body, shellContainer, ctx) {
             <button type="button" class="seg-btn${activePane === 'curves' ? ' active' : ''}" data-pane="curves">신뢰도 곡선 R(t)</button>
             <button type="button" class="seg-btn${activePane === 'importance' ? ' active' : ''}" data-pane="importance">중요도 막대</button>
             <button type="button" class="seg-btn${activePane === 'alloc' ? ' active' : ''}" data-pane="alloc">목표 배분 표</button>
-            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
+            <button type="button" class="seg-btn${activePane === 'formula' ? ' active' : ''}" data-pane="formula">수식</button>
           </div>
 
           <div class="seg-pane${activePane === 'curves' ? ' active' : ''}" data-pane="curves">
@@ -1380,8 +1380,8 @@ function renderRbdTab(body, shellContainer, ctx) {
 
           ${renderAuditMeta([
             `블록 수: ${res.stages.length}개 · 임무시간: ${fmtInt(res.missionTime)}${unitShort}`,
-            `목표 R_sys*: ${(res.targetSysR * 100).toFixed(1)}% · 배분: ${res.allocationMethod}`,
-            `MTTF: 로그-Simpson 800구간 수치적분`,
+            `목표 R_sys*: ${(res.targetSysR * 100).toFixed(1)}% · 배분: ${res.allocationMethod === 'arinc' ? 'ARINC 비례' : res.allocationMethod === 'weighted' ? '사용자 가중치' : '균등 배분'}`,
+            `MTTF: 800구간 수치적분`,
           ])}
         </div>
       `;

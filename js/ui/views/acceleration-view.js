@@ -48,7 +48,7 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js?v=402';
+} from '../components.js?v=406';
 import { Charts } from '../charts.js?v=404';
 
 let _altHot = null;
@@ -1944,7 +1944,7 @@ function renderALTAnalysis(body, ctx) {
       const altSumPre = body.querySelector('#alt-adv-sum');
       const distPreLabel = localState.altDist === 'auto' ? '자동 (최적 AICc)' : localState.altDist === 'weibull' ? 'Weibull 2P' : localState.altDist === 'exponential' ? 'Exponential 1P' : 'Lognormal 2P';
       if (altSumPre) altSumPre.textContent = `${distPreLabel} · ${isInt ? '구간 중단' : '일반 F/C'} · ${localState.altConf}%`;
-      if (!_altHot) throw new Error('데이터 그리드가 준비되지 않았습니다.');
+      if (!_altHot) throw new Error('입력표가 준비되지 않았습니다.');
 
       const raw = _altHot.getData();
       const p = localState.altStresses.length;
@@ -2199,7 +2199,7 @@ function renderALTAnalysis(body, ctx) {
         <div class="seg-tabs">
           <button type="button" class="seg-btn${localState.altPane === 'sig' ? ' active' : ''}" data-pane="sig">1. 가속 검정 · 평행성 확률지${sigSummaryBadge}</button>
           <button type="button" class="seg-btn${localState.altPane === 'plot' ? ' active' : ''}" data-pane="plot">2. ALT 관계 플롯 (외삽)</button>
-          <button type="button" class="seg-btn${localState.altPane === 'formula' ? ' active' : ''}" data-pane="formula">3. 수식 (KaTeX)</button>
+          <button type="button" class="seg-btn${localState.altPane === 'formula' ? ' active' : ''}" data-pane="formula">3. 수식</button>
         </div>
         <div class="seg-pane${localState.altPane === 'sig' ? ' active' : ''}" data-pane="sig">
           <details class="adv-panel" style="margin:0 0 0.8rem">
