@@ -2,45 +2,45 @@
  * main.js — REA 애플리케이션 진입점 및 탭 라우터
  */
 
-import { Charts } from './charts.js';
-import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=400';
-import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=401';
+import { Charts } from './charts.js?v=402';
+import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=402';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=402';
 import {
   mountPlanningView,
   unmountPlanningView,
   getSessionSnapshot as getPlanningSnap,
   restoreSessionSnapshot as restorePlanningSnap,
-} from './views/planning-view.js?v=401';
+} from './views/planning-view.js?v=402';
 import {
   mountAccelerationView,
   unmountAccelerationView,
   getSessionSnapshot as getAccelerationSnap,
   restoreSessionSnapshot as restoreAccelerationSnap,
-} from './views/acceleration-view.js?v=401';
+} from './views/acceleration-view.js?v=402';
 import {
   mountAnalysisView,
   unmountAnalysisView,
   getSessionSnapshot as getAnalysisSnap,
   restoreSessionSnapshot as restoreAnalysisSnap,
-} from './views/analysis-view.js?v=400';
+} from './views/analysis-view.js?v=402';
 import {
   mountWarrantyView,
   unmountWarrantyView,
   getSessionSnapshot as getWarrantySnap,
   restoreSessionSnapshot as restoreWarrantySnap,
-} from './views/warranty-view.js';
+} from './views/warranty-view.js?v=402';
 import {
   mountDegradationView,
   unmountDegradationView,
   getSessionSnapshot as getDegradationSnap,
   restoreSessionSnapshot as restoreDegradationSnap,
-} from './views/degradation-view.js';
+} from './views/degradation-view.js?v=402';
 import {
   mountSystemView,
   unmountSystemView,
   getSessionSnapshot as getSystemSnap,
   restoreSessionSnapshot as restoreSystemSnap,
-} from './views/system-view.js';
+} from './views/system-view.js?v=402';
 
 const VIEWS = {
   guide: { mount: mountGuideView, unmount: unmountGuideView },

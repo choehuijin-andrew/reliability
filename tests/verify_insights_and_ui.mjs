@@ -2301,9 +2301,64 @@ check('v3.10.3 guide acc-pin goal scope & unit match, mobile 40px targets, and d
   planRestored.ab.x1 <= planRestored.ab.n1 &&
   planRestored.ab.T1 > 0 &&
   cssSrc.includes('@media (max-width: 768px), (pointer: coarse)') &&
-  indexHtml.includes('css/main.css?v=32') &&
-  indexHtml.includes('js/ui/main.js?v=401'),
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ accRestoredEa: accRestored.ea, accRestoredM: accRestored.m, planSrN: planRestored.sr.n, planAbN1: planRestored.ab.n1, planAbT1: planRestored.ab.T1 })
+);
+
+// v3.10.4 10축 QA B안 1차 — P1 4건·P2 8건·P3 3건 일괄 수정 + ES Module ?v= 일관성 영구 게이트
+const importQueryMap = new Map();
+const importConflicts = [];
+for (const file of jsFiles) {
+  const src = fs.readFileSync(file, 'utf8');
+  const re = /from\s+['"](\.[^'"]+)['"]/g;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const [rawPath, rawQuery = ''] = m[1].split('?');
+    const absTarget = path.resolve(path.dirname(file), rawPath);
+    if (!importQueryMap.has(absTarget)) {
+      importQueryMap.set(absTarget, { query: rawQuery, file });
+    } else if (importQueryMap.get(absTarget).query !== rawQuery) {
+      importConflicts.push({
+        target: path.relative(process.cwd(), absTarget),
+        first: `${importQueryMap.get(absTarget).file}(?${importQueryMap.get(absTarget).query})`,
+        second: `${file}(?${rawQuery})`,
+      });
+    }
+  }
+}
+const qComma = parseQuickV310('1,200, 2,400+');
+const qTab = parseQuickV310('800\tC\n900\tF\n1000\t중단');
+const qUnitPlus = parseQuickV310('120h, 340시간, 800h+, 900 +');
+const qPlainCsv = parseQuickV310('100,200,300');
+const srFuncSlice = planViewSrc.slice(planViewSrc.indexOf('function renderSuccessRun('), planViewSrc.indexOf('function renderLTPD('));
+check('v3.10.4 module ?v= consistency gate (zero duplicate module instances)',
+  importConflicts.length === 0,
+  JSON.stringify(importConflicts)
+);
+check('v3.10.4 QA fixes: quick parser (commas/tabs/units/+), charts palette sync, btn-danger contrast, preset touch, iOS select 16px, SR stale guard, multi-AQL effAc, AB strict int, quick-life toast',
+  qComma.rows.length === 2 && qComma.rows[0][0] === 1200 && qComma.rows[1][0] === 2400 && qComma.rows[1][1] === 'C' &&
+  qTab.rows.length === 3 && qTab.nFailures === 1 && qTab.nCensored === 2 && qTab.invalidTokens.length === 0 &&
+  qUnitPlus.rows.length === 4 && qUnitPlus.nFailures === 2 && qUnitPlus.nCensored === 2 && qUnitPlus.invalidTokens.length === 0 &&
+  qPlainCsv.rows.length === 3 && qPlainCsv.nFailures === 3 &&
+  chartsSrc.includes('const WHITE_SERIES =') &&
+  chartsSrc.includes('const BLACK_SERIES =') &&
+  chartsSrc.includes("'#ef4444'") &&
+  chartsSrc.includes("'#f87171'") &&
+  cssSrc.includes('body[data-theme="black"] .btn-danger') &&
+  cssSrc.includes('.param-preset-item') &&
+  cssSrc.includes('.topbar-actions .unit-select,\n  .toolbar-compact .toolbar-select') &&
+  srFuncSlice.includes("bindStaleResultGuard(body, '#sr-run', '#sr-result')") &&
+  planViewSrc.includes('strictPlan.hasGap ? (strictPlan.re - 1) : strictPlan.ac') &&
+  planViewSrc.includes("parseStrictNonNegInt(body.querySelector('#ab-x1')") &&
+  guideSrc.includes('function readStrictNum(') &&
+  guideSrc.includes("dp.goal === 'life' ? `B${dp.bxPercent}`") &&
+  guideSrc.includes('parsed.nFailures > 0 && parsed.rows.length < 3') &&
+  anaViewSrc.includes('localState.lastFittedRows = null;') &&
+  anaViewSrc.includes('무고장 Weibayes') &&
+  indexHtml.includes('css/main.css?v=33') &&
+  indexHtml.includes('js/ui/main.js?v=402'),
+  JSON.stringify({ qComma, qTab, qUnitPlus, qPlainCsv })
 );
 
 console.log('\n==========================================');

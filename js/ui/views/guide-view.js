@@ -2,16 +2,16 @@
  * guide-view.js — 첫 화면(모듈 선택 · 시료수/가속시험 퀵 계산기)
  */
 
-import { DECISION_STEPS } from '../../insights/advisor.js?v=398';
+import { DECISION_STEPS } from '../../insights/advisor.js?v=402';
 import {
   calculateBinomialSampleSize,
   calculateBinomialReliability,
   calculateWeibullBxSampleSize,
   compareTwoProportions,
   findMaxImprovedDefectCount,
-} from '../../engines/sample-planning.js?v=399';
+} from '../../engines/sample-planning.js?v=402';
 import { computeAF, designTest } from '../../engines/acceleration.js';
-import { parseQuickLifeInput } from '../../core/parser.js';
+import { parseQuickLifeInput } from '../../core/parser.js?v=402';
 import {
   escHtml,
   fmtInt,
@@ -21,7 +21,7 @@ import {
   renderParamPresetBtn,
   copyTextToClipboard,
   bindCommonInteractions,
-} from '../components.js';
+} from '../components.js?v=402';
 
 const TAB_LABELS = {
   planning: '시료수 계획',
@@ -161,6 +161,11 @@ function buildWbxCopyText(beta, life, bx, time, conf, cAllow, n, uShort, boundTx
   return `[REA Weibull Bx] B${bx}=${fmtInt(life)}${uShort} · t=${fmtInt(time)}${uShort} · β=${beta} · C=${conf}% · c=${cAllow} → 필요 시료수 ${fmtInt(n)}대${boundTxt ? ` (${boundTxt})` : ''}`;
 }
 
+function readStrictNum(el) {
+  const s = String(el?.value ?? '').trim();
+  return s === '' ? NaN : Number(s);
+}
+
 function fmtPFisher(p) {
   if (!Number.isFinite(p)) return '—';
   return p < 0.0001 ? 'p < 0.0001' : `p = ${p.toFixed(4)}`;
@@ -218,12 +223,13 @@ function buildAccCopyText(model, sp, dp, af, resObj, effUnit, boundTxt) {
     : model === 'coffin_manson'
       ? `Coffin-Manson (ΔTu=${sp.dtUse}°C→ΔTs=${sp.dtStress}°C, m=${sp.m})`
       : `Arrhenius (Tu=${sp.tUse}°C→Ts=${sp.tStress}°C, Ea=${sp.ea}eV)`;
+  const bxPart = dp.goal === 'life' ? `B${dp.bxPercent}` : `B${dp.bxPercent}=${fmtInt(dp.targetLife)}${effUnit}`;
   const cond = dp.goal === 'test_time'
     ? `n=${fmtInt(dp.nSample)}대 시 ${resObj.outText}`
     : dp.goal === 'sample_size'
       ? `t=${fmtInt(dp.testTime)}${effUnit} 시 ${resObj.outText}`
       : `n=${fmtInt(dp.nSample)}대 · t=${fmtInt(dp.testTime)}${effUnit} 시 ${resObj.outText}`;
-  return `[REA 가속 설계] ${mLabel} · AF=${fmtAF(af)} · B${dp.bxPercent}=${fmtInt(dp.targetLife)}${effUnit} · β=${dp.beta} · C=${dp.confidence}% · c=0 → ${cond}${boundTxt ? ` (${boundTxt})` : ''}`;
+  return `[REA 가속 설계] ${mLabel} · AF=${fmtAF(af)} · ${bxPart} · β=${dp.beta} · C=${dp.confidence}% · c=0 → ${cond}${boundTxt ? ` (${boundTxt})` : ''}`;
 }
 
 function formatPinDelta(pin, curVal, curUnit) {
@@ -917,9 +923,11 @@ export function mountGuideView(container, ctx) {
     const submit = () => {
       const val = inp.value;
       const parsed = parseQuickLifeInput(val);
-      if (parsed.rows.length < 2) {
+      if (parsed.rows.length < 2 || (parsed.nFailures > 0 && parsed.rows.length < 3)) {
         if (errEl) {
-          errEl.textContent = '최소 2건 이상의 양수 시간을 입력하세요 (예: 120, 340, 510, 800+)';
+          errEl.textContent = parsed.nFailures > 0
+            ? '분포 적합에는 최소 3건 이상의 데이터가 필요합니다 (예: 120, 340, 510, 800+)'
+            : '최소 3건 이상의 양수 시간을 입력하세요 (무고장 중단만 입력 시 2건 이상, 예: 120, 340, 510, 800+)';
           errEl.style.display = 'block';
         }
         return;
@@ -967,10 +975,10 @@ export function mountGuideView(container, ctx) {
       const goBtn = sBody.querySelector('#gq-ab-go');
 
       const upd = () => {
-        const n1 = Number(n1El.value);
-        const r1 = Number(r1El.value);
-        const n2 = Number(n2El.value);
-        const r2 = Number(r2El.value);
+        const n1 = readStrictNum(n1El);
+        const r1 = readStrictNum(r1El);
+        const n2 = readStrictNum(n2El);
+        const r2 = readStrictNum(r2El);
         const confPct = parseFloat(confEl.value);
         sBody.querySelectorAll('[data-abconf]').forEach(ch => {
           ch.classList.toggle('active', Number(ch.dataset.abconf) === confPct);
@@ -1043,7 +1051,7 @@ export function mountGuideView(container, ctx) {
         const time = parseFloat(timeEl.value);
         const bx = parseFloat(bxEl.value);
         const conf = parseFloat(confEl.value);
-        const cAllow = Number(cEl.value);
+        const cAllow = readStrictNum(cEl);
         const lifeLabel = sBody.querySelector('label[for="gq-wbx-life"]');
         if (lifeLabel && Number.isFinite(bx) && bx > 0 && bx < 100) {
           lifeLabel.textContent = `목표 B${bx}`;
@@ -1132,8 +1140,8 @@ export function mountGuideView(container, ctx) {
       const nEl = sBody.querySelector('#gq-sr-n');
       const upd = () => {
         const c = parseFloat(cEl.value);
-        const nVal = Number(nEl.value);
-        const cAllow = Number(allowEl.value);
+        const nVal = readStrictNum(nEl);
+        const cAllow = readStrictNum(allowEl);
         if (!Number.isFinite(c) || c <= 0 || c >= 100 || !Number.isInteger(nVal) || nVal < 1 || !Number.isInteger(cAllow) || cAllow < 0) {
           outEl.textContent = '—';
           subEl.textContent = 'C: 0~100%, n ≥ 1 정수, c ≥ 0 정수';
@@ -1175,7 +1183,7 @@ export function mountGuideView(container, ctx) {
     const upd = () => {
       const c = parseFloat(cEl.value);
       const r = parseFloat(rEl.value);
-      const cAllow = Number(allowEl.value);
+      const cAllow = readStrictNum(allowEl);
       if (!Number.isFinite(c) || !Number.isFinite(r) || c <= 0 || c >= 100 || r <= 0 || r >= 100 || !Number.isInteger(cAllow) || cAllow < 0) {
         outEl.textContent = '—';
         subEl.textContent = 'C·R: 0~100%, c: 0 이상 정수';
@@ -1293,7 +1301,7 @@ export function mountGuideView(container, ctx) {
       const bxVal = parseFloat(aBody.querySelector('#gq-acc-bx')?.value);
       const confVal = parseFloat(aBody.querySelector('#gq-acc-conf')?.value);
       const targetLifeVal = lifeEl ? parseFloat(lifeEl.value) : guideState.accTargetLife;
-      const nRaw = nEl ? Number(nEl.value) : guideState.accNSample;
+      const nRaw = nEl ? readStrictNum(nEl) : guideState.accNSample;
       const timeVal = timeEl ? parseFloat(timeEl.value) : guideState.accTestTime;
 
       const lifeLabel = aBody.querySelector('label[for="gq-acc-life"]');

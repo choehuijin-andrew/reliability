@@ -15,8 +15,8 @@ import {
   formatCohortLabel,
   formatCalendarColLabel,
 } from '../../engines/warranty.js';
-import { parseRawTabularLines, parseNumericCell, buildNevadaFromDates, normalizeNevadaPasteRows } from '../../core/parser.js';
-import { explainWarranty } from '../../insights/explainer.js';
+import { parseRawTabularLines, parseNumericCell, buildNevadaFromDates, normalizeNevadaPasteRows } from '../../core/parser.js?v=402';
+import { explainWarranty } from '../../insights/explainer.js?v=402';
 import {
   escHtml,
   fmtNum,
@@ -40,8 +40,8 @@ import {
   openPasteModal,
   showToast,
   notifyDraftDirty,
-} from '../components.js';
-import { Charts } from '../charts.js';
+} from '../components.js?v=402';
+import { Charts } from '../charts.js?v=402';
 
 let _hot = null;
 

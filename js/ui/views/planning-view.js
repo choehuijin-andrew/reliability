@@ -18,8 +18,8 @@ import {
   generateNCMatrix,
   generateBxTradeoff,
   AQLStandards,
-} from '../../engines/sample-planning.js?v=399';
-import { explainSamplePlan } from '../../insights/explainer.js';
+} from '../../engines/sample-planning.js?v=402';
+import { explainSamplePlan } from '../../insights/explainer.js?v=402';
 import {
   escHtml,
   fmtInt,
@@ -36,8 +36,8 @@ import {
   showToast,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js';
-import { Charts } from '../charts.js';
+} from '../components.js?v=402';
+import { Charts } from '../charts.js?v=402';
 
 const localState = {
   subTab: 'success_run',
@@ -337,8 +337,8 @@ function renderShell(container, ctx) {
   else if (localState.subTab === 'ab_test') renderABTest(body, ctx);
   else renderAQL(body, ctx);
 
-  // AQL·A/B 검정 외 하위 탭: 공통 Stale 결과 배지 + Enter 키 실행
-  if (localState.subTab !== 'aql' && localState.subTab !== 'ab_test') {
+  // AQL·A/B 검정·무고장 보증 외 하위 탭: 공통 Stale 결과 배지 + Enter 키 실행
+  if (localState.subTab !== 'aql' && localState.subTab !== 'ab_test' && localState.subTab !== 'success_run') {
     const runBtn = body.querySelector('#sr-run, #ltpd-run, #wbx-run, #ltfr-run');
     bindStaleResultGuard(body, '#sr-run, #ltpd-run, #wbx-run, #ltfr-run', '#sr-result, #ltpd-result, #wbx-result, #ltfr-result');
     if (runBtn) {
@@ -395,6 +395,7 @@ function renderSuccessRun(body, ctx) {
 
   body.querySelectorAll('[data-srmode]').forEach(btn => {
     btn.addEventListener('click', () => {
+      body.__reaClearStale?.();
       localState.sr.mode = btn.dataset.srmode;
       renderSuccessRun(body, ctx);
     });
@@ -538,13 +539,24 @@ function renderSuccessRun(body, ctx) {
         if (paneId === 'detail') renderKaTeX(resEl);
       });
       Charts.drawOCCurve('sr-oc-chart', ocData, n, c, 100 - R, 1 - C / 100);
+      body.__reaClearStale?.();
     } catch (e) {
       renderInlineError(errEl, e.message);
       renderErrorPlaceholder(body.querySelector('#sr-result'), e.message);
     }
   };
 
-  body.querySelector('#sr-run').addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#sr-result')); });
+  const srRunBtn = body.querySelector('#sr-run');
+  srRunBtn.addEventListener('click', () => { run(); scrollToResultOnMobile(body.querySelector('#sr-result')); });
+  bindStaleResultGuard(body, '#sr-run', '#sr-result');
+  body.querySelectorAll('input, select').forEach(el => {
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        srRunBtn.click();
+      }
+    });
+  });
   bindCommonInteractions(body);
   run();
 }
@@ -1145,8 +1157,10 @@ function renderAQL(body, ctx) {
             최대 시료수 기준 소비자 위험(LTPD, β=10%) 역산 검증 →
           </button>`;
           ltpdSlot.querySelector('#aql-multi-to-ltpd').addEventListener('click', () => {
-            const ltpdPct = findLTPDForNC(strictPlan.effectiveN, strictPlan.ac, 0.10);
-            ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: strictPlan.effectiveN, c: strictPlan.ac, ltpdPct } });
+            // ANSI/ASQ Z1.4 Reduced 공백 규칙(Re > Ac+1)에서는 d <= Re-1까지 현 로트 합격 처리
+            const effAc = strictPlan.hasGap ? (strictPlan.re - 1) : strictPlan.ac;
+            const ltpdPct = findLTPDForNC(strictPlan.effectiveN, effAc, 0.10);
+            ctx.navigateTo('planning', 'ltpd', { ltpdFromAql: { n: strictPlan.effectiveN, c: effAc, ltpdPct } });
           });
         }
         masterEl.innerHTML = `
@@ -1334,7 +1348,7 @@ function renderABTest(body, ctx) {
           <button type="button" class="seg-btn${!isProp ? ' active' : ''}" data-abmode="poisson">고장률 / MTBF (Poisson)</button>
         </div>
         ${isProp ? `
-          <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">기존(A)과 개선(B) 공정·설계의 불량 건수 차이를 검정합니다. 기대빈도 5 미만 소표본은 Fisher's Exact 검정을 자동 적용합니다.</p>
+          <p class="muted-text" style="font-size:0.76rem;margin:0 0 0.75rem">기존(A)과 개선(B) 공정·설계의 불량 건수 차이를 양측 Fisher's Exact 정확 검정으로 판정합니다 (초대형 표본은 Wald Z 자동 폴백, 참고용 Wald p 병기).</p>
           <div class="grid-2">
             <div>
               ${labelWithHelp('기존(A) 불량 수 x₁', '기존 조건에서 발생한 불량/고장 개수', 'ab-x1')}
@@ -1421,12 +1435,17 @@ function renderABTest(body, ctx) {
       hintEl.classList.add('is-warn');
       return;
     }
+    const readOptNum = (sel) => {
+      const s = (body.querySelector(sel)?.value ?? '').trim();
+      return s === '' ? NaN : Number(s);
+    };
     const confidence = confPct / 100;
     try {
       if (localState.ab.mode !== 'poisson') {
-        const x1 = Number(body.querySelector('#ab-x1')?.value);
-        const n1 = Number(body.querySelector('#ab-n1')?.value);
-        const n2 = Number(body.querySelector('#ab-n2')?.value);
+        const x1 = readOptNum('#ab-x1');
+        const n1 = readOptNum('#ab-n1');
+        const x2 = readOptNum('#ab-n2');
+        const n2 = readOptNum('#ab-n2');
         if (!Number.isInteger(x1) || !Number.isInteger(n1) || !Number.isInteger(n2) || n1 < 1 || n2 < 1 || x1 < 0 || x1 > n1) {
           hintEl.textContent = '기존(A) 및 개선 표본 수(n₂)를 입력하면 유의 합격선을 미리 보여줍니다.';
           hintEl.classList.remove('is-warn');
@@ -1444,9 +1463,9 @@ function renderABTest(body, ctx) {
           hintEl.classList.add('is-warn');
         }
       } else {
-        const k1 = Number(body.querySelector('#ab-k1')?.value);
-        const T1 = Number(body.querySelector('#ab-T1')?.value);
-        const T2 = Number(body.querySelector('#ab-T2')?.value);
+        const k1 = readOptNum('#ab-k1');
+        const T1 = readOptNum('#ab-T1');
+        const T2 = readOptNum('#ab-T2');
         if (!Number.isInteger(k1) || k1 < 0 || !Number.isFinite(T1) || T1 <= 0 || !Number.isFinite(T2) || T2 <= 0) {
           hintEl.textContent = '기존(A) 및 개선 누적 시간(T₂)을 입력하면 유의 합격선을 미리 보여줍니다.';
           hintEl.classList.remove('is-warn');
@@ -1486,22 +1505,21 @@ function renderABTest(body, ctx) {
     clearInlineError(errEl);
     try {
       const confPct = parseFloat(body.querySelector('#ab-conf').value);
-      assertPercentOpen(confPct, '신뢰수준(C)');
+      if (!Number.isFinite(confPct) || confPct < 50 || confPct >= 100) {
+        throw new Error('신뢰수준(C)은 50% 이상 100% 미만이어야 합니다.');
+      }
       const confidence = confPct / 100;
 
       if (localState.ab.mode !== 'poisson') {
-        const readReqInt = (sel, label) => {
-          const raw = body.querySelector(sel)?.value?.trim() ?? '';
-          if (raw === '') throw new Error(`${label} 값을 입력해 주세요.`);
-          return Number(raw);
-        };
-        const x1 = readReqInt('#ab-x1', '기존(A) 불량 수');
-        const n1 = readReqInt('#ab-n1', '기존(A) 표본 수');
-        const x2 = readReqInt('#ab-x2', '개선(B) 불량 수');
-        const n2 = readReqInt('#ab-n2', '개선(B) 표본 수');
+        const x1 = parseStrictNonNegInt(body.querySelector('#ab-x1')?.value, '기존(A) 불량 수');
+        const n1 = parseStrictNonNegInt(body.querySelector('#ab-n1')?.value, '기존(A) 표본 수');
+        const x2 = parseStrictNonNegInt(body.querySelector('#ab-x2')?.value, '개선(B) 불량 수');
+        const n2 = parseStrictNonNegInt(body.querySelector('#ab-n2')?.value, '개선(B) 표본 수');
+        if (n1 < 1 || n2 < 1) throw new Error('표본 수(n₁, n₂)는 1 이상의 정수여야 합니다.');
+        if (x1 > n1 || x2 > n2) throw new Error('불량 수(x₁, x₂)는 해당 표본 수(n₁, n₂) 이하여야 합니다.');
         const r = compareTwoProportions({ x1, n1, x2, n2, confidence });
-        const maxInfo = findMaxImprovedDefectCount({ x1, n1, n2, confidence });
-        Object.assign(localState.ab, { conf: confPct, x1, n1, x2, n2 });
+        const maxInfo = findMaxImprovedDefectCount({ x1: r.x1, n1: r.n1, n2: r.n2, confidence });
+        Object.assign(localState.ab, { conf: confPct, x1: r.x1, n1: r.n1, x2: r.x2, n2: r.n2 });
         const verdictBadge = r.verdict === 'improved'
           ? '<span class="goal-badge goal-pass">✓ 개선 입증 (B &lt; A)</span>'
           : r.verdict === 'worsened'
@@ -1509,10 +1527,10 @@ function renderABTest(body, ctx) {
           : '<span class="goal-badge goal-warn">△ 차이 미입증 (우연 범위)</span>';
         const mainMethod = r.methodUsed === 'fisher_exact' ? "Fisher's Exact (양측 정확)" : 'Wald Z (초대형 표본 폴백)';
         const verdictBanner = r.verdict === 'improved'
-          ? `<div class="info-box ok" style="margin-bottom:0.75rem"><div><strong>✓ 통계적 개선 입증</strong> — 개선(B) 불량 <strong>${fmtInt(x2)}개</strong>가 유의 합격선(≤ ${fmtInt(maxInfo.maxX2)}개, ≤ ${(maxInfo.maxRate * 100).toFixed(2)}%) 이하입니다.${maxInfo.maxX2 - x2 > 0 ? ` (여유 ${fmtInt(maxInfo.maxX2 - x2)}개)` : ''}</div></div>`
+          ? `<div class="info-box ok" style="margin-bottom:0.75rem"><div><strong>✓ 통계적 개선 입증</strong> — 개선(B) 불량 <strong>${fmtInt(r.x2)}개</strong>가 유의 합격선(≤ ${fmtInt(maxInfo.maxX2)}개, ≤ ${(maxInfo.maxRate * 100).toFixed(2)}%) 이하입니다.${maxInfo.maxX2 - r.x2 > 0 ? ` (여유 ${fmtInt(maxInfo.maxX2 - r.x2)}개)` : ''}</div></div>`
           : r.verdict === 'worsened'
           ? `<div class="info-box danger" style="margin-bottom:0.75rem"><div><strong>✕ 통계적 악화 유의</strong> — 개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%)보다 유의하게 높습니다.</div></div>`
-          : `<div class="info-box warning" style="margin-bottom:0.75rem"><div><strong>△ 아직 판단 보류</strong> — ${maxInfo.achievable ? `개선으로 인정받으려면 B 불량 <strong>≤ ${fmtInt(maxInfo.maxX2)}개 (≤ ${(maxInfo.maxRate * 100).toFixed(2)}%)</strong> 이하여야 합니다 (현재 ${fmtInt(x2)}개, +${fmtInt(x2 - maxInfo.maxX2)}개 초과).` : maxInfo.reason === 'insufficient_sample' ? `현재 표본(n₂=${fmtInt(n2)})으로는 <strong>불량 0개여도 유의 입증 불가</strong> (${fmtPEq(maxInfo.pAtZero)})하므로 시료수를 늘려 주세요.` : '기존(A) 불량이 0개여서 감소 입증이 불가능합니다.'}</div></div>`;
+          : `<div class="info-box warning" style="margin-bottom:0.75rem"><div><strong>△ 아직 판단 보류</strong> — ${maxInfo.achievable ? `개선으로 인정받으려면 B 불량 <strong>≤ ${fmtInt(maxInfo.maxX2)}개 (≤ ${(maxInfo.maxRate * 100).toFixed(2)}%)</strong> 이하여야 합니다 (현재 ${fmtInt(r.x2)}개, +${fmtInt(r.x2 - maxInfo.maxX2)}개 초과).` : maxInfo.reason === 'insufficient_sample' ? `현재 표본(n₂=${fmtInt(r.n2)})으로는 <strong>불량 0개여도 유의 입증 불가</strong> (${fmtPEq(maxInfo.pAtZero)})하므로 시료수를 늘려 주세요.` : '기존(A) 불량이 0개여서 감소 입증이 불가능합니다.'}</div></div>`;
         const headline = r.verdict === 'improved'
           ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%) 대비 ${Math.abs(r.reductionPct ?? 0).toFixed(1)}% 유의하게 감소했습니다 (${fmtPEq(r.pValue)}).`
           : r.verdict === 'worsened'
@@ -1583,15 +1601,17 @@ function renderABTest(body, ctx) {
         const readReqNum = (sel, label) => {
           const raw = body.querySelector(sel)?.value?.trim() ?? '';
           if (raw === '') throw new Error(`${label} 값을 입력해 주세요.`);
-          return Number(raw);
+          const num = Number(raw);
+          if (!Number.isFinite(num) || num <= 0) throw new Error(`${label} 값은 0보다 커야 합니다.`);
+          return num;
         };
-        const k1 = readReqNum('#ab-k1', '기존(A) 고장 수');
+        const k1 = parseStrictNonNegInt(body.querySelector('#ab-k1')?.value, '기존(A) 고장 수');
         const T1 = readReqNum('#ab-T1', '기존(A) 누적 시간');
-        const k2 = readReqNum('#ab-k2', '개선(B) 고장 수');
+        const k2 = parseStrictNonNegInt(body.querySelector('#ab-k2')?.value, '개선(B) 고장 수');
         const T2 = readReqNum('#ab-T2', '개선(B) 누적 시간');
         const r = compareTwoPoissonRates({ k1, T1, k2, T2, confidence });
-        const maxP = findMaxImprovedFailureCount({ k1, T1, T2, confidence });
-        Object.assign(localState.ab, { conf: confPct, k1, T1, k2, T2 });
+        const maxP = findMaxImprovedFailureCount({ k1: r.k1, T1, T2, confidence });
+        Object.assign(localState.ab, { conf: confPct, k1: r.k1, T1, k2: r.k2, T2 });
         const verdictBadge = r.verdict === 'improved'
           ? '<span class="goal-badge goal-pass">✓ MTBF 개선 입증 (λ₂ &lt; λ₁)</span>'
           : r.verdict === 'worsened'

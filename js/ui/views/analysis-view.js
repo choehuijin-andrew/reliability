@@ -20,8 +20,8 @@ import {
   predictSurvivingFailures,
   optimizeBurnIn,
 } from '../../engines/life-analysis.js';
-import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js';
-import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks, explainBurnIn } from '../../insights/explainer.js';
+import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js?v=402';
+import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks, explainBurnIn } from '../../insights/explainer.js?v=402';
 import {
   escHtml,
   fmtNum,
@@ -52,8 +52,8 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js';
-import { Charts } from '../charts.js';
+} from '../components.js?v=402';
+import { Charts } from '../charts.js?v=402';
 
 let _hot = null;
 let _hotBufferKey = null;
@@ -743,8 +743,11 @@ export function getSessionSnapshot() {
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { result, weibayesResult, groupResult, competingResult, rawRows, rowsByType, invalidCellCoords, handoffNote, ...rest } = snap;
+  const { result, weibayesResult, groupResult, competingResult, rawRows, rowsByType, invalidCellCoords, handoffNote, lastFittedRows, isDirty, activeModes, ...rest } = snap;
   Object.assign(localState, rest);
+  localState.lastFittedRows = null;
+  localState.isDirty = false;
+  localState.activeModes = Array.isArray(activeModes) ? activeModes.slice() : null;
   localState.invalidCellCoords = new Set();
   localState.handoffNote = null;
   localState.confidence = clampConfidence(localState.confidence);
@@ -915,17 +918,23 @@ export function mountAnalysisView(container, ctx, subTab = null, payload = null)
     localState.selectedDist = 'weibull';
     localState.subTab = 'input';
     localState.handoffNote = null;
+    let fitOk = false;
     try {
       recomputeFromState();
+      fitOk = true;
     } catch {
-      // 경계/데이터 부족 시 입력 화면 유지
+      fitOk = false;
     }
     const nF = copied.filter(r => r[1] === 'F').length;
     const nC = copied.length - nF;
     const invCnt = payload.fromGuideQuickLife.invalidCount || 0;
-    setTimeout(() => showToast(
-      `빠른 입력 ${copied.length}건(고장 ${nF} · 중단 ${nC})으로 Weibull 2P 적합을 완료했습니다.${invCnt > 0 ? ` (무시된 토큰 ${invCnt}건)` : ''}`
-    ), 80);
+    const invNote = invCnt > 0 ? ` (무시된 토큰 ${invCnt}건)` : '';
+    const msg = fitOk && localState.weibayesResult
+      ? `빠른 입력 ${copied.length}건(전원 중단)으로 무고장 Weibayes(β=${localState.weibayesBeta}) 분석을 완료했습니다.${invNote}`
+      : fitOk && localState.result
+        ? `빠른 입력 ${copied.length}건(고장 ${nF} · 중단 ${nC})으로 Weibull 2P 적합을 완료했습니다.${invNote}`
+        : `빠른 입력 ${copied.length}건을 불러왔습니다. 최소 3건 이상의 데이터를 입력한 뒤 분석을 실행해 주세요.${invNote}`;
+    setTimeout(() => showToast(msg), 80);
   }
   renderShell(container, ctx);
 }
@@ -1485,13 +1494,13 @@ function renderInputTab(body, shellContainer, ctx) {
         localState.confidence = clampConfidence(num);
         const cIn = body.querySelector('#ana-conf');
         if (cIn) cIn.value = String(localState.confidence);
-        run(false);
+        run(true);
       });
       sumEl.querySelector('#wb-beta-in')?.addEventListener('change', (e) => {
         const bv = parseFloat(e.target.value);
         if (Number.isFinite(bv) && bv > 0) {
           localState.weibayesBeta = bv;
-          run(false);
+          run(true);
         }
       });
       bindCommonInteractions(sumEl);
@@ -1569,7 +1578,7 @@ function renderInputTab(body, shellContainer, ctx) {
         localState.confidence = clampConfidence(num);
         const cIn = body.querySelector('#ana-conf');
         if (cIn) cIn.value = String(localState.confidence);
-        run(false);
+        run(true);
       });
       sumEl.querySelector('#cr-go-charts')?.addEventListener('click', () => {
         flushGrid();
@@ -1593,7 +1602,7 @@ function renderInputTab(body, shellContainer, ctx) {
       Charts.drawCompetingRisks('cr-chart', cr, sysNow, unit);
       sumEl.querySelector('#cr-dist-sel')?.addEventListener('change', (e) => {
         localState.selectedDist = e.target.value;
-        run(false);
+        run(true);
       });
       sumEl.querySelectorAll('.js-cr-toggle').forEach(chk => {
         chk.addEventListener('change', () => {
@@ -1717,13 +1726,13 @@ function renderInputTab(body, shellContainer, ctx) {
         localState.confidence = clampConfidence(num);
         const cIn = body.querySelector('#ana-conf');
         if (cIn) cIn.value = String(localState.confidence);
-        run(false);
+        run(true);
       });
       sumEl.querySelectorAll('.js-ab-unify').forEach(btn => {
         btn.addEventListener('click', () => {
           localState.perGroupDistMode = false;
           localState.selectedDist = 'weibull';
-          run(false);
+          run(true);
         });
       });
       sumEl.querySelector('#ab-go-charts')?.addEventListener('click', () => {
@@ -1931,7 +1940,7 @@ function renderInputTab(body, shellContainer, ctx) {
       localState.confidence = clampConfidence(num);
       const cIn = body.querySelector('#ana-conf');
       if (cIn) cIn.value = String(localState.confidence);
-      run(false);
+      run(true);
     });
     sumEl.querySelector('#ana-handoff-note-close')?.addEventListener('click', () => {
       localState.handoffNote = null;
@@ -1942,7 +1951,7 @@ function renderInputTab(body, shellContainer, ctx) {
       const ciSel = body.querySelector('#ana-cimethod');
       if (ciSel) ciSel.value = 'likelihood';
       showToast('소표본 정확도 향상을 위해 Profile LR CI로 전환했습니다.');
-      run(false);
+      run(true);
     });
     bindCommonInteractions(sumEl);
     initSegmentTabs(sumEl, (paneId) => {
@@ -1951,7 +1960,7 @@ function renderInputTab(body, shellContainer, ctx) {
     sumEl.querySelectorAll('.js-pick-dist').forEach(tr => {
       tr.addEventListener('click', () => {
         localState.selectedDist = tr.dataset.dist;
-        run(false);
+        run(true);
       });
     });
     sumEl.querySelector('#ana-go-charts').addEventListener('click', () => {
@@ -2158,6 +2167,7 @@ function renderInputTab(body, shellContainer, ctx) {
     const empty = createEmptyRows(getBufferKey(localState.inputType));
     localState.rowsByType[getBufferKey(localState.inputType)] = empty;
     localState.rawRows = empty;
+    localState.lastFittedRows = null;
     localState.selectedDist = 'auto';
     localState.sampleKey = '';
     localState.handoffNote = null;

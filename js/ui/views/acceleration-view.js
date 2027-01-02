@@ -14,8 +14,8 @@ import {
   verifyReference,
 } from '../../engines/acceleration.js';
 import { fitALT, compareALTDistributions, predictALTCondition } from '../../engines/alt-analysis.js';
-import { parseTabularText, parseNumericCell, normalizeEventCode } from '../../core/parser.js';
-import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js';
+import { parseTabularText, parseNumericCell, normalizeEventCode } from '../../core/parser.js?v=402';
+import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js?v=402';
 import {
   escHtml,
   fmtNum,
@@ -48,8 +48,8 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js';
-import { Charts } from '../charts.js';
+} from '../components.js?v=402';
+import { Charts } from '../charts.js?v=402';
 
 let _altHot = null;
 let _accUnitHandler = null;

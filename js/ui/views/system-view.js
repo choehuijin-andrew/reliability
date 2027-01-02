@@ -5,8 +5,8 @@
 
 import { analyzeSystemRBD } from '../../engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../../engines/reliability-growth.js';
-import { parseTabularText, parseNumericCell } from '../../core/parser.js';
-import { explainSystemRBD, explainReliabilityGrowth } from '../../insights/explainer.js';
+import { parseTabularText, parseNumericCell } from '../../core/parser.js?v=402';
+import { explainSystemRBD, explainReliabilityGrowth } from '../../insights/explainer.js?v=402';
 import {
   escHtml,
   fmtNum,
@@ -34,8 +34,8 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js';
-import { Charts } from '../charts.js';
+} from '../components.js?v=402';
+import { Charts } from '../charts.js?v=402';
 
 const RBD_PRESETS = {
   ev_inverter: {

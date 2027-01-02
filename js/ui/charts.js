@@ -84,11 +84,12 @@ function buildNarrowLogTicks(minVal, maxVal) {
   return ticks;
 }
 
+const WHITE_SERIES = ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
+const BLACK_SERIES = ['#60a5fa', '#34d399', '#f87171', '#fbbf24', '#c084fc', '#2dd4bf', '#f472b6', '#fb923c'];
+
 function seriesPalette() {
   const isBlack = document.body.getAttribute('data-theme') === 'black';
-  return isBlack
-    ? ['#38bdf8', '#4ade80', '#f87171', '#fbbf24', '#c084fc', '#2dd4bf', '#f472b6', '#fb923c']
-    : ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
+  return isBlack ? BLACK_SERIES : WHITE_SERIES;
 }
 
 function formatTimeAxis(unit = '시간') {
@@ -190,7 +191,7 @@ function selectNonOverlappingProbTicks(tickObjs, minV, maxV) {
 function altLinePalette(isBlack) {
   // 빨강(고장점), 주황(중단 중점), 초록(사용조건 마커)와 겹치지 않는 전용 팔레트
   return isBlack
-    ? ['#38bdf8', '#c084fc', '#2dd4bf', '#f472b6', '#818cf8', '#60a5fa']
+    ? ['#60a5fa', '#c084fc', '#2dd4bf', '#f472b6', '#818cf8', '#38bdf8']
     : ['#1e3a8a', '#7c3aed', '#0284c7', '#be185d', '#4338ca', '#0f766e'];
 }
 
@@ -382,10 +383,10 @@ export const Charts = {
 
   applyTheme() {
     const p = themePalette();
-    const whiteSeries = ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
-    const blackSeries = ['#60a5fa', '#34d399', '#f87171', '#fbbf24', '#c084fc', '#2dd4bf', '#f472b6', '#fb923c'];
-    const whiteExtras = ['#16a34a', '#d97706', '#7c3aed', '#64748b', '#4338ca'];
-    const blackExtras = ['#34d399', '#fbbf24', '#a78bfa', '#8b949e', '#818cf8'];
+    const whiteSeries = WHITE_SERIES;
+    const blackSeries = BLACK_SERIES;
+    const whiteExtras = ['#16a34a', '#d97706', '#7c3aed', '#64748b', '#4338ca', '#ef4444'];
+    const blackExtras = ['#34d399', '#fbbf24', '#a78bfa', '#8b949e', '#818cf8', '#f87171'];
     const prevPalette = p.isBlack ? whiteSeries : blackSeries;
     const nextPalette = p.isBlack ? blackSeries : whiteSeries;
     const prevExtras = p.isBlack ? whiteExtras : blackExtras;
@@ -422,9 +423,9 @@ export const Charts = {
         }
         if (chart.options?.plugins?.tooltip) {
           const tt = chart.options.plugins.tooltip;
-          tt.backgroundColor = p.isBlack ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.95)';
-          tt.titleColor = p.isBlack ? '#f8fafc' : '#0f172a';
-          tt.bodyColor = p.isBlack ? '#e2e8f0' : '#334155';
+          tt.backgroundColor = p.isBlack ? 'rgba(22,27,34,0.95)' : 'rgba(255,255,255,0.95)';
+          tt.titleColor = p.isBlack ? '#f0f6fc' : '#0f172a';
+          tt.bodyColor = p.isBlack ? '#c9d1d9' : '#334155';
           tt.borderColor = p.grid;
         }
         if (chart.options?.scales) {

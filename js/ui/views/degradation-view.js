@@ -9,8 +9,8 @@ import {
   compareDestructiveModels,
   predictDegradationPath,
 } from '../../engines/degradation.js';
-import { parseTabularText, parseNumericCell } from '../../core/parser.js';
-import { explainDegradation, explainADT, explainDestructiveDegradation } from '../../insights/explainer.js';
+import { parseTabularText, parseNumericCell } from '../../core/parser.js?v=402';
+import { explainDegradation, explainADT, explainDestructiveDegradation } from '../../insights/explainer.js?v=402';
 import {
   escHtml,
   fmtNum,
@@ -38,8 +38,8 @@ import {
   notifyDraftDirty,
   scrollToResultOnMobile,
   bindStaleResultGuard,
-} from '../components.js';
-import { Charts } from '../charts.js';
+} from '../components.js?v=402';
+import { Charts } from '../charts.js?v=402';
 
 let _hot = null;
 let _hotTab = null;

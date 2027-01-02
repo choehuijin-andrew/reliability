@@ -12,7 +12,7 @@
 import { CONSTANTS } from '../core/constants.js';
 import { binomialCDF, chi2PPF } from '../core/special-math.js';
 import { brentq } from '../core/optimizer.js';
-import { calculateBinomialSampleSize } from './sample-planning.js';
+import { calculateBinomialSampleSize } from './sample-planning.js?v=402';
 
 const K_B = CONSTANTS.BOLTZMANN_EV;
 const K_OFF = CONSTANTS.KELVIN_OFFSET;

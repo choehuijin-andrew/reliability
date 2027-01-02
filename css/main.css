@@ -618,6 +618,12 @@ input[type="number"][style*="height: 26px"],
   filter: brightness(0.92);
 }
 
+body[data-theme="black"] .btn-danger {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
 .print-report-header {
   display: none;
 }
@@ -3487,6 +3493,8 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
   /* iOS Safari 자동 화면 확대(16px 미만) 방지 */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   select,
+  .topbar-actions .unit-select,
+  .toolbar-compact .toolbar-select,
   textarea {
     font-size: 16px !important;
   }
@@ -3547,7 +3555,6 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
   }
   .topbar-actions .unit-select {
     min-width: 68px;
-    font-size: 0.74rem !important;
     padding: 0 0.3rem !important;
   }
 }
@@ -4074,7 +4081,6 @@ body[data-theme="black"] .guide-step-pill.active {
 .param-preset-menu {
   min-width: 220px;
   padding: 0.3rem;
-  z-index: 60;
 }
 
 .param-preset-item {
@@ -4324,7 +4330,15 @@ body[data-theme="black"] .guide-step-pill.active {
   .guide-pin-btn,
   .btn-xs,
   .seg-btn,
+  .param-preset-item,
   .guide-quick-paste-row input {
     min-height: 40px;
+  }
+  .param-preset-btn {
+    min-width: 28px;
+    min-height: 28px;
+    width: 28px;
+    height: 28px;
+    font-size: 0.74rem;
   }
 }

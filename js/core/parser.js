@@ -476,12 +476,32 @@ export function parseQuickLifeInput(text) {
   const raw = String(text ?? '').trim();
   if (!raw) return { rows, nFailures, nCensored, invalidTokens };
 
-  const chunks = raw.split(/[,;\n\r\t]+/).map(s => s.trim()).filter(Boolean);
+  const isPlainCsvInts = /^(\d+,)+\d+$/.test(raw);
+  const preparedLines = raw.split(/[\r\n;]+/).map(line => {
+    const t = line.trim();
+    if (!t) return '';
+    if (isPlainCsvInts) return t;
+    // 쉼표+공백(", ")은 레코드 구분자, 공백 없이 붙은 천 단위 콤마("1,200")는 숫자 내부 구분자로 보존
+    const bySep = t.replace(/,\s+/g, '\n');
+    return bySep.replace(/(?<=\b\d{1,3}),(?=\d{3}(?:,\d{3})*(?:\.\d+)?(?:[^\d,]|$))/g, '');
+  }).filter(Boolean).join('\n');
+
+  const chunks = preparedLines.split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
   for (const chunk of chunks) {
     const tokens = chunk.split(/\s+/).filter(Boolean);
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
-      const suffixMatch = tok.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([+*csfCSF])$/);
+      if (tok.length > 1 && /[+*]$/.test(tok)) {
+        const num = parseNumericCell(tok.slice(0, -1));
+        if (Number.isFinite(num) && num > 0) {
+          rows.push([num, 'C', 1, false]);
+          nCensored++;
+        } else {
+          invalidTokens.push(tok);
+        }
+        continue;
+      }
+      const suffixMatch = tok.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([csfCSF])$/);
       if (suffixMatch) {
         const t = Number(suffixMatch[1]);
         const suf = suffixMatch[2].toLowerCase();
@@ -501,7 +521,10 @@ export function parseQuickLifeInput(text) {
         const nextTok = tokens[i + 1];
         if (nextTok !== undefined) {
           const nextLower = nextTok.toLowerCase();
-          if (FAIL_TERMS.has(nextLower) || CENSOR_TERMS.has(nextLower)) {
+          if (nextTok === '+' || nextTok === '*') {
+            ev = 'C';
+            i++;
+          } else if (FAIL_TERMS.has(nextLower) || CENSOR_TERMS.has(nextLower)) {
             if (nextTok !== '0' && nextTok !== '1') {
               ev = normalizeEventCode(nextTok);
               i++;
