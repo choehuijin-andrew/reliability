@@ -15,7 +15,7 @@ import {
 } from '../../engines/acceleration.js?v=404';
 import { fitALT, compareALTDistributions, predictALTCondition } from '../../engines/alt-analysis.js';
 import { parseTabularText, parseNumericCell, normalizeEventCode } from '../../core/parser.js?v=404';
-import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js?v=404';
+import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js?v=405';
 import {
   escHtml,
   fmtNum,

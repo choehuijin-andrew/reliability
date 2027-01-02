@@ -10,37 +10,37 @@ import {
   unmountPlanningView,
   getSessionSnapshot as getPlanningSnap,
   restoreSessionSnapshot as restorePlanningSnap,
-} from './views/planning-view.js?v=404';
+} from './views/planning-view.js?v=405';
 import {
   mountAccelerationView,
   unmountAccelerationView,
   getSessionSnapshot as getAccelerationSnap,
   restoreSessionSnapshot as restoreAccelerationSnap,
-} from './views/acceleration-view.js?v=404';
+} from './views/acceleration-view.js?v=405';
 import {
   mountAnalysisView,
   unmountAnalysisView,
   getSessionSnapshot as getAnalysisSnap,
   restoreSessionSnapshot as restoreAnalysisSnap,
-} from './views/analysis-view.js?v=404';
+} from './views/analysis-view.js?v=405';
 import {
   mountWarrantyView,
   unmountWarrantyView,
   getSessionSnapshot as getWarrantySnap,
   restoreSessionSnapshot as restoreWarrantySnap,
-} from './views/warranty-view.js?v=404';
+} from './views/warranty-view.js?v=405';
 import {
   mountDegradationView,
   unmountDegradationView,
   getSessionSnapshot as getDegradationSnap,
   restoreSessionSnapshot as restoreDegradationSnap,
-} from './views/degradation-view.js?v=404';
+} from './views/degradation-view.js?v=405';
 import {
   mountSystemView,
   unmountSystemView,
   getSessionSnapshot as getSystemSnap,
   restoreSessionSnapshot as restoreSystemSnap,
-} from './views/system-view.js?v=404';
+} from './views/system-view.js?v=405';
 
 const VIEWS = {
   guide: { mount: mountGuideView, unmount: unmountGuideView },

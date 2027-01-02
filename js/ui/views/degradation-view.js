@@ -5,12 +5,13 @@
 import {
   analyzeGeneral,
   analyzeADT,
+  compareADTPathModels,
   analyzeDestructiveDegradation,
   compareDestructiveModels,
   predictDegradationPath,
-} from '../../engines/degradation.js';
+} from '../../engines/degradation.js?v=405';
 import { parseTabularText, parseNumericCell } from '../../core/parser.js?v=404';
-import { explainDegradation, explainADT, explainDestructiveDegradation } from '../../insights/explainer.js?v=404';
+import { explainDegradation, explainADT, explainDestructiveDegradation } from '../../insights/explainer.js?v=405';
 import {
   escHtml,
   fmtNum,
@@ -338,13 +339,23 @@ const DEST_PRESETS = {
   },
 };
 
+const DIST_LABELS_DEG = {
+  weibull: 'Weibull 2P',
+  lognormal: 'Lognormal 2P',
+  normal: 'Normal 2P',
+  exponential: 'Exponential 1P',
+  weibull3p: 'Weibull 3P',
+};
+
 const localState = {
   subTab: 'general',
   sampleKey: 'linear',
   threshold: 100,
   direction: 'increasing',
   model: 'auto',
-  dist: 'weibull',
+  dist: 'auto',
+  bxPercent: 10,
+  generalPane: 'paths',
   generalRows: GENERAL_SAMPLES.linear.rows.map(r => [...r, false]),
   useTemp: 25,
   adtPreset: 'arrhenius',
@@ -353,8 +364,10 @@ const localState = {
   adtConfidence: 95,
   adtThreshold: 50,
   adtDirection: 'increasing',
-  adtPath: 'linear',
-  adtDist: 'weibull',
+  adtPath: 'auto',
+  adtDist: 'auto',
+  adtBxPercent: 10,
+  adtPane: 'charts',
   adtRows: makeADTSample(),
   destRowsByMode: {},
   destPreset: 'shear_arrhenius',
@@ -425,8 +438,11 @@ export function restoreSessionSnapshot(snap) {
   if (!['increasing', 'decreasing'].includes(localState.direction)) localState.direction = 'increasing';
   if (!['increasing', 'decreasing'].includes(localState.adtDirection)) localState.adtDirection = 'increasing';
   if (!['increasing', 'decreasing'].includes(localState.destDirection)) localState.destDirection = 'decreasing';
-  if (!['weibull', 'lognormal', 'normal', 'exponential'].includes(localState.dist)) localState.dist = 'weibull';
-  if (!['weibull', 'lognormal', 'normal', 'exponential', 'weibull3p'].includes(localState.adtDist)) localState.adtDist = 'weibull';
+  if (!['auto', 'weibull', 'lognormal', 'normal', 'exponential', 'weibull3p'].includes(localState.dist)) localState.dist = 'auto';
+  if (!['auto', 'weibull', 'lognormal', 'normal', 'exponential', 'weibull3p'].includes(localState.adtDist)) localState.adtDist = 'auto';
+  if (!['auto', 'linear', 'exponential', 'sqrt'].includes(localState.adtPath)) localState.adtPath = 'auto';
+  if (!['paths', 'models', 'formula'].includes(localState.generalPane)) localState.generalPane = 'paths';
+  if (!['charts', 'diag', 'table'].includes(localState.adtPane)) localState.adtPane = 'charts';
   if (!['normal', 'lognormal'].includes(localState.destResponseDist)) localState.destResponseDist = 'normal';
   if (!ADT_PRESETS[localState.adtPreset]) localState.adtPreset = 'arrhenius';
   if (!DEST_PRESETS[localState.destPreset]) localState.destPreset = 'shear_arrhenius';
@@ -434,6 +450,8 @@ export function restoreSessionSnapshot(snap) {
   localState.adtConfidence = clampConf(localState.adtConfidence, 95);
   localState.destConfidence = clampConf(localState.destConfidence, 95);
   const isStrictNum = (v) => v !== null && v !== '' && v !== undefined && typeof v !== 'boolean' && Number.isFinite(Number(v));
+  localState.bxPercent = isStrictNum(localState.bxPercent) && Number(localState.bxPercent) > 0 && Number(localState.bxPercent) < 100 ? Number(localState.bxPercent) : 10;
+  localState.adtBxPercent = isStrictNum(localState.adtBxPercent) && Number(localState.adtBxPercent) > 0 && Number(localState.adtBxPercent) < 100 ? Number(localState.adtBxPercent) : 10;
   localState.threshold = isStrictNum(localState.threshold) ? Number(localState.threshold) : GENERAL_SAMPLES[localState.sampleKey].threshold;
   localState.adtThreshold = isStrictNum(localState.adtThreshold) ? Number(localState.adtThreshold) : ADT_PRESETS[localState.adtPreset].threshold;
   localState.destThreshold = isStrictNum(localState.destThreshold) ? Number(localState.destThreshold) : DEST_PRESETS[localState.destPreset].threshold;
@@ -535,6 +553,118 @@ function formatGeneralModelLatex(m) {
   return `${eq}\\quad (\\text{통합 } R^2=${m.r2.toFixed(4)},\\; \\text{시료별 평균 } R^2=${meanR2.toFixed(4)})`;
 }
 
+function formatGeneralInverseLatex(m, threshold) {
+  if (!m || !Number.isFinite(threshold)) return '-';
+  const dfStr = Number.isInteger(threshold) ? String(threshold) : threshold.toFixed(3);
+  switch (m.model) {
+    case 'linear':      return `t_i = \\frac{${dfStr} - a_i}{b_i}`;
+    case 'sqrt':        return `t_i = \\left(\\frac{${dfStr} - a_i}{b_i}\\right)^2`;
+    case 'log':         return `t_i = \\exp\\!\\left(\\frac{${dfStr} - a_i}{b_i}\\right)`;
+    case 'power':       return `t_i = \\left(\\frac{${dfStr} - a_i}{b_i}\\right)^{1/${(m.p ?? 1).toFixed(2)}}`;
+    case 'exponential': return `t_i = \\frac{\\ln(${dfStr}) - a_i}{b_i}`;
+    case 'lloyd':       return `t_i = \\frac{b_i}{${dfStr} - a_i}`;
+    case 'gompertz':    return `t_i = \\frac{\\ln\\!\\left((\\ln(${dfStr}) - a_i)/b_i\\right)}{\\ln(${(m.c ?? 1).toFixed(4)})}`;
+    default:            return `t_i = \\frac{${dfStr} - a_i}{b_i}`;
+  }
+}
+
+function formatLifeDistLatex(distFit, bxPct, uShort) {
+  if (!distFit || !distFit.params) return '\\text{유효한 가상 수명이 3건 이상일 때 수명 분포 모수 및 } B_p \\text{ 식이 표시됩니다.}';
+  const p = distFit.params;
+  const q = Math.max(1e-4, Math.min(0.9999, bxPct / 100));
+  const unitTex = escHtml(uShort || 'h');
+  const distName = distFit.distribution;
+  if (distName === 'weibull') {
+    return `T \\sim \\text{Weibull}(\\eta=${p.alpha.toFixed(1)},\\; \\beta=${p.beta.toFixed(3)}), \\quad B_{${bxPct}} = \\eta\\,\\left(-\\ln(1-${q})\\right)^{1/\\beta} \\;(\\text{${unitTex}})`;
+  }
+  if (distName === 'weibull3p') {
+    return `T \\sim \\text{Weibull 3P}(\\gamma=${(p.gamma || 0).toFixed(1)},\\; \\eta=${p.alpha.toFixed(1)},\\; \\beta=${p.beta.toFixed(3)}), \\quad B_{${bxPct}} = \\gamma + \\eta\\,\\left(-\\ln(1-${q})\\right)^{1/\\beta} \\;(\\text{${unitTex}})`;
+  }
+  if (distName === 'lognormal') {
+    return `\\ln T \\sim N(\\mu=${p.mu.toFixed(4)},\\; \\sigma=${p.sigma.toFixed(4)}), \\quad B_{${bxPct}} = \\exp\\!\\left(\\mu + z_{${q}}\\,\\sigma\\right) \\;(\\text{${unitTex}})`;
+  }
+  if (distName === 'normal') {
+    return `T \\sim N(\\mu=${p.mu.toFixed(1)},\\; \\sigma=${p.sigma.toFixed(1)}), \\quad B_{${bxPct}} = \\mu + z_{${q}}\\,\\sigma \\;(\\text{${unitTex}})`;
+  }
+  if (distName === 'exponential') {
+    return `T \\sim \\text{Exp}(\\lambda=${p.lambda.toExponential(3)}), \\quad B_{${bxPct}} = \\frac{-\\ln(1-${q})}{\\lambda} \\;(\\text{${unitTex}})`;
+  }
+  return `B_{${bxPct}} = F^{-1}(${q})`;
+}
+
+function renderBxSelectorBar(prefix, bxPct) {
+  const chips = [1, 5, 10, 50];
+  return `<div class="conf-bar" style="gap:0.3rem;flex-wrap:wrap">
+    <span class="muted-text" style="font-size:0.78rem;white-space:nowrap">목표 B<sub>p</sub>:</span>
+    ${chips.map(c => `<button type="button" class="conf-chip${Math.abs(bxPct - c) < 1e-6 ? ' active' : ''}" data-bx-chip="${c}">B${c}</button>`).join('')}
+    <div class="input-with-unit" style="width:76px;min-width:76px">
+      <input type="number" inputmode="decimal" id="${prefix}-bx-inp" value="${bxPct}" min="0.1" max="99" step="any" style="padding:0.2rem 1.35rem 0.2rem 0.4rem;font-size:0.78rem" aria-label="목표 Bp 백분율">
+      <span class="input-unit" style="font-size:0.72rem;right:0.35rem">%</span>
+    </div>
+  </div>`;
+}
+
+function bindBxSelectorBar(scope, prefix, onChange) {
+  const apply = (val) => {
+    const n = parseFloat(val);
+    if (!Number.isFinite(n) || n <= 0 || n >= 100) {
+      showToast('목표 B_p (%) 값은 0 초과 100 미만이어야 합니다.');
+      return;
+    }
+    onChange(Number(n.toFixed(2)));
+  };
+  scope.querySelectorAll(`[data-bx-chip]`).forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      apply(btn.dataset.bxChip);
+    });
+  });
+  const inp = scope.querySelector(`#${prefix}-bx-inp`);
+  if (inp) {
+    inp.addEventListener('change', () => apply(inp.value));
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); apply(inp.value); }
+    });
+  }
+}
+
+function renderQuantileTableHtml(distFit, targetBx, uShort, confPct, bootBxCI = null, bootB50CI = null) {
+  if (!distFit?.bxLife) return '';
+  const rows = [
+    { key: 'B1', pct: 1, q: distFit.bxLife.B1 },
+    { key: 'B5', pct: 5, q: distFit.bxLife.B5 },
+    { key: 'B10', pct: 10, q: distFit.bxLife.B10 },
+    { key: 'B50', pct: 50, q: distFit.bxLife.B50 },
+  ].filter(r => r.q && Number.isFinite(r.q.estimate));
+  if (targetBx && Number.isFinite(targetBx.estimate) && !rows.some(r => Math.abs(r.pct - targetBx.percent) < 1e-6)) {
+    rows.push({ key: `B${targetBx.percent}`, pct: targetBx.percent, q: targetBx });
+    rows.sort((a, b) => a.pct - b.pct);
+  }
+  const hasBoot = Boolean(bootBxCI && bootBxCI[0] !== null && bootBxCI[0] !== undefined);
+  return `<div class="table-wrapper" style="margin-bottom:0.85rem">
+    <table class="compact-ci-table">
+      <thead><tr>
+        <th>지표</th>
+        <th>추정 수명 (${escHtml(uShort)})</th>
+        <th>${confPct}% Fisher CI</th>
+        ${hasBoot ? `<th>${confPct}% Bootstrap CI</th>` : ''}
+      </tr></thead>
+      <tbody>${rows.map(r => {
+        const isSel = targetBx && Math.abs(r.pct - targetBx.percent) < 1e-6;
+        const bTxt = hasBoot
+          ? (isSel ? fmtCI(bootBxCI[0], bootBxCI[1], 0) : (r.pct === 50 && bootB50CI?.[0] !== null ? fmtCI(bootB50CI[0], bootB50CI[1], 0) : '—'))
+          : '';
+        return `<tr${isSel ? ' class="row-selected"' : ''}>
+          <td class="nowrap-cell"><strong>${escHtml(r.key)}</strong>${isSel ? ' <span class="badge-sel">선택</span>' : ''}</td>
+          <td class="nowrap-cell">${fmtInt(r.q.estimate)}</td>
+          <td class="nowrap-cell">${r.q.lower !== null && Number.isFinite(r.q.lower) ? fmtCI(r.q.lower, r.q.upper, 0) : '—'}</td>
+          ${hasBoot ? `<td class="nowrap-cell">${bTxt}</td>` : ''}
+        </tr>`;
+      }).join('')}</tbody>
+    </table>
+  </div>`;
+}
+
 function renderGeneral(body, ctx) {
   const unit = ctx.state.unit;
   const unitShort = unit === '시간' ? 'h' : unit;
@@ -575,12 +705,14 @@ function renderGeneral(body, ctx) {
                 <option value="gompertz"${localState.model === 'gompertz' ? ' selected' : ''}>Gompertz</option>
               </select>
             </div>
-            <div>${labelWithHelp('추정 수명 분포', '가상 수명에 적합할 분포입니다.', 'deg-dist')}
+            <div>${labelWithHelp('추정 수명 분포', '가상 수명에 적합할 분포입니다. 자동 선택 시 AICc 최소 분포를 선정합니다.', 'deg-dist')}
               <select id="deg-dist">
+                <option value="auto"${localState.dist === 'auto' ? ' selected' : ''}>자동 (최적 AICc)</option>
                 <option value="weibull"${localState.dist === 'weibull' ? ' selected' : ''}>Weibull 2P</option>
                 <option value="lognormal"${localState.dist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
                 <option value="normal"${localState.dist === 'normal' ? ' selected' : ''}>Normal 2P</option>
                 <option value="exponential"${localState.dist === 'exponential' ? ' selected' : ''}>Exponential 1P</option>
+                <option value="weibull3p"${localState.dist === 'weibull3p' ? ' selected' : ''}>Weibull 3P</option>
               </select>
             </div>
           </div>
@@ -716,44 +848,60 @@ function renderGeneral(body, ctx) {
         selectedModel: localState.model,
         lifetimeDistModel: localState.dist,
         confidence: localState.confidence / 100,
+        bxPercent: localState.bxPercent,
       });
       const insight = explainDegradation(res, unit);
-      const b10 = res.lifetimeDist?.bxLife?.B10;
+      const bxPct = res.bxPercent ?? localState.bxPercent;
+      const bxLabel = `B${bxPct}`;
+      const bTarget = res.targetBx || res.lifetimeDist?.bxLife?.B10;
+      const actualDistKey = res.selectedDist || res.lifetimeDist?.distribution || localState.dist;
+      const actualDistLabel = DIST_LABELS_DEG[actualDistKey] || actualDistKey;
+      const degConfPct = Number(Number(localState.confidence).toFixed(2));
 
       const degAdv = body.querySelector('#deg-adv-sum');
-      if (degAdv) degAdv.textContent = `${localState.model} · ${localState.dist} · ${localState.confidence}%`;
+      if (degAdv) degAdv.textContent = `${localState.model} · ${actualDistLabel}${localState.dist === 'auto' ? '(자동)' : ''} · ${degConfPct}%`;
 
       const activeG = res.globalModels.find(m => m.selected) || res.globalModels[0];
-      const degFormula = formulaStep('선택 글로벌 모델', formatGeneralModelLatex(activeG));
+      const degFormula =
+        formulaStep('1. 선택 열화 경로 모델', formatGeneralModelLatex(activeG)) +
+        formulaStep('2. 임계값 도달 가상 수명 역산식', formatGeneralInverseLatex(activeG, localState.threshold)) +
+        formulaStep(`3. 추정 수명 분포 모수 및 ${bxLabel} 수명 산출식 (${actualDistLabel})`, formatLifeDistLatex(res.lifetimeDist, bxPct, unitShort));
+
+      const activeDegPane = ['paths', 'models', 'formula'].includes(localState.generalPane) ? localState.generalPane : 'paths';
+      const degDistCmp = Array.isArray(res.lifetimeDist?.comparison) ? res.lifetimeDist.comparison : [];
 
       const resEl = body.querySelector('#deg-result');
       resEl.innerHTML = `
-        <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('deg-res', localState.confidence)}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem">
+          ${renderBxSelectorBar('deg-res', bxPct)}
+          ${renderConfidenceBar('deg-res', localState.confidence)}
+        </div>
         ${renderMetricStrip([
           { label: '시료 / 추정 수', value: `${res.summary.nUnits} / ${res.summary.nLifetimesEstimated}` },
-          { label: '중앙 수명', value: Number.isFinite(res.summary.medianLifetime) ? `${fmtNum(res.summary.medianLifetime, 1)} ${unitShort}` : '—', tone: 'accent' },
-          { label: 'B10 수명', value: b10 ? `${fmtNum(b10.estimate, 1)} ${unitShort}` : '—', sub: b10 ? formatLifeTranslation(b10.estimate, unit) : '', tone: 'success' },
+          { label: '중앙 수명 (B50)', value: Number.isFinite(res.summary.medianLifetime) ? `${fmtNum(res.summary.medianLifetime, 1)} ${unitShort}` : '—', tone: 'accent' },
+          { label: `${bxLabel} 수명 (${actualDistLabel})`, value: bTarget ? `${fmtNum(bTarget.estimate, 1)} ${unitShort}` : '—', sub: bTarget ? `${bTarget.lower !== null && Number.isFinite(bTarget.lower) ? `CI ${fmtCI(bTarget.lower, bTarget.upper, 0)} · ` : ''}${formatLifeTranslation(bTarget.estimate, unit)}` : '', tone: 'success' },
           { label: '통합 R² (Pooled)', value: activeG ? activeG.r2.toFixed(4) : '—', sub: activeG ? `시료별 평균 ${(activeG.meanR2 ?? activeG.r2).toFixed(4)}` : '' },
         ])}
         ${renderInsightCard(insight, 'deg')}
 
         <div class="seg-tabs">
-          <button type="button" class="seg-btn${localState.generalPane !== 'models' ? ' active' : ''}" data-pane="paths">열화 경로 · 추정 F(t)</button>
-          <button type="button" class="seg-btn${localState.generalPane === 'models' ? ' active' : ''}" data-pane="models">모델 비교 · 시료별 수명</button>
+          <button type="button" class="seg-btn${activeDegPane === 'paths' ? ' active' : ''}" data-pane="paths">열화 경로 · 추정 F(t)</button>
+          <button type="button" class="seg-btn${activeDegPane === 'models' ? ' active' : ''}" data-pane="models">모델 · 분포 진단 · 시료별 수명</button>
+          <button type="button" class="seg-btn${activeDegPane === 'formula' ? ' active' : ''}" data-pane="formula">수식 (KaTeX)</button>
         </div>
 
-        <div class="seg-pane${localState.generalPane !== 'models' ? ' active' : ''}" data-pane="paths">
+        <div class="seg-pane${activeDegPane === 'paths' ? ' active' : ''}" data-pane="paths">
           <h4 class="chart-title">시료별 열화 경로 및 임계값 도달 예측</h4>
           <div class="chart-container" style="height:270px"><canvas id="deg-chart"></canvas></div>
           ${res.lifetimeDist?.plotData ? `
           <div style="margin-top:1rem">
-            <h4 class="chart-title">추정 수명 분포 F(t) (${escHtml(localState.dist)})</h4>
+            <h4 class="chart-title">추정 수명 분포 F(t) (${escHtml(actualDistLabel)})</h4>
             <div class="chart-container" style="height:230px"><canvas id="deg-cdf-chart"></canvas></div>
           </div>` : ''}
         </div>
 
-        <div class="seg-pane${localState.generalPane === 'models' ? ' active' : ''}" data-pane="models">
-          <h4 class="chart-title">7개 열화 경로 모델 비교 (동일 로트 공통 적용 · 행 클릭으로 전환)</h4>
+        <div class="seg-pane${activeDegPane === 'models' ? ' active' : ''}" data-pane="models">
+          <h4 class="chart-title">① 7개 열화 경로 모델 비교 (동일 로트 공통 적용 · 행 클릭으로 전환)</h4>
           <div class="table-wrapper" style="margin-bottom:0.9rem"><table class="compact-ci-table">
             <thead><tr><th>모델</th><th>절편 (a)</th><th>기울기 (b)</th><th>평균 R² (시료별)</th><th>평균 수정 R²</th></tr></thead>
             <tbody>${res.globalModels.map(m => {
@@ -770,7 +918,27 @@ function renderGeneral(body, ctx) {
           ${Array.isArray(res.excludedModels) && res.excludedModels.length > 0
             ? `<div class="muted-text" style="font-size:0.75rem;margin:-0.55rem 0 0.85rem">※ 제외된 모델: ${res.excludedModels.map(em => `<strong>${escHtml(em.label)}</strong>(${escHtml(em.reason)})`).join(', ')}</div>`
             : ''}
-          <h4 class="chart-title">시료별 적합 결과 및 추정 수명 (공통 모델: ${escHtml(res.selectedCommonModel || localState.model)})</h4>
+          ${degDistCmp.length > 0 ? `
+          <h4 class="chart-title">② 추정 수명 분포 적합도 비교 (${degDistCmp.length}개 분포 · 행 클릭으로 전환)</h4>
+          <div class="table-wrapper" style="margin-bottom:0.75rem">
+            <table class="compact-ci-table">
+              <thead><tr><th>분포</th><th>AICc ↓</th><th>BIC</th><th>수정 AD</th></tr></thead>
+              <tbody>${degDistCmp.map(c => {
+                const isSel = c.dist === actualDistKey;
+                return `<tr class="js-deg-pick-dist${isSel ? ' row-selected' : ''}" data-dist="${escHtml(c.dist)}" style="cursor:pointer">
+                  <td class="nowrap-cell"><strong>${escHtml(DIST_LABELS_DEG[c.dist] || c.dist)}</strong>${c.best ? ' <span class="badge-star">최적</span>' : ''}${isSel ? ' <span class="badge-sel">선택</span>' : ''}</td>
+                  <td class="nowrap-cell">${Number.isFinite(c.aic_c) ? c.aic_c.toFixed(2) : '—'}</td>
+                  <td class="nowrap-cell">${Number.isFinite(c.bic) ? c.bic.toFixed(2) : '—'}</td>
+                  <td class="nowrap-cell">${Number.isFinite(c.ad) ? c.ad.toFixed(4) : '—'}</td>
+                </tr>`;
+              }).join('')}</tbody>
+            </table>
+          </div>
+          ${res.lifetimeDist?.probPlot ? `<div class="chart-container" style="height:240px;margin-bottom:0.9rem"><canvas id="deg-pseudo-prob"></canvas></div>` : ''}` : ''}
+          ${res.lifetimeDist?.bxLife ? `
+          <h4 class="chart-title">③ 핵심 수명 분위수 표 (B1 · B5 · B10 · B50)</h4>
+          ${renderQuantileTableHtml(res.lifetimeDist, res.targetBx, unitShort, degConfPct)}` : ''}
+          <h4 class="chart-title">④ 시료별 적합 결과 및 추정 수명 (공통 모델: ${escHtml(res.selectedCommonModel || localState.model)})</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-general-units.csv">
               <thead><tr><th>시료</th><th>적용 모델</th><th>R²</th><th>추정 수명 (${escHtml(unit === '시간' ? 'h' : unit)})</th></tr></thead>
@@ -782,6 +950,9 @@ function renderGeneral(body, ctx) {
               </tr>`).join('')}</tbody>
             </table>
           </div>
+        </div>
+
+        <div class="seg-pane${activeDegPane === 'formula' ? ' active' : ''}" data-pane="formula">
           <div class="formula-section">${degFormula}</div>
         </div>
         ${res.lifetimes.length >= 2 ? `
@@ -792,20 +963,45 @@ function renderGeneral(body, ctx) {
           `제외 체크 행: ${excludedCount}건`,
           `공통 경로 모델: ${res.selectedCommonModel || localState.model}`,
           Array.isArray(res.excludedModels) && res.excludedModels.length > 0 ? `제외 모델: ${res.excludedModels.map(x => x.label).join(', ')}` : '7개 모델 전량 적합',
-          `신뢰수준: ${Math.round(localState.confidence)}% (${localState.dist})`,
+          `신뢰수준: ${degConfPct}% (${actualDistLabel})`,
         ])}
       `;
+      bindBxSelectorBar(resEl, 'deg-res', (val) => {
+        localState.bxPercent = val;
+        run();
+      });
       bindConfidenceBar(resEl, 'deg-res', (num) => {
         localState.confidence = num;
         run();
       });
       bindCommonInteractions(resEl);
+      const drawDegPseudoProb = () => {
+        if (res.lifetimeDist?.probPlot) {
+          Charts.drawProbabilityPlot('deg-pseudo-prob', res.lifetimeDist.probPlot, actualDistLabel, unit, {
+            plotData: res.lifetimeDist.plotData,
+            showCI: true,
+            confidence: res.confidence ?? (localState.confidence / 100),
+          });
+        }
+      };
       initSegmentTabs(resEl, (paneId) => {
         localState.generalPane = paneId;
         if (paneId === 'paths') Charts.resizeAll();
-        if (paneId === 'models') renderKaTeX(resEl);
+        if (paneId === 'models') { drawDegPseudoProb(); Charts.resizeAll(); }
+        if (paneId === 'formula') renderKaTeX(resEl);
       });
-      if (localState.generalPane === 'models') renderKaTeX(resEl);
+      if (activeDegPane === 'models') drawDegPseudoProb();
+      if (activeDegPane === 'formula') renderKaTeX(resEl);
+      resEl.querySelectorAll('.js-deg-pick-dist').forEach(tr => {
+        tr.addEventListener('click', () => {
+          const d = tr.dataset.dist;
+          if (!d || d === localState.dist) return;
+          localState.dist = d;
+          const sel = body.querySelector('#deg-dist');
+          if (sel) sel.value = d;
+          run();
+        });
+      });
       resEl.querySelector('#deg-to-analysis')?.addEventListener('click', () => {
         const lifeRows = [
           ...res.lifetimes.map(t => [Number(t.toFixed(2)), 'F', 1, false]),
@@ -1059,8 +1255,9 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
         <summary>모델 옵션 (<span id="adt-adv-sum">${escHtml(localState.adtPath)} · ${escHtml(localState.adtDist)} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}</span>)</summary>
         <div class="adv-panel-body">
           <div class="grid-2">
-            <div>${labelWithHelp('열화 경로 모델', '시료별 시간에 따른 열화 형태', 'adt-path')}
+            <div>${labelWithHelp('열화 경로 모델', '시료별 시간에 따른 열화 형태. 자동 선택 시 Pooled AICc 최적 경로를 선정합니다.', 'adt-path')}
               <select id="adt-path">
+                <option value="auto"${localState.adtPath === 'auto' ? ' selected' : ''}>자동 (최적 경로 AICc)</option>
                 <option value="linear"${localState.adtPath === 'linear' ? ' selected' : ''}>Linear</option>
                 <option value="exponential"${localState.adtPath === 'exponential' ? ' selected' : ''}>Exponential</option>
                 <option value="sqrt"${localState.adtPath === 'sqrt' ? ' selected' : ''}>Square Root (확산 √t, m=2)</option>
@@ -1076,6 +1273,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
           <div style="margin-top:0.65rem">
             ${labelWithHelp('수명 분포', '사용조건 가상 수명 분포', 'adt-dist')}
             <select id="adt-dist">
+              <option value="auto"${localState.adtDist === 'auto' ? ' selected' : ''}>자동 (최적 AICc)</option>
               <option value="weibull"${localState.adtDist === 'weibull' ? ' selected' : ''}>Weibull 2P</option>
               <option value="lognormal"${localState.adtDist === 'lognormal' ? ' selected' : ''}>Lognormal 2P</option>
               <option value="normal"${localState.adtDist === 'normal' ? ' selected' : ''}>Normal 2P</option>
@@ -1259,24 +1457,45 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
         pathModel: localState.adtPath,
         lifetimeDist: localState.adtDist,
         confidence: localState.adtConfidence / 100,
+        bxPercent: localState.adtBxPercent,
         bootstrapSims: localState.adtBootstrap ? 500 : 0,
       });
+      const pathCmp = compareADTPathModels(data, {
+        threshold: localState.adtThreshold,
+        direction: localState.adtDirection,
+        stressSpecs: localState.adtStresses,
+        useTemp: localState.useTemp,
+        lifetimeDist: res.selectedDist || localState.adtDist,
+        confidence: localState.adtConfidence / 100,
+        bxPercent: localState.adtBxPercent,
+        selectedPathModel: res.pathModel,
+      });
       const insight = explainADT(res, unit);
-      const b10 = res.distributionFit?.bxLife?.B10;
+      const bxPct = res.bxPercent ?? localState.adtBxPercent;
+      const bxLabel = `B${bxPct}`;
+      const bTarget = res.targetBx || res.distributionFit?.bxLife?.B10;
+      const actualAdtDistKey = res.selectedDist || res.distributionFit?.distribution || localState.adtDist;
+      const actualAdtDistLabel = DIST_LABELS_DEG[actualAdtDistKey] || actualAdtDistKey;
+      const adtConfPct = Number(Number(localState.adtConfidence).toFixed(2));
+      const bootBxCI = (res.bootstrapBxCI && res.bootstrapBxCI[0] !== null) ? res.bootstrapBxCI : res.bootstrapB10CI;
+      const consBxVal = res.conservativeBx ?? res.conservativeB10;
       const isMulti = res.stressSpecs.length >= 2;
       const useSummary = res.stressSpecs.map(s => `${s.name}=${s.useVal}`).join(', ');
 
       const adtAdv = body.querySelector('#adt-adv-sum');
-      if (adtAdv) adtAdv.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
+      if (adtAdv) adtAdv.textContent = `${res.pathModel}${localState.adtPath === 'auto' ? '(자동)' : ''} · ${actualAdtDistLabel}${localState.adtDist === 'auto' ? '(자동)' : ''} · ${adtConfPct}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
 
       const gllTerms = res.coefVector.slice(1).map((a, j) => `${a >= 0 ? '+' : '-'}${Math.abs(a).toFixed(4)}\\,X_{${j + 1},i}`).join(' ');
       const adtFormula = formulaStep(
-        isMulti ? `${modelTitle} 다중 선형회귀 OLS (개별 시료)` : `${modelTitle} 선형회귀 OLS (개별 시료)`,
-        `\\ln|b_i| = ${res.intercept.toFixed(4)} ${gllTerms}${localState.adtPath === 'sqrt' ? '\\quad (\\text{확산 }\\sqrt{t}:\\, m=2)' : ''}`
+        isMulti ? `1. ${modelTitle} 다중 선형회귀 OLS (개별 시료)` : `1. ${modelTitle} 선형회귀 OLS (개별 시료)`,
+        `\\ln|b_i| = ${res.intercept.toFixed(4)} ${gllTerms}${res.pathModel === 'sqrt' ? '\\quad (\\text{확산 }\\sqrt{t}:\\, m=2)' : ''}`
       ) + res.stressParams.map(sp => formulaStep(
         sp.label,
         `${sp.latexSymbol || sp.shortLabel} = ${sp.value.toFixed(4)}${sp.unit ? `\\,\\text{${escHtml(sp.unit)}}` : ''}`
-      )).join('');
+      )).join('') + formulaStep(
+        `3. 추정 수명 분포 모수 및 ${bxLabel} 수명 산출식 (${actualAdtDistLabel})`,
+        formatLifeDistLatex(res.distributionFit, bxPct, unitShort)
+      );
 
       const cp = res.conservativeParam;
       const stripItems = [
@@ -1286,24 +1505,24 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
           tone: 'accent',
           sub: `CI ${fmtCI(sp.ci?.[0], sp.ci?.[1], 3)}`,
         })),
-        { label: `${modelTitle} R²`, value: res.altR2.toFixed(4) },
+        { label: `${modelTitle} R²`, value: res.altR2.toFixed(4), sub: `경로: ${res.pathModel}` },
         {
-          label: 'B10 / B50 (사용 조건)',
-          value: b10 ? `${fmtInt(b10.estimate)} ${unitShort}` : '—',
+          label: `${bxLabel} / B50 (사용 조건)`,
+          value: bTarget ? `${fmtInt(bTarget.estimate)} ${unitShort}` : '—',
           tone: 'success',
-          sub: `${res.medianLifetime ? `중앙수명(B50): ${fmtInt(res.medianLifetime)} ${unitShort}` : ''}${b10 && formatLifeTranslation(b10.estimate, unit) ? `${res.medianLifetime ? ' · ' : ''}${formatLifeTranslation(b10.estimate, unit)}` : ''}`,
+          sub: `${res.medianLifetime ? `중앙수명(B50): ${fmtInt(res.medianLifetime)} ${unitShort}` : ''}${bTarget && formatLifeTranslation(bTarget.estimate, unit) ? `${res.medianLifetime ? ' · ' : ''}${formatLifeTranslation(bTarget.estimate, unit)}` : ''}`,
         },
-        ...(res.bootstrapB10CI?.[0] !== null
+        ...(bootBxCI?.[0] !== null
           ? [{
-              label: `Bootstrap B10 CI (${res.bootstrapSims}회)`,
-              value: fmtCI(res.bootstrapB10CI[0], res.bootstrapB10CI[1], 0, ` ${unitShort}`),
+              label: `Bootstrap ${bxLabel} CI (${res.bootstrapSims}회)`,
+              value: fmtCI(bootBxCI[0], bootBxCI[1], 0, ` ${unitShort}`),
               tone: 'warning',
               sub: '가속 모델 오차 포함',
             }]
-          : (res.conservativeB10 !== null && cp
+          : (consBxVal !== null && cp
               ? [{
-                  label: `보수적 B10 (${cp.shortLabel} 하한)`,
-                  value: `${fmtInt(res.conservativeB10)} ${unitShort}`,
+                  label: `보수적 ${bxLabel} (${cp.shortLabel} 하한)`,
+                  value: `${fmtInt(consBxVal)} ${unitShort}`,
                   tone: 'warning',
                   sub: `${cp.shortLabel} 하한 ${cp.lower.toFixed(3)}${cp.unit ? ' ' + cp.unit : ''}${cp.isMultiFactor ? ' · 타 지수 고정' : ''}`,
                 }]
@@ -1322,19 +1541,25 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
         const sp0 = res.stressSpecs[0];
         return sp0?.type === 'reciprocal_k' ? `${u.stress}°C` : `${u.stress}`;
       };
+      const activeAdtPane = ['charts', 'diag', 'table'].includes(localState.adtPane) ? localState.adtPane : 'charts';
+      const adtDistCmp = Array.isArray(res.distributionFit?.comparison) ? res.distributionFit.comparison : [];
 
       const resEl = body.querySelector('#adt-result');
       resEl.innerHTML = `
-        <div style="display:flex;justify-content:flex-end;margin-bottom:0.55rem">${renderConfidenceBar('adt-res', localState.adtConfidence)}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem">
+          ${renderBxSelectorBar('adt-res', bxPct)}
+          ${renderConfidenceBar('adt-res', localState.adtConfidence)}
+        </div>
         ${renderMetricStrip(stripItems)}
         ${renderInsightCard(insight, 'adt')}
 
         <div class="seg-tabs">
-          <button type="button" class="seg-btn${localState.adtPane !== 'table' ? ' active' : ''}" data-pane="charts">3단계 분석 차트</button>
-          <button type="button" class="seg-btn${localState.adtPane === 'table' ? ' active' : ''}" data-pane="table">시료별 외삽 수명 · 수식</button>
+          <button type="button" class="seg-btn${activeAdtPane === 'charts' ? ' active' : ''}" data-pane="charts">3단계 분석 차트</button>
+          <button type="button" class="seg-btn${activeAdtPane === 'diag' ? ' active' : ''}" data-pane="diag">모델 · 분포 적합도 진단</button>
+          <button type="button" class="seg-btn${activeAdtPane === 'table' ? ' active' : ''}" data-pane="table">시료별 외삽 수명 · 수식</button>
         </div>
 
-        <div class="seg-pane${localState.adtPane !== 'table' ? ' active' : ''}" data-pane="charts">
+        <div class="seg-pane${activeAdtPane === 'charts' ? ' active' : ''}" data-pane="charts">
           <div style="margin-bottom:1rem">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
               <h4 class="chart-title" style="margin:0">① 스트레스 조건별 원본 열화 경로 (${escHtml(unit)} vs 열화량)</h4>
@@ -1351,22 +1576,76 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
               <div class="chart-container" style="height:240px"><canvas id="adt-arr-chart"></canvas></div>
             </div>
             <div>
-              <h4 class="chart-title">③ 사용 조건(${escHtml(useSummary)}) F(t) (${escHtml(localState.adtDist)})</h4>
+              <h4 class="chart-title">③ 사용 조건(${escHtml(useSummary)}) F(t) (${escHtml(actualAdtDistLabel)})</h4>
               <div class="chart-container" style="height:240px"><canvas id="adt-cdf-chart"></canvas></div>
             </div>
           </div>
-          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Student-t 회귀계수 + 시료 재샘플링 Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)</strong>을 켜면 다변량 Student-t 회귀계수 샘플링과 시료 복원추출을 결합해 모델 오차·시료 간 분산이 함께 반영된 B10 구간을 산출합니다.</p>
+          <p class="muted-text" style="font-size:0.75rem;margin-top:0.65rem">※ 2단계 근사법 특성상 가속 파라미터 추정 불확실성은 <code>F(t)</code> 신뢰구간에 직접 전파되지 않습니다. 상단 옵션에서 <strong>Student-t 회귀계수 + 시료 재샘플링 Bootstrap (${res.bootstrapSims >= 50 ? res.bootstrapSims : 500}회)</strong>을 켜면 다변량 Student-t 회귀계수 샘플링과 시료 복원추출을 결합해 모델 오차·시료 간 분산이 함께 반영된 ${bxLabel} 구간을 산출합니다.</p>
         </div>
 
-        <div class="seg-pane${localState.adtPane === 'table' ? ' active' : ''}" data-pane="table">
+        <div class="seg-pane${activeAdtPane === 'diag' ? ' active' : ''}" data-pane="diag">
           <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
-            가속 회귀 모수 유의성 검정 (Student-t)
+            ① 열화 경로 모델 3종 비교 (행 클릭으로 전환)
+            ${helpTooltip('1단계 시료별 열화 경로 적합도(Pooled AICc 최소)를 기준으로 최적 경로 모델을 판정합니다. 확산(√t) 모델은 선형 대비 가속 상수(Ea/n)가 2배 달라지므로 반드시 확인하세요.')}
+          </h4>
+          <div class="table-wrapper" style="margin-bottom:0.85rem">
+            <table class="compact-ci-table">
+              <thead><tr>
+                <th>열화 경로 모델</th>
+                <th>1단계 평균 R²</th>
+                <th>1단계 Pooled AICc ↓</th>
+                <th>2단계 가속 R²</th>
+                <th>가속 상수</th>
+                <th>사용조건 ${bxLabel} (${escHtml(unitShort)})</th>
+              </tr></thead>
+              <tbody>${pathCmp.models.map(m => `
+                <tr class="js-adt-pick-path${m.selected ? ' row-selected' : ''}" data-path="${escHtml(m.pathModel)}" style="cursor:pointer">
+                  <td class="nowrap-cell"><strong>${escHtml(m.label)}</strong>${m.best ? ' <span class="badge-star">최적</span>' : ''}${m.selected ? ' <span class="badge-sel">선택</span>' : ''}</td>
+                  <td class="nowrap-cell">${Number.isFinite(m.meanPathR2) ? m.meanPathR2.toFixed(4) : '—'}</td>
+                  <td class="nowrap-cell">${Number.isFinite(m.pooledPathAICc) ? m.pooledPathAICc.toFixed(2) : '—'}</td>
+                  <td class="nowrap-cell">${Number.isFinite(m.altR2) ? m.altR2.toFixed(4) : '—'}</td>
+                  <td class="nowrap-cell">${m.primaryParam ? `${escHtml(m.primaryParam.shortLabel)}=${m.primaryParam.value.toFixed(3)}${m.primaryParam.unit ? ' ' + escHtml(m.primaryParam.unit) : ''}` : '—'}</td>
+                  <td class="nowrap-cell">${m.targetBx !== null && Number.isFinite(m.targetBx) ? fmtInt(m.targetBx) : '—'}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+          ${pathCmp.excluded.length > 0
+            ? `<div class="muted-text" style="font-size:0.75rem;margin:-0.55rem 0 0.85rem">※ 제외된 경로: ${pathCmp.excluded.map(ex => `<strong>${escHtml(ex.label)}</strong>(${escHtml(ex.reason)})`).join(', ')}</div>`
+            : ''}
+
+          ${adtDistCmp.length > 0 ? `
+          <div id="adt-dist-diag" style="margin-bottom:0.9rem">
+            <h4 class="chart-title">② 추정 수명 분포 적합도 비교 (${adtDistCmp.length}개 분포 · 행 클릭으로 전환)</h4>
+            <div class="table-wrapper" style="margin-bottom:0.75rem">
+              <table class="compact-ci-table">
+                <thead><tr><th>분포 (행 클릭으로 전환)</th><th>AICc ↓</th><th>BIC</th><th>수정 AD</th></tr></thead>
+                <tbody>${adtDistCmp.map(c => {
+                  const isSel = c.dist === actualAdtDistKey;
+                  return `<tr class="js-adt-pick-dist${isSel ? ' row-selected' : ''}" data-dist="${escHtml(c.dist)}" style="cursor:pointer">
+                    <td class="nowrap-cell"><strong>${escHtml(DIST_LABELS_DEG[c.dist] || c.dist)}</strong>${c.best ? ' <span class="badge-star">최적</span>' : ''}${isSel ? ' <span class="badge-sel">선택</span>' : ''}</td>
+                    <td class="nowrap-cell">${Number.isFinite(c.aic_c) ? c.aic_c.toFixed(2) : '—'}</td>
+                    <td class="nowrap-cell">${Number.isFinite(c.bic) ? c.bic.toFixed(2) : '—'}</td>
+                    <td class="nowrap-cell">${Number.isFinite(c.ad) ? c.ad.toFixed(4) : '—'}</td>
+                  </tr>`;
+                }).join('')}</tbody>
+              </table>
+            </div>
+            ${res.distributionFit?.probPlot ? `<div class="chart-container" style="height:240px"><canvas id="adt-pseudo-prob"></canvas></div>` : ''}
+          </div>` : ''}
+
+          ${res.distributionFit?.bxLife ? `
+          <h4 class="chart-title">③ 사용 조건 수명 분위수 표 (B1 · B5 · B10 · B50)</h4>
+          ${renderQuantileTableHtml(res.distributionFit, res.targetBx, unitShort, adtConfPct, bootBxCI, res.bootstrapB50CI)}` : ''}
+
+          <h4 class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
+            ④ 가속 회귀 모수 유의성 검정 (Student-t)
             ${helpTooltip('스트레스 요인별 열화 속도(ln|bᵢ|) 회귀계수가 통계적으로 0과 다른지 t-검정으로 판정합니다.')}
           </h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-adt-params.csv">
               <thead><tr>
-                <th>인자</th><th>추정치</th><th>SE</th><th>${Math.round((res.confidence ?? 0.9) * 100)}% CI</th>
+                <th>인자</th><th>추정치</th><th>SE</th><th>${adtConfPct}% CI</th>
                 <th>t-통계량 ${helpTooltip('회귀계수 추정치를 표준오차로 나눈 값(α̂/SE)입니다. 절댓값이 클수록 가속 인자 효과가 뚜렷합니다.')}</th>
                 <th>p-value ${helpTooltip('귀무가설(인자 효과=0)이 참일 때 관측치 이상이 나올 확률입니다. 기준: p < α(1-신뢰수준)이면 유의.')}</th>
                 <th>판정 ${helpTooltip('신뢰수준 기준 p < α이면 유의, p ≥ α이면 비유의(시료 보강 또는 단순 모델 검토).')}</th>
@@ -1389,6 +1668,9 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
             </table>
           </div>
           ${res.bpTest?.available ? `<p class="muted-text" style="font-size:0.75rem;margin:-0.4rem 0 0.75rem;display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap"><span>등분산성 Breusch-Pagan(Koenker) 검정: LM = ${res.bpTest.stat.toFixed(3)} (df=${res.bpTest.df}), <strong>${res.bpTest.pValue < 0.0001 ? 'p < 0.0001' : `p = ${res.bpTest.pValue.toFixed(4)}`}</strong> (${res.bpTest.significant ? '이분산 의심' : '등분산 충족'})</span>${helpTooltip('의미: 스트레스 수준에 따라 잔차 산포(분산)가 일정한지 검정합니다.\n기준: p ≥ 0.05이면 등분산 충족, p < 0.05이면 이분산 의심(Student-t/Bootstrap 구간 함께 확인).')}</p>` : ''}
+        </div>
+
+        <div class="seg-pane${activeAdtPane === 'table' ? ' active' : ''}" data-pane="table">
           <h4 class="chart-title">시료별 외삽 가상 수명</h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="degradation-adt-units.csv">
@@ -1403,27 +1685,6 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
             </table>
           </div>
           <div class="formula-section">${adtFormula}</div>
-          ${Array.isArray(res.distributionFit?.comparison) && res.distributionFit.comparison.length > 0 ? `
-          <details class="accordion-details" id="adt-dist-diag" style="margin-top:0.85rem">
-            <summary class="accordion-summary">추정 수명 분포 진단 (${escHtml(localState.adtDist)} · ${res.distributionFit.comparison.length}개 분포 AICc 비교 및 확률지 보기)</summary>
-            <div class="accordion-content">
-              <div class="table-wrapper" style="margin-bottom:0.75rem">
-                <table class="compact-ci-table">
-                  <thead><tr><th>분포 (행 클릭으로 전환)</th><th>AICc ↓</th><th>BIC</th><th>수정 AD</th></tr></thead>
-                  <tbody>${res.distributionFit.comparison.map(c => {
-                    const isSel = c.dist === localState.adtDist;
-                    return `<tr class="js-adt-pick-dist${isSel ? ' row-selected' : ''}" data-dist="${escHtml(c.dist)}" style="cursor:pointer">
-                      <td class="nowrap-cell"><strong>${escHtml(c.dist)}</strong>${c.best ? ' <span class="badge-star">최적</span>' : ''}${isSel ? ' <span class="badge-sel">선택</span>' : ''}</td>
-                      <td class="nowrap-cell">${Number.isFinite(c.aic_c) ? c.aic_c.toFixed(2) : '—'}</td>
-                      <td class="nowrap-cell">${Number.isFinite(c.bic) ? c.bic.toFixed(2) : '—'}</td>
-                      <td class="nowrap-cell">${Number.isFinite(c.ad) ? c.ad.toFixed(4) : '—'}</td>
-                    </tr>`;
-                  }).join('')}</tbody>
-                </table>
-              </div>
-              ${res.distributionFit.probPlot ? `<div class="chart-container" style="height:240px"><canvas id="adt-pseudo-prob"></canvas></div>` : ''}
-            </div>
-          </details>` : ''}
         </div>
         <div style="margin-top:0.85rem;display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap">
           ${['weibull', 'exponential', 'lognormal'].includes(res.distributionFit?.distribution) ? `<button type="button" id="adt-to-rbd" class="btn btn-secondary btn-sm">RBD 블록 추가 →</button>` : ''}
@@ -1432,21 +1693,36 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
         </div>
         ${renderAuditMeta([
           `제외 체크 행: ${excludedCount}건`,
-          `가속 모델: ${modelTitle} (${localState.adtPath} 경로)`,
-          `신뢰수준: ${Math.round(localState.adtConfidence)}% (${res.bootstrapSims >= 50 ? `Student-t 회귀계수 + 시료 재샘플링 Bootstrap ${res.bootstrapSims}회` : '2단계 근사'})`,
+          `가속 모델: ${modelTitle} (${res.pathModel} 경로 · ${actualAdtDistLabel})`,
+          `신뢰수준: ${adtConfPct}% (${res.bootstrapSims >= 50 ? `Student-t 회귀계수 + 시료 재샘플링 Bootstrap ${res.bootstrapSims}회` : '2단계 근사'})`,
         ])}
       `;
+      bindBxSelectorBar(resEl, 'adt-res', (val) => {
+        localState.adtBxPercent = val;
+        run();
+      });
       bindConfidenceBar(resEl, 'adt-res', (num) => {
         localState.adtConfidence = num;
         run();
       });
       bindCommonInteractions(resEl);
+      const drawAdtPseudoProb = () => {
+        if (res.distributionFit?.probPlot) {
+          Charts.drawProbabilityPlot('adt-pseudo-prob', res.distributionFit.probPlot, actualAdtDistLabel, unit, {
+            plotData: res.distributionFit.plotData,
+            showCI: true,
+            confidence: res.confidence,
+          });
+        }
+      };
       initSegmentTabs(resEl, (paneId) => {
         localState.adtPane = paneId;
         if (paneId === 'charts') Charts.resizeAll();
+        if (paneId === 'diag') { drawAdtPseudoProb(); Charts.resizeAll(); }
         if (paneId === 'table') renderKaTeX(resEl);
       });
-      if (localState.adtPane === 'table') renderKaTeX(resEl);
+      if (activeAdtPane === 'diag') drawAdtPseudoProb();
+      if (activeAdtPane === 'table') renderKaTeX(resEl);
       resEl.querySelector('#adt-to-rbd')?.addEventListener('click', () => {
         const df = res.distributionFit;
         if (!df) {
@@ -1502,14 +1778,15 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
       resEl.querySelector('#adt-show-thr')?.addEventListener('change', (ev) => {
         Charts.drawADTRawPaths('adt-raw-chart', res, unit, { showThreshold: Boolean(ev.target.checked) });
       });
-      resEl.querySelector('#adt-dist-diag')?.addEventListener('toggle', (ev) => {
-        if (ev.target.open && res.distributionFit?.probPlot) {
-          Charts.drawProbabilityPlot('adt-pseudo-prob', res.distributionFit.probPlot, localState.adtDist, unit, {
-            plotData: res.distributionFit.plotData,
-            showCI: true,
-            confidence: res.confidence,
-          });
-        }
+      resEl.querySelectorAll('.js-adt-pick-path').forEach(tr => {
+        tr.addEventListener('click', () => {
+          const pm = tr.dataset.path;
+          if (!pm || pm === localState.adtPath) return;
+          localState.adtPath = pm;
+          const sel = body.querySelector('#adt-path');
+          if (sel) sel.value = pm;
+          run();
+        });
       });
       resEl.querySelectorAll('.js-adt-pick-dist').forEach(tr => {
         tr.addEventListener('click', () => {
@@ -1524,7 +1801,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
       Charts.drawADTArrhenius('adt-arr-chart', res);
       if (res.distributionFit?.plotData) {
         const pd = res.distributionFit.plotData;
-        Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${Math.round(localState.adtConfidence)}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)', showB10Line: true, clipTailByCdf: true, cdf: pd.cdf });
+        Charts.drawLifeCurve('adt-cdf-chart', { x: pd.x, y: pd.cdf, lower: pd.cdfLower, upper: pd.cdfUpper, label: `F(t) 예측 불신뢰도 (${adtConfPct}% CI)`, color: Charts.getAccentColor(), unit, yAsPercent: true, yTitle: 'F(t) (%)', showB10Line: true, clipTailByCdf: true, cdf: pd.cdf });
       }
       adtStaleGuard?.clearStale();
     } catch (e) {
@@ -1563,7 +1840,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
     localState.adtStresses = pr.stresses.map(s => ({ ...s }));
     localState.adtThreshold = pr.threshold;
     localState.adtDirection = pr.direction || 'increasing';
-    localState.adtPath = pr.pathModel || 'linear';
+    localState.adtPath = 'auto';
     localState.adtRows = pr.makeRows();
     localState.adtBootstrap = true;
     localState.isAdtSample = true;
@@ -1619,7 +1896,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
     localState.adtStresses = pr.stresses.map(s => ({ ...s }));
     localState.adtThreshold = pr.threshold;
     localState.adtDirection = pr.direction || 'increasing';
-    localState.adtPath = pr.pathModel || 'linear';
+    localState.adtPath = 'auto';
     localState.adtRows = pr.makeRows();
     localState.isAdtSample = true;
     renderADT(body, ctx);

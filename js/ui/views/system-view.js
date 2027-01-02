@@ -6,7 +6,7 @@
 import { analyzeSystemRBD } from '../../engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../../engines/reliability-growth.js';
 import { parseTabularText, parseNumericCell } from '../../core/parser.js?v=404';
-import { explainSystemRBD, explainReliabilityGrowth } from '../../insights/explainer.js?v=404';
+import { explainSystemRBD, explainReliabilityGrowth } from '../../insights/explainer.js?v=405';
 import {
   escHtml,
   fmtNum,

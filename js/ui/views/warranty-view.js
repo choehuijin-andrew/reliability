@@ -16,7 +16,7 @@ import {
   formatCalendarColLabel,
 } from '../../engines/warranty.js';
 import { parseRawTabularLines, parseNumericCell, buildNevadaFromDates, normalizeNevadaPasteRows } from '../../core/parser.js?v=404';
-import { explainWarranty } from '../../insights/explainer.js?v=404';
+import { explainWarranty } from '../../insights/explainer.js?v=405';
 import {
   escHtml,
   fmtNum,

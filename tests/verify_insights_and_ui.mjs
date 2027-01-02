@@ -1833,7 +1833,7 @@ check('v3.8.5 UI wiring: recovery skipSave, WeakMap stale snapshot, confBar stop
   anaViewSrc.includes('activeGroupName = null') &&
   warViewSrc.includes('localState.warrantyMonths = prevWM;') &&
   warViewSrc.includes('const seasonChk = body.querySelector(\'#fc-use-season\');') &&
-  degSrc.includes('${res.distributionFit.comparison.length}개 분포') &&
+  (degSrc.includes('${res.distributionFit.comparison.length}개 분포') || degSrc.includes('${adtDistCmp.length}개 분포')) &&
   degSrc.includes('const nonEmptyCur =') &&
   /css\/main\.css\?v=\d+/.test(indexHtml) &&
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
@@ -2458,8 +2458,90 @@ check('v3.10.6 QA B-plan 20 fixes: parser CSV/thousands, snapshots, RBD DOM vali
   accViewSrc.includes('dRes.requiredSampleSize > 0') &&
   cssSrc.includes('--bg-glass: #ffffff !important;') &&
   indexHtml.includes('css/main.css?v=34') &&
-  indexHtml.includes('js/ui/main.js?v=404'),
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ qCsvPlus, qCsvDec1, tIvCsv, warKeepPane: warKeepPane.fcPane, sysNull6: sysNull6.stages[0], expLtfr995: expLtfr995.headline })
+);
+
+// v3.11.0 일반·가속 열화(ADT) Bp 수명 입력 · 경로/분포 자동 비교 · 3단계 수식 보강 회귀 잠금
+import {
+  analyzeGeneral as analyzeGenV311,
+  analyzeADT as analyzeAdtV311,
+  compareADTPathModels as cmpAdtPathV311,
+} from '../js/engines/degradation.js';
+import {
+  explainDegradation as explainDegV311,
+  explainADT as explainAdtV311,
+} from '../js/insights/explainer.js';
+
+const genDataV311 = [
+  { id: 'U1', time: 0, value: 10 }, { id: 'U1', time: 100, value: 18 }, { id: 'U1', time: 200, value: 26 },
+  { id: 'U2', time: 0, value: 10 }, { id: 'U2', time: 100, value: 19 }, { id: 'U2', time: 200, value: 28 },
+  { id: 'U3', time: 0, value: 10 }, { id: 'U3', time: 100, value: 17 }, { id: 'U3', time: 200, value: 24 },
+  { id: 'U4', time: 0, value: 10 }, { id: 'U4', time: 100, value: 20 }, { id: 'U4', time: 200, value: 30 },
+];
+const genRes311 = analyzeGenV311(genDataV311, { threshold: 50, direction: 'increasing', lifetimeDistModel: 'auto', bxPercent: 5, confidence: 0.95 });
+const expGen311 = explainDegV311(genRes311, '시간');
+
+const adtLinData311 = [
+  { id: 'L1', stress: 85, time: 0, value: 10 }, { id: 'L1', stress: 85, time: 100, value: 11.6 }, { id: 'L1', stress: 85, time: 200, value: 13.2 }, { id: 'L1', stress: 85, time: 300, value: 14.8 },
+  { id: 'L2', stress: 85, time: 0, value: 10 }, { id: 'L2', stress: 85, time: 100, value: 11.8 }, { id: 'L2', stress: 85, time: 200, value: 13.6 }, { id: 'L2', stress: 85, time: 300, value: 15.4 },
+  { id: 'M1', stress: 105, time: 0, value: 10 }, { id: 'M1', stress: 105, time: 100, value: 14.8 }, { id: 'M1', stress: 105, time: 200, value: 19.6 }, { id: 'M1', stress: 105, time: 300, value: 24.4 },
+  { id: 'M2', stress: 105, time: 0, value: 10 }, { id: 'M2', stress: 105, time: 100, value: 15.2 }, { id: 'M2', stress: 105, time: 200, value: 20.4 }, { id: 'M2', stress: 105, time: 300, value: 25.6 },
+  { id: 'H1', stress: 125, time: 0, value: 10 }, { id: 'H1', stress: 125, time: 100, value: 22.0 }, { id: 'H1', stress: 125, time: 200, value: 34.0 }, { id: 'H1', stress: 125, time: 300, value: 46.0 },
+  { id: 'H2', stress: 125, time: 0, value: 10 }, { id: 'H2', stress: 125, time: 100, value: 23.0 }, { id: 'H2', stress: 125, time: 200, value: 36.0 }, { id: 'H2', stress: 125, time: 300, value: 49.0 },
+];
+const adtCmpLin311 = cmpAdtPathV311(adtLinData311, { threshold: 50, direction: 'increasing', useTemp: 50, lifetimeDist: 'auto', confidence: 0.95, bxPercent: 5 });
+const adtRes311 = analyzeAdtV311(adtLinData311, { threshold: 50, direction: 'increasing', useTemp: 50, pathModel: 'auto', lifetimeDist: 'auto', confidence: 0.95, bxPercent: 5, bootstrapSims: 100 });
+const expAdt311 = explainAdtV311(adtRes311, '시간');
+
+// 확산(√t) 데이터에서도 auto가 sqrt를 정확히 선정하는지 검증
+const adtSqrtData311 = adtLinData311.map(d => {
+  const rate = d.stress === 85 ? (d.id.endsWith('1') ? 0.45 : 0.50) : d.stress === 105 ? (d.id.endsWith('1') ? 0.78 : 0.84) : (d.id.endsWith('1') ? 1.32 : 1.40);
+  return { ...d, value: 10 + rate * Math.sqrt(d.time) };
+});
+const adtCmpSqrt311 = cmpAdtPathV311(adtSqrtData311, { threshold: 50, direction: 'increasing', useTemp: 50, lifetimeDist: 'weibull', confidence: 0.95, bxPercent: 5 });
+
+restoreDegV3105({ bxPercent: 5, adtBxPercent: 3, adtPath: 'auto', dist: 'auto', adtDist: 'auto', generalPane: 'formula', adtPane: 'diag' });
+const degSnap311 = getDegV3105();
+restoreDegV3105({ bxPercent: 0, adtBxPercent: 120, adtPath: 'invalid', dist: 'invalid', adtDist: 'invalid', generalPane: 'invalid', adtPane: 'invalid' });
+const degSnapBad311 = getDegV3105();
+
+check('v3.11.0 General & ADT Bp input, auto path/dist comparison, bootstrap Bx CI, 3-step formula, UI wiring & v405',
+  genRes311.targetBx && genRes311.targetBx.percent === 5 && Number.isFinite(genRes311.targetBx.estimate) &&
+  typeof genRes311.selectedDist === 'string' &&
+  genRes311.targetBx.estimate < genRes311.lifetimeDist.bxLife.B10.estimate &&
+  expGen311.headline.includes('B5') &&
+  adtCmpLin311.models.length === 3 && adtCmpLin311.bestPathModel === 'linear' &&
+  adtCmpSqrt311.bestPathModel === 'sqrt' &&
+  adtRes311.pathModel === 'linear' && adtRes311.requestedPathModel === 'auto' &&
+  adtRes311.targetBx && adtRes311.targetBx.percent === 5 &&
+  adtRes311.targetBx.estimate < adtRes311.distributionFit.bxLife.B10.estimate &&
+  adtRes311.distributionFit.bxLife.B10.estimate < adtRes311.distributionFit.bxLife.B50.estimate &&
+  adtRes311.bootstrapBxCI && Number.isFinite(adtRes311.bootstrapBxCI[0]) && Number.isFinite(adtRes311.bootstrapBxCI[1]) &&
+  adtRes311.bootstrapBxCI[0] < adtRes311.targetBx.estimate && adtRes311.targetBx.estimate < adtRes311.bootstrapBxCI[1] &&
+  expAdt311.headline.includes('B5') &&
+  degSnap311.bxPercent === 5 && degSnap311.adtBxPercent === 3 && degSnap311.adtPath === 'auto' &&
+  degSnap311.dist === 'auto' && degSnap311.adtDist === 'auto' && degSnap311.generalPane === 'formula' && degSnap311.adtPane === 'diag' &&
+  degSnapBad311.bxPercent === 10 && degSnapBad311.adtBxPercent === 10 && degSnapBad311.adtPath === 'auto' &&
+  degSnapBad311.dist === 'auto' && degSnapBad311.adtDist === 'auto' && degSnapBad311.generalPane === 'paths' && degSnapBad311.adtPane === 'charts' &&
+  degSrc.includes('renderBxSelectorBar(') &&
+  degSrc.includes("renderBxSelectorBar('deg-res'") &&
+  degSrc.includes("renderBxSelectorBar('adt-res'") &&
+  degSrc.includes('js-adt-pick-path') &&
+  degSrc.includes('js-deg-pick-dist') &&
+  degSrc.includes('id="deg-pseudo-prob"') &&
+  degSrc.includes('id="adt-dist-diag"') &&
+  degSrc.includes('formatGeneralInverseLatex(') &&
+  degSrc.includes('formatLifeDistLatex(') &&
+  indexHtml.includes('js/ui/main.js?v=405'),
+  JSON.stringify({
+    genTarget: genRes311.targetBx?.estimate,
+    genDist: genRes311.selectedDist,
+    linBest: adtCmpLin311.bestPathModel,
+    sqrtBest: adtCmpSqrt311.bestPathModel,
+    adtB5: adtRes311.targetBx?.estimate,
+    adtBootB5: adtRes311.bootstrapBxCI,
+  })
 );
 
 console.log('\n==========================================');

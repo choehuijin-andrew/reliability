@@ -17,7 +17,7 @@ import { tPPF, tCDF, chi2CDF, fSF, normalCDF, normalSF, normalPPF } from '../cor
 import { solveLinear, invMatrix, cholesky, multiStartMinimize, centralHessian } from '../core/optimizer.js';
 import { Weibull } from '../core/distributions.js';
 import { transformStressValue } from './alt-analysis.js';
-import { analyze as analyzeLife } from './life-analysis.js';
+import { analyze as analyzeLife, customCalculate as customCalcLife } from './life-analysis.js';
 
 function createMulberry32(seed = 20260401) {
   let s = seed >>> 0;
@@ -315,7 +315,11 @@ export function analyzeGeneral(data, {
   selectedModel = 'auto',
   lifetimeDistModel = 'weibull',
   confidence = 0.9,
+  bxPercent = 10,
 } = {}) {
+  const bxPct = Number.isFinite(Number(bxPercent)) && Number(bxPercent) > 0 && Number(bxPercent) < 100
+    ? Number(bxPercent)
+    : 10;
   if (!Number.isFinite(threshold)) throw new Error('유효한 고장 임계값(Threshold)을 입력하세요.');
   const groups = groupByUnit(data);
   const unitIds = Object.keys(groups);
@@ -428,6 +432,7 @@ export function analyzeGeneral(data, {
   }
 
   let lifetimeDist = null;
+  let targetBx = null;
   if (lifetimes.length >= 3) {
     const rows = [
       ...lifetimes.map(t => ({ time: t, event: 'F' })),
@@ -442,8 +447,15 @@ export function analyzeGeneral(data, {
         generatePlots: true,
       });
       lifetimeDist = res;
+      if (lifetimeDist) {
+        const qRes = customCalcLife(lifetimeDist, [{ type: 'B-life', value: bxPct }], { confidence })[0];
+        if (qRes && Number.isFinite(qRes.result)) {
+          targetBx = { percent: bxPct, estimate: qRes.result, lower: qRes.lower, upper: qRes.upper };
+        }
+      }
     } catch {
       lifetimeDist = null;
+      targetBx = null;
     }
   }
 
@@ -483,6 +495,9 @@ export function analyzeGeneral(data, {
     lifetimes,
     rightCensored,
     lifetimeDist,
+    bxPercent: bxPct,
+    targetBx,
+    selectedDist: lifetimeDist?.distribution || null,
     threshold,
     direction,
     summary: {
@@ -528,13 +543,26 @@ export function analyzeADT(data, {
   pathModel = 'linear',
   lifetimeDist = 'weibull',
   confidence = 0.9,
+  bxPercent = 10,
   bootstrapSims = 0,
   bootstrapSeed = 20260401,
 } = {}) {
   if (!Number.isFinite(threshold)) throw new Error('유효한 고장 임계값(Threshold)을 입력하세요.');
-  if (!['linear', 'exponential', 'sqrt'].includes(pathModel)) {
+  if (!['auto', 'linear', 'exponential', 'sqrt'].includes(pathModel)) {
     throw new Error(`지원하지 않는 ADT 경로 모델: ${pathModel}`);
   }
+  const bxPct = Number.isFinite(Number(bxPercent)) && Number(bxPercent) > 0 && Number(bxPercent) < 100
+    ? Number(bxPercent)
+    : 10;
+  const requestedPathModel = pathModel;
+  let resolvedPathModel = pathModel;
+  if (pathModel === 'auto') {
+    const cmp = compareADTPathModels(data, {
+      threshold, direction, useTemp, stressSpecs, lifetimeDist, confidence, bxPercent: bxPct,
+    });
+    resolvedPathModel = cmp.bestPathModel || 'linear';
+  }
+  pathModel = resolvedPathModel;
 
   const effectiveSpecs = Array.isArray(stressSpecs) && stressSpecs.length > 0
     ? stressSpecs.map(s => ({
@@ -628,6 +656,8 @@ export function analyzeADT(data, {
       b: fit.b,
       absB: Math.abs(fit.b),
       r2: fit.r2,
+      ssRes: fit.ssRes,
+      nPoints: fit.n,
       linearR2: linCheckFit ? linCheckFit.r2 : null,
       points: u.points,
     });
@@ -867,6 +897,7 @@ export function analyzeADT(data, {
 
   // 가상 수명 분포 적합 (Weibull & Lognormal + Fisher CI)
   let distributionFit = null;
+  let targetBx = null;
   if (pseudoLifetimes.length >= 3) {
     const rows = pseudoLifetimes.map(t => ({ time: t, event: 'F' }));
     try {
@@ -877,12 +908,19 @@ export function analyzeADT(data, {
         computeProfileLR: false,
         generatePlots: true,
       });
+      if (distributionFit) {
+        const qRes = customCalcLife(distributionFit, [{ type: 'B-life', value: bxPct }], { confidence })[0];
+        if (qRes && Number.isFinite(qRes.result)) {
+          targetBx = { percent: bxPct, estimate: qRes.result, lower: qRes.lower, upper: qRes.upper };
+        }
+      }
     } catch {
       distributionFit = null;
+      targetBx = null;
     }
   }
 
-  // 가속 파라미터 하한 기준 보수적 B10 (온도 포함 모델은 Ea 하한, IPL 단독 등 비온도 모델은 1번 가속 파라미터 하한)
+  // 가속 파라미터 하한 기준 보수적 B10 / 목표 Bp (온도 포함 모델은 Ea 하한, IPL 단독 등 비온도 모델은 1번 가속 파라미터 하한)
   const conservativeEa = (EaCI[0] !== null && Number.isFinite(EaCI[0]) && EaCI[0] > 0) ? EaCI[0] : null;
   const consIdx = thermalParam ? stressParams.indexOf(thermalParam) : (stressParams.length > 0 ? 0 : -1);
   const targetParam = consIdx >= 0 ? stressParams[consIdx] : null;
@@ -890,6 +928,7 @@ export function analyzeADT(data, {
     ? targetParam.ci[0]
     : null;
   let conservativeB10 = null;
+  let conservativeBx = null;
   if (consVal !== null && targetParam) {
     const consAlpha = alphaCoefs.slice();
     if (targetParam.type === 'reciprocal_k') {
@@ -916,9 +955,14 @@ export function analyzeADT(data, {
           generatePlots: false,
         });
         conservativeB10 = cFit?.bxLife?.B10?.estimate ?? null;
+        if (cFit) {
+          const qc = customCalcLife(cFit, [{ type: 'B-life', value: bxPct }], { confidence })[0];
+          conservativeBx = qc && Number.isFinite(qc.result) ? qc.result : conservativeB10;
+        }
       } catch {
         const sc = consLifetimes.slice().sort((a, b) => a - b);
         conservativeB10 = sc[Math.floor(0.1 * (sc.length - 1))] ?? null;
+        conservativeBx = sc[Math.floor((bxPct / 100) * (sc.length - 1))] ?? null;
       }
     }
   }
@@ -933,6 +977,7 @@ export function analyzeADT(data, {
   // 선택적 Student-t Parametric Bootstrap CI (가속 모델 데이터 중심 외삽 불확실성 + 선택 분포 lifetimeDist 모수 재추정 결합)
   let bootstrapB10CI = [null, null];
   let bootstrapB50CI = [null, null];
+  let bootstrapBxCI = [null, null];
   const nBoot = Math.max(0, Math.round(Number(bootstrapSims) || 0));
   if (nBoot >= 50 && df > 0 && s2 > 0 && distributionFit?.params) {
     const covStdScaled = invZtZ.map(row => row.map(v => v * s2));
@@ -941,12 +986,16 @@ export function analyzeADT(data, {
       const rng = createMulberry32(bootstrapSeed);
       const b10Draws = [];
       const b50Draws = [];
+      const bxDraws = [];
       const nUnits = pathResults.length;
       const distName = distributionFit.distribution || lifetimeDist;
       const fp = distributionFit.params;
+      const qBx = bxPct / 100;
       const z10 = normalPPF(0.1);
-      const w10Factor = Math.pow(-Math.log(0.9), 1);
+      const zBx = normalPPF(qBx);
+      const w10Factor = -Math.log(0.9);
       const w50Factor = Math.log(2);
+      const wBxFactor = -Math.log(1 - qBx);
       const sampleFromFit = () => {
         const u = Math.max(1e-12, Math.min(1 - 1e-12, rng()));
         if (distName === 'exponential') return -Math.log(1 - u) / fp.lambda;
@@ -959,18 +1008,18 @@ export function analyzeADT(data, {
       const estimateBootQuantiles = (sample) => {
         if (distName === 'exponential') {
           const meanT = sample.reduce((s, v) => s + v, 0) / sample.length;
-          return [meanT * w10Factor, meanT * w50Factor];
+          return [meanT * w10Factor, meanT * w50Factor, meanT * wBxFactor];
         }
         if (distName === 'lognormal') {
           const lns = sample.map(v => Math.log(Math.max(1e-12, v)));
           const m = lns.reduce((s, v) => s + v, 0) / lns.length;
           const sd = Math.sqrt(lns.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, lns.length - 1));
-          return [Math.exp(m + z10 * sd), Math.exp(m)];
+          return [Math.exp(m + z10 * sd), Math.exp(m), Math.exp(m + zBx * sd)];
         }
         if (distName === 'normal') {
           const m = sample.reduce((s, v) => s + v, 0) / sample.length;
           const sd = Math.sqrt(sample.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, sample.length - 1));
-          return [Math.max(1e-6, m + z10 * sd), Math.max(1e-6, m)];
+          return [Math.max(1e-6, m + z10 * sd), Math.max(1e-6, m), Math.max(1e-6, m + zBx * sd)];
         }
         const gammaBase = distName === 'weibull3p' ? (fp.gamma || 0) : 0;
         const shifted = sample.map(v => Math.max(1e-9, v - gammaBase));
@@ -980,6 +1029,7 @@ export function analyzeADT(data, {
             return [
               gammaBase + fitB.alpha * Math.pow(w10Factor, 1 / fitB.beta),
               gammaBase + fitB.alpha * Math.pow(w50Factor, 1 / fitB.beta),
+              gammaBase + fitB.alpha * Math.pow(wBxFactor, 1 / fitB.beta),
             ];
           }
         } catch {
@@ -993,6 +1043,7 @@ export function analyzeADT(data, {
         return [
           gammaBase + etaMom * Math.pow(w10Factor, 1 / betaMom),
           gammaBase + etaMom * Math.pow(w50Factor, 1 / betaMom),
+          gammaBase + etaMom * Math.pow(wBxFactor, 1 / betaMom),
         ];
       };
       for (let m = 0; m < nBoot; m++) {
@@ -1013,19 +1064,25 @@ export function analyzeADT(data, {
         const afMult = Math.exp(deltaLnAF);
         const simSample = Array.from({ length: nUnits }, sampleFromFit).filter(v => Number.isFinite(v) && v > 0);
         if (simSample.length < 3) continue;
-        const [b10Base, b50Base] = estimateBootQuantiles(simSample);
+        const [b10Base, b50Base, bxBase] = estimateBootQuantiles(simSample);
         const b10D = b10Base * afMult;
         const b50D = b50Base * afMult;
+        const bxD = bxBase * afMult;
         if (Number.isFinite(b10D) && b10D > 0) b10Draws.push(b10D);
         if (Number.isFinite(b50D) && b50D > 0) b50Draws.push(b50D);
+        if (Number.isFinite(bxD) && bxD > 0) bxDraws.push(bxD);
       }
       if (b10Draws.length >= Math.floor(nBoot * 0.5)) {
         b10Draws.sort((a, b) => a - b);
         b50Draws.sort((a, b) => a - b);
+        bxDraws.sort((a, b) => a - b);
         const lo = (1 - confidence) / 2;
         const hi = 1 - lo;
         bootstrapB10CI = [quantileArr(b10Draws, lo), quantileArr(b10Draws, hi)];
         bootstrapB50CI = [quantileArr(b50Draws, lo), quantileArr(b50Draws, hi)];
+        bootstrapBxCI = bxDraws.length >= Math.floor(nBoot * 0.5)
+          ? [quantileArr(bxDraws, lo), quantileArr(bxDraws, hi)]
+          : [null, null];
       }
     }
   }
@@ -1039,6 +1096,12 @@ export function analyzeADT(data, {
   const primaryUseVal = effectiveSpecs[0].useVal;
 
   const meanPathR2 = pathResults.reduce((s, pr) => s + (pr.r2 || 0), 0) / pathResults.length;
+  const nTotalPts = pathResults.reduce((s, pr) => s + (pr.nPoints || pr.points.length), 0);
+  const rssTotal = pathResults.reduce((s, pr) => s + (Number.isFinite(pr.ssRes) ? pr.ssRes : Infinity), 0);
+  const pTotal = pathResults.length * 2 + 1;
+  const pooledPathAICc = (nTotalPts - pTotal - 1 > 0 && Number.isFinite(rssTotal))
+    ? nTotalPts * Math.log(Math.max(rssTotal / nTotalPts, 1e-18)) + 2 * pTotal + (2 * pTotal * (pTotal + 1)) / (nTotalPts - pTotal - 1)
+    : Infinity;
   const meanLinearR2 = pathModel === 'sqrt'
     ? pathResults.reduce((s, pr) => s + (pr.linearR2 ?? 0), 0) / pathResults.length
     : null;
@@ -1050,6 +1113,7 @@ export function analyzeADT(data, {
   return {
     pathResults,
     meanPathR2,
+    pooledPathAICc,
     meanLinearR2,
     pathMismatchWarning,
     bpTest,
@@ -1062,10 +1126,12 @@ export function analyzeADT(data, {
     EaCI,
     conservativeEa,
     conservativeB10,
+    conservativeBx,
     conservativeParam,
     bootstrapSims: nBoot,
     bootstrapB10CI,
     bootstrapB50CI,
+    bootstrapBxCI,
     medianLifetime,
     A,
     intercept,
@@ -1077,13 +1143,78 @@ export function analyzeADT(data, {
     pseudoLifetimes,
     unitsWithLifetimes,
     distributionFit,
+    selectedDist: distributionFit?.distribution || null,
+    bxPercent: bxPct,
+    targetBx,
     meanPseudo: pseudoLifetimes.length > 0
       ? pseudoLifetimes.reduce((s, v) => s + v, 0) / pseudoLifetimes.length
       : null,
     threshold,
     direction,
     pathModel,
+    requestedPathModel,
     confidence,
+  };
+}
+
+/**
+ * 2-B. ADT 경로 모델 3종(Linear / Exponential / √t) 자동 비교
+ * - 1단계 시료별 경로 적합도(Pooled AICc 오름차순, 불가 시 평균 R² 내림차순)로 최적 경로 선정
+ */
+export function compareADTPathModels(data, options = {}) {
+  const candidates = [
+    { id: 'linear', label: 'Linear (선형 t)' },
+    { id: 'exponential', label: 'Exponential (지수 exp)' },
+    { id: 'sqrt', label: 'Square Root (확산 √t, m=2)' },
+  ];
+  const models = [];
+  const excluded = [];
+  const selectedPathModel = options.selectedPathModel || null;
+
+  for (const c of candidates) {
+    try {
+      const r = analyzeADT(data, {
+        ...options,
+        pathModel: c.id,
+        bootstrapSims: 0,
+      });
+      models.push({
+        pathModel: c.id,
+        label: c.label,
+        meanPathR2: r.meanPathR2,
+        pooledPathAICc: r.pooledPathAICc,
+        altR2: r.altR2,
+        altAdjR2: r.altAdjR2,
+        primaryParam: r.stressParams?.[0] || null,
+        targetBx: r.targetBx?.estimate ?? r.distributionFit?.bxLife?.B10?.estimate ?? null,
+        b10: r.distributionFit?.bxLife?.B10?.estimate ?? null,
+        nValidUnits: r.pathResults.length,
+        best: false,
+        selected: false,
+      });
+    } catch (e) {
+      excluded.push({ pathModel: c.id, label: c.label, reason: e.message });
+    }
+  }
+
+  models.sort((a, b) => {
+    const finA = Number.isFinite(a.pooledPathAICc);
+    const finB = Number.isFinite(b.pooledPathAICc);
+    if (finA && finB) return a.pooledPathAICc - b.pooledPathAICc;
+    if (finA !== finB) return finA ? -1 : 1;
+    return (b.meanPathR2 ?? 0) - (a.meanPathR2 ?? 0);
+  });
+
+  if (models.length > 0) models[0].best = true;
+  if (selectedPathModel) {
+    const sel = models.find(m => m.pathModel === selectedPathModel);
+    if (sel) sel.selected = true;
+  }
+
+  return {
+    models,
+    excluded,
+    bestPathModel: models[0]?.pathModel || 'linear',
   };
 }
 

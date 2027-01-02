@@ -870,17 +870,23 @@ export function explainDegradation(result, unit = '시간') {
   const s = result.summary;
   const bestG = result.globalModels?.[0];
   const ld = result.lifetimeDist;
-  const b10 = ld?.bxLife?.B10;
+  const bxPct = result.bxPercent ?? 10;
+  const bxLabel = `B${bxPct}`;
+  const bTarget = result.targetBx || (ld?.bxLife?.B10 ? { percent: 10, ...ld.bxLife.B10 } : null);
 
   const medStr = Number.isFinite(s.medianLifetime) ? `${fmtVal(s.medianLifetime, 1)}${unit}` : '—';
-  const headline = b10
-    ? `열화 추세 기반 추정 B10 수명은 약 ${fmtVal(b10.estimate, 1)}${unit} (중앙 수명: ${medStr})입니다.`
+  const headline = bTarget
+    ? `열화 추세 기반 추정 ${bxLabel} 수명은 약 ${fmtVal(bTarget.estimate, 1)}${unit} (중앙 수명: ${medStr})입니다.`
     : s.nLifetimesEstimated === 0
       ? `시료 ${s.nUnits}대 중 임계값(${result.threshold})에 도달하는 시료가 없어 수명을 추정할 수 없습니다.`
       : `시료 ${s.nUnits}대 중 ${s.nLifetimesEstimated}대의 임계값 도달 수명이 추정되었습니다 (중앙 수명: ${medStr}).`;
 
   if (bestG) {
     implications.push(`전체 데이터에 가장 잘 맞는 열화 경로는 ${bestG.label} 모델(통합 R² = ${bestG.r2.toFixed(4)})입니다.`);
+  }
+  if (ld?.distribution) {
+    const ldName = DIST_NAMES[ld.distribution] || ld.distribution;
+    implications.push(`가상 수명에 적합된 수명 분포는 ${ldName}입니다.`);
   }
   if (s.nCensoredUnits > 0) {
     implications.push(`${s.nCensoredUnits}개 시료는 현재 추세로 임계값에 도달하지 않아 우측 관측중단으로 반영했습니다.`);
@@ -913,7 +919,7 @@ export function explainDegradation(result, unit = '시간') {
   const metrics = [
     { label: '시료 / 추정 수명 수', value: `${s.nUnits}대 / ${s.nLifetimesEstimated}대` },
     { label: '최적 경로 모델 (R²)', value: bestG ? `${bestG.label} (${bestG.r2.toFixed(4)})` : '—' },
-    { label: '중앙 / B10 수명', value: `${medStr} / ${b10 ? fmtVal(b10.estimate, 1) + unit : '—'}` },
+    { label: `중앙 / ${bxLabel} 수명`, value: `${medStr} / ${bTarget ? fmtVal(bTarget.estimate, 1) + unit : '—'}` },
   ];
 
   return {
@@ -930,7 +936,13 @@ export function explainDegradation(result, unit = '시간') {
 export function explainADT(result, unit = '시간') {
   const risks = [];
   const implications = [];
-  const b10 = result.distributionFit?.bxLife?.B10;
+  const bxPct = result.bxPercent ?? 10;
+  const bxLabel = `B${bxPct}`;
+  const bTarget = result.targetBx || (result.distributionFit?.bxLife?.B10 ? { percent: 10, ...result.distributionFit.bxLife.B10 } : null);
+  const bootCI = (result.bootstrapBxCI && result.bootstrapBxCI[0] !== null && result.bootstrapBxCI[0] !== undefined)
+    ? result.bootstrapBxCI
+    : result.bootstrapB10CI;
+  const consBx = result.conservativeBx ?? result.conservativeB10;
   const specs = result.stressSpecs || [{ name: '온도 (°C)', type: 'reciprocal_k', useVal: result.useTemp }];
   const stressParams = result.stressParams || [];
   const isMulti = specs.length >= 2;
@@ -938,15 +950,18 @@ export function explainADT(result, unit = '시간') {
   const paramSummary = stressParams.length > 0
     ? stressParams.map(sp => `${sp.shortLabel}=${sp.value.toFixed(3)}${sp.unit ? ' ' + sp.unit : ''}`).join(', ')
     : (Number.isFinite(result.Ea) ? `Ea = ${result.Ea.toFixed(3)} eV` : '');
-  const C = Math.round((result.confidence ?? 0.9) * 100);
+  const C = Number(((result.confidence ?? 0.9) * 100).toFixed(2));
 
-  const headline = b10
-    ? `사용 조건(${useSummary}) 외삽 결과, 추정 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}${paramSummary ? ` (${paramSummary})` : ''}입니다.`
+  const headline = bTarget
+    ? `사용 조건(${useSummary}) 외삽 결과, 추정 ${bxLabel} 수명은 약 ${fmtVal(bTarget.estimate, 0)}${unit}${paramSummary ? ` (${paramSummary})` : ''}입니다.`
     : `${paramSummary || '가속 모델 추정 완료'} — 사용 조건(${useSummary})에서의 열화 속도는 ${result.b_use.toExponential(3)}/${unit}입니다.`;
 
   implications.push(
     `개별 시료별 물리적 가속계수(b_i / AF_i)로 외삽하여 시료 간 품질 산포가 보존된 가상 수명 분포를 산출했습니다.`
   );
+  if (result.distributionFit?.distribution) {
+    implications.push(`가상 수명에 적합된 수명 분포는 ${DIST_NAMES[result.distributionFit.distribution] || result.distributionFit.distribution}입니다.`);
+  }
   if (stressParams.length > 0) {
     for (const sp of stressParams) {
       if (sp.ci && sp.ci[0] !== null && sp.ci[1] !== null) {
@@ -957,18 +972,18 @@ export function explainADT(result, unit = '시간') {
     implications.push(`활성화 에너지 ${C}% 신뢰구간(Student-t): [${result.EaCI[0].toFixed(3)} ~ ${result.EaCI[1].toFixed(3)} eV].`);
   }
 
-  if (result.bootstrapB10CI && result.bootstrapB10CI[0] !== null) {
-    implications.push(`Parametric Bootstrap(${result.bootstrapSims}회) 기준 가속 모델 오차 포함 B10 ${C}% CI: [${fmtVal(result.bootstrapB10CI[0], 0)} ~ ${fmtVal(result.bootstrapB10CI[1], 0)}${unit}].`);
+  if (bootCI && bootCI[0] !== null) {
+    implications.push(`Parametric Bootstrap(${result.bootstrapSims}회) 기준 가속 모델 오차 포함 ${bxLabel} ${C}% CI: [${fmtVal(bootCI[0], 0)} ~ ${fmtVal(bootCI[1], 0)}${unit}].`);
   } else {
     implications.push(`주의: 2단계 근사법에서는 AF를 점추정치로 고정하므로 가속 파라미터 추정 오차는 F(t) 신뢰구간에 직접 전파되지 않습니다.`);
   }
-  if (result.conservativeB10 !== null && result.conservativeB10 !== undefined && result.conservativeParam) {
+  if (consBx !== null && consBx !== undefined && result.conservativeParam) {
     const cp = result.conservativeParam;
     const uTxt = cp.unit ? ` ${cp.unit}` : '';
     const multiNote = cp.isMultiFactor ? ' (타 가속지수 점추정 고정)' : '';
-    implications.push(`${cp.shortLabel} ${C}% 하한(${cp.lower.toFixed(3)}${uTxt}) 적용 시 보수적 B10은 약 ${fmtVal(result.conservativeB10, 0)}${unit}입니다${multiNote}.`);
-  } else if (result.conservativeB10 !== null && result.conservativeB10 !== undefined && Number.isFinite(result.conservativeEa)) {
-    implications.push(`Ea ${C}% 하한(${result.conservativeEa.toFixed(3)} eV) 적용 시 보수적 B10은 약 ${fmtVal(result.conservativeB10, 0)}${unit}입니다.`);
+    implications.push(`${cp.shortLabel} ${C}% 하한(${cp.lower.toFixed(3)}${uTxt}) 적용 시 보수적 ${bxLabel}은 약 ${fmtVal(consBx, 0)}${unit}입니다${multiNote}.`);
+  } else if (consBx !== null && consBx !== undefined && Number.isFinite(result.conservativeEa)) {
+    implications.push(`Ea ${C}% 하한(${result.conservativeEa.toFixed(3)} eV) 적용 시 보수적 ${bxLabel}은 약 ${fmtVal(consBx, 0)}${unit}입니다.`);
   }
 
   const detectADTModelLabel = () => {
@@ -1037,7 +1052,7 @@ export function explainADT(result, unit = '시간') {
       ? stressParams.map(sp => ({ label: sp.label, value: `${sp.value.toFixed(4)}${sp.unit ? ' ' + sp.unit : ''}` }))
       : (Number.isFinite(result.Ea) ? [{ label: '활성화 에너지 (Ea)', value: `${result.Ea.toFixed(4)} eV` }] : [])),
     { label: `${modelLabel} R²`, value: result.altR2.toFixed(4) },
-    { label: 'B10 (사용 조건)', value: b10 ? `${fmtVal(b10.estimate, 0)}${unit}` : '—' },
+    { label: `${bxLabel} (사용 조건)`, value: bTarget ? `${fmtVal(bTarget.estimate, 0)}${unit}` : '—' },
   ];
 
   return {

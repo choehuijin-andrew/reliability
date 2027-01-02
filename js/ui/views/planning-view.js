@@ -19,7 +19,7 @@ import {
   generateBxTradeoff,
   AQLStandards,
 } from '../../engines/sample-planning.js?v=402';
-import { explainSamplePlan } from '../../insights/explainer.js?v=404';
+import { explainSamplePlan } from '../../insights/explainer.js?v=405';
 import {
   escHtml,
   fmtInt,

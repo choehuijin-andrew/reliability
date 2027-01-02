@@ -21,7 +21,7 @@ import {
   optimizeBurnIn,
 } from '../../engines/life-analysis.js';
 import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js?v=404';
-import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks, explainBurnIn } from '../../insights/explainer.js?v=404';
+import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks, explainBurnIn } from '../../insights/explainer.js?v=405';
 import {
   escHtml,
   fmtNum,
