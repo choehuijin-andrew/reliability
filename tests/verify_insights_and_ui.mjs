@@ -2374,7 +2374,7 @@ restoreSysV3105({ subTab: 'bad', missionTime: 0, targetSysR: 120, allocationMeth
 const sysSnap5 = getSysV3105();
 
 check('v3.10.5 QA B-plan step 2: Warranty/Degradation/System snapshot guards, dirty tracking, dest mode meta, empty thr/RBD validation, conf-note sync',
-  warSnap5.confidence === 95 && warSnap5.salesLagMonths === 0 && warSnap5.fcPane === 'overview' &&
+  warSnap5.confidence === 95 && warSnap5.salesLagMonths === 0 && warSnap5.fcPane === 'trend' &&
   warViewSrc.includes('markDirtyIfFitted') &&
   degSnap5.subTab === 'general' && degSnap5.confidence === 95 && degSnap5.adtConfidence === 95 &&
   degSnap5.destRowsByMode && typeof degSnap5.destRowsByMode === 'object' &&
@@ -2389,8 +2389,77 @@ check('v3.10.5 QA B-plan step 2: Warranty/Degradation/System snapshot guards, di
   sysSnap5.allocationMethod === 'arinc' && sysSnap5.growthTermType === 'time_terminated' && sysSnap5.growthConf === 90 &&
   sysSnap5.stages.every(s => s && typeof s.distribution === 'string') &&
   sysViewSrc.includes('유효한 숫자를 입력하세요.') &&
-  indexHtml.includes('js/ui/main.js?v=403'),
-  JSON.stringify({ warSnap5: { c: warSnap5.confidence, l: warSnap5.salesLagMonths }, degSnap5: { t: degSnap5.subTab, c: degSnap5.confidence }, sysSnap5: { t: sysSnap5.subTab, m: sysSnap5.missionTime } })
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
+  JSON.stringify({ warSnap5: { c: warSnap5.confidence, l: warSnap5.salesLagMonths, f: warSnap5.fcPane }, degSnap5: { t: degSnap5.subTab, c: degSnap5.confidence }, sysSnap5: { t: sysSnap5.subTab, m: sysSnap5.missionTime } })
+);
+
+// v3.10.6 10축 QA 재감사 B안 20건 일괄 마감 회귀 잠금
+import { parseRawTabularLines as parseRawV3106 } from '../js/core/parser.js';
+import { restoreSessionSnapshot as restoreAccV3106, getSessionSnapshot as getAccV3106 } from '../js/ui/views/acceleration-view.js';
+import { restoreSessionSnapshot as restorePlanV3106, getSessionSnapshot as getPlanV3106 } from '../js/ui/views/planning-view.js';
+
+const qCsvPlus = parseQuickV310('100,200,300+');
+const qCsvFour = parseQuickV310('120,340,510,800+');
+const qCsvMultiLine = parseQuickV310('100,200,300\n400,500,600+');
+const qCsvDec1 = parseQuickV310('10.5,200');
+const qCsvDec2 = parseQuickV310('120.5,240.5+');
+const qThouMulti = parseQuickV310('1,200\n2,400+');
+const qThouSuf = parseQuickV310('1,200C, 2,400F');
+const tIvCsv = parseRawV3106('100,200,100\n200,400,100');
+const tNevCsv = parseRawV3106('10000,100,200\n12000,150,250');
+
+restoreWarV3105({ fcPane: 'monthly' });
+const warKeepPane = getWarV3105();
+restoreWarV3105({ fcPane: 'bad' });
+const warBadPane = getWarV3105();
+restoreDegV3105({ threshold: null, adtThreshold: '', destThreshold: null, destPane: 'bad' });
+const degNull6 = getDegV3105();
+restoreSysV3105({ presetKey: 'bad', growthPreset: 'bad', rbdPane: 'bad', growthPane: 'bad', stages: [{ id: 1, distribution: 'lognormal', config: 'k_of_n', n: 30, k: 5, mu: null, sigma: 0.5 }] });
+const sysNull6 = getSysV3105();
+restoreAccV3106({ missionProfile: null, altRowsByMode: null, altConf: 999, model: 'bad', goal: 'bad' });
+const accBad6 = getAccV3106();
+restorePlanV3106({ aql: { mode: 'multi', lot: 0, standard: 'bad', defects: [null, { enabled: true, name: 'M', aql: -1 }] } });
+const planBad6 = getPlanV3106();
+
+const expLtfr995 = explainSamplePlan('ltfr', { targetFR: 1, frUnit: 'pct1kh', testTime: 1000, confidence: 0.995, allowedFailures: 0 }, { n: 5, totalTime: 5000, mtbf: 100000 }, '시간');
+const expAcc995 = explainAccelerationDesign('arrhenius', { bxPercent: 10, confidence: 0.995, beta: 1.5, targetLife: 10000 }, 50, { goal: 'test_time', n: 10, requiredTestTime: 500, allowedFailures: 0 }, null, '시간');
+const expAlt995 = explainALT({ distribution: 'weibull', beta: 1.5, confidence: 0.995, stressParameters: [], dataSummary: { nFailures: 10, nCensored: 0, nInterval: 0, nLeft: 0 }, significance: { factorTests: [{ name: 'Ea', significant: false, pValue: 0.25 }] }, useCondition: { bxLife: { B10: { estimate: 10000, lower: 5000, upper: 20000 } } } }, '시간');
+
+check('v3.10.6 QA B-plan 20 fixes: parser CSV/thousands, snapshots, RBD DOM validation, Warranty wm/conf stale, dark charts, AQL unified copy, ALT expectedCols, KaTeX sentinel, 99.5% CI, print fallback, v34/v404',
+  qCsvPlus.rows.length === 3 && qCsvPlus.rows[0][0] === 100 && qCsvPlus.rows[2][0] === 300 && qCsvPlus.rows[2][1] === 'C' &&
+  qCsvFour.rows.length === 4 && qCsvFour.rows[3][0] === 800 && qCsvFour.rows[3][1] === 'C' &&
+  qCsvMultiLine.rows.length === 6 && qCsvMultiLine.nFailures === 5 && qCsvMultiLine.nCensored === 1 &&
+  qCsvDec1.rows.length === 2 && qCsvDec1.rows[0][0] === 10.5 && qCsvDec1.rows[1][0] === 200 &&
+  qCsvDec2.rows.length === 2 && qCsvDec2.rows[0][0] === 120.5 && qCsvDec2.rows[1][0] === 240.5 && qCsvDec2.rows[1][1] === 'C' &&
+  qThouMulti.rows.length === 2 && qThouMulti.rows[0][0] === 1200 && qThouMulti.rows[1][0] === 2400 && qThouMulti.rows[1][1] === 'C' &&
+  qThouSuf.rows.length === 2 && qThouSuf.rows[0][0] === 1200 && qThouSuf.rows[0][1] === 'C' && qThouSuf.rows[1][0] === 2400 && qThouSuf.rows[1][1] === 'F' &&
+  tIvCsv.headers === null && tIvCsv.rawRows.length === 2 && tIvCsv.rawRows[0].length === 3 && tIvCsv.rawRows[0][0] === '100' &&
+  tNevCsv.headers === null && tNevCsv.rawRows.length === 2 && tNevCsv.rawRows[0].length === 3 && tNevCsv.rawRows[0][0] === '10000' &&
+  warKeepPane.fcPane === 'monthly' && warBadPane.fcPane === 'trend' &&
+  degNull6.threshold !== null && degNull6.threshold !== '' && degNull6.adtThreshold !== '' && degNull6.destThreshold !== null && degNull6.destPane === 'charts' &&
+  sysNull6.presetKey === 'ev_inverter' && sysNull6.growthPreset === 'dvt_growth' && sysNull6.rbdPane === 'curves' && sysNull6.growthPane === 'duane' &&
+  sysNull6.stages[0].id === '1' && sysNull6.stages[0].n === 20 && sysNull6.stages[0].k === 5 && sysNull6.stages[0].mu === 11 &&
+  Array.isArray(accBad6.missionProfile) && accBad6.missionProfile.length > 0 && accBad6.altRowsByMode && typeof accBad6.altRowsByMode === 'object' && accBad6.altConf === 95 && accBad6.model === 'arrhenius' &&
+  planBad6.aql.lot >= 2 && planBad6.aql.standard === 'iso1999' && Array.isArray(planBad6.aql.defects) && planBad6.aql.defects.length === 3 && planBad6.aql.defects[0] !== null && planBad6.aql.defects[1].aql > 0 &&
+  expLtfr995.headline.includes('99.5%') && !expLtfr995.headline.includes('100%') &&
+  expAcc995.headline.includes('99.5%') && !expAcc995.headline.includes('100%') &&
+  expAlt995.headline.includes('99.5%') && !expAlt995.headline.includes('100%') &&
+  sysViewSrc.includes('const numFieldLabels =') &&
+  warViewSrc.includes("body.querySelector('#war-wm').addEventListener('change'") &&
+  anaViewSrc.includes('const prevFitted = localState.lastFittedRows;') &&
+  anaViewSrc.includes('Charts.getAccentColor()') &&
+  chartsSrc.includes('function normalizeColorForTheme(') &&
+  chartsSrc.includes("'#38bdf8'") &&
+  chartsSrc.includes('borderColor: p.red,') &&
+  planViewSrc.includes('isUnifiedMulti && p.unifiedPlan') &&
+  !planViewSrc.includes("const x2 = readOptNum('#ab-n2');") &&
+  /body\.__reaClearStale\?\.\(\);\r?\n\s*return;/.test(planViewSrc) &&
+  accViewSrc.includes('const expectedCols = localState.altStresses.length + 4;') &&
+  accViewSrc.includes('dRes.requiredSampleSize > 0') &&
+  cssSrc.includes('--bg-glass: #ffffff !important;') &&
+  indexHtml.includes('css/main.css?v=34') &&
+  indexHtml.includes('js/ui/main.js?v=404'),
+  JSON.stringify({ qCsvPlus, qCsvDec1, tIvCsv, warKeepPane: warKeepPane.fcPane, sysNull6: sysNull6.stages[0], expLtfr995: expLtfr995.headline })
 );
 
 console.log('\n==========================================');

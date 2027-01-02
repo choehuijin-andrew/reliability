@@ -10,8 +10,8 @@ import {
   compareTwoProportions,
   findMaxImprovedDefectCount,
 } from '../../engines/sample-planning.js?v=402';
-import { computeAF, designTest } from '../../engines/acceleration.js';
-import { parseQuickLifeInput } from '../../core/parser.js?v=402';
+import { computeAF, designTest } from '../../engines/acceleration.js?v=404';
+import { parseQuickLifeInput } from '../../core/parser.js?v=404';
 import {
   escHtml,
   fmtInt,

@@ -3398,11 +3398,16 @@ body[data-theme="black"] .htDropdownMenu table tbody tr td.current {
     --bg-primary: #ffffff !important;
     --bg-secondary: #ffffff !important;
     --bg-tertiary: #f8fafc !important;
+    --bg-glass: #ffffff !important;
     --text-primary: #0f172a !important;
     --text-secondary: #334155 !important;
     --text-muted: #475569 !important;
     --border-color: #cbd5e1 !important;
     --accent-color: #1e3a8a !important;
+    --danger: #dc2626 !important;
+    --success: #16a34a !important;
+    --warning: #d97706 !important;
+    --purple: #7c3aed !important;
     background: #ffffff !important;
     color: #0f172a !important;
   }

@@ -19,7 +19,7 @@ import {
   generateBxTradeoff,
   AQLStandards,
 } from '../../engines/sample-planning.js?v=402';
-import { explainSamplePlan } from '../../insights/explainer.js?v=402';
+import { explainSamplePlan } from '../../insights/explainer.js?v=404';
 import {
   escHtml,
   fmtInt,
@@ -37,7 +37,7 @@ import {
   scrollToResultOnMobile,
   bindStaleResultGuard,
 } from '../components.js?v=402';
-import { Charts } from '../charts.js?v=402';
+import { Charts } from '../charts.js?v=404';
 
 const localState = {
   subTab: 'success_run',
@@ -171,9 +171,35 @@ export function restoreSessionSnapshot(snap) {
     if (Number.isFinite(T1) && T1 > 0) localState.ab.T1 = T1;
     if (Number.isFinite(T2) && T2 > 0) localState.ab.T2 = T2;
   }
-  if (snap.aql) {
-    Object.assign(localState.aql, snap.aql);
-    if (!localState.aql.standard) localState.aql.standard = 'iso1999';
+  if (snap.aql && typeof snap.aql === 'object' && !Array.isArray(snap.aql)) {
+    const a = snap.aql;
+    const lotN = Number(a.lot);
+    if (Number.isInteger(lotN) && lotN >= 2) localState.aql.lot = lotN;
+    if (['I', 'II', 'III', 'S-1', 'S-2', 'S-3', 'S-4'].includes(a.level)) localState.aql.level = a.level;
+    if (['Normal', 'Tightened', 'Reduced'].includes(a.type)) localState.aql.type = a.type;
+    if (['iso1999', 'z14'].includes(a.standard)) localState.aql.standard = a.standard;
+    if (['single', 'multi'].includes(a.mode)) localState.aql.mode = a.mode;
+    if (['separate', 'unified'].includes(a.multiEvalMode)) localState.aql.multiEvalMode = a.multiEvalMode;
+    const aqlVal = Number(a.val);
+    if (Number.isFinite(aqlVal) && aqlVal > 0) localState.aql.val = aqlVal;
+    if (typeof a.aoqOpen === 'boolean') localState.aql.aoqOpen = a.aoqOpen;
+    if (Array.isArray(a.defects) && a.defects.length > 0) {
+      const defaults = [
+        { enabled: true, name: '치명 결점 (Critical)', aql: 0.1 },
+        { enabled: true, name: '중 결점 (Major)', aql: 0.65 },
+        { enabled: true, name: '경 결점 (Minor)', aql: 2.5 },
+      ];
+      localState.aql.defects = defaults.map((def, idx) => {
+        const d = a.defects[idx];
+        if (!d || typeof d !== 'object') return def;
+        const da = Number(d.aql);
+        return {
+          enabled: typeof d.enabled === 'boolean' ? d.enabled : def.enabled,
+          name: typeof d.name === 'string' && d.name.trim() ? d.name.trim() : def.name,
+          aql: Number.isFinite(da) && da > 0 ? da : def.aql,
+        };
+      });
+    }
   }
 }
 
@@ -474,6 +500,7 @@ function renderSuccessRun(body, ctx) {
           if (paneId === 'detail') renderKaTeX(resEl);
         });
         Charts.drawOCCurve('sr-oc-chart', ocData, n, c, res.maxDefectPct, 1 - C / 100);
+        body.__reaClearStale?.();
         return;
       }
 
@@ -736,7 +763,7 @@ function renderWeibullBx(body, ctx) {
       const steps =
         formulaStep('1. 목표 특성수명(η) 역산', `\\eta = \\frac{${inputs.targetBxLife}}{(-\\ln(1-${(inputs.bxPercent / 100).toFixed(4)}))^{1/${inputs.beta}}} = ${res.eta.toFixed(1)}`) +
         formulaStep('2. 시험 종료 시점 고장 확률', `p_{test} = 1 - \\exp\\!\\left(-\\left(\\frac{${inputs.testTime}}{${res.eta.toFixed(1)}}\\right)^{${inputs.beta}}\\right) = ${res.pTest.toFixed(6)}`) +
-        formulaStep('3. 필요 시료수 (Type-I vs Type-II)', `n_{\\text{Binomial}} = ${res.nExactBinomial},\\quad n_{\\chi^2} = \\left\\lceil \\frac{${res.chi2Val.toFixed(4)}}{2(${inputs.testTime}/${res.eta.toFixed(1)})^{${inputs.beta}}} \\right\\rceil = ${res.nChi2Approx}`);
+        formulaStep('3. 필요 시료수 (Type-I vs Type-II)', `n_{\\text{Binomial}} = ${res.nExactBinomial > 0 ? res.nExactBinomial : '> 100{,}000\\,(\\text{초과})'},\\quad n_{\\chi^2} = \\left\\lceil \\frac{${res.chi2Val.toFixed(4)}}{2(${inputs.testTime}/${res.eta.toFixed(1)})^{${inputs.beta}}} \\right\\rceil = ${res.nChi2Approx}`);
 
       const resEl = body.querySelector('#wbx-result');
       resEl.innerHTML = `
@@ -862,7 +889,7 @@ function renderLTFR(body, ctx) {
           ? `<div class="info-box" style="margin-bottom:0.75rem">1${escHtml(unit)} = ${hoursPerUnit}h 기준으로 자동 환산되었습니다 (1대당 ${fmtInt(time)}${escHtml(unit)} = ${fmtInt(testTimeForCalc)}h).</div>`
           : '');
       const steps =
-        formulaStep(`총 누적 시험${useRawUnit ? unit : '시간'} 공식`, `T_{\\text{total}} = \\frac{\\chi^2(${(inputs.confidence * 100).toFixed(0)}\\%,\\,${res.df})}{2\\lambda} = \\frac{${res.chi2Val.toFixed(4)}}{2 \\times ${res.lambda.toExponential(3)}} = ${Math.round(res.totalTime).toLocaleString()} \\text{ ${dispUnitShort}}`) +
+        formulaStep(`총 누적 시험${useRawUnit ? unit : '시간'} 공식`, `T_{\\text{total}} = \\frac{\\chi^2(${Number((inputs.confidence * 100).toFixed(2))}\\%,\\,${res.df})}{2\\lambda} = \\frac{${res.chi2Val.toFixed(4)}}{2 \\times ${res.lambda.toExponential(3)}} = ${Math.round(res.totalTime).toLocaleString()} \\text{ ${dispUnitShort}}`) +
         formulaStep('필요 시료수', `n = \\left\\lceil \\frac{T_{\\text{total}}}{t_{\\text{test}}} \\right\\rceil = \\left\\lceil \\frac{${Math.round(res.totalTime)}}{${inputs.testTime}} \\right\\rceil = ${res.n}`);
 
       const resEl = body.querySelector('#ltfr-result');
@@ -1090,7 +1117,13 @@ function renderAQL(body, ctx) {
               ? `<strong>판정 주의:</strong> 발취는 max(n)=<strong>${fmtInt(multi.maxSampleSize)}개</strong>를 1회 수행하되, 각 결점 등급은 <strong>지정 시료수(n)만큼만 검사</strong>해 개별 Ac/Re를 적용합니다 (원래 Ac/Re를 더 큰 max(n) 전체에 그대로 적용하면 과잉 불합격이 발생합니다).`
               : `<strong>일괄 검사 기준:</strong> 발취한 <strong>${fmtInt(multi.maxSampleSize)}개</strong>(코드 ${escHtml(multi.unifiedLookupCode || multi.maxUsedCode)}) 전체에서 모든 결점 등급을 판정할 수 있도록 각 등급의 Ac/Re를 코드 ${escHtml(multi.unifiedLookupCode || multi.maxUsedCode)} 기준으로 재조회했습니다.`}</div>
           </div>` : '';
-        const multiReport = `[AQL 다중 결점 샘플링 (${stdTitle})] 로트 N=${fmtInt(lotSize)}, 검사수준 ${level}, 엄격도 ${type}, 발취 max(n)=${fmtInt(multi.maxSampleSize)}개 | ${multi.plans.map(p => `${p.name}(AQL ${p.aql}%): n=${fmtInt(p.effectiveN)}, Ac/Re=${p.ac}/${p.re}`).join(' · ')}`;
+        const isUnifiedMulti = evalMode === 'unified' && multi.hasDifferentN;
+        const multiReport = `[AQL 다중 결점 샘플링 (${stdTitle})] 로트 N=${fmtInt(lotSize)}, 검사수준 ${level}, 엄격도 ${type}${isUnifiedMulti ? ' (일괄 검사)' : ''}, 발취 max(n)=${fmtInt(multi.maxSampleSize)}개 | ${multi.plans.map(p => {
+          if (isUnifiedMulti && p.unifiedPlan) {
+            return `${p.name}(AQL ${p.aql}%): n=${fmtInt(p.unifiedPlan.unifiedN)}, Ac/Re=${p.unifiedPlan.unifiedAc}/${p.unifiedPlan.unifiedRe}`;
+          }
+          return `${p.name}(AQL ${p.aql}%): n=${fmtInt(p.effectiveN)}, Ac/Re=${p.ac}/${p.re}`;
+        }).join(' · ')}`;
         outEl.innerHTML = `
           ${renderMetricStrip([
             { label: '기본 코드 문자', value: multi.code, tone: 'accent', sub: `로트 ${multi.range}` },
@@ -1444,7 +1477,6 @@ function renderABTest(body, ctx) {
       if (localState.ab.mode !== 'poisson') {
         const x1 = readOptNum('#ab-x1');
         const n1 = readOptNum('#ab-n1');
-        const x2 = readOptNum('#ab-n2');
         const n2 = readOptNum('#ab-n2');
         if (!Number.isInteger(x1) || !Number.isInteger(n1) || !Number.isInteger(n2) || n1 < 1 || n2 < 1 || x1 < 0 || x1 > n1) {
           hintEl.textContent = '기존(A) 및 개선 표본 수(n₂)를 입력하면 유의 합격선을 미리 보여줍니다.';

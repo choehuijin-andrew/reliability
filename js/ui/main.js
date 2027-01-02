@@ -2,45 +2,45 @@
  * main.js — REA 애플리케이션 진입점 및 탭 라우터
  */
 
-import { Charts } from './charts.js?v=402';
+import { Charts } from './charts.js?v=404';
 import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=402';
-import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=402';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=404';
 import {
   mountPlanningView,
   unmountPlanningView,
   getSessionSnapshot as getPlanningSnap,
   restoreSessionSnapshot as restorePlanningSnap,
-} from './views/planning-view.js?v=402';
+} from './views/planning-view.js?v=404';
 import {
   mountAccelerationView,
   unmountAccelerationView,
   getSessionSnapshot as getAccelerationSnap,
   restoreSessionSnapshot as restoreAccelerationSnap,
-} from './views/acceleration-view.js?v=402';
+} from './views/acceleration-view.js?v=404';
 import {
   mountAnalysisView,
   unmountAnalysisView,
   getSessionSnapshot as getAnalysisSnap,
   restoreSessionSnapshot as restoreAnalysisSnap,
-} from './views/analysis-view.js?v=402';
+} from './views/analysis-view.js?v=404';
 import {
   mountWarrantyView,
   unmountWarrantyView,
   getSessionSnapshot as getWarrantySnap,
   restoreSessionSnapshot as restoreWarrantySnap,
-} from './views/warranty-view.js?v=403';
+} from './views/warranty-view.js?v=404';
 import {
   mountDegradationView,
   unmountDegradationView,
   getSessionSnapshot as getDegradationSnap,
   restoreSessionSnapshot as restoreDegradationSnap,
-} from './views/degradation-view.js?v=403';
+} from './views/degradation-view.js?v=404';
 import {
   mountSystemView,
   unmountSystemView,
   getSessionSnapshot as getSystemSnap,
   restoreSessionSnapshot as restoreSystemSnap,
-} from './views/system-view.js?v=403';
+} from './views/system-view.js?v=404';
 
 const VIEWS = {
   guide: { mount: mountGuideView, unmount: unmountGuideView },

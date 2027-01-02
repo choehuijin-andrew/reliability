@@ -5,8 +5,8 @@
 
 import { analyzeSystemRBD } from '../../engines/system-rbd.js';
 import { analyzeReliabilityGrowth, analyzeGroupedReliabilityGrowth } from '../../engines/reliability-growth.js';
-import { parseTabularText, parseNumericCell } from '../../core/parser.js?v=402';
-import { explainSystemRBD, explainReliabilityGrowth } from '../../insights/explainer.js?v=402';
+import { parseTabularText, parseNumericCell } from '../../core/parser.js?v=404';
+import { explainSystemRBD, explainReliabilityGrowth } from '../../insights/explainer.js?v=404';
 import {
   escHtml,
   fmtNum,
@@ -35,7 +35,7 @@ import {
   scrollToResultOnMobile,
   bindStaleResultGuard,
 } from '../components.js?v=402';
-import { Charts } from '../charts.js?v=402';
+import { Charts } from '../charts.js?v=404';
 
 const RBD_PRESETS = {
   ev_inverter: {
@@ -168,39 +168,53 @@ export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
   const { stages, growthRows, growthGroupedRows, ...rest } = snap;
   Object.assign(localState, rest);
+  const isStrictNum = (v) => v !== null && v !== '' && v !== undefined && typeof v !== 'boolean' && Number.isFinite(Number(v));
   if (!SUB_TABS.some(t => t.id === localState.subTab)) localState.subTab = 'rbd';
+  if (!RBD_PRESETS[localState.presetKey]) localState.presetKey = 'ev_inverter';
+  if (!GROWTH_PRESETS[localState.growthPreset]) localState.growthPreset = 'dvt_growth';
+  if (!['curves', 'importance', 'alloc', 'formula'].includes(localState.rbdPane)) localState.rbdPane = 'curves';
+  if (!['duane', 'cum', 'table', 'formula'].includes(localState.growthPane)) localState.growthPane = 'duane';
   if (!['arinc', 'equal', 'weighted'].includes(localState.allocationMethod)) localState.allocationMethod = 'arinc';
   if (!['exact', 'grouped'].includes(localState.growthMode)) localState.growthMode = 'exact';
   if (!['time_terminated', 'failure_terminated'].includes(localState.growthTermType)) localState.growthTermType = 'time_terminated';
-  const mt = Number(localState.missionTime);
+  const mt = isStrictNum(localState.missionTime) ? Number(localState.missionTime) : NaN;
   localState.missionTime = Number.isFinite(mt) && mt > 0 ? mt : 10000;
-  const tr = Number(localState.targetSysR);
+  const tr = isStrictNum(localState.targetSysR) ? Number(localState.targetSysR) : NaN;
   localState.targetSysR = Number.isFinite(tr) && tr > 0 && tr < 100 ? tr : 90;
-  const gc = Number(localState.growthConf);
+  const gc = isStrictNum(localState.growthConf) ? Number(localState.growthConf) : NaN;
   localState.growthConf = Number.isFinite(gc) && gc >= 50 && gc <= 99.9 ? gc : 90;
-  const gt = Number(localState.growthTotalTime);
+  const gt = isStrictNum(localState.growthTotalTime) ? Number(localState.growthTotalTime) : NaN;
   localState.growthTotalTime = Number.isFinite(gt) && gt > 0 ? gt : 5000;
-  const nid = Number(localState.nextId);
+  const nid = isStrictNum(localState.nextId) ? Number(localState.nextId) : NaN;
   localState.nextId = Number.isInteger(nid) && nid >= 1 ? nid : 10;
   if (Array.isArray(stages) && stages.length > 0) {
     const cleanStages = stages
       .filter(s => s && typeof s === 'object')
-      .map((s, idx) => ({
-        ...s,
-        id: s.id !== undefined && s.id !== null && String(s.id).trim() !== '' ? s.id : `s${idx + 1}`,
-        name: String(s.name || `블록 ${idx + 1}`),
-        config: ['series', 'parallel', 'k_of_n'].includes(s.config) ? s.config : 'series',
-        distribution: ['weibull', 'exponential', 'lognormal'].includes(s.distribution) ? s.distribution : 'weibull',
-        n: Number.isInteger(Number(s.n)) && Number(s.n) >= 1 ? Number(s.n) : 1,
-        k: Number.isInteger(Number(s.k)) && Number(s.k) >= 1 ? Number(s.k) : 1,
-        eta: Number.isFinite(Number(s.eta)) && Number(s.eta) > 0 ? Number(s.eta) : 100000,
-        beta: Number.isFinite(Number(s.beta)) && Number(s.beta) > 0 ? Number(s.beta) : 1.5,
-        mttf: Number.isFinite(Number(s.mttf)) && Number(s.mttf) > 0 ? Number(s.mttf) : 100000,
-        mu: Number.isFinite(Number(s.mu)) ? Number(s.mu) : 11,
-        sigma: Number.isFinite(Number(s.sigma)) && Number(s.sigma) > 0 ? Number(s.sigma) : 0.6,
-        weight: Number.isFinite(Number(s.weight)) && Number(s.weight) > 0 ? Number(s.weight) : 1,
-        ccfBeta: Number.isFinite(Number(s.ccfBeta)) ? Math.max(0, Math.min(0.5, Number(s.ccfBeta))) : 0,
-      }));
+      .map((s, idx) => {
+        const config = ['series', 'parallel', 'k_of_n'].includes(s.config) ? s.config : 'series';
+        const n = config === 'series'
+          ? 1
+          : (isStrictNum(s.n) ? Math.max(2, Math.min(20, Math.round(Number(s.n)))) : (config === 'k_of_n' ? 3 : 2));
+        const k = config === 'k_of_n'
+          ? (isStrictNum(s.k) ? Math.max(1, Math.min(n, Math.round(Number(s.k)))) : Math.min(n, 2))
+          : 1;
+        return {
+          ...s,
+          id: s.id !== undefined && s.id !== null && String(s.id).trim() !== '' ? String(s.id).trim() : `s${idx + 1}`,
+          name: String(s.name || `블록 ${idx + 1}`),
+          config,
+          distribution: ['weibull', 'exponential', 'lognormal'].includes(s.distribution) ? s.distribution : 'weibull',
+          n,
+          k,
+          eta: isStrictNum(s.eta) && Number(s.eta) > 0 ? Number(s.eta) : 100000,
+          beta: isStrictNum(s.beta) && Number(s.beta) > 0 ? Number(s.beta) : 1.5,
+          mttf: isStrictNum(s.mttf) && Number(s.mttf) > 0 ? Number(s.mttf) : 100000,
+          mu: isStrictNum(s.mu) ? Number(s.mu) : 11,
+          sigma: isStrictNum(s.sigma) && Number(s.sigma) > 0 ? Number(s.sigma) : 0.6,
+          weight: isStrictNum(s.weight) && Number(s.weight) > 0 ? Number(s.weight) : 1,
+          ccfBeta: isStrictNum(s.ccfBeta) ? Math.max(0, Math.min(0.5, Number(s.ccfBeta))) : 0,
+        };
+      });
     if (cleanStages.length > 0) localState.stages = cleanStages;
   }
   if (Array.isArray(growthRows) && growthRows.length > 0) {
@@ -443,9 +457,11 @@ function renderGrowthTab(body, shellContainer, ctx) {
       const rgConfEl = body.querySelector('#rg-conf');
       const confVal = parseFloat(rgConfEl.value);
       localState.growthConf = Number.isFinite(confVal) ? Math.min(99.9, Math.max(50, confVal)) : 90;
-      if (Number.isFinite(confVal) && confVal !== localState.growthConf) {
+      if (!Number.isFinite(confVal) || confVal !== localState.growthConf) {
         rgConfEl.value = String(localState.growthConf);
-        showToast(`신뢰수준은 50% ~ 99.9% 범위로 보정되었습니다 (${localState.growthConf}%).`);
+        showToast(!Number.isFinite(confVal)
+          ? `신뢰수준 입력이 비어 있어 기본값(${localState.growthConf}%)으로 복구되었습니다.`
+          : `신뢰수준은 50% ~ 99.9% 범위로 보정되었습니다 (${localState.growthConf}%).`);
       }
 
       let res;
@@ -1028,12 +1044,12 @@ function renderRbdTab(body, shellContainer, ctx) {
     const dist = st.distribution || 'weibull';
     const isDup = st.config !== 'series';
     const paramInputs = dist === 'exponential'
-      ? `<label>MTTF (${escHtml(unitShort)})<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="mttf" value="${st.mttf ?? 100000}" min="0.01" step="any"></label>`
+      ? `<label>MTTF (${escHtml(unitShort)})<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="mttf" value="${Number.isNaN(st.mttf) ? '' : (st.mttf ?? 100000)}" min="0.01" step="any"></label>`
       : dist === 'lognormal'
-      ? `<label>μ (ln수명)<input type="number" data-allow-negative="1" class="js-rbd-f" data-idx="${idx}" data-field="mu" value="${st.mu ?? 10.5}" step="any"></label>
-         <label>σ<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="sigma" value="${st.sigma ?? 0.5}" min="0.01" step="any"></label>`
-      : `<label>η (${escHtml(unitShort)})<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="eta" value="${st.eta ?? 50000}" min="0.01" step="any"></label>
-         <label>β<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="beta" value="${st.beta ?? 2.0}" min="0.05" step="any"></label>`;
+      ? `<label>μ (ln수명)<input type="number" data-allow-negative="1" class="js-rbd-f" data-idx="${idx}" data-field="mu" value="${Number.isNaN(st.mu) ? '' : (st.mu ?? 10.5)}" step="any"></label>
+         <label>σ<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="sigma" value="${Number.isNaN(st.sigma) ? '' : (st.sigma ?? 0.5)}" min="0.01" step="any"></label>`
+      : `<label>η (${escHtml(unitShort)})<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="eta" value="${Number.isNaN(st.eta) ? '' : (st.eta ?? 50000)}" min="0.01" step="any"></label>
+         <label>β<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="beta" value="${Number.isNaN(st.beta) ? '' : (st.beta ?? 2.0)}" min="0.05" step="any"></label>`;
 
     return `<div class="rbd-block-card${idx === bnIdx ? ' is-bottleneck' : ''}" data-bidx="${idx}">
       <div class="rbd-block-head">
@@ -1058,10 +1074,10 @@ function renderRbdTab(body, shellContainer, ctx) {
           </select>
         </label>
         ${paramInputs}
-        ${isDup ? `<label>총 수량 (n)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="n" value="${st.n ?? 2}" min="2" max="20" step="1"></label>` : ''}
-        ${st.config === 'k_of_n' ? `<label>필요 수량 (k)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="k" value="${st.k ?? 2}" min="1" max="${st.n ?? 3}" step="1"></label>` : ''}
+        ${isDup ? `<label>총 수량 (n)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="n" value="${Number.isNaN(st.n) ? '' : (st.n ?? 2)}" min="2" max="20" step="1"></label>` : ''}
+        ${st.config === 'k_of_n' ? `<label>필요 수량 (k)<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="k" value="${Number.isNaN(st.k) ? '' : (st.k ?? 2)}" min="1" max="${st.n ?? 3}" step="1"></label>` : ''}
         ${isDup ? `<label><span>CCF β<sub>ccf</sub> (%)</span><input type="number" inputmode="decimal" class="js-rbd-f" data-idx="${idx}" data-field="ccfBetaPct" value="${Math.round((st.ccfBeta || 0) * 1000) / 10}" min="0" max="50" step="0.1" title="공통원인고장(IEC 61508-6 β-factor, 0~50% · Weibull 형상모수 β와 별개)"></label>` : ''}
-        ${localState.allocationMethod === 'weighted' ? `<label>배분 가중치<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="weight" value="${st.weight ?? 1}" min="0.01" step="any"></label>` : ''}
+        ${localState.allocationMethod === 'weighted' ? `<label>배분 가중치<input type="number" class="js-rbd-f" data-idx="${idx}" data-field="weight" value="${Number.isNaN(st.weight) ? '' : (st.weight ?? 1)}" min="0.01" step="any"></label>` : ''}
       </div>
     </div>`;
   };
@@ -1157,11 +1173,6 @@ function renderRbdTab(body, shellContainer, ctx) {
         } else {
           const rawStr = String(el.value ?? '').trim();
           const fv = rawStr === '' ? NaN : parseFloat(rawStr);
-          if (!Number.isFinite(fv)) {
-            const errBox = body.querySelector('#rbd-err');
-            renderInlineError(errBox, `${localState.stages[i].name} 블록의 '${f}' 값에 유효한 숫자를 입력하세요.`);
-            return;
-          }
           localState.stages[i][f] = fv;
         }
         run();
@@ -1226,6 +1237,18 @@ function renderRbdTab(body, shellContainer, ctx) {
     const resEl = body.querySelector('#rbd-result');
     clearInlineError(errEl);
     try {
+      const numFieldLabels = { eta: 'η', beta: 'β', mttf: 'MTTF', mu: 'μ', sigma: 'σ', n: 'n', k: 'k', weight: '배분 가중치' };
+      blocksWrap.querySelectorAll('.js-rbd-f').forEach(el => {
+        const f = el.dataset.field;
+        if (!(f in numFieldLabels)) return;
+        const i = parseInt(el.dataset.idx, 10);
+        const rawStr = String(el.value ?? '').trim();
+        const fv = rawStr === '' ? NaN : parseFloat(rawStr);
+        if (!Number.isFinite(fv)) {
+          throw new Error(`${localState.stages[i]?.name || `블록 ${i + 1}`} 블록의 '${numFieldLabels[f]}' 값에 유효한 숫자를 입력하세요.`);
+        }
+        localState.stages[i][f] = fv;
+      });
       localState.missionTime = parseFloat(body.querySelector('#rbd-tm').value);
       localState.targetSysR = parseFloat(body.querySelector('#rbd-tr').value);
       localState.allocationMethod = body.querySelector('#rbd-alloc').value;

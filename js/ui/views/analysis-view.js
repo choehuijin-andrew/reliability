@@ -20,8 +20,8 @@ import {
   predictSurvivingFailures,
   optimizeBurnIn,
 } from '../../engines/life-analysis.js';
-import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js?v=402';
-import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks, explainBurnIn } from '../../insights/explainer.js?v=402';
+import { parseTabularText, parseNumericCell, normalizeEventCode, convertDateRowsToLife } from '../../core/parser.js?v=404';
+import { explainLifeAnalysis, explainGroupComparison, explainCompetingRisks, explainBurnIn } from '../../insights/explainer.js?v=404';
 import {
   escHtml,
   fmtNum,
@@ -53,7 +53,7 @@ import {
   scrollToResultOnMobile,
   bindStaleResultGuard,
 } from '../components.js?v=402';
-import { Charts } from '../charts.js?v=402';
+import { Charts } from '../charts.js?v=404';
 
 let _hot = null;
 let _hotBufferKey = null;
@@ -687,6 +687,7 @@ function bindContextBar(body, idPrefix, onUpdate, { activeGroupName = null } = {
     });
   });
   body.querySelector('.js-ctx-reanalyze')?.addEventListener('click', () => {
+    const prevFitted = localState.lastFittedRows;
     try {
       localState.lastFittedRows = localState.rawRows.map(r => r.slice());
       localState.isDirty = false;
@@ -694,6 +695,7 @@ function bindContextBar(body, idPrefix, onUpdate, { activeGroupName = null } = {
       showToast('수정된 입력 데이터로 재분석을 완료했습니다.');
       onUpdate();
     } catch (err) {
+      localState.lastFittedRows = prevFitted;
       localState.isDirty = true;
       showToast(`재분석 오류: ${err.message}`);
     }
@@ -2641,7 +2643,7 @@ function renderChartsTab(body, ctx) {
         Charts.drawProbabilityPlot(`ana-prob-${it.dist}`, it.probPlot, DIST_LABELS[it.dist] || it.dist, unit, {
           showCI: false,
           confidence: r.confidence,
-          accentColor: it.selected ? (singleGroupColor || '#1e3a8a') : undefined,
+          accentColor: it.selected ? (singleGroupColor || Charts.getAccentColor()) : undefined,
           targetB10,
         });
       }

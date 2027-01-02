@@ -203,7 +203,7 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
     const cumUnit = `대·${unitShort === 'h' ? '시간' : unitShort}`;
     const unitMap = { pct1kh: '%/1,000h', pct1h: '%/h', FIT: 'FIT', perHour: `/${unitShort}` };
     title = 'LTFR 고장률 보증 시료수';
-    headline = `목표 고장률 ${targetFR} ${unitMap[frUnit] || frUnit} 이하(MTBF ≥ ${fmtVal(mtbf, 0)}${unitShort})를 신뢰수준 ${Math.round(confidence * 100)}%로 입증하려면 총 누적 시험시간 ${fmtVal(totalTime, 0)} ${cumUnit}, 시료 최소 ${n.toLocaleString('ko-KR')}개가 필요합니다.`;
+    headline = `목표 고장률 ${targetFR} ${unitMap[frUnit] || frUnit} 이하(MTBF ≥ ${fmtVal(mtbf, 0)}${unitShort})를 신뢰수준 ${Number((confidence * 100).toFixed(2))}%로 입증하려면 총 누적 시험시간 ${fmtVal(totalTime, 0)} ${cumUnit}, 시료 최소 ${n.toLocaleString('ko-KR')}개가 필요합니다.`;
     implications.push(
       `고장률이 일정하다는 전제 하에 시료수(n)와 시험시간(t)을 곱한 누적 시간(n × t ≥ ${fmtVal(totalTime, 0)}${unitShort})만 채우면 되므로 일정에 맞게 유연하게 조정할 수 있습니다.`
     );
@@ -284,7 +284,7 @@ export function explainAccelerationDesign(model, params, af, designRes, refCheck
   const risks = [];
   const implications = [];
   const bx = params.bxPercent ?? 10;
-  const C = Math.round((params.confidence ?? 0.9) * 100);
+  const C = Number(((params.confidence ?? 0.9) * 100).toFixed(2));
   const c = designRes.allowedFailures ?? 0;
 
   let headline = '';
@@ -456,7 +456,7 @@ export function explainALT(result, unit = '시간') {
     : 'Lognormal 2P';
 
   const headline = b10
-    ? `${distLabel} 동시 MLE 결과, 사용 조건의 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}(${Math.round(result.confidence * 100)}% CI: ${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}${unit})로 추정됩니다.`
+    ? `${distLabel} 동시 MLE 결과, 사용 조건의 B10 수명은 약 ${fmtVal(b10.estimate, 0)}${unit}(${Number((result.confidence * 100).toFixed(2))}% CI: ${fmtVal(b10.lower, 0)} ~ ${fmtVal(b10.upper, 0)}${unit})로 추정됩니다.`
     : `${distLabel} 동시 MLE 추정이 완료되었습니다. 사용 조건을 입력하면 현장 수명(B10) 예측을 확인할 수 있습니다.`;
 
   for (const sp of result.stressParameters) {
@@ -521,7 +521,7 @@ export function explainALT(result, unit = '시간') {
       risks.push({
         level: 'warning',
         title: '비유의 스트레스 인자 감지 (과적합 주의)',
-        detail: `${names} 인자는 신뢰수준 ${Math.round((result.confidence ?? 0.95) * 100)}%에서 통계적으로 유의하지 않습니다. 해당 인자를 제거한 단순 모델과 비교하세요.`,
+        detail: `${names} 인자는 신뢰수준 ${Number(((result.confidence ?? 0.95) * 100).toFixed(2))}%에서 통계적으로 유의하지 않습니다. 해당 인자를 제거한 단순 모델과 비교하세요.`,
       });
     }
     if (sig.parallelism?.available) {

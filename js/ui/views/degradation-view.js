@@ -9,8 +9,8 @@ import {
   compareDestructiveModels,
   predictDegradationPath,
 } from '../../engines/degradation.js';
-import { parseTabularText, parseNumericCell } from '../../core/parser.js?v=402';
-import { explainDegradation, explainADT, explainDestructiveDegradation } from '../../insights/explainer.js?v=402';
+import { parseTabularText, parseNumericCell } from '../../core/parser.js?v=404';
+import { explainDegradation, explainADT, explainDestructiveDegradation } from '../../insights/explainer.js?v=404';
 import {
   escHtml,
   fmtNum,
@@ -39,7 +39,7 @@ import {
   scrollToResultOnMobile,
   bindStaleResultGuard,
 } from '../components.js?v=402';
-import { Charts } from '../charts.js?v=402';
+import { Charts } from '../charts.js?v=404';
 
 let _hot = null;
 let _hotTab = null;
@@ -433,9 +433,11 @@ export function restoreSessionSnapshot(snap) {
   localState.confidence = clampConf(localState.confidence, 95);
   localState.adtConfidence = clampConf(localState.adtConfidence, 95);
   localState.destConfidence = clampConf(localState.destConfidence, 95);
-  if (!Number.isFinite(Number(localState.threshold))) localState.threshold = GENERAL_SAMPLES[localState.sampleKey].threshold;
-  if (!Number.isFinite(Number(localState.adtThreshold))) localState.adtThreshold = ADT_PRESETS[localState.adtPreset].threshold;
-  if (!Number.isFinite(Number(localState.destThreshold))) localState.destThreshold = DEST_PRESETS[localState.destPreset].threshold;
+  const isStrictNum = (v) => v !== null && v !== '' && v !== undefined && typeof v !== 'boolean' && Number.isFinite(Number(v));
+  localState.threshold = isStrictNum(localState.threshold) ? Number(localState.threshold) : GENERAL_SAMPLES[localState.sampleKey].threshold;
+  localState.adtThreshold = isStrictNum(localState.adtThreshold) ? Number(localState.adtThreshold) : ADT_PRESETS[localState.adtPreset].threshold;
+  localState.destThreshold = isStrictNum(localState.destThreshold) ? Number(localState.destThreshold) : DEST_PRESETS[localState.destPreset].threshold;
+  if (!['charts', 'params', 'formula'].includes(localState.destPane)) localState.destPane = 'charts';
   if (destRowsByMode && typeof destRowsByMode === 'object' && !Array.isArray(destRowsByMode)) {
     const cleanMap = {};
     for (const [k, v] of Object.entries(destRowsByMode)) {

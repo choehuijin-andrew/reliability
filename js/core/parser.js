@@ -99,7 +99,7 @@ export function parseRawTabularLines(text) {
     const scoreDelim = (delim) => {
       const counts = sampleLines.map(l => {
         const line = delim === ','
-          ? l.replace(/(?<=\d),(?=\d{3}(?!\d))/g, '') // 따옴표 밖 천단위 콤마만 무시해 평가
+          ? (!/[\s;]/.test(l) ? l : l.replace(/(?<=(?:^|[\s;])\d{1,3}),(?=\d{3}(?:,\d{3})*(?:\.\d+)?(?:[\s;]|$))/g, '')) // 공백/세미콜론 공존 시에만 천단위 콤마 무시
           : (delim === ' ' ? l.trim() : l);
         return splitDelimitedLine(line, delim).length;
       });
@@ -476,17 +476,29 @@ export function parseQuickLifeInput(text) {
   const raw = String(text ?? '').trim();
   if (!raw) return { rows, nFailures, nCensored, invalidTokens };
 
-  const isPlainCsvInts = /^(\d+,)+\d+$/.test(raw);
-  const preparedLines = raw.split(/[\r\n;]+/).map(line => {
-    const t = line.trim();
-    if (!t) return '';
-    if (isPlainCsvInts) return t;
-    // 쉼표+공백(", ")은 레코드 구분자, 공백 없이 붙은 천 단위 콤마("1,200")는 숫자 내부 구분자로 보존
-    const bySep = t.replace(/,\s+/g, '\n');
-    return bySep.replace(/(?<=\b\d{1,3}),(?=\d{3}(?:,\d{3})*(?:\.\d+)?(?:[^\d,]|$))/g, '');
-  }).filter(Boolean).join('\n');
-
-  const chunks = preparedLines.split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+  const rawLines = raw.split(/[\r\n;]+/).map(l => l.trim()).filter(Boolean);
+  const singleThousandsLineRe = /^[+-]?\d{1,3},\d{3}(?:\.\d+)?(?:(?:[a-zA-Z가-힣%/]+)?[+*]|[csfCSF])?$/;
+  const allSingleThousandsLines = rawLines.length >= 2 && rawLines.every(l => singleThousandsLineRe.test(l));
+  const stripThousandsInChunk = (s) => s.replace(/(?<![.\d])(\d{1,3}),(?=\d{3}(?:,\d{3})*(?:\.\d+)?(?:[^\d.,]|$))/g, '$1');
+  const chunks = [];
+  for (const line of rawLines) {
+    if (allSingleThousandsLines) {
+      chunks.push(stripThousandsInChunk(line));
+    } else if (/,\s+/.test(line)) {
+      for (const part of line.split(/,\s+/)) {
+        const t = stripThousandsInChunk(part.trim());
+        if (t) chunks.push(t);
+      }
+    } else if (/\s/.test(line)) {
+      const t = stripThousandsInChunk(line);
+      if (t) chunks.push(t);
+    } else {
+      for (const part of line.split(',')) {
+        const t = part.trim();
+        if (t) chunks.push(t);
+      }
+    }
+  }
   for (const chunk of chunks) {
     const tokens = chunk.split(/\s+/).filter(Boolean);
     for (let i = 0; i < tokens.length; i++) {
@@ -501,9 +513,9 @@ export function parseQuickLifeInput(text) {
         }
         continue;
       }
-      const suffixMatch = tok.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([csfCSF])$/);
+      const suffixMatch = tok.match(/^([+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)([csfCSF])$/);
       if (suffixMatch) {
-        const t = Number(suffixMatch[1]);
+        const t = Number(suffixMatch[1].replace(/,/g, ''));
         const suf = suffixMatch[2].toLowerCase();
         if (Number.isFinite(t) && t > 0) {
           const ev = suf === 'f' ? 'F' : 'C';

@@ -86,6 +86,39 @@ function buildNarrowLogTicks(minVal, maxVal) {
 
 const WHITE_SERIES = ['#1e3a8a', '#15803d', '#dc2626', '#d97706', '#7c3aed', '#0284c7', '#be185d', '#0f766e'];
 const BLACK_SERIES = ['#60a5fa', '#34d399', '#f87171', '#fbbf24', '#c084fc', '#2dd4bf', '#f472b6', '#fb923c'];
+const WHITE_EXTRAS = ['#16a34a', '#d97706', '#7c3aed', '#64748b', '#4338ca', '#ef4444', '#0f766e'];
+const BLACK_EXTRAS = ['#34d399', '#fbbf24', '#a78bfa', '#8b949e', '#818cf8', '#f87171', '#38bdf8'];
+
+function normalizeColorForTheme(val, toBlack) {
+  if (typeof val !== 'string') return val;
+  const prevPalette = toBlack ? WHITE_SERIES : BLACK_SERIES;
+  const nextPalette = toBlack ? BLACK_SERIES : WHITE_SERIES;
+  const prevExtras = toBlack ? WHITE_EXTRAS : BLACK_EXTRAS;
+  const nextExtras = toBlack ? BLACK_EXTRAS : WHITE_EXTRAS;
+  const prevAccent = toBlack ? '#1e3a8a' : '#60a5fa';
+  const nextAccent = toBlack ? '#60a5fa' : '#1e3a8a';
+  const prevAccentBg = toBlack ? 'rgba(30,58,138,0.12)' : 'rgba(96,165,250,0.16)';
+  const nextAccentBg = toBlack ? 'rgba(96,165,250,0.16)' : 'rgba(30,58,138,0.12)';
+  const lower = val.toLowerCase();
+  const idx = prevPalette.indexOf(lower);
+  if (idx !== -1) return nextPalette[idx];
+  if (lower === prevAccent) return nextAccent;
+  if (lower === prevAccentBg.toLowerCase()) return nextAccentBg;
+  if (lower === (toBlack ? '#1e293b' : '#e2e8f0')) return toBlack ? '#e2e8f0' : '#1e293b';
+  const exIdx = prevExtras.indexOf(lower);
+  if (exIdx !== -1) return nextExtras[exIdx];
+  // 8자리 hex+alpha (#rrggbbaa) 앞 6자리 스왑 지원
+  if (/^#[0-9a-f]{8}$/.test(lower)) {
+    const base6 = lower.slice(0, 7);
+    const alpha2 = lower.slice(7);
+    const ai = prevPalette.indexOf(base6);
+    if (ai !== -1) return `${nextPalette[ai]}${alpha2}`;
+    if (base6 === prevAccent) return `${nextAccent}${alpha2}`;
+    const aei = prevExtras.indexOf(base6);
+    if (aei !== -1) return `${nextExtras[aei]}${alpha2}`;
+  }
+  return val;
+}
 
 function seriesPalette() {
   const isBlack = document.body.getAttribute('data-theme') === 'black';
@@ -383,38 +416,7 @@ export const Charts = {
 
   applyTheme() {
     const p = themePalette();
-    const whiteSeries = WHITE_SERIES;
-    const blackSeries = BLACK_SERIES;
-    const whiteExtras = ['#16a34a', '#d97706', '#7c3aed', '#64748b', '#4338ca', '#ef4444'];
-    const blackExtras = ['#34d399', '#fbbf24', '#a78bfa', '#8b949e', '#818cf8', '#f87171'];
-    const prevPalette = p.isBlack ? whiteSeries : blackSeries;
-    const nextPalette = p.isBlack ? blackSeries : whiteSeries;
-    const prevExtras = p.isBlack ? whiteExtras : blackExtras;
-    const nextExtras = p.isBlack ? blackExtras : whiteExtras;
-    const prevAccent = p.isBlack ? '#1e3a8a' : '#60a5fa';
-    const prevAccentBg = p.isBlack ? 'rgba(30,58,138,0.12)' : 'rgba(96,165,250,0.16)';
-    const swapColor = (val) => {
-      if (typeof val !== 'string') return val;
-      const lower = val.toLowerCase();
-      const idx = prevPalette.indexOf(lower);
-      if (idx !== -1) return nextPalette[idx];
-      if (lower === prevAccent) return p.accent;
-      if (lower === prevAccentBg.toLowerCase()) return p.accentBg;
-      if (lower === (p.isBlack ? '#1e293b' : '#e2e8f0')) return p.isBlack ? '#e2e8f0' : '#1e293b';
-      const exIdx = prevExtras.indexOf(lower);
-      if (exIdx !== -1) return nextExtras[exIdx];
-      // 8자리 hex+alpha (#rrggbbaa) 앞 6자리 스왑 지원
-      if (/^#[0-9a-f]{8}$/.test(lower)) {
-        const base6 = lower.slice(0, 7);
-        const alpha2 = lower.slice(7);
-        const ai = prevPalette.indexOf(base6);
-        if (ai !== -1) return `${nextPalette[ai]}${alpha2}`;
-        if (base6 === prevAccent) return `${p.accent}${alpha2}`;
-        const aei = prevExtras.indexOf(base6);
-        if (aei !== -1) return `${nextExtras[aei]}${alpha2}`;
-      }
-      return val;
-    };
+    const swapColor = (val) => normalizeColorForTheme(val, p.isBlack);
 
     for (const chart of _charts.values()) {
       try {
@@ -706,6 +708,7 @@ export const Charts = {
 
   drawLifeCurve(canvasId, { x, y, lower = null, upper = null, label, color, unit = '시간', yAsPercent = false, yTitle = '', empiricalPoints = null, kmStep = null, verticalMarker = null, yMaxAuto = false, clipTailByCdf = false, cdf = null, showB10Line = false, targetB10 = null, xMin = null, clipUpperToMainFactor = null }) {
     const p = themePalette();
+    color = p.isBlack ? normalizeColorForTheme(color, true) : color;
     const scaleY = yAsPercent ? 100 : 1;
     const xMaxCap = clipTailByCdf && Array.isArray(cdf) ? computeTailMaxX([{ x, cdf }]) : null;
     const pts = (arr) => x
@@ -924,8 +927,9 @@ export const Charts = {
   drawProbabilityPlot(canvasId, probPlot, distName, unit = '시간', { plotData = null, showCI = false, confidence = 0.95, accentColor = null, groupName = null, targetB10 = null } = {}) {
     if (!probPlot) return;
     const p = themePalette();
-    const lineColor = accentColor || p.accent;
-    const ptColor = accentColor || p.red;
+    const normAccent = accentColor ? (p.isBlack ? normalizeColorForTheme(accentColor, true) : accentColor) : null;
+    const lineColor = normAccent || p.accent;
+    const ptColor = normAccent || p.red;
     const distKey = String(distName || '').toLowerCase();
     const isWeibull = distKey.includes('weibull') || distKey.includes('mixture');
     const isLogN = distKey.includes('lognormal');
@@ -1359,9 +1363,10 @@ export const Charts = {
   drawContourPlot(canvasId, contourData, { color = null, groupName = null, pointLabel = null } = {}) {
     if (!contourData) return;
     const p = themePalette();
-    const stroke = color || p.accent;
-    const fill = color ? `${color}22` : p.accentBg;
-    const star = color || p.red;
+    const normColor = color ? (p.isBlack ? normalizeColorForTheme(color, true) : color) : null;
+    const stroke = normColor || p.accent;
+    const fill = normColor ? `${normColor}22` : p.accentBg;
+    const star = normColor || p.red;
     const datasets = [
       {
         label: groupName ? `그룹 ${groupName} (${Math.round(contourData.confidence * 100)}%)` : `${Math.round(contourData.confidence * 100)}% 공동 신뢰영역`,
@@ -2002,6 +2007,7 @@ export const Charts = {
 
   drawADTRawPaths(canvasId, adtResult, unit = '시간', options = {}) {
     const { showThreshold = true } = options;
+    const p = themePalette();
     const palette = seriesPalette();
     const fmtStress = (pr) => {
       if (Array.isArray(pr.rawStresses) && pr.rawStresses.length > 1) {
@@ -2057,7 +2063,7 @@ export const Charts = {
       datasets.push({
         label: `임계값 (${adtResult.threshold})`,
         data: [{ x: 0, y: adtResult.threshold }, { x: tMax, y: adtResult.threshold }],
-        borderColor: CONSTANTS.CHART_COLORS.failure,
+        borderColor: p.red,
         borderWidth: 1.8,
         borderDash: [6, 4],
         pointRadius: 0,

@@ -12,10 +12,10 @@ import {
   calcMissionProfileAF,
   REFERENCE_DATA,
   verifyReference,
-} from '../../engines/acceleration.js';
+} from '../../engines/acceleration.js?v=404';
 import { fitALT, compareALTDistributions, predictALTCondition } from '../../engines/alt-analysis.js';
-import { parseTabularText, parseNumericCell, normalizeEventCode } from '../../core/parser.js?v=402';
-import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js?v=402';
+import { parseTabularText, parseNumericCell, normalizeEventCode } from '../../core/parser.js?v=404';
+import { explainAccelerationDesign, explainALT } from '../../insights/explainer.js?v=404';
 import {
   escHtml,
   fmtNum,
@@ -49,7 +49,7 @@ import {
   scrollToResultOnMobile,
   bindStaleResultGuard,
 } from '../components.js?v=402';
-import { Charts } from '../charts.js?v=402';
+import { Charts } from '../charts.js?v=404';
 
 let _altHot = null;
 let _accUnitHandler = null;
@@ -330,12 +330,49 @@ function sanitizeAccParam(key, val) {
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { altResult, altComparison, altStresses, altRows, modelParams, ...rest } = snap;
+  const { altResult, altComparison, altStresses, altRows, modelParams, missionProfile, altRowsByMode, ...rest } = snap;
   Object.assign(localState, rest);
+  if (!['design', 'analysis'].includes(localState.subTab)) localState.subTab = 'design';
+  if (!['arrhenius', 'peck', 'coffin_manson', 'inverse_power', 'eyring', 'norris_landzberg', 'arrhenius_power'].includes(localState.model)) localState.model = 'arrhenius';
+  if (!['test_time', 'sample_size', 'life', 'required_af'].includes(localState.goal)) localState.goal = 'test_time';
+  if (!['charts', 'tradeoff', 'formula'].includes(localState.designPane)) localState.designPane = 'charts';
+  if (!['sig', 'plot', 'dist', 'formula'].includes(localState.altPane)) localState.altPane = 'sig';
+  if (!['auto', 'weibull', 'lognormal', 'exponential'].includes(localState.altDist)) localState.altDist = 'auto';
+  if (!['arrhenius', 'ipl', 'peck', 'gll'].includes(localState.altPreset)) localState.altPreset = 'arrhenius';
+  if (!['standard', 'interval'].includes(localState.altDataMode)) localState.altDataMode = 'standard';
+  const ac = Number(localState.altConf);
+  localState.altConf = Number.isFinite(ac) && ac >= 50 && ac <= 99.9 ? ac : 95;
   for (const key of Object.keys(ACC_PARAM_DEFAULTS)) {
     localState[key] = sanitizeAccParam(key, localState[key]);
   }
-  if (modelParams && typeof modelParams === 'object') {
+  const defaultMP = [
+    { label: '대기/상온', tempC: 25, sharePct: 60 },
+    { label: '일반 부하', tempC: 55, sharePct: 30 },
+    { label: '고부하', tempC: 75, sharePct: 10 },
+  ];
+  if (Array.isArray(missionProfile) && missionProfile.length > 0) {
+    const cleanMP = missionProfile
+      .filter(m => m && typeof m === 'object' && m.tempC !== null && m.tempC !== '' && m.sharePct !== null && m.sharePct !== '')
+      .map((m, idx) => ({
+        label: String(m.label || `조건 ${idx + 1}`),
+        tempC: Number(m.tempC),
+        sharePct: Number(m.sharePct),
+      }))
+      .filter(m => Number.isFinite(m.tempC) && m.tempC > -273.15 && Number.isFinite(m.sharePct) && m.sharePct >= 0);
+    localState.missionProfile = cleanMP.length > 0 ? cleanMP : defaultMP;
+  } else {
+    localState.missionProfile = defaultMP;
+  }
+  if (altRowsByMode && typeof altRowsByMode === 'object' && !Array.isArray(altRowsByMode)) {
+    const cleanRowsMap = {};
+    for (const [k, v] of Object.entries(altRowsByMode)) {
+      if (Array.isArray(v)) cleanRowsMap[k] = v.filter(Array.isArray).map(r => r.slice());
+    }
+    localState.altRowsByMode = cleanRowsMap;
+  } else {
+    localState.altRowsByMode = {};
+  }
+  if (modelParams && typeof modelParams === 'object' && !Array.isArray(modelParams)) {
     const cleanMap = {};
     for (const [mKey, pObj] of Object.entries(modelParams)) {
       if (!pObj || typeof pObj !== 'object') continue;
@@ -353,7 +390,7 @@ export function restoreSessionSnapshot(snap) {
     localState.modelParams = cleanMap;
   }
   if (Array.isArray(altStresses) && altStresses.length > 0) {
-    localState.altStresses = altStresses.map(s => ({
+    localState.altStresses = altStresses.filter(s => s && typeof s === 'object').map(s => ({
       ...s,
       name: s?.name === '습도(%RH)' ? '습도(%)' : s?.name,
     }));
@@ -783,7 +820,7 @@ function buildAccDerivationLatex(model, p, af, dRes, unit, dutyCyclePct = null) 
   const goalStep = dRes.goal === 'test_time'
     ? formulaStep('3. 필요 가속 시험 시간', `t_{\\text{test}} = ${dRes.requiredTestTime.toFixed(2)}\\,\\text{${escHtml(unit)}} \\quad (n=${dRes.n},\\; c=${dRes.allowedFailures})`)
     : dRes.goal === 'sample_size'
-    ? formulaStep('3. 필요 시료 수 (Exact Binomial)', `n_{\\text{req}} = ${dRes.requiredSampleSize} \\quad (t_{\\text{test}}=${dRes.testTime},\\; c=${dRes.allowedFailures})`)
+    ? formulaStep('3. 필요 시료 수 (Exact Binomial)', `n_{\\text{req}} = ${dRes.requiredSampleSize > 0 ? dRes.requiredSampleSize : '> 100{,}000\\,(\\text{초과})'} \\quad (t_{\\text{test}}=${dRes.testTime},\\; c=${dRes.allowedFailures})`)
     : dRes.goal === 'required_af'
     ? formulaStep('3. 필요 가속계수(AF) 역산', `AF_{\\text{req}} = \\frac{t_{\\text{eq,req}}}{t_{\\text{test}}} = \\frac{${dRes.requiredEqUseTime.toFixed(1)}}{${dRes.testTime}} = ${dRes.requiredAF.toFixed(2)}\\times`)
     : formulaStep('3. 보증 가능 수명', `B_{${localState.bxPercent},\\text{cert}} = ${dRes.certifiedBxLife.toFixed(1)}\\,\\text{${escHtml(unit)}}`);
@@ -1045,11 +1082,6 @@ function renderDesign(body, ctx) {
       if (!Number.isFinite(cRaw) || !Number.isInteger(cRaw) || cRaw < 0) {
         throw new Error(`허용 고장 수(c)는 0 이상의 정수여야 합니다 (입력값: ${cRawStr}).`);
       }
-      if (Number.isFinite(betaRaw)) localState.beta = betaRaw;
-      if (Number.isFinite(bxRaw)) localState.bxPercent = bxRaw;
-      localState.allowedFailures = cRaw;
-      const advSumPre = body.querySelector('#acc-adv-sum');
-      if (advSumPre) advSumPre.textContent = `β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}`;
       if (!Number.isFinite(localState.confidence) || localState.confidence <= 0 || localState.confidence >= 100) {
         throw new Error(`신뢰수준(C) 값은 0% 초과 100% 미만이어야 합니다 (입력값: ${Number.isFinite(localState.confidence) ? `${localState.confidence}%` : '미입력'}).`);
       }
@@ -1059,6 +1091,11 @@ function renderDesign(body, ctx) {
       if (!Number.isFinite(betaRaw) || betaRaw <= 0) {
         throw new Error(`형상모수(β)는 0보다 커야 합니다 (입력값: ${Number.isFinite(betaRaw) ? betaRaw : '미입력'}).`);
       }
+      localState.beta = betaRaw;
+      localState.bxPercent = bxRaw;
+      localState.allowedFailures = cRaw;
+      const advSumPre = body.querySelector('#acc-adv-sum');
+      if (advSumPre) advSumPre.textContent = `β=${localState.beta} · ${localState.confidence}% · B${localState.bxPercent} · c=${localState.allowedFailures}`;
       if (body.querySelector('#acc-life')) {
         const lv = parseFloat(body.querySelector('#acc-life').value);
         if (!Number.isFinite(lv) || lv <= 0) throw new Error('목표 수명은 0보다 커야 합니다.');
@@ -2047,7 +2084,7 @@ function renderALTAnalysis(body, ctx) {
       const altAuditHtml = renderAuditMeta([
         `제외 체크 행: ${excludedCount}건`,
         `모델: ${modelTitle} (${altDistName})`,
-        `적용 CI: ${Math.round(localState.altConf)}% (표준화 Fisher Hessian)`,
+        `적용 CI: ${Number(Number(localState.altConf).toFixed(2))}% (표준화 Fisher Hessian)`,
       ]);
       const fmtP = (p) => (p === null || !Number.isFinite(p)) ? '—' : (p < 0.0001 ? '< 0.0001' : p.toFixed(4));
       const fmtPEq = (p) => (p === null || !Number.isFinite(p)) ? 'p = —' : (p < 0.0001 ? 'p < 0.0001' : `p = ${p.toFixed(4)}`);
@@ -2214,7 +2251,7 @@ function renderALTAnalysis(body, ctx) {
 
           <h4 id="alt-sig-params" class="chart-title" style="display:inline-flex;align-items:center;gap:0.3rem">
             ① 스트레스 인자별 유의성 검정 (α = ${alphaStr})
-            ${helpTooltip(`선택한 신뢰수준(${Math.round(result.confidence * 100)}%)의 유의수준 α = ${alphaStr}를 기준으로 각 가속 인자(Ea, n 등)가 수명에 미치는 효과가 우연이 아닌지 판정합니다.`)}
+            ${helpTooltip(`선택한 신뢰수준(${Number((result.confidence * 100).toFixed(2))}%)의 유의수준 α = ${alphaStr}를 기준으로 각 가속 인자(Ea, n 등)가 수명에 미치는 효과가 우연이 아닌지 판정합니다.`)}
           </h4>
           <div class="table-wrapper" style="margin-bottom:0.85rem">
             <table class="compact-ci-table" data-export-table="alt-significance.csv">
@@ -2222,7 +2259,7 @@ function renderALTAnalysis(body, ctx) {
                 <th>인자</th>
                 <th>추정치</th>
                 <th>SE</th>
-                <th>${Math.round(result.confidence * 100)}% CI</th>
+                <th>${Number((result.confidence * 100).toFixed(2))}% CI</th>
                 <th>Wald χ² ${helpTooltip('모수 추정치를 표준오차로 나눈 제곱값((θ̂/SE)²)입니다. 클수록(자유도 1 기준 약 3.84 초과) 해당 인자 효과가 뚜렷합니다.')}</th>
                 <th>LRT p ${helpTooltip('해당 인자를 모형에서 뺐을 때와 넣었을 때의 우도비 검정 p-value입니다. 소표본에서도 Wald보다 정확합니다. 기준: p < α이면 유의.')}</th>
                 <th>판정 ${helpTooltip(`p < α(${alphaStr})이면 '유의'(가속 효과 확인), p ≥ α이면 '비유의'(과적합 주의 — 단순 모델과 비교 권장).`)}</th>
@@ -2254,7 +2291,7 @@ function renderALTAnalysis(body, ctx) {
               <h4 class="chart-title">사용 조건 수명 분위수 (${escHtml(altUnitShort)})</h4>
               <div class="table-wrapper">
                 <table class="compact-ci-table">
-                  <thead><tr><th>지표</th><th>추정 수명</th><th>${Math.round(result.confidence * 100)}% 신뢰구간</th></tr></thead>
+                  <thead><tr><th>지표</th><th>추정 수명</th><th>${Number((result.confidence * 100).toFixed(2))}% 신뢰구간</th></tr></thead>
                   <tbody>${['B1', 'B5', 'B10', 'B50'].map(k => {
                     const q = result.useCondition.bxLife?.[k];
                     if (!q) return '';
@@ -2569,8 +2606,11 @@ function renderALTAnalysis(body, ctx) {
       localState.altStresses = ALT_PRESETS.gll.stresses.map(s => ({ ...s }));
     }
     const nextKey = `${localState.altPreset}__${localState.altDataMode}`;
-    localState.altRows = localState.altRowsByMode[nextKey]
-      ? localState.altRowsByMode[nextKey].map(r => r.slice())
+    const expectedCols = localState.altStresses.length + 4;
+    const cached = localState.altRowsByMode[nextKey];
+    const canUseCached = Array.isArray(cached) && cached.length > 0 && Array.isArray(cached[0]) && cached[0].length === expectedCols;
+    localState.altRows = canUseCached
+      ? cached.map(r => r.slice())
       : getAltSampleRows(localState.altPreset, localState.altDataMode);
     renderALTAnalysis(body, ctx);
   });

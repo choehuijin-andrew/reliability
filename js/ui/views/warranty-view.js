@@ -15,8 +15,8 @@ import {
   formatCohortLabel,
   formatCalendarColLabel,
 } from '../../engines/warranty.js';
-import { parseRawTabularLines, parseNumericCell, buildNevadaFromDates, normalizeNevadaPasteRows } from '../../core/parser.js?v=402';
-import { explainWarranty } from '../../insights/explainer.js?v=402';
+import { parseRawTabularLines, parseNumericCell, buildNevadaFromDates, normalizeNevadaPasteRows } from '../../core/parser.js?v=404';
+import { explainWarranty } from '../../insights/explainer.js?v=404';
 import {
   escHtml,
   fmtNum,
@@ -41,7 +41,7 @@ import {
   showToast,
   notifyDraftDirty,
 } from '../components.js?v=402';
-import { Charts } from '../charts.js?v=402';
+import { Charts } from '../charts.js?v=404';
 
 let _hot = null;
 
@@ -168,8 +168,8 @@ export function restoreSessionSnapshot(snap) {
   localState.confidence = Number.isFinite(conf) && conf >= 50 && conf <= 99.9 ? conf : 95;
   const lag = Number(localState.salesLagMonths);
   localState.salesLagMonths = Number.isFinite(lag) ? Math.max(0, Math.min(24, Math.round(lag))) : 0;
-  if (!['overview', 'seasonality', 'heatmap', 'sensitivity'].includes(localState.fcPane)) {
-    localState.fcPane = 'overview';
+  if (!['trend', 'monthly', 'season', 'heatmap'].includes(localState.fcPane)) {
+    localState.fcPane = 'trend';
   }
   localState.isDirty = false;
   localState.sales = [];
@@ -409,6 +409,25 @@ function renderInputStep(body, shellContainer, ctx) {
     downloadCSV('rea-warranty-nevada-template.csv', cols, sample);
     showToast('Nevada CSV 샘플 양식을 다운로드했습니다.');
   });
+  body.querySelector('#war-wm').addEventListener('change', (e) => {
+    const raw = String(e.target.value ?? '').trim();
+    if (raw === '') {
+      localState.warrantyMonths = null;
+    } else {
+      const wmVal = parseFloat(raw);
+      if (Number.isFinite(wmVal) && wmVal >= 1) {
+        const rounded = Math.max(1, Math.round(wmVal));
+        localState.warrantyMonths = rounded;
+        e.target.value = String(rounded);
+      } else {
+        localState.warrantyMonths = null;
+        e.target.value = '';
+        showToast('보증 기간은 1개월 이상의 정수로 입력하세요 (비워두면 제한 없음).');
+      }
+    }
+    markDirtyIfFitted();
+    notifyDraftDirty();
+  });
   body.querySelector('#war-ym').addEventListener('change', (e) => {
     localState.startYearMonth = (e.target.value || '').trim();
     markDirtyIfFitted();
@@ -451,7 +470,11 @@ function renderInputStep(body, shellContainer, ctx) {
   body.querySelector('#war-conf').addEventListener('input', syncWarAdvSummary);
   body.querySelector('#war-conf').addEventListener('change', (e) => {
     const cVal = parseFloat(e.target.value);
-    if (Number.isFinite(cVal) && cVal >= 50 && cVal <= 99.9) localState.confidence = cVal;
+    if (Number.isFinite(cVal) && cVal >= 50 && cVal <= 99.9) {
+      localState.confidence = cVal;
+      markDirtyIfFitted();
+      notifyDraftDirty();
+    }
     syncWarAdvSummary();
   });
   body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); setSampleBadge(true); markDirtyIfFitted(); initGrid(localState.matrix); notifyDraftDirty(); });
