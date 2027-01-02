@@ -128,8 +128,10 @@ export function restoreSessionSnapshot(snap) {
   if (snap.subTab && SUB_TABS.some(t => t.id === snap.subTab)) localState.subTab = snap.subTab;
   const isPct = (v) => Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) < 100;
   if (snap.sr) {
+    if (snap.sr.mode === 'sample_size' || snap.sr.mode === 'reliability') localState.sr.mode = snap.sr.mode;
     if (isPct(snap.sr.conf)) localState.sr.conf = Number(snap.sr.conf);
     if (isPct(snap.sr.rel)) localState.sr.rel = Number(snap.sr.rel);
+    if (Number.isInteger(Number(snap.sr.n)) && Number(snap.sr.n) >= 1) localState.sr.n = Number(snap.sr.n);
     if (Number.isInteger(Number(snap.sr.c)) && Number(snap.sr.c) >= 0) localState.sr.c = Number(snap.sr.c);
   }
   if (snap.ltpd) {
@@ -156,9 +158,18 @@ export function restoreSessionSnapshot(snap) {
   if (snap.ab) {
     if (snap.ab.mode === 'prop' || snap.ab.mode === 'poisson') localState.ab.mode = snap.ab.mode;
     if (isPct(snap.ab.conf)) localState.ab.conf = Number(snap.ab.conf);
-    for (const k of ['x1', 'n1', 'x2', 'n2', 'k1', 'T1', 'k2', 'T2']) {
-      if (Number.isFinite(Number(snap.ab[k])) && Number(snap.ab[k]) >= 0) localState.ab[k] = Number(snap.ab[k]);
-    }
+    const n1 = Number(snap.ab.n1), n2 = Number(snap.ab.n2);
+    if (Number.isInteger(n1) && n1 >= 1) localState.ab.n1 = n1;
+    if (Number.isInteger(n2) && n2 >= 1) localState.ab.n2 = n2;
+    const x1 = Number(snap.ab.x1), x2 = Number(snap.ab.x2);
+    if (Number.isInteger(x1) && x1 >= 0 && x1 <= localState.ab.n1) localState.ab.x1 = x1;
+    if (Number.isInteger(x2) && x2 >= 0 && x2 <= localState.ab.n2) localState.ab.x2 = x2;
+    const k1 = Number(snap.ab.k1), k2 = Number(snap.ab.k2);
+    if (Number.isInteger(k1) && k1 >= 0) localState.ab.k1 = k1;
+    if (Number.isInteger(k2) && k2 >= 0) localState.ab.k2 = k2;
+    const T1 = Number(snap.ab.T1), T2 = Number(snap.ab.T2);
+    if (Number.isFinite(T1) && T1 > 0) localState.ab.T1 = T1;
+    if (Number.isFinite(T2) && T2 > 0) localState.ab.T2 = T2;
   }
   if (snap.aql) {
     Object.assign(localState.aql, snap.aql);

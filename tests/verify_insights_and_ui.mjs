@@ -2246,7 +2246,7 @@ check('v3.10.1 A/B Fisher unification, confidence input, and max-allowed-B inver
   planViewSrc.includes('findMaxImprovedDefectCount') &&
   planViewSrc.includes('findMaxImprovedFailureCount') &&
   planViewSrc.includes('g.conf') &&
-  indexHtml.includes('css/main.css?v=31') &&
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
   /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ maxDef12, maxDefLow, maxFail14 })
 );
@@ -2266,7 +2266,44 @@ check('v3.10.2 conservative default parameters unified across guide, acceleratio
   accViewSrc.includes('beta: 1.5') &&
   planViewSrc.includes('wbx: { beta: 1.5') &&
   anaViewSrc.includes('weibayesBeta: 1.5') &&
-  indexHtml.includes('js/ui/main.js?v=400')
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+// v3.10.3 가속 퀵 기준 고정 버그(goal 스코프·단위 일치) 수정, 모바일 40px 터치 타깃, 초안 복원 유효성 가드
+import {
+  restoreSessionSnapshot as restoreAccV3103,
+  getSessionSnapshot as getAccV3103,
+} from '../js/ui/views/acceleration-view.js';
+import {
+  restoreSessionSnapshot as restorePlanV3103,
+  getSessionSnapshot as getPlanV3103,
+} from '../js/ui/views/planning-view.js';
+
+const pinHandlerSlice = guideSrc.slice(guideSrc.indexOf("pinBtn?.addEventListener('click'"));
+restoreAccV3103({ ea: -0.5, m: 0, nPeck: -2, nPower: 0, beta: -1, rhStress: 150, confidence: 200 });
+const accRestored = getAccV3103();
+restorePlanV3103({ sr: { mode: 'reliability', n: -5 }, ab: { n1: 0, x1: 99, T1: -10 } });
+const planRestored = getPlanV3103();
+check('v3.10.3 guide acc-pin goal scope & unit match, mobile 40px targets, and draft restore validation guards',
+  guideSrc.includes('function isAccPinMatch(') &&
+  guideSrc.includes('기준 해제') &&
+  pinHandlerSlice.includes('const goal = guideState.accGoal;') &&
+  accRestored.ea === 0.6 &&
+  accRestored.m === 1.5 &&
+  accRestored.nPeck === 1.5 &&
+  accRestored.nPower === 1.5 &&
+  accRestored.beta === 1.5 &&
+  accRestored.rhStress === 85 &&
+  accRestored.confidence === 90 &&
+  planRestored.sr.mode === 'reliability' &&
+  planRestored.sr.n >= 1 &&
+  planRestored.ab.n1 >= 1 &&
+  planRestored.ab.x1 <= planRestored.ab.n1 &&
+  planRestored.ab.T1 > 0 &&
+  cssSrc.includes('@media (max-width: 768px), (pointer: coarse)') &&
+  indexHtml.includes('css/main.css?v=32') &&
+  indexHtml.includes('js/ui/main.js?v=401'),
+  JSON.stringify({ accRestoredEa: accRestored.ea, accRestoredM: accRestored.m, planSrN: planRestored.sr.n, planAbN1: planRestored.ab.n1, planAbT1: planRestored.ab.T1 })
 );
 
 console.log('\n==========================================');

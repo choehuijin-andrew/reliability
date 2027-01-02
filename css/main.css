@@ -1915,7 +1915,7 @@ body[data-theme="black"] .chart-toolbar button.js-zoom-toggle.active {
   .seg-btn,
   .chart-toolbar button,
   .guide-qs-btn {
-    min-height: 36px;
+    min-height: 40px;
   }
   .btn-primary,
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
@@ -4315,4 +4315,16 @@ body[data-theme="black"] .guide-step-pill.active {
 
 .ab-threshold-hint.is-warn strong {
   color: var(--warning);
+}
+
+/* ═══ v3.10.3 모바일/터치 기기 퀵 계산기 타깃 40px 보장 ═══ */
+@media (max-width: 768px), (pointer: coarse) {
+  .guide-tradeoff-chip,
+  .guide-conf-chip,
+  .guide-pin-btn,
+  .btn-xs,
+  .seg-btn,
+  .guide-quick-paste-row input {
+    min-height: 40px;
+  }
 }

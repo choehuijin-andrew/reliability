@@ -239,6 +239,10 @@ function formatPinDelta(pin, curVal, curUnit) {
   return `기준(${fmtNum(pin.val, pin.val >= 100 ? 0 : 1)}${pin.unit}) 대비 ${diffStr} (${pctStr})`;
 }
 
+function isAccPinMatch(pin, model, goal, expectedUnit) {
+  return Boolean(pin && pin.model === model && pin.goal === goal && pin.unit === expectedUnit);
+}
+
 function buildAccTradeoffHtml(model, stressParams, designParams, effUnit) {
   if (designParams.goal === 'life') return '';
   try {
@@ -765,6 +769,10 @@ function renderAccCalcBody(unit = '시간') {
   let pinDeltaTxt = '';
   let canGo = false;
   let tradeoffHtml = '';
+  const expectedUnit = goal === 'sample_size' ? '대' : effUnit;
+  if (guideState.accPin && !isAccPinMatch(guideState.accPin, model, goal, expectedUnit)) {
+    guideState.accPin = null;
+  }
   try {
     const r = computeAccQuickResult(model, stressParams, designParamsNow, effUnit);
     outText = r.outText;
@@ -773,7 +781,7 @@ function renderAccCalcBody(unit = '시간') {
     if (r.ok) {
       boundTxt = formatPer1000Bound(guideState.accBx / 100, guideState.accConf);
       copyTxt = buildAccCopyText(model, stressParams, designParamsNow, r.af, r, effUnit, boundTxt);
-      if (guideState.accPin && guideState.accPin.model === model && guideState.accPin.goal === goal) {
+      if (isAccPinMatch(guideState.accPin, model, goal, expectedUnit)) {
         pinDeltaTxt = formatPinDelta(guideState.accPin, r.primaryVal, r.primaryUnit);
       }
     }
@@ -781,7 +789,7 @@ function renderAccCalcBody(unit = '시간') {
   } catch (err) {
     subText = err.message;
   }
-  const isPinned = Boolean(guideState.accPin && guideState.accPin.model === model && guideState.accPin.goal === goal);
+  const isPinned = isAccPinMatch(guideState.accPin, model, goal, expectedUnit);
 
   return `
     ${stressInputsHtml}
@@ -823,7 +831,7 @@ function renderAccCalcBody(unit = '시간') {
         <div class="guide-pin-delta" id="gq-acc-pin-delta"${pinDeltaTxt ? '' : ' style="display:none"'}>${escHtml(pinDeltaTxt)}</div>
       </div>
       <div class="guide-quick-actions">
-        <button type="button" class="btn btn-secondary btn-xs guide-pin-btn${isPinned ? ' active' : ''}" id="gq-acc-pin"${canGo ? '' : ' disabled'}>${isPinned ? '고정 해제' : '기준 고정'}</button>
+        <button type="button" class="btn btn-secondary btn-xs guide-pin-btn${isPinned ? ' active' : ''}" id="gq-acc-pin"${canGo ? '' : ' disabled'}>${isPinned ? '기준 해제' : '기준 고정'}</button>
         <button type="button" class="btn btn-secondary btn-xs" id="gq-acc-copy" data-copy-txt="${escHtml(copyTxt)}"${canGo ? '' : ' disabled'}>1줄 복사</button>
         <button type="button" class="btn btn-secondary btn-xs" id="gq-acc-go"${canGo ? '' : ' disabled'}>가속 시험 설계 →</button>
       </div>
@@ -1371,7 +1379,12 @@ export function mountGuideView(container, ctx) {
           }
           if (pinBtn) pinBtn.disabled = false;
           if (pinDeltaEl) {
-            const delta = (guideState.accPin && guideState.accPin.model === model && guideState.accPin.goal === goal)
+            const expectedUnit = goal === 'sample_size' ? '대' : effUnit;
+            if (guideState.accPin && !isAccPinMatch(guideState.accPin, model, goal, expectedUnit)) {
+              guideState.accPin = null;
+              if (pinBtn) { pinBtn.classList.remove('active'); pinBtn.textContent = '기준 고정'; }
+            }
+            const delta = isAccPinMatch(guideState.accPin, model, goal, expectedUnit)
               ? formatPinDelta(guideState.accPin, res.primaryVal, res.primaryUnit)
               : '';
             pinDeltaEl.textContent = delta;
@@ -1396,7 +1409,9 @@ export function mountGuideView(container, ctx) {
 
     bindTradeoffChips();
     pinBtn?.addEventListener('click', () => {
-      if (guideState.accPin && guideState.accPin.model === model && guideState.accPin.goal === goal) {
+      const goal = guideState.accGoal;
+      const expectedUnit = goal === 'sample_size' ? '대' : effUnit;
+      if (isAccPinMatch(guideState.accPin, model, goal, expectedUnit)) {
         guideState.accPin = null;
         pinBtn.classList.remove('active');
         pinBtn.textContent = '기준 고정';
@@ -1405,13 +1420,19 @@ export function mountGuideView(container, ctx) {
       }
       if (!lastValidResult) {
         try {
+          const betaVal = parseFloat(aBody.querySelector('#gq-acc-beta')?.value);
+          const bxVal = parseFloat(aBody.querySelector('#gq-acc-bx')?.value);
+          const confVal = parseFloat(aBody.querySelector('#gq-acc-conf')?.value);
+          const targetLifeVal = parseFloat(aBody.querySelector('#gq-acc-life')?.value);
+          const nRaw = Number(aBody.querySelector('#gq-acc-n')?.value);
+          const timeVal = parseFloat(aBody.querySelector('#gq-acc-time')?.value);
           lastValidResult = computeAccQuickResult(model, readStressParams(), {
-            beta: guideState.accBeta,
-            bxPercent: guideState.accBx,
-            confidence: guideState.accConf,
-            targetLife: guideState.accTargetLife,
-            nSample: guideState.accNSample,
-            testTime: guideState.accTestTime,
+            beta: Number.isFinite(betaVal) ? betaVal : guideState.accBeta,
+            bxPercent: Number.isFinite(bxVal) ? bxVal : guideState.accBx,
+            confidence: Number.isFinite(confVal) ? confVal : guideState.accConf,
+            targetLife: Number.isFinite(targetLifeVal) ? targetLifeVal : guideState.accTargetLife,
+            nSample: Number.isInteger(nRaw) && nRaw >= 1 ? nRaw : guideState.accNSample,
+            testTime: Number.isFinite(timeVal) ? timeVal : guideState.accTestTime,
             goal,
           }, effUnit);
         } catch {
@@ -1427,7 +1448,7 @@ export function mountGuideView(container, ctx) {
           model,
         };
         pinBtn.classList.add('active');
-        pinBtn.textContent = '고정 해제';
+        pinBtn.textContent = '기준 해제';
         if (pinDeltaEl) {
           pinDeltaEl.textContent = formatPinDelta(guideState.accPin, lastValidResult.primaryVal, lastValidResult.primaryUnit);
           pinDeltaEl.style.display = 'block';

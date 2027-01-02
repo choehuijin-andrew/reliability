@@ -282,10 +282,76 @@ export function getSessionSnapshot() {
   };
 }
 
+const ACC_PARAM_DEFAULTS = {
+  ea: 0.6,
+  tUse: 55,
+  tStress: 125,
+  rhUse: 60,
+  rhStress: 85,
+  nPeck: 1.5,
+  dtUse: 20,
+  dtStress: 100,
+  m: 1.5,
+  vUse: 3.3,
+  vStress: 5.0,
+  nPower: 1.5,
+  b: 1.2,
+  sUse: 1.0,
+  sStress: 1.5,
+  fUse: 1.0,
+  fStress: 24.0,
+  tMaxUse: 50,
+  tMaxStress: 125,
+  nlEa: 0.123,
+  nFreq: 0.33,
+  beta: 1.5,
+  targetLife: 20000,
+  bxPercent: 10,
+  confidence: 90,
+  nSample: 10,
+  testTime: 1000,
+  allowedFailures: 0,
+  dutyCyclePct: 100,
+};
+
+function sanitizeAccParam(key, val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return ACC_PARAM_DEFAULTS[key];
+  if (['ea', 'nPeck', 'm', 'nPower', 'nlEa', 'dtUse', 'dtStress', 'vUse', 'vStress', 'fUse', 'fStress', 'beta', 'targetLife', 'testTime'].includes(key)) {
+    return n > 0 ? n : ACC_PARAM_DEFAULTS[key];
+  }
+  if (key === 'rhUse' || key === 'rhStress') return n > 0 && n <= 100 ? n : ACC_PARAM_DEFAULTS[key];
+  if (key === 'bxPercent' || key === 'confidence') return n > 0 && n < 100 ? n : ACC_PARAM_DEFAULTS[key];
+  if (key === 'nSample') return Number.isInteger(n) && n >= 1 ? n : ACC_PARAM_DEFAULTS[key];
+  if (key === 'allowedFailures') return Number.isInteger(n) && n >= 0 ? n : ACC_PARAM_DEFAULTS[key];
+  if (key === 'dutyCyclePct') return n >= 1 && n <= 100 ? n : ACC_PARAM_DEFAULTS[key];
+  return n;
+}
+
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { altResult, altComparison, altStresses, altRows, ...rest } = snap;
+  const { altResult, altComparison, altStresses, altRows, modelParams, ...rest } = snap;
   Object.assign(localState, rest);
+  for (const key of Object.keys(ACC_PARAM_DEFAULTS)) {
+    localState[key] = sanitizeAccParam(key, localState[key]);
+  }
+  if (modelParams && typeof modelParams === 'object') {
+    const cleanMap = {};
+    for (const [mKey, pObj] of Object.entries(modelParams)) {
+      if (!pObj || typeof pObj !== 'object') continue;
+      const clean = {};
+      for (const [k, v] of Object.entries(pObj)) {
+        if (!(k in ACC_PARAM_DEFAULTS)) continue;
+        const nv = Number(v);
+        if (!Number.isFinite(nv)) continue;
+        if (['ea', 'nPeck', 'm', 'nPower', 'nlEa', 'dtUse', 'dtStress', 'vUse', 'vStress', 'fUse', 'fStress'].includes(k) && nv <= 0) continue;
+        if ((k === 'rhUse' || k === 'rhStress') && (nv <= 0 || nv > 100)) continue;
+        clean[k] = nv;
+      }
+      cleanMap[mKey] = clean;
+    }
+    localState.modelParams = cleanMap;
+  }
   if (Array.isArray(altStresses) && altStresses.length > 0) {
     localState.altStresses = altStresses.map(s => ({
       ...s,
@@ -476,40 +542,42 @@ function modelInputsHtml(m) {
 
 function readModelParams(body, m) {
   const g = (id) => parseFloat(body.querySelector(`#${id}`)?.value);
+  const isPos = (v) => Number.isFinite(v) && v > 0;
+  const isRH = (v) => Number.isFinite(v) && v > 0 && v <= 100;
   if (m === 'arrhenius') {
     const ea = g('acc-ea'), tUse = g('acc-tu'), tStress = g('acc-ts');
-    if (Number.isFinite(ea)) localState.ea = ea;
+    if (isPos(ea)) localState.ea = ea;
     if (Number.isFinite(tUse)) localState.tUse = tUse;
     if (Number.isFinite(tStress)) localState.tStress = tStress;
     return { ea, tUse, tStress };
   }
   if (m === 'peck') {
     const ea = g('acc-ea'), nPeck = g('acc-n-peck'), tUse = g('acc-tu'), tStress = g('acc-ts'), rhUse = g('acc-rhu'), rhStress = g('acc-rhs');
-    if (Number.isFinite(ea)) localState.ea = ea;
-    if (Number.isFinite(nPeck)) localState.nPeck = nPeck;
+    if (isPos(ea)) localState.ea = ea;
+    if (isPos(nPeck)) localState.nPeck = nPeck;
     if (Number.isFinite(tUse)) localState.tUse = tUse;
     if (Number.isFinite(tStress)) localState.tStress = tStress;
-    if (Number.isFinite(rhUse)) localState.rhUse = rhUse;
-    if (Number.isFinite(rhStress)) localState.rhStress = rhStress;
+    if (isRH(rhUse)) localState.rhUse = rhUse;
+    if (isRH(rhStress)) localState.rhStress = rhStress;
     return { ea, nPeck, tUse, tStress, rhUse, rhStress };
   }
   if (m === 'coffin_manson') {
     const mv = g('acc-m'), dtUse = g('acc-dtu'), dtStress = g('acc-dts');
-    if (Number.isFinite(mv)) localState.m = mv;
-    if (Number.isFinite(dtUse)) localState.dtUse = dtUse;
-    if (Number.isFinite(dtStress)) localState.dtStress = dtStress;
+    if (isPos(mv)) localState.m = mv;
+    if (isPos(dtUse)) localState.dtUse = dtUse;
+    if (isPos(dtStress)) localState.dtStress = dtStress;
     return { m: mv, dtUse, dtStress };
   }
   if (m === 'inverse_power') {
     const nPower = g('acc-np'), vUse = g('acc-vu'), vStress = g('acc-vs');
-    if (Number.isFinite(nPower)) localState.nPower = nPower;
-    if (Number.isFinite(vUse)) localState.vUse = vUse;
-    if (Number.isFinite(vStress)) localState.vStress = vStress;
+    if (isPos(nPower)) localState.nPower = nPower;
+    if (isPos(vUse)) localState.vUse = vUse;
+    if (isPos(vStress)) localState.vStress = vStress;
     return { n: nPower, vUse, vStress };
   }
   if (m === 'eyring') {
     const ea = g('acc-ea'), tUse = g('acc-tu'), tStress = g('acc-ts'), b = g('acc-ey-b'), sUse = g('acc-ey-su'), sStress = g('acc-ey-ss');
-    if (Number.isFinite(ea)) localState.ea = ea;
+    if (isPos(ea)) localState.ea = ea;
     if (Number.isFinite(tUse)) localState.tUse = tUse;
     if (Number.isFinite(tStress)) localState.tStress = tStress;
     if (Number.isFinite(b)) localState.b = b;
@@ -519,23 +587,23 @@ function readModelParams(body, m) {
   }
   if (m === 'norris_landzberg') {
     const mv = g('acc-m'), nlEa = g('acc-nl-ea'), dtUse = g('acc-dtu'), dtStress = g('acc-dts'), fUse = g('acc-fu'), fStress = g('acc-fs'), tMaxUse = g('acc-tmu'), tMaxStress = g('acc-tms');
-    if (Number.isFinite(mv)) localState.m = mv;
-    if (Number.isFinite(nlEa)) localState.nlEa = nlEa;
-    if (Number.isFinite(dtUse)) localState.dtUse = dtUse;
-    if (Number.isFinite(dtStress)) localState.dtStress = dtStress;
-    if (Number.isFinite(fUse)) localState.fUse = fUse;
-    if (Number.isFinite(fStress)) localState.fStress = fStress;
+    if (isPos(mv)) localState.m = mv;
+    if (isPos(nlEa)) localState.nlEa = nlEa;
+    if (isPos(dtUse)) localState.dtUse = dtUse;
+    if (isPos(dtStress)) localState.dtStress = dtStress;
+    if (isPos(fUse)) localState.fUse = fUse;
+    if (isPos(fStress)) localState.fStress = fStress;
     if (Number.isFinite(tMaxUse)) localState.tMaxUse = tMaxUse;
     if (Number.isFinite(tMaxStress)) localState.tMaxStress = tMaxStress;
     return { m: mv, ea: nlEa, dtUse, dtStress, fUse, fStress, tMaxUse, tMaxStress, nFreq: localState.nFreq };
   }
   const ea = g('acc-ea'), nPower = g('acc-np'), tUse = g('acc-tu'), tStress = g('acc-ts'), vUse = g('acc-vu'), vStress = g('acc-vs');
-  if (Number.isFinite(ea)) localState.ea = ea;
-  if (Number.isFinite(nPower)) localState.nPower = nPower;
+  if (isPos(ea)) localState.ea = ea;
+  if (isPos(nPower)) localState.nPower = nPower;
   if (Number.isFinite(tUse)) localState.tUse = tUse;
   if (Number.isFinite(tStress)) localState.tStress = tStress;
-  if (Number.isFinite(vUse)) localState.vUse = vUse;
-  if (Number.isFinite(vStress)) localState.vStress = vStress;
+  if (isPos(vUse)) localState.vUse = vUse;
+  if (isPos(vStress)) localState.vStress = vStress;
   return { ea, n: nPower, tUse, tStress, vUse, vStress };
 }
 
@@ -570,20 +638,20 @@ function syncDesignInputsFromDOM(body) {
   if (!body) return;
   readModelParams(body, localState.model);
   const beta = parseFloat(body.querySelector('#acc-beta')?.value);
-  if (Number.isFinite(beta)) localState.beta = beta;
+  if (Number.isFinite(beta) && beta > 0) localState.beta = beta;
   const bx = parseFloat(body.querySelector('#acc-bx')?.value);
-  if (Number.isFinite(bx)) localState.bxPercent = bx;
+  if (Number.isFinite(bx) && bx > 0 && bx < 100) localState.bxPercent = bx;
   const cRaw = body.querySelector('#acc-c')?.value;
   if (cRaw !== undefined && cRaw !== '') {
     const cNum = parseInt(cRaw, 10);
     if (Number.isFinite(cNum) && cNum >= 0) localState.allowedFailures = cNum;
   }
   const life = parseFloat(body.querySelector('#acc-life')?.value);
-  if (Number.isFinite(life)) localState.targetLife = life;
+  if (Number.isFinite(life) && life > 0) localState.targetLife = life;
   const nVal = parseInt(body.querySelector('#acc-n')?.value, 10);
   if (Number.isFinite(nVal) && nVal >= 1) localState.nSample = nVal;
   const tVal = parseFloat(body.querySelector('#acc-time')?.value);
-  if (Number.isFinite(tVal)) localState.testTime = tVal;
+  if (Number.isFinite(tVal) && tVal > 0) localState.testTime = tVal;
   const dVal = parseFloat(body.querySelector('#acc-mp-duty')?.value);
   if (Number.isFinite(dVal) && dVal >= 1 && dVal <= 100) localState.dutyCyclePct = dVal;
   body.querySelectorAll('.js-mp-lbl, .js-mp-t, .js-mp-w').forEach(el => {
