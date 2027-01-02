@@ -3,14 +3,14 @@
  */
 
 import { Charts } from './charts.js';
-import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js';
-import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=397';
+import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=398';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=398';
 import {
   mountPlanningView,
   unmountPlanningView,
   getSessionSnapshot as getPlanningSnap,
   restoreSessionSnapshot as restorePlanningSnap,
-} from './views/planning-view.js';
+} from './views/planning-view.js?v=398';
 import {
   mountAccelerationView,
   unmountAccelerationView,
@@ -22,7 +22,7 @@ import {
   unmountAnalysisView,
   getSessionSnapshot as getAnalysisSnap,
   restoreSessionSnapshot as restoreAnalysisSnap,
-} from './views/analysis-view.js';
+} from './views/analysis-view.js?v=398';
 import {
   mountWarrantyView,
   unmountWarrantyView,

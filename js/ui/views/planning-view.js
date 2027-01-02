@@ -4,6 +4,7 @@
 
 import {
   calculateBinomialSampleSize,
+  calculateBinomialReliability,
   calculateLTPD,
   findLTPDForNC,
   calculateWeibullBxSampleSize,
@@ -20,6 +21,7 @@ import { explainSamplePlan } from '../../insights/explainer.js';
 import {
   escHtml,
   fmtInt,
+  formatPer1000Bound,
   labelWithHelp,
   renderMetricStrip,
   renderInsightCard,
@@ -39,7 +41,7 @@ const localState = {
   subTab: 'success_run',
   lastAqlLink: null,
   lastGrowthLink: null,
-  sr: { conf: 90, rel: 90, c: 0 },
+  sr: { mode: 'sample_size', conf: 90, rel: 90, n: 22, c: 0 },
   ltpd: { p: 2, beta: 5, c: 0 },
   wbx: { beta: 2, life: 20000, bx: 10, time: 10000, conf: 90, c: 0, type: 'type1_binomial' },
   ltfr: { fr: 1, unit: 'pct1kh', time: 1000, conf: 90, c: 0 },
@@ -168,7 +170,15 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
   }
   if (payload?.fromGuide) {
     const g = payload.fromGuide;
-    if (g.mode === 'wbx') {
+    if (g.mode === 'ab_prop') {
+      localState.ab.mode = 'prop';
+      if (Number.isInteger(g.x1) && g.x1 >= 0) localState.ab.x1 = g.x1;
+      if (Number.isInteger(g.n1) && g.n1 >= 1) localState.ab.n1 = g.n1;
+      if (Number.isInteger(g.x2) && g.x2 >= 0) localState.ab.x2 = g.x2;
+      if (Number.isInteger(g.n2) && g.n2 >= 1) localState.ab.n2 = g.n2;
+      localState.subTab = 'ab_test';
+      setTimeout(() => showToast(`가이드 조건(기존 ${localState.ab.x1}/${localState.ab.n1} vs 개선 ${localState.ab.x2}/${localState.ab.n2})을 A/B 검정에 적용했습니다.`), 80);
+    } else if (g.mode === 'wbx') {
       if (Number.isFinite(g.beta) && g.beta > 0) localState.wbx.beta = g.beta;
       if (Number.isFinite(g.life) && g.life > 0) localState.wbx.life = g.life;
       if (Number.isFinite(g.bx) && g.bx > 0 && g.bx < 100) localState.wbx.bx = g.bx;
@@ -178,7 +188,15 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
       localState.wbx.type = 'type1_binomial';
       localState.subTab = 'weibull_bx';
       setTimeout(() => showToast(`가이드 조건(B${localState.wbx.bx}=${localState.wbx.life}, β=${localState.wbx.beta}, C=${localState.wbx.conf}%, c=${localState.wbx.c})을 Weibull Bx에 적용했습니다.`), 80);
+    } else if (g.srMode === 'reliability') {
+      localState.sr.mode = 'reliability';
+      if (Number.isFinite(g.conf) && g.conf > 0 && g.conf < 100) localState.sr.conf = g.conf;
+      if (Number.isInteger(g.n) && g.n >= 1) localState.sr.n = g.n;
+      localState.sr.c = Number.isInteger(g.c) && g.c >= 0 ? g.c : 0;
+      localState.subTab = 'success_run';
+      setTimeout(() => showToast(`가이드 조건(C=${localState.sr.conf}%, n=${localState.sr.n}개, c=${localState.sr.c})을 R 역산 모드에 적용했습니다.`), 80);
     } else {
+      localState.sr.mode = 'sample_size';
       if (Number.isFinite(g.conf) && g.conf > 0 && g.conf < 100) localState.sr.conf = g.conf;
       if (Number.isFinite(g.rel) && g.rel > 0 && g.rel < 100) localState.sr.rel = g.rel;
       localState.sr.c = Number.isInteger(g.c) && g.c >= 0 ? g.c : 0;
@@ -324,45 +342,136 @@ function renderShell(container, ctx) {
 
 function renderSuccessRun(body, ctx) {
   const s = localState.sr;
+  const srMode = s.mode === 'reliability' ? 'reliability' : 'sample_size';
+  const curN = Number.isInteger(s.n) && s.n >= 1 ? s.n : 22;
   body.innerHTML = `<div class="grid-cols-1-2">
     <div class="glass-card">
       <h3 class="section-title">무고장 보증 (Binomial)</h3>
+      <div style="margin-bottom:0.8rem">
+        <span class="muted-text" style="display:block;font-size:0.78rem;font-weight:600;margin-bottom:0.3rem">구할 값</span>
+        <div class="seg-tabs" style="margin:0">
+          <button type="button" class="seg-btn${srMode === 'sample_size' ? ' active' : ''}" data-srmode="sample_size">필요 시료수 (n)</button>
+          <button type="button" class="seg-btn${srMode === 'reliability' ? ' active' : ''}" data-srmode="reliability">보증 신뢰도 (R) 역산</button>
+        </div>
+      </div>
+
       ${labelWithHelp('신뢰수준 (C)', '통계적 확신 정도입니다. 보통 90% 또는 95%를 사용합니다.', 'sr-conf')}
       <div class="input-with-unit"><input type="number" id="sr-conf" value="${s.conf}" min="1" max="99.99" step="1"><span class="input-unit">%</span></div>
 
-      <div style="margin-top:0.75rem">
-      ${labelWithHelp('목표 신뢰도 (R)', '보증하려는 생존 확률입니다. R=90%는 불량률 10% 이하를 의미합니다.', 'sr-rel')}
-      <div class="input-with-unit"><input type="number" id="sr-rel" value="${s.rel}" min="1" max="99.99" step="0.1"><span class="input-unit">%</span></div>
-      </div>
+      ${srMode === 'reliability'
+        ? `<div style="margin-top:0.75rem">
+            ${labelWithHelp('시험 시료수 (n)', '시험에 투입할 총 시료 수량입니다.', 'sr-n')}
+            <input type="number" inputmode="numeric" id="sr-n" value="${curN}" min="1" max="100000" step="1">
+          </div>`
+        : `<div style="margin-top:0.75rem">
+            ${labelWithHelp('목표 신뢰도 (R)', '보증하려는 생존 확률입니다. R=90%는 불량률 10% 이하를 의미합니다.', 'sr-rel')}
+            <div class="input-with-unit"><input type="number" id="sr-rel" value="${s.rel}" min="1" max="99.99" step="0.1"><span class="input-unit">%</span></div>
+          </div>`}
 
       <div style="margin-top:0.75rem">
-      ${labelWithHelp('허용 고장수 (c)', '시험 중 허용할 최대 고장 개수입니다. c=0이 최소 시료수를 요구합니다.', 'sr-c')}
-      <input type="number" id="sr-c" value="${s.c}" min="0" max="20" step="1">
+      ${labelWithHelp('허용 고장수 (c)', '시험 중 허용할 최대 고장 개수입니다. c=0이 최소 시료수(또는 최고 R)를 제공합니다.', 'sr-c')}
+      <input type="number" inputmode="numeric" id="sr-c" value="${s.c}" min="0" max="20" step="1">
       </div>
 
       <div id="sr-err" style="display:none;margin-top:0.75rem"></div>
-      <button type="button" id="sr-run" class="btn btn-primary" style="width:100%;margin-top:1rem">시료수 계산</button>
+      <button type="button" id="sr-run" class="btn btn-primary" style="width:100%;margin-top:1rem">${srMode === 'reliability' ? '보증 신뢰도(R) 계산' : '시료수 계산'}</button>
     </div>
     <div id="sr-result" class="glass-card"></div>
   </div>`;
+
+  body.querySelectorAll('[data-srmode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localState.sr.mode = btn.dataset.srmode;
+      renderSuccessRun(body, ctx);
+    });
+  });
 
   const run = () => {
     const errEl = body.querySelector('#sr-err');
     clearInlineError(errEl);
     try {
       const C = parseFloat(body.querySelector('#sr-conf').value);
-      const R = parseFloat(body.querySelector('#sr-rel').value);
       const c = parseStrictNonNegInt(body.querySelector('#sr-c').value, '허용 고장수(c)');
-
       assertPercentOpen(C, '신뢰수준(C)');
+
+      if (srMode === 'reliability') {
+        const n = parseStrictNonNegInt(body.querySelector('#sr-n').value, '시험 시료수(n)');
+        if (n < 1) throw new Error('시험 시료수(n)는 1 이상의 정수여야 합니다.');
+        if (c >= n) throw new Error(`허용 고장수(c=${c})는 시험 시료수(n=${n})보다 작아야 합니다.`);
+        const res = calculateBinomialReliability(C / 100, n, c);
+        localState.sr = { ...localState.sr, mode: 'reliability', conf: C, n, c, rel: Number(Math.max(1, Math.min(99.9, res.reliabilityPct)).toFixed(2)) };
+        const boundTxt = formatPer1000Bound(res.maxDefectRate, C);
+        const ocMaxP = Math.min(1, Math.max(res.maxDefectRate * 3.5, 0.005));
+        const ocData = generateOCCurve(n, c, ocMaxP, 120);
+        const insight = explainSamplePlan('success_run_rev', { confidence: C, n, allowedFailures: c }, res, ctx.state.unit);
+        const revRows = [];
+        for (let k = 0; k <= Math.min(5, n - 1); k++) {
+          const rk = calculateBinomialReliability(C / 100, n, k);
+          revRows.push({ c: k, rPct: rk.reliabilityPct, pPct: rk.maxDefectPct });
+        }
+        const steps = c === 0
+          ? formulaStep('무고장 R 역산 공식 (c = 0)', `R = (1-C)^{1/n} = (${(1 - C / 100).toFixed(4)})^{1/${n}} = ${res.reliability.toFixed(5)} \\;(${res.reliabilityPct.toFixed(2)}\\%)`)
+          : formulaStep('정밀 이항분포 R 역산 (c > 0)', `\\sum_{k=0}^{${c}} \\binom{${n}}{k} p^k (1-p)^{${n}-k} = 1-C = ${(1 - C / 100).toFixed(4)} \\Rightarrow p_{\\max}=${res.maxDefectRate.toFixed(5)},\\; R=${res.reliabilityPct.toFixed(2)}\\%`);
+
+        const resEl = body.querySelector('#sr-result');
+        resEl.innerHTML = `
+          ${renderMetricStrip([
+            { label: '보증 신뢰도 (R)', value: `≥ ${res.reliabilityPct.toFixed(2)}%`, tone: 'accent', sub: boundTxt },
+            { label: '상한 불량률 (1-R)', value: `≤ ${res.maxDefectPct.toFixed(2)}%`, tone: 'warning' },
+            { label: '시험 조건', value: `${fmtInt(n)}개 · c=${c}`, sub: `신뢰수준 C=${C}%` },
+          ])}
+          ${renderInsightCard(insight, 'sr_rev')}
+          <div class="seg-tabs">
+            <button type="button" class="seg-btn active" data-pane="chart">OC 곡선</button>
+            <button type="button" class="seg-btn" data-pane="detail">c별 비교표 · 수식</button>
+          </div>
+          <div class="seg-pane active" data-pane="chart">
+            <div class="chart-container" style="height:260px"><canvas id="sr-oc-chart"></canvas></div>
+          </div>
+          <div class="seg-pane" data-pane="detail">
+            <div class="table-wrapper" style="margin-bottom:0.85rem">
+              <table data-export-table="planning-success-run-rev.csv">
+                <thead><tr><th>허용 고장수 (c)</th><th>보증 신뢰도 (R)</th><th>상한 불량률 (1-R)</th></tr></thead>
+                <tbody>${revRows.map(row => `<tr${row.c === c ? ' class="row-selected"' : ''}>
+                  <td>${row.c}</td><td><strong>≥ ${row.rPct.toFixed(2)}%</strong></td><td>≤ ${row.pPct.toFixed(2)}%</td>
+                </tr>`).join('')}</tbody>
+              </table>
+            </div>
+            <div class="formula-section">${steps}</div>
+          </div>
+          <div style="margin-top:0.85rem;display:flex;justify-content:flex-end">
+            <button type="button" id="sr-to-acc" class="btn btn-secondary btn-sm">이 조건(n·C·R)으로 가속 시험 설계 →</button>
+          </div>
+        `;
+        resEl.querySelector('#sr-to-acc')?.addEventListener('click', () => {
+          ctx.navigateTo('acceleration', 'design', {
+            fromSuccessRun: {
+              n,
+              confidence: C,
+              allowedFailures: c,
+              bxPercent: Math.max(0.01, Math.min(50, Number(res.maxDefectPct.toFixed(4)))),
+            },
+          });
+        });
+        bindCommonInteractions(resEl);
+        initSegmentTabs(resEl, (paneId) => {
+          if (paneId === 'chart') Charts.resizeAll();
+          if (paneId === 'detail') renderKaTeX(resEl);
+        });
+        Charts.drawOCCurve('sr-oc-chart', ocData, n, c, res.maxDefectPct, 1 - C / 100);
+        return;
+      }
+
+      const R = parseFloat(body.querySelector('#sr-rel').value);
       assertPercentOpen(R, '목표 신뢰도(R)');
       const n = calculateBinomialSampleSize(C / 100, R / 100, c);
       if (n < 0) throw new Error('탐색 한도(100,000개)를 초과했습니다. 목표 신뢰도나 신뢰수준을 조정하세요.');
-      localState.sr = { conf: C, rel: R, c };
+      localState.sr = { ...localState.sr, mode: 'sample_size', conf: C, rel: R, n, c };
       const nextCN = calculateBinomialSampleSize(C / 100, R / 100, c + 1);
       const ncMatrix = generateNCMatrix(C / 100, R / 100, 5);
       const ocMaxP = Math.min(1, Math.max((1 - R / 100) * 3.5, 0.005));
       const ocData = generateOCCurve(n, c, ocMaxP, 120);
+      const boundTxt = formatPer1000Bound(1 - R / 100, C);
       const insight = explainSamplePlan('success_run', { confidence: C, reliability: R, allowedFailures: c, nextCN }, { n }, ctx.state.unit);
 
       const steps = c === 0
@@ -374,7 +483,7 @@ function renderSuccessRun(body, ctx) {
         ${renderMetricStrip([
           { label: '필요 시료수 (n)', value: `${fmtInt(n)}개`, tone: 'accent', sub: `허용 고장 c=${c}` },
           { label: '신뢰수준 (C)', value: `${C}%` },
-          { label: '목표 신뢰도 (R)', value: `${R}%`, tone: 'success' },
+          { label: '목표 신뢰도 (R)', value: `${R}%`, tone: 'success', sub: boundTxt },
         ])}
         ${renderInsightCard(insight, 'sr')}
         <div class="seg-tabs">

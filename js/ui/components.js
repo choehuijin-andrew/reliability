@@ -8,6 +8,37 @@ const _boundMenuDetails = new WeakSet();
 const _boundInputs = new WeakSet();
 const _boundSelects = new WeakSet();
 const _boundTooltipContainers = new WeakSet();
+const _boundCopyReport = new WeakSet();
+const _boundCopyOneLine = new WeakSet();
+const _boundPresetChips = new WeakSet();
+
+const PARAM_PRESETS = {
+  ea: [
+    { val: 0.7, label: '0.7 eV', desc: '반도체 고온 마모 (HTOL)' },
+    { val: 0.9, label: '0.9 eV', desc: '수분·전극 부식 (HAST/THB)' },
+    { val: 0.6, label: '0.6 eV', desc: '일렉트로마이그레이션 (EM)' },
+    { val: 0.5, label: '0.5 eV', desc: '솔더 크리프 (HTSL)' },
+    { val: 1.0, label: '1.0 eV', desc: '산화막 파괴 (TDDB)' },
+  ],
+  beta: [
+    { val: 0.7, label: 'β = 0.7', desc: '초기 고장 (번인·불량 유출)' },
+    { val: 1.0, label: 'β = 1.0', desc: '우발 고장 (지수분포)' },
+    { val: 1.5, label: 'β = 1.5', desc: '초기 마모 (보수적 설계)' },
+    { val: 2.0, label: 'β = 2.0', desc: '일반 마모·열화' },
+    { val: 3.0, label: 'β = 3.0', desc: '피로·베어링·기계 마모' },
+  ],
+  m: [
+    { val: 1.9, label: 'm = 1.9', desc: '유연 솔더 (SnPb)' },
+    { val: 2.2, label: 'm = 2.2', desc: '무연 솔더 (SAC305)' },
+    { val: 2.5, label: 'm = 2.5', desc: '고신뢰 무연 솔더' },
+    { val: 3.5, label: 'm = 3.5', desc: '와이어 본딩·금속 피로' },
+  ],
+  n_peck: [
+    { val: 2.7, label: 'n = 2.7', desc: '표준 습도 가속 (보수)' },
+    { val: 3.0, label: 'n = 3.0', desc: '에폭시 패키지 표준 (Peck)' },
+    { val: 4.0, label: 'n = 4.0', desc: '고습 민감 센서/보호막' },
+  ],
+};
 
 const NEGATIVE_ALLOWED_IDS = new Set([
   'acc-tu', 'acc-ts', 'acc-tmu', 'acc-tms', 'deg-thr', 'adt-thr', 'dest-thr',
@@ -107,6 +138,30 @@ export function formatFITTranslation(afrPct) {
   if (!Number.isFinite(afrPct) || afrPct < 0) return '';
   const per1k = afrPct * 10;
   return `연간 1,000대당 약 ${per1k >= 10 ? Math.round(per1k) : per1k.toFixed(1)}대`;
+}
+
+/**
+ * 단측 보증 상한 기준 1,000대당 최대 고장 대수 환산 (예상 기대값이 아님을 명확히 표기)
+ */
+export function formatPer1000Bound(maxDefectRate, confPct = null) {
+  if (!Number.isFinite(maxDefectRate) || maxDefectRate < 0 || maxDefectRate > 1) return '';
+  const per1k = maxDefectRate * 1000;
+  const countTxt = per1k < 0.1
+    ? '0.1대 미만'
+    : per1k < 10
+      ? `${per1k.toFixed(1)}대 이하`
+      : `${Math.round(per1k).toLocaleString('ko-KR')}대 이하`;
+  const confPrefix = Number.isFinite(confPct) ? `신뢰수준 ${confPct}% 기준 ` : '';
+  return `${confPrefix}출하 1,000대당 최대 ${countTxt}`;
+}
+
+/**
+ * Ea / β / m / n_peck 대표 물리 상수 원클릭 추천 팝오버
+ */
+export function renderParamPresetBtn(targetInputId, kind) {
+  const items = PARAM_PRESETS[kind];
+  if (!items || !items.length) return '';
+  return `<details class="param-preset-pop"><summary class="param-preset-btn" title="대표 물성 추천값 선택" aria-label="추천값 선택">?</summary><div class="menu-popover param-preset-menu">${items.map(it => `<button type="button" class="param-preset-item js-preset-chip" data-target="${escHtml(targetInputId)}" data-val="${escHtml(it.val)}"><strong>${escHtml(it.label)}</strong><span>${escHtml(it.desc)}</span></button>`).join('')}</div></details>`;
 }
 
 export function notifyDraftDirty() {
@@ -472,9 +527,14 @@ export function renderInsightCard(insight, copyKey = 'insight') {
   return `<section class="insight-card" data-copy-key="${escHtml(copyKey)}">
     <div class="insight-header">
       <span class="insight-tag">핵심 결론</span>
-      <button type="button" class="btn btn-secondary btn-xs js-copy-report" data-copy-text="${escHtml(insight.reportText || '')}">
-        보고서 요약 복사
-      </button>
+      <div class="insight-actions">
+        <button type="button" class="btn btn-secondary btn-xs js-copy-oneline" data-copy-oneline="${escHtml(insight.oneLineText || insight.headline || '')}">
+          1줄 복사
+        </button>
+        <button type="button" class="btn btn-secondary btn-xs js-copy-report" data-copy-text="${escHtml(insight.reportText || '')}">
+          보고서 요약 복사
+        </button>
+      </div>
     </div>
     <p class="insight-headline">${escHtml(insight.headline)}</p>
     ${calmHtml}
@@ -808,9 +868,32 @@ export function openConfirmModal({
  */
 export function bindCommonInteractions(root) {
   if (!root) return;
+  root.querySelectorAll('.js-copy-oneline').forEach(btn => {
+    if (_boundCopyOneLine.has(btn)) return;
+    _boundCopyOneLine.add(btn);
+    btn.addEventListener('click', () => {
+      copyTextToClipboard(btn.getAttribute('data-copy-oneline') || '');
+    });
+  });
   root.querySelectorAll('.js-copy-report').forEach(btn => {
+    if (_boundCopyReport.has(btn)) return;
+    _boundCopyReport.add(btn);
     btn.addEventListener('click', () => {
       copyTextToClipboard(formatReportWithMeta(btn.getAttribute('data-copy-text') || ''));
+    });
+  });
+  root.querySelectorAll('.js-preset-chip').forEach(btn => {
+    if (_boundPresetChips.has(btn)) return;
+    _boundPresetChips.add(btn);
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.target;
+      const target = root.querySelector(`#${targetId}`) || document.getElementById(targetId);
+      if (target) {
+        target.value = btn.dataset.val;
+        target.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      const det = btn.closest('.param-preset-pop');
+      if (det) det.removeAttribute('open');
     });
   });
   root.querySelectorAll('.js-katex-accordion').forEach(det => {
@@ -832,7 +915,7 @@ export function bindCommonInteractions(root) {
       if (det) det.removeAttribute('open');
     });
   });
-  root.querySelectorAll('.compact-menu, #header-menu').forEach(det => {
+  root.querySelectorAll('.compact-menu, #header-menu, .param-preset-pop').forEach(det => {
     if (_boundMenuDetails.has(det)) return;
     _boundMenuDetails.add(det);
     det.addEventListener('toggle', () => {
@@ -929,7 +1012,7 @@ if (typeof document !== 'undefined') {
     if (!e.target?.closest?.('.tooltip-container')) {
       closeAllTooltips();
     }
-    document.querySelectorAll('.compact-menu[open], #header-menu[open]').forEach(det => {
+    document.querySelectorAll('.compact-menu[open], #header-menu[open], .param-preset-pop[open]').forEach(det => {
       if (!det.contains(e.target)) det.removeAttribute('open');
     });
   };
@@ -937,14 +1020,14 @@ if (typeof document !== 'undefined') {
   document.addEventListener('pointerdown', closeOutside, { passive: true });
   document.addEventListener('click', (e) => {
     if (!e.target?.closest?.('.tooltip-container')) closeAllTooltips();
-    document.querySelectorAll('.compact-menu[open], #header-menu[open]').forEach(det => {
+    document.querySelectorAll('.compact-menu[open], #header-menu[open], .param-preset-pop[open]').forEach(det => {
       if (!det.contains(e.target)) det.removeAttribute('open');
     });
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeAllTooltips();
-      document.querySelectorAll('.compact-menu[open], #header-menu[open]').forEach(det => det.removeAttribute('open'));
+      document.querySelectorAll('.compact-menu[open], #header-menu[open], .param-preset-pop[open]').forEach(det => det.removeAttribute('open'));
     }
   });
   if (typeof window !== 'undefined') {

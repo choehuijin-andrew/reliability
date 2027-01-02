@@ -2,14 +2,23 @@
  * guide-view.js — 첫 화면(모듈 선택 · 시료수/가속시험 퀵 계산기)
  */
 
-import { DECISION_STEPS } from '../../insights/advisor.js?v=397';
-import { calculateBinomialSampleSize, calculateWeibullBxSampleSize } from '../../engines/sample-planning.js';
+import { DECISION_STEPS } from '../../insights/advisor.js?v=398';
+import {
+  calculateBinomialSampleSize,
+  calculateBinomialReliability,
+  calculateWeibullBxSampleSize,
+  compareTwoProportions,
+} from '../../engines/sample-planning.js';
 import { computeAF, designTest } from '../../engines/acceleration.js';
+import { parseQuickLifeInput } from '../../core/parser.js';
 import {
   escHtml,
   fmtInt,
   fmtNum,
   formatAFTranslation,
+  formatPer1000Bound,
+  renderParamPresetBtn,
+  copyTextToClipboard,
   bindCommonInteractions,
 } from '../components.js';
 
@@ -25,11 +34,17 @@ const TAB_LABELS = {
 const guideState = {
   stepId: 'design',
   choiceId: 'sr',
-  sampleTab: 'sr',      // 'sr' | 'wbx'
+  sampleTab: 'sr',      // 'sr' | 'wbx' | 'ab'
+  srMode: 'sample_size', // 'sample_size' | 'reliability'
   accTab: 'arrhenius',  // 'arrhenius' | 'peck' | 'coffin_manson'
   srConf: 90,
   srRel: 90,
+  srN: 22,
   srC: 0,
+  abN1: 500,
+  abR1: 12,
+  abN2: 500,
+  abR2: 4,
   wbxBeta: 2,
   wbxLife: 20000,
   wbxTime: 10000,
@@ -56,6 +71,8 @@ const guideState = {
   accNSample: 10,
   accTestTime: 500,
   accAdvOpen: true,
+  accPin: null,         // { val, unit, label, goal, model }
+  quickLifeText: '',
 };
 
 const CHOICE_ICONS = {
@@ -131,6 +148,105 @@ function fmtAF(afVal) {
   return `${afVal.toLocaleString('ko-KR', { maximumFractionDigits: afVal >= 100 ? 1 : 2 })}×`;
 }
 
+function buildSRCopyText(mode, c, rOrN, cAllow, resultVal, boundTxt) {
+  if (mode === 'reliability') {
+    return `[REA 무고장 R 역산] n=${fmtInt(rOrN)}대 · c=${cAllow} · C=${c}% → 보증 신뢰도 R ≥ ${resultVal.toFixed(2)}% (상한 불량률 ≤ ${(100 - resultVal).toFixed(2)}%${boundTxt ? `, ${boundTxt}` : ''})`;
+  }
+  return `[REA 무고장 보증] C=${c}% · R=${rOrN}% · c=${cAllow} → 최소 시료수 ${fmtInt(resultVal)}대${boundTxt ? ` (${boundTxt})` : ''}`;
+}
+
+function buildWbxCopyText(beta, life, bx, time, conf, cAllow, n, uShort, boundTxt) {
+  return `[REA Weibull Bx] B${bx}=${fmtInt(life)}${uShort} · t=${fmtInt(time)}${uShort} · β=${beta} · C=${conf}% · c=${cAllow} → 필요 시료수 ${fmtInt(n)}대${boundTxt ? ` (${boundTxt})` : ''}`;
+}
+
+function fmtPFisher(p) {
+  if (!Number.isFinite(p)) return '—';
+  return p < 0.0001 ? 'p < 0.0001' : `p = ${p.toFixed(4)}`;
+}
+
+function buildABCopyText(n1, r1, n2, r2, p1, p2, pFisher) {
+  const verdict = pFisher < 0.05 ? '통계적 유의' : '유의 차이 없음';
+  return `[REA A/B 판정] 기존 ${r1}/${n1}(${(p1 * 100).toFixed(2)}%) vs 개선 ${r2}/${n2}(${(p2 * 100).toFixed(2)}%) → 양측 Fisher ${fmtPFisher(pFisher)} (${verdict})`;
+}
+
+function buildAccCopyText(model, sp, dp, af, resObj, effUnit, boundTxt) {
+  const mLabel = model === 'peck'
+    ? `Peck (Tu=${sp.tUse}°C/${sp.rhUse}%→Ts=${sp.tStress}°C/${sp.rhStress}%, Ea=${sp.ea}eV, n=${sp.nPeck})`
+    : model === 'coffin_manson'
+      ? `Coffin-Manson (ΔTu=${sp.dtUse}°C→ΔTs=${sp.dtStress}°C, m=${sp.m})`
+      : `Arrhenius (Tu=${sp.tUse}°C→Ts=${sp.tStress}°C, Ea=${sp.ea}eV)`;
+  const cond = dp.goal === 'test_time'
+    ? `n=${fmtInt(dp.nSample)}대 시 ${resObj.outText}`
+    : dp.goal === 'sample_size'
+      ? `t=${fmtInt(dp.testTime)}${effUnit} 시 ${resObj.outText}`
+      : `n=${fmtInt(dp.nSample)}대 · t=${fmtInt(dp.testTime)}${effUnit} 시 ${resObj.outText}`;
+  return `[REA 가속 설계] ${mLabel} · AF=${fmtAF(af)} · B${dp.bxPercent}=${fmtInt(dp.targetLife)}${effUnit} · β=${dp.beta} · C=${dp.confidence}% · c=0 → ${cond}${boundTxt ? ` (${boundTxt})` : ''}`;
+}
+
+function formatPinDelta(pin, curVal, curUnit) {
+  if (!pin || !Number.isFinite(pin.val) || pin.val <= 0 || !Number.isFinite(curVal) || curVal <= 0) return '';
+  const diff = curVal - pin.val;
+  const pct = (diff / pin.val) * 100;
+  if (Math.abs(diff) < 1e-6) {
+    return `기준(${fmtNum(pin.val, pin.val >= 100 ? 0 : 1)}${pin.unit})과 동일`;
+  }
+  const sign = diff > 0 ? '+' : '';
+  const diffStr = `${sign}${fmtNum(diff, Math.abs(diff) >= 100 ? 0 : 1)}${curUnit}`;
+  const pctStr = `${sign}${pct.toFixed(1)}%`;
+  return `기준(${fmtNum(pin.val, pin.val >= 100 ? 0 : 1)}${pin.unit}) 대비 ${diffStr} (${pctStr})`;
+}
+
+function buildAccTradeoffHtml(model, stressParams, designParams, effUnit) {
+  if (designParams.goal === 'life') return '';
+  try {
+    const af = computeAF(model, stressParams);
+    if (designParams.goal === 'test_time') {
+      const baseN = Math.max(1, Math.round(designParams.nSample));
+      const cands = [...new Set([Math.max(1, Math.round(baseN * 0.5)), baseN, Math.max(1, Math.round(baseN * 2))])];
+      const chips = cands.map(nv => {
+        const d = designTest({
+          af,
+          beta: designParams.beta,
+          targetLife: designParams.targetLife,
+          bxPercent: designParams.bxPercent,
+          confidence: designParams.confidence / 100,
+          n: nv,
+          testTime: designParams.testTime,
+          allowedFailures: 0,
+          goal: 'test_time',
+        });
+        const tVal = d.requiredTestTime;
+        const tTxt = Number.isFinite(tVal) ? `${fmtNum(tVal, tVal >= 100 ? 0 : 1)}${effUnit}` : '—';
+        return `<button type="button" class="guide-tradeoff-chip${nv === baseN ? ' active' : ''}" data-to-kind="n" data-to-val="${nv}">n=${fmtInt(nv)} → ${escHtml(tTxt)}</button>`;
+      }).join('');
+      return `<div class="guide-tradeoff-row" aria-label="시료수 3안 비교"><span class="muted-text" style="font-size:0.71rem;font-weight:600">시료수 3안</span>${chips}</div>`;
+    }
+    if (designParams.goal === 'sample_size') {
+      const baseT = Math.max(1, designParams.testTime);
+      const cands = [...new Set([Math.max(1, Math.round(baseT * 0.5)), Math.round(baseT), Math.max(1, Math.round(baseT * 2))])];
+      const chips = cands.map(tv => {
+        const d = designTest({
+          af,
+          beta: designParams.beta,
+          targetLife: designParams.targetLife,
+          bxPercent: designParams.bxPercent,
+          confidence: designParams.confidence / 100,
+          n: designParams.nSample,
+          testTime: tv,
+          allowedFailures: 0,
+          goal: 'sample_size',
+        });
+        const nTxt = d.requiredSampleSize > 0 ? `${fmtInt(d.requiredSampleSize)}대` : '초과';
+        return `<button type="button" class="guide-tradeoff-chip${tv === Math.round(baseT) ? ' active' : ''}" data-to-kind="time" data-to-val="${tv}">t=${fmtInt(tv)}${escHtml(effUnit)} → ${escHtml(nTxt)}</button>`;
+      }).join('');
+      return `<div class="guide-tradeoff-row" aria-label="시험 기간 3안 비교"><span class="muted-text" style="font-size:0.71rem;font-weight:600">기간 3안</span>${chips}</div>`;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 function renderRxCardHtml(choice) {
   const linksHtml = Array.isArray(choice.quickLinks) && choice.quickLinks.length > 0
     ? `<div class="guide-rx-links">
@@ -140,6 +256,16 @@ function renderRxCardHtml(choice) {
             data-subtab="${escHtml(lk.subTab || choice.subTab || '')}"
             data-model="${escHtml(lk.model || '')}"
             data-inputtype="${escHtml(lk.inputType || '')}">${escHtml(lk.label)}</button>`).join('')}
+      </div>`
+    : '';
+  const quickPasteHtml = choice.id === 'life_single'
+    ? `<div class="guide-quick-paste">
+        <label for="guide-quick-life-input" class="guide-quick-paste-lbl">고장 시간 빠른 붙여넣기 (중단은 숫자 뒤 + 또는 *)</label>
+        <div class="guide-quick-paste-row">
+          <input type="text" id="guide-quick-life-input" value="${escHtml(guideState.quickLifeText)}" placeholder="예: 120, 340, 510, 800+">
+          <button type="button" id="guide-quick-life-go" class="btn btn-secondary btn-xs">즉시 적합 →</button>
+        </div>
+        <div id="guide-quick-life-err" class="guide-quick-paste-err" style="display:none"></div>
       </div>`
     : '';
   return `
@@ -156,6 +282,7 @@ function renderRxCardHtml(choice) {
       <div class="guide-rx-meta-row"><strong>결과</strong><span>${escHtml(choice.output)}</span></div>
     </div>
     ${linksHtml}
+    ${quickPasteHtml}
     <button type="button" class="btn btn-primary guide-rx-cta js-go"
       data-tab="${escHtml(choice.tab)}"
       data-subtab="${escHtml(choice.subTab || '')}"
@@ -168,9 +295,65 @@ function renderRxCardHtml(choice) {
 
 function renderSampleCalcBody(unit = '시간') {
   const unitShort = unit === '시간' ? 'h' : unit;
+  if (guideState.sampleTab === 'ab') {
+    const { abN1: n1, abR1: r1, abN2: n2, abR2: r2 } = guideState;
+    let outTxt = '—';
+    let subTxt = '';
+    let copyTxt = '';
+    let ok = false;
+    if (Number.isInteger(n1) && Number.isInteger(n2) && Number.isInteger(r1) && Number.isInteger(r2) && n1 >= 1 && n2 >= 1 && r1 >= 0 && r2 >= 0 && r1 <= n1 && r2 <= n2) {
+      try {
+        const res = compareTwoProportions({ x1: r1, n1, x2: r2, n2, confidence: 0.95 });
+        const pf = res.pFisher;
+        outTxt = `${fmtPFisher(pf)} (${pf < 0.05 ? '통계적 유의' : '유의 차이 없음'})`;
+        subTxt = `기존 ${(res.p1 * 100).toFixed(2)}% vs 개선 ${(res.p2 * 100).toFixed(2)}% · 양측 Fisher's Exact (α=0.05)`;
+        copyTxt = buildABCopyText(n1, r1, n2, r2, res.p1, res.p2, pf);
+        ok = true;
+      } catch (err) {
+        subTxt = err.message;
+      }
+    } else {
+      subTxt = 'n ≥ 1, 0 ≤ r ≤ n 정수를 입력하세요';
+    }
+    return `
+      <div class="grid-2">
+        <div>
+          <label for="gq-ab-n1" style="font-size:0.78rem">기존 시료 (n₁)</label>
+          <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-ab-n1" value="${n1}" min="1" step="1"><span class="input-unit">대</span></div>
+        </div>
+        <div>
+          <label for="gq-ab-r1" style="font-size:0.78rem">기존 불량 (r₁)</label>
+          <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-ab-r1" value="${r1}" min="0" step="1"><span class="input-unit">개</span></div>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top:0.55rem">
+        <div>
+          <label for="gq-ab-n2" style="font-size:0.78rem">개선 시료 (n₂)</label>
+          <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-ab-n2" value="${n2}" min="1" step="1"><span class="input-unit">대</span></div>
+        </div>
+        <div>
+          <label for="gq-ab-r2" style="font-size:0.78rem">개선 불량 (r₂)</label>
+          <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-ab-r2" value="${r2}" min="0" step="1"><span class="input-unit">개</span></div>
+        </div>
+      </div>
+      <div class="guide-quick-result">
+        <div>
+          <div class="guide-quick-val" id="gq-ab-out" style="font-size:1.05rem">${escHtml(outTxt)}</div>
+          <div class="guide-quick-sub" id="gq-ab-sub">${escHtml(subTxt)}</div>
+        </div>
+        <div class="guide-quick-actions">
+          <button type="button" class="btn btn-secondary btn-xs" id="gq-ab-copy" data-copy-txt="${escHtml(copyTxt)}"${ok ? '' : ' disabled'}>1줄 복사</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="gq-ab-go"${ok ? '' : ' disabled'}>A/B 검정 상세 →</button>
+        </div>
+      </div>
+    `;
+  }
+
   if (guideState.sampleTab === 'wbx') {
     let n = -1;
     let msg = '';
+    let copyTxt = '';
+    const boundTxt = formatPer1000Bound(guideState.wbxBx / 100, guideState.wbxConf);
     try {
       const res = calculateWeibullBxSampleSize({
         beta: guideState.wbxBeta,
@@ -185,13 +368,16 @@ function renderSampleCalcBody(unit = '시간') {
       msg = n > 0
         ? `B${guideState.wbxBx}=${fmtInt(guideState.wbxLife)}${unitShort} · t=${fmtInt(guideState.wbxTime)}${unitShort} · β=${guideState.wbxBeta}`
         : '탐색 한도(100,000개) 초과';
+      if (n > 0) {
+        copyTxt = buildWbxCopyText(guideState.wbxBeta, guideState.wbxLife, guideState.wbxBx, guideState.wbxTime, guideState.wbxConf, guideState.wbxC, n, unitShort, boundTxt);
+      }
     } catch (err) {
       msg = err.message;
     }
     return `
       <div class="grid-3">
         <div>
-          <label for="gq-wbx-beta" style="font-size:0.78rem">형상모수 (β)</label>
+          <div class="param-label-row"><label for="gq-wbx-beta" style="font-size:0.78rem;margin:0">형상모수 (β)</label>${renderParamPresetBtn('gq-wbx-beta', 'beta')}</div>
           <input type="number" id="gq-wbx-beta" value="${guideState.wbxBeta}" min="0.1" step="0.1">
         </div>
         <div>
@@ -221,24 +407,96 @@ function renderSampleCalcBody(unit = '시간') {
         <div>
           <div class="guide-quick-val" id="gq-wbx-out">${n > 0 ? `${fmtInt(n)}대` : '—'}</div>
           <div class="guide-quick-sub" id="gq-wbx-sub">${escHtml(msg)}</div>
+          <div class="guide-bound-sub" id="gq-wbx-bound">${n > 0 ? escHtml(boundTxt) : ''}</div>
         </div>
-        <button type="button" class="btn btn-secondary btn-xs" id="gq-wbx-go"${n > 0 ? '' : ' disabled'}>Weibull Bx →</button>
+        <div class="guide-quick-actions">
+          <button type="button" class="btn btn-secondary btn-xs" id="gq-wbx-copy" data-copy-txt="${escHtml(copyTxt)}"${n > 0 ? '' : ' disabled'}>1줄 복사</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="gq-wbx-go"${n > 0 ? '' : ' disabled'}>Weibull Bx →</button>
+        </div>
       </div>
     `;
   }
 
+  const srMode = guideState.srMode === 'reliability' ? 'reliability' : 'sample_size';
+  const modeBarHtml = `<div style="display:flex;align-items:center;justify-content:space-between;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.55rem">
+    <span class="muted-text" style="font-size:0.76rem;font-weight:600">구할 값</span>
+    <div class="seg-tabs" style="margin:0">
+      <button type="button" class="seg-btn${srMode === 'sample_size' ? ' active' : ''}" data-srmode="sample_size">n 구하기</button>
+      <button type="button" class="seg-btn${srMode === 'reliability' ? ' active' : ''}" data-srmode="reliability">R 역산</button>
+    </div>
+  </div>`;
+
   const c = guideState.srConf;
-  const r = guideState.srRel;
   const cAllow = guideState.srC;
+
+  if (srMode === 'reliability') {
+    const nVal = guideState.srN;
+    let outTxt = '—';
+    let msg = '';
+    let boundTxt = '';
+    let copyTxt = '';
+    let ok = false;
+    if (c > 0 && c < 100 && Number.isInteger(nVal) && nVal >= 1 && Number.isInteger(cAllow) && cAllow >= 0) {
+      if (cAllow >= nVal) {
+        msg = '허용 고장수(c)는 시료수(n)보다 작아야 합니다';
+      } else {
+        const res = calculateBinomialReliability(c / 100, nVal, cAllow);
+        outTxt = `R ≥ ${res.reliabilityPct.toFixed(2)}%`;
+        msg = `상한 불량률 ≤ ${res.maxDefectPct.toFixed(2)}% · n=${fmtInt(nVal)} · c=${cAllow} · C=${c}%`;
+        boundTxt = formatPer1000Bound(res.maxDefectRate, c);
+        copyTxt = buildSRCopyText('reliability', c, nVal, cAllow, res.reliabilityPct, boundTxt);
+        ok = true;
+      }
+    } else {
+      msg = 'C: 0~100%, n ≥ 1 정수, c ≥ 0 정수';
+    }
+    return `
+      ${modeBarHtml}
+      <div class="grid-3">
+        <div>
+          <label for="gq-sr-c" style="font-size:0.78rem">신뢰수준 (C)</label>
+          <div class="input-with-unit"><input type="number" id="gq-sr-c" value="${c}" min="1" max="99.9" step="1"><span class="input-unit">%</span></div>
+        </div>
+        <div>
+          <label for="gq-sr-n" style="font-size:0.78rem">시료수 (n)</label>
+          <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-sr-n" value="${nVal}" min="1" step="1"><span class="input-unit">대</span></div>
+        </div>
+        <div>
+          <label for="gq-sr-allow" style="font-size:0.78rem">허용 고장 (c)</label>
+          <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-sr-allow" value="${cAllow}" min="0" step="1"><span class="input-unit">개</span></div>
+        </div>
+      </div>
+      <div class="guide-quick-result">
+        <div>
+          <div class="guide-quick-val" id="gq-sr-out">${escHtml(outTxt)}</div>
+          <div class="guide-quick-sub" id="gq-sr-sub">${escHtml(msg)}</div>
+          <div class="guide-bound-sub" id="gq-sr-bound">${escHtml(boundTxt)}</div>
+        </div>
+        <div class="guide-quick-actions">
+          <button type="button" class="btn btn-secondary btn-xs" id="gq-sr-copy" data-copy-txt="${escHtml(copyTxt)}"${ok ? '' : ' disabled'}>1줄 복사</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="gq-sr-go"${ok ? '' : ' disabled'}>시료수 계획 →</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const r = guideState.srRel;
   let n = -1;
   let msg = '';
+  let boundTxt = '';
+  let copyTxt = '';
   if (c > 0 && c < 100 && r > 0 && r < 100 && Number.isInteger(cAllow) && cAllow >= 0) {
     n = calculateBinomialSampleSize(c / 100, r / 100, cAllow);
     msg = n > 0 ? `c=${cAllow} · C=${c}% · R=${r}%` : '탐색 한도(100,000개) 초과';
+    if (n > 0) {
+      boundTxt = formatPer1000Bound(1 - r / 100, c);
+      copyTxt = buildSRCopyText('sample_size', c, r, cAllow, n, boundTxt);
+    }
   } else {
     msg = 'C·R: 0~100%, c: 0 이상 정수';
   }
   return `
+    ${modeBarHtml}
     <div class="grid-3">
       <div>
         <label for="gq-sr-c" style="font-size:0.78rem">신뢰수준 (C)</label>
@@ -257,8 +515,12 @@ function renderSampleCalcBody(unit = '시간') {
       <div>
         <div class="guide-quick-val" id="gq-sr-out">${n > 0 ? `${fmtInt(n)}대` : '—'}</div>
         <div class="guide-quick-sub" id="gq-sr-sub">${escHtml(msg)}</div>
+        <div class="guide-bound-sub" id="gq-sr-bound">${escHtml(boundTxt)}</div>
       </div>
-      <button type="button" class="btn btn-secondary btn-xs" id="gq-sr-go"${n > 0 ? '' : ' disabled'}>시료수 계획 →</button>
+      <div class="guide-quick-actions">
+        <button type="button" class="btn btn-secondary btn-xs" id="gq-sr-copy" data-copy-txt="${escHtml(copyTxt)}"${n > 0 ? '' : ' disabled'}>1줄 복사</button>
+        <button type="button" class="btn btn-secondary btn-xs" id="gq-sr-go"${n > 0 ? '' : ' disabled'}>시료수 계획 →</button>
+      </div>
     </div>
   `;
 }
@@ -278,17 +540,25 @@ function computeAccQuickResult(model, stressParams, designParams, effUnit) {
     goal: designParams.goal,
   });
   let outText = '—';
+  let primaryVal = NaN;
+  let primaryUnit = effUnit;
   if (designParams.goal === 'test_time') {
     const tVal = dRes.requiredTestTime;
+    primaryVal = tVal;
+    primaryUnit = effUnit;
     outText = `필요 ${fmtNum(tVal, tVal >= 100 ? 0 : 1)} ${effUnit}`;
   } else if (designParams.goal === 'sample_size') {
+    primaryVal = dRes.requiredSampleSize;
+    primaryUnit = '대';
     outText = dRes.requiredSampleSize > 0 ? `필요 ${fmtInt(dRes.requiredSampleSize)}대` : '초과 (>10만)';
   } else {
+    primaryVal = dRes.certifiedBxLife;
+    primaryUnit = effUnit;
     outText = `보증 B${designParams.bxPercent} ${fmtInt(dRes.certifiedBxLife)} ${effUnit}`;
   }
   const tr = formatAFTranslation(af, isCycle);
   const subText = `AF ${fmtAF(af)}${tr ? ` (${tr})` : ''} · c=0${af > 100 ? ' · 과가속 주의' : ''}`;
-  return { af, dRes, outText, subText, ok: !(designParams.goal === 'sample_size' && dRes.requiredSampleSize <= 0) };
+  return { af, dRes, outText, subText, primaryVal, primaryUnit, ok: !(designParams.goal === 'sample_size' && dRes.requiredSampleSize <= 0) };
 }
 
 function renderAccCalcBody(unit = '시간') {
@@ -312,7 +582,7 @@ function renderAccCalcBody(unit = '시간') {
     stressInputsHtml = `
       <div class="grid-3">
         <div>
-          <label for="gq-pk-ea" style="font-size:0.78rem">Ea</label>
+          <div class="param-label-row"><label for="gq-pk-ea" style="font-size:0.78rem;margin:0">Ea</label>${renderParamPresetBtn('gq-pk-ea', 'ea')}</div>
           <div class="input-with-unit"><input type="number" id="gq-pk-ea" value="${guideState.pkEa}" min="0.05" step="0.05"><span class="input-unit">eV</span></div>
         </div>
         <div>
@@ -326,7 +596,7 @@ function renderAccCalcBody(unit = '시간') {
       </div>
       <div class="grid-3" style="margin-top:0.55rem">
         <div>
-          <label for="gq-pk-n" style="font-size:0.78rem">습도 지수 (n)</label>
+          <div class="param-label-row"><label for="gq-pk-n" style="font-size:0.78rem;margin:0">습도 지수 (n)</label>${renderParamPresetBtn('gq-pk-n', 'n_peck')}</div>
           <input type="number" id="gq-pk-n" value="${guideState.pkN}" min="0.1" step="0.1">
         </div>
         <div>
@@ -347,7 +617,7 @@ function renderAccCalcBody(unit = '시간') {
     stressInputsHtml = `
       <div class="grid-3">
         <div>
-          <label for="gq-cm-m" style="font-size:0.78rem">피로 지수 (m)</label>
+          <div class="param-label-row"><label for="gq-cm-m" style="font-size:0.78rem;margin:0">피로 지수 (m)</label>${renderParamPresetBtn('gq-cm-m', 'm')}</div>
           <input type="number" id="gq-cm-m" value="${guideState.cmM}" min="0.1" step="0.1">
         </div>
         <div>
@@ -368,7 +638,7 @@ function renderAccCalcBody(unit = '시간') {
     stressInputsHtml = `
       <div class="grid-3">
         <div>
-          <label for="gq-af-ea" style="font-size:0.78rem">Ea</label>
+          <div class="param-label-row"><label for="gq-af-ea" style="font-size:0.78rem;margin:0">Ea</label>${renderParamPresetBtn('gq-af-ea', 'ea')}</div>
           <div class="input-with-unit"><input type="number" id="gq-af-ea" value="${guideState.afEa}" min="0.05" step="0.05"><span class="input-unit">eV</span></div>
         </div>
         <div>
@@ -421,25 +691,39 @@ function renderAccCalcBody(unit = '시간') {
       </div>`;
   }
 
+  const designParamsNow = {
+    beta: guideState.accBeta,
+    bxPercent: guideState.accBx,
+    confidence: guideState.accConf,
+    targetLife: guideState.accTargetLife,
+    nSample: guideState.accNSample,
+    testTime: guideState.accTestTime,
+    goal,
+  };
   let outText = '—';
   let subText = '';
+  let boundTxt = '';
+  let copyTxt = '';
+  let pinDeltaTxt = '';
   let canGo = false;
+  let tradeoffHtml = '';
   try {
-    const r = computeAccQuickResult(model, stressParams, {
-      beta: guideState.accBeta,
-      bxPercent: guideState.accBx,
-      confidence: guideState.accConf,
-      targetLife: guideState.accTargetLife,
-      nSample: guideState.accNSample,
-      testTime: guideState.accTestTime,
-      goal,
-    }, effUnit);
+    const r = computeAccQuickResult(model, stressParams, designParamsNow, effUnit);
     outText = r.outText;
     subText = r.subText;
     canGo = r.ok;
+    if (r.ok) {
+      boundTxt = formatPer1000Bound(guideState.accBx / 100, guideState.accConf);
+      copyTxt = buildAccCopyText(model, stressParams, designParamsNow, r.af, r, effUnit, boundTxt);
+      if (guideState.accPin && guideState.accPin.model === model && guideState.accPin.goal === goal) {
+        pinDeltaTxt = formatPinDelta(guideState.accPin, r.primaryVal, r.primaryUnit);
+      }
+    }
+    tradeoffHtml = buildAccTradeoffHtml(model, stressParams, designParamsNow, effUnit);
   } catch (err) {
     subText = err.message;
   }
+  const isPinned = Boolean(guideState.accPin && guideState.accPin.model === model && guideState.accPin.goal === goal);
 
   return `
     ${stressInputsHtml}
@@ -458,7 +742,7 @@ function renderAccCalcBody(unit = '시간') {
         <div class="adv-panel-body">
           <div class="grid-3">
             <div>
-              <label for="gq-acc-beta" style="font-size:0.78rem">형상모수 (β)</label>
+              <div class="param-label-row"><label for="gq-acc-beta" style="font-size:0.78rem;margin:0">형상모수 (β)</label>${renderParamPresetBtn('gq-acc-beta', 'beta')}</div>
               <input type="number" id="gq-acc-beta" value="${guideState.accBeta}" min="0.1" step="0.1">
             </div>
             <div>
@@ -477,9 +761,16 @@ function renderAccCalcBody(unit = '시간') {
       <div>
         <div class="guide-quick-val" id="gq-acc-out">${escHtml(outText)}</div>
         <div class="guide-quick-sub" id="gq-acc-sub">${escHtml(subText)}</div>
+        <div class="guide-bound-sub" id="gq-acc-bound">${escHtml(boundTxt)}</div>
+        <div class="guide-pin-delta" id="gq-acc-pin-delta"${pinDeltaTxt ? '' : ' style="display:none"'}>${escHtml(pinDeltaTxt)}</div>
       </div>
-      <button type="button" class="btn btn-secondary btn-xs" id="gq-acc-go"${canGo ? '' : ' disabled'}>가속 시험 설계 →</button>
+      <div class="guide-quick-actions">
+        <button type="button" class="btn btn-secondary btn-xs guide-pin-btn${isPinned ? ' active' : ''}" id="gq-acc-pin"${canGo ? '' : ' disabled'}>${isPinned ? '고정 해제' : '기준 고정'}</button>
+        <button type="button" class="btn btn-secondary btn-xs" id="gq-acc-copy" data-copy-txt="${escHtml(copyTxt)}"${canGo ? '' : ' disabled'}>1줄 복사</button>
+        <button type="button" class="btn btn-secondary btn-xs" id="gq-acc-go"${canGo ? '' : ' disabled'}>가속 시험 설계 →</button>
+      </div>
     </div>
+    <div id="gq-acc-tradeoff">${tradeoffHtml}</div>
   `;
 }
 
@@ -518,6 +809,7 @@ export function mountGuideView(container, ctx) {
           <div class="seg-tabs" style="margin:0">
             <button type="button" class="seg-btn${guideState.sampleTab === 'sr' ? ' active' : ''}" data-stab="sr">무고장 n</button>
             <button type="button" class="seg-btn${guideState.sampleTab === 'wbx' ? ' active' : ''}" data-stab="wbx">Weibull Bx</button>
+            <button type="button" class="seg-btn${guideState.sampleTab === 'ab' ? ' active' : ''}" data-stab="ab">A/B 판정</button>
           </div>
         </div>
         <div id="guide-sample-body">${renderSampleCalcBody(unit)}</div>
@@ -551,10 +843,100 @@ export function mountGuideView(container, ctx) {
     });
   };
 
+  const bindQuickLifeHandlers = (root) => {
+    const inp = root?.querySelector('#guide-quick-life-input');
+    const btn = root?.querySelector('#guide-quick-life-go');
+    const errEl = root?.querySelector('#guide-quick-life-err');
+    if (!inp || !btn) return;
+    const submit = () => {
+      const val = inp.value;
+      const parsed = parseQuickLifeInput(val);
+      if (parsed.rows.length < 2) {
+        if (errEl) {
+          errEl.textContent = '최소 2건 이상의 양수 시간을 입력하세요 (예: 120, 340, 510, 800+)';
+          errEl.style.display = 'block';
+        }
+        return;
+      }
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+      guideState.quickLifeText = val;
+      ctx.navigateTo('analysis', 'input', {
+        fromGuideQuickLife: {
+          rows: parsed.rows,
+          invalidCount: parsed.invalidTokens.length,
+        },
+      });
+    };
+    btn.addEventListener('click', submit);
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submit();
+      }
+    });
+    inp.addEventListener('input', () => {
+      guideState.quickLifeText = inp.value;
+      if (errEl) errEl.style.display = 'none';
+    });
+  };
+
   const bindSampleHandlers = () => {
     const sBody = container.querySelector('#guide-sample-body');
     if (!sBody) return;
     bindCommonInteractions(sBody);
+
+    if (guideState.sampleTab === 'ab') {
+      const n1El = sBody.querySelector('#gq-ab-n1');
+      const r1El = sBody.querySelector('#gq-ab-r1');
+      const n2El = sBody.querySelector('#gq-ab-n2');
+      const r2El = sBody.querySelector('#gq-ab-r2');
+      const outEl = sBody.querySelector('#gq-ab-out');
+      const subEl = sBody.querySelector('#gq-ab-sub');
+      const copyBtn = sBody.querySelector('#gq-ab-copy');
+      const goBtn = sBody.querySelector('#gq-ab-go');
+
+      const upd = () => {
+        const n1 = Number(n1El.value);
+        const r1 = Number(r1El.value);
+        const n2 = Number(n2El.value);
+        const r2 = Number(r2El.value);
+        if (!Number.isInteger(n1) || !Number.isInteger(n2) || !Number.isInteger(r1) || !Number.isInteger(r2) || n1 < 1 || n2 < 1 || r1 < 0 || r2 < 0 || r1 > n1 || r2 > n2) {
+          outEl.textContent = '—';
+          subEl.textContent = 'n ≥ 1, 0 ≤ r ≤ n 정수를 입력하세요';
+          if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
+          if (goBtn) goBtn.disabled = true;
+          return;
+        }
+        try {
+          const res = compareTwoProportions({ x1: r1, n1, x2: r2, n2, confidence: 0.95 });
+          guideState.abN1 = n1;
+          guideState.abR1 = r1;
+          guideState.abN2 = n2;
+          guideState.abR2 = r2;
+          const pf = res.pFisher;
+          outEl.textContent = `${fmtPFisher(pf)} (${pf < 0.05 ? '통계적 유의' : '유의 차이 없음'})`;
+          subEl.textContent = `기존 ${(res.p1 * 100).toFixed(2)}% vs 개선 ${(res.p2 * 100).toFixed(2)}% · 양측 Fisher's Exact (α=0.05)`;
+          if (copyBtn) { copyBtn.disabled = false; copyBtn.dataset.copyTxt = buildABCopyText(n1, r1, n2, r2, res.p1, res.p2, pf); }
+          if (goBtn) goBtn.disabled = false;
+        } catch (err) {
+          outEl.textContent = '—';
+          subEl.textContent = err.message;
+          if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
+          if (goBtn) goBtn.disabled = true;
+        }
+      };
+      [n1El, r1El, n2El, r2El].forEach(el => el?.addEventListener('input', upd));
+      copyBtn?.addEventListener('click', () => copyTextToClipboard(copyBtn.dataset.copyTxt || ''));
+      goBtn?.addEventListener('click', () => {
+        ctx.navigateTo('planning', 'ab_test', {
+          fromGuide: { mode: 'ab_prop', x1: guideState.abR1, n1: guideState.abN1, x2: guideState.abR2, n2: guideState.abN2 },
+        });
+      });
+      return;
+    }
 
     if (guideState.sampleTab === 'wbx') {
       const betaEl = sBody.querySelector('#gq-wbx-beta');
@@ -565,6 +947,8 @@ export function mountGuideView(container, ctx) {
       const cEl = sBody.querySelector('#gq-wbx-c');
       const outEl = sBody.querySelector('#gq-wbx-out');
       const subEl = sBody.querySelector('#gq-wbx-sub');
+      const boundEl = sBody.querySelector('#gq-wbx-bound');
+      const copyBtn = sBody.querySelector('#gq-wbx-copy');
       const goBtn = sBody.querySelector('#gq-wbx-go');
 
       const upd = () => {
@@ -581,6 +965,8 @@ export function mountGuideView(container, ctx) {
         if (!Number.isFinite(beta) || !Number.isFinite(life) || !Number.isFinite(time) || !Number.isFinite(bx) || !Number.isFinite(conf) || !Number.isInteger(cAllow) || cAllow < 0) {
           outEl.textContent = '—';
           subEl.textContent = '유효한 수치 입력 (c는 0 이상 정수)';
+          if (boundEl) boundEl.textContent = '';
+          if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
           if (goBtn) goBtn.disabled = true;
           return;
         }
@@ -601,21 +987,29 @@ export function mountGuideView(container, ctx) {
             guideState.wbxBx = bx;
             guideState.wbxConf = conf;
             guideState.wbxC = cAllow;
+            const bTxt = formatPer1000Bound(bx / 100, conf);
             outEl.textContent = `${fmtInt(res.n)}대`;
             subEl.textContent = `B${bx}=${fmtInt(life)}${unitShort} · t=${fmtInt(time)}${unitShort} · β=${beta}`;
+            if (boundEl) boundEl.textContent = bTxt;
+            if (copyBtn) { copyBtn.disabled = false; copyBtn.dataset.copyTxt = buildWbxCopyText(beta, life, bx, time, conf, cAllow, res.n, unitShort, bTxt); }
             if (goBtn) goBtn.disabled = false;
           } else {
             outEl.textContent = '—';
             subEl.textContent = '탐색 한도(100,000개) 초과';
+            if (boundEl) boundEl.textContent = '';
+            if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
             if (goBtn) goBtn.disabled = true;
           }
         } catch (err) {
           outEl.textContent = '—';
           subEl.textContent = err.message;
+          if (boundEl) boundEl.textContent = '';
+          if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
           if (goBtn) goBtn.disabled = true;
         }
       };
       [betaEl, lifeEl, timeEl, bxEl, confEl, cEl].forEach(el => el?.addEventListener('input', upd));
+      copyBtn?.addEventListener('click', () => copyTextToClipboard(copyBtn.dataset.copyTxt || ''));
       goBtn?.addEventListener('click', () => {
         ctx.navigateTo('planning', 'weibull_bx', {
           fromGuide: {
@@ -632,12 +1026,66 @@ export function mountGuideView(container, ctx) {
       return;
     }
 
+    sBody.querySelectorAll('[data-srmode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        guideState.srMode = btn.dataset.srmode;
+        sBody.innerHTML = renderSampleCalcBody(unit);
+        bindSampleHandlers();
+      });
+    });
+
     const cEl = sBody.querySelector('#gq-sr-c');
-    const rEl = sBody.querySelector('#gq-sr-r');
     const allowEl = sBody.querySelector('#gq-sr-allow');
     const outEl = sBody.querySelector('#gq-sr-out');
     const subEl = sBody.querySelector('#gq-sr-sub');
+    const boundEl = sBody.querySelector('#gq-sr-bound');
+    const copyBtn = sBody.querySelector('#gq-sr-copy');
     const goBtn = sBody.querySelector('#gq-sr-go');
+
+    if (guideState.srMode === 'reliability') {
+      const nEl = sBody.querySelector('#gq-sr-n');
+      const upd = () => {
+        const c = parseFloat(cEl.value);
+        const nVal = Number(nEl.value);
+        const cAllow = Number(allowEl.value);
+        if (!Number.isFinite(c) || c <= 0 || c >= 100 || !Number.isInteger(nVal) || nVal < 1 || !Number.isInteger(cAllow) || cAllow < 0) {
+          outEl.textContent = '—';
+          subEl.textContent = 'C: 0~100%, n ≥ 1 정수, c ≥ 0 정수';
+          if (boundEl) boundEl.textContent = '';
+          if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
+          if (goBtn) goBtn.disabled = true;
+          return;
+        }
+        if (cAllow >= nVal) {
+          outEl.textContent = '—';
+          subEl.textContent = '허용 고장수(c)는 시료수(n)보다 작아야 합니다';
+          if (boundEl) boundEl.textContent = '';
+          if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
+          if (goBtn) goBtn.disabled = true;
+          return;
+        }
+        const res = calculateBinomialReliability(c / 100, nVal, cAllow);
+        guideState.srConf = c;
+        guideState.srN = nVal;
+        guideState.srC = cAllow;
+        const bTxt = formatPer1000Bound(res.maxDefectRate, c);
+        outEl.textContent = `R ≥ ${res.reliabilityPct.toFixed(2)}%`;
+        subEl.textContent = `상한 불량률 ≤ ${res.maxDefectPct.toFixed(2)}% · n=${fmtInt(nVal)} · c=${cAllow} · C=${c}%`;
+        if (boundEl) boundEl.textContent = bTxt;
+        if (copyBtn) { copyBtn.disabled = false; copyBtn.dataset.copyTxt = buildSRCopyText('reliability', c, nVal, cAllow, res.reliabilityPct, bTxt); }
+        if (goBtn) goBtn.disabled = false;
+      };
+      [cEl, nEl, allowEl].forEach(el => el?.addEventListener('input', upd));
+      copyBtn?.addEventListener('click', () => copyTextToClipboard(copyBtn.dataset.copyTxt || ''));
+      goBtn?.addEventListener('click', () => {
+        ctx.navigateTo('planning', 'success_run', {
+          fromGuide: { mode: 'sr', srMode: 'reliability', conf: guideState.srConf, n: guideState.srN, c: guideState.srC },
+        });
+      });
+      return;
+    }
+
+    const rEl = sBody.querySelector('#gq-sr-r');
     const upd = () => {
       const c = parseFloat(cEl.value);
       const r = parseFloat(rEl.value);
@@ -645,6 +1093,8 @@ export function mountGuideView(container, ctx) {
       if (!Number.isFinite(c) || !Number.isFinite(r) || c <= 0 || c >= 100 || r <= 0 || r >= 100 || !Number.isInteger(cAllow) || cAllow < 0) {
         outEl.textContent = '—';
         subEl.textContent = 'C·R: 0~100%, c: 0 이상 정수';
+        if (boundEl) boundEl.textContent = '';
+        if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
         if (goBtn) goBtn.disabled = true;
         return;
       }
@@ -653,19 +1103,25 @@ export function mountGuideView(container, ctx) {
         guideState.srConf = c;
         guideState.srRel = r;
         guideState.srC = cAllow;
+        const bTxt = formatPer1000Bound(1 - r / 100, c);
         outEl.textContent = `${fmtInt(n)}대`;
         subEl.textContent = `c=${cAllow} · C=${c}% · R=${r}%`;
+        if (boundEl) boundEl.textContent = bTxt;
+        if (copyBtn) { copyBtn.disabled = false; copyBtn.dataset.copyTxt = buildSRCopyText('sample_size', c, r, cAllow, n, bTxt); }
         if (goBtn) goBtn.disabled = false;
       } else {
         outEl.textContent = '—';
         subEl.textContent = '탐색 한도(100,000개) 초과';
+        if (boundEl) boundEl.textContent = '';
+        if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
         if (goBtn) goBtn.disabled = true;
       }
     };
     [cEl, rEl, allowEl].forEach(el => el?.addEventListener('input', upd));
+    copyBtn?.addEventListener('click', () => copyTextToClipboard(copyBtn.dataset.copyTxt || ''));
     goBtn?.addEventListener('click', () => {
       ctx.navigateTo('planning', 'success_run', {
-        fromGuide: { mode: 'sr', conf: guideState.srConf, rel: guideState.srRel, c: guideState.srC },
+        fromGuide: { mode: 'sr', srMode: 'sample_size', conf: guideState.srConf, rel: guideState.srRel, c: guideState.srC },
       });
     });
   };
@@ -679,9 +1135,15 @@ export function mountGuideView(container, ctx) {
     const effUnit = isCycle ? '사이클' : unitShort;
     const outEl = aBody.querySelector('#gq-acc-out');
     const subEl = aBody.querySelector('#gq-acc-sub');
+    const boundEl = aBody.querySelector('#gq-acc-bound');
+    const pinDeltaEl = aBody.querySelector('#gq-acc-pin-delta');
+    const pinBtn = aBody.querySelector('#gq-acc-pin');
+    const copyBtn = aBody.querySelector('#gq-acc-copy');
     const goBtn = aBody.querySelector('#gq-acc-go');
+    const tradeoffEl = aBody.querySelector('#gq-acc-tradeoff');
     const advSumEl = aBody.querySelector('#gq-acc-adv-sum');
     const advEl = aBody.querySelector('#gq-acc-adv');
+    let lastValidResult = null;
 
     advEl?.addEventListener('toggle', () => {
       guideState.accAdvOpen = Boolean(advEl.open);
@@ -690,10 +1152,25 @@ export function mountGuideView(container, ctx) {
     aBody.querySelectorAll('[data-agoal]').forEach(btn => {
       btn.addEventListener('click', () => {
         guideState.accGoal = btn.dataset.agoal;
+        guideState.accPin = null;
         aBody.innerHTML = renderAccCalcBody(unit);
         bindAccHandlers();
       });
     });
+
+    const bindTradeoffChips = () => {
+      tradeoffEl?.querySelectorAll('.guide-tradeoff-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const kind = chip.dataset.toKind;
+          const val = chip.dataset.toVal;
+          const target = kind === 'n' ? aBody.querySelector('#gq-acc-n') : aBody.querySelector('#gq-acc-time');
+          if (target) {
+            target.value = val;
+            target.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        });
+      });
+    };
 
     const readStressParams = () => {
       if (model === 'peck') {
@@ -741,33 +1218,37 @@ export function mountGuideView(container, ctx) {
         advSumEl.textContent = `β=${betaVal} · B${bxVal} · C=${confVal}% · c=0`;
       }
 
-      if (!Object.values(sp).every(Number.isFinite) || !Number.isFinite(betaVal) || !Number.isFinite(bxVal) || !Number.isFinite(confVal)) {
+      const clearAccOut = (msg) => {
         outEl.textContent = '—';
-        subEl.textContent = '유효한 숫자 입력';
+        subEl.textContent = msg;
+        lastValidResult = null;
+        if (boundEl) boundEl.textContent = '';
+        if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.style.display = 'none'; }
+        if (tradeoffEl) tradeoffEl.innerHTML = '';
+        if (pinBtn) pinBtn.disabled = true;
+        if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
         if (goBtn) goBtn.disabled = true;
+      };
+
+      if (!Object.values(sp).every(Number.isFinite) || !Number.isFinite(betaVal) || !Number.isFinite(bxVal) || !Number.isFinite(confVal)) {
+        clearAccOut('유효한 숫자 입력');
         return;
       }
       if (goal !== 'life' && !Number.isFinite(targetLifeVal)) {
-        outEl.textContent = '—';
-        subEl.textContent = '유효한 목표 수명 입력';
-        if (goBtn) goBtn.disabled = true;
+        clearAccOut('유효한 목표 수명 입력');
         return;
       }
       if (goal !== 'sample_size' && (!Number.isInteger(nRaw) || nRaw < 1)) {
-        outEl.textContent = '—';
-        subEl.textContent = '시료 수(n)는 1 이상 정수';
-        if (goBtn) goBtn.disabled = true;
+        clearAccOut('시료 수(n)는 1 이상 정수');
         return;
       }
       if (goal !== 'test_time' && !Number.isFinite(timeVal)) {
-        outEl.textContent = '—';
-        subEl.textContent = '유효한 시험 기간 입력';
-        if (goBtn) goBtn.disabled = true;
+        clearAccOut('유효한 시험 기간 입력');
         return;
       }
 
       try {
-        const res = computeAccQuickResult(model, sp, {
+        const dp = {
           beta: betaVal,
           bxPercent: bxVal,
           confidence: confVal,
@@ -775,7 +1256,8 @@ export function mountGuideView(container, ctx) {
           nSample: nRaw,
           testTime: timeVal,
           goal,
-        }, effUnit);
+        };
+        const res = computeAccQuickResult(model, sp, dp, effUnit);
         if (model === 'peck') {
           guideState.pkEa = sp.ea;
           guideState.pkN = sp.nPeck;
@@ -801,14 +1283,80 @@ export function mountGuideView(container, ctx) {
 
         outEl.textContent = res.outText;
         subEl.textContent = res.subText;
+        if (res.ok) {
+          lastValidResult = res;
+          const bTxt = formatPer1000Bound(bxVal / 100, confVal);
+          if (boundEl) boundEl.textContent = bTxt;
+          if (copyBtn) {
+            copyBtn.disabled = false;
+            copyBtn.dataset.copyTxt = buildAccCopyText(model, sp, dp, res.af, res, effUnit, bTxt);
+          }
+          if (pinBtn) pinBtn.disabled = false;
+          if (pinDeltaEl) {
+            const delta = (guideState.accPin && guideState.accPin.model === model && guideState.accPin.goal === goal)
+              ? formatPinDelta(guideState.accPin, res.primaryVal, res.primaryUnit)
+              : '';
+            pinDeltaEl.textContent = delta;
+            pinDeltaEl.style.display = delta ? 'block' : 'none';
+          }
+        } else {
+          lastValidResult = null;
+          if (boundEl) boundEl.textContent = '';
+          if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.style.display = 'none'; }
+          if (pinBtn) pinBtn.disabled = true;
+          if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
+        }
+        if (tradeoffEl) {
+          tradeoffEl.innerHTML = buildAccTradeoffHtml(model, sp, dp, effUnit);
+          bindTradeoffChips();
+        }
         if (goBtn) goBtn.disabled = !res.ok;
       } catch (err) {
-        outEl.textContent = '—';
-        subEl.textContent = err.message;
-        if (goBtn) goBtn.disabled = true;
+        clearAccOut(err.message);
       }
     };
 
+    bindTradeoffChips();
+    pinBtn?.addEventListener('click', () => {
+      if (guideState.accPin && guideState.accPin.model === model && guideState.accPin.goal === goal) {
+        guideState.accPin = null;
+        pinBtn.classList.remove('active');
+        pinBtn.textContent = '기준 고정';
+        if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.style.display = 'none'; }
+        return;
+      }
+      if (!lastValidResult) {
+        try {
+          lastValidResult = computeAccQuickResult(model, readStressParams(), {
+            beta: guideState.accBeta,
+            bxPercent: guideState.accBx,
+            confidence: guideState.accConf,
+            targetLife: guideState.accTargetLife,
+            nSample: guideState.accNSample,
+            testTime: guideState.accTestTime,
+            goal,
+          }, effUnit);
+        } catch {
+          return;
+        }
+      }
+      if (lastValidResult && Number.isFinite(lastValidResult.primaryVal) && lastValidResult.primaryVal > 0) {
+        guideState.accPin = {
+          val: lastValidResult.primaryVal,
+          unit: lastValidResult.primaryUnit,
+          label: lastValidResult.outText,
+          goal,
+          model,
+        };
+        pinBtn.classList.add('active');
+        pinBtn.textContent = '고정 해제';
+        if (pinDeltaEl) {
+          pinDeltaEl.textContent = formatPinDelta(guideState.accPin, lastValidResult.primaryVal, lastValidResult.primaryUnit);
+          pinDeltaEl.style.display = 'block';
+        }
+      }
+    });
+    copyBtn?.addEventListener('click', () => copyTextToClipboard(copyBtn.dataset.copyTxt || ''));
     aBody.querySelectorAll('input').forEach(el => el.addEventListener('input', upd));
     goBtn?.addEventListener('click', () => {
       const stressPayload = model === 'peck'
@@ -861,6 +1409,7 @@ export function mountGuideView(container, ctx) {
         if (rxEl) {
           rxEl.innerHTML = renderRxCardHtml(nextChoice);
           bindGoButtons(rxEl);
+          bindQuickLifeHandlers(rxEl);
         }
       });
     });
@@ -884,6 +1433,7 @@ export function mountGuideView(container, ctx) {
       if (rxEl) {
         rxEl.innerHTML = renderRxCardHtml(st.choices[0]);
         bindGoButtons(rxEl);
+        bindQuickLifeHandlers(rxEl);
       }
       bindChoiceButtons();
     });
@@ -904,6 +1454,7 @@ export function mountGuideView(container, ctx) {
   container.querySelectorAll('[data-atab]').forEach(btn => {
     btn.addEventListener('click', () => {
       guideState.accTab = btn.dataset.atab;
+      guideState.accPin = null;
       container.querySelectorAll('[data-atab]').forEach(b => b.classList.toggle('active', b.dataset.atab === guideState.accTab));
       const aBody = container.querySelector('#guide-acc-body');
       if (aBody) {
@@ -914,6 +1465,7 @@ export function mountGuideView(container, ctx) {
   });
 
   bindGoButtons(container);
+  bindQuickLifeHandlers(container.querySelector('#guide-rx-card'));
   bindChoiceButtons();
   bindSampleHandlers();
   bindAccHandlers();

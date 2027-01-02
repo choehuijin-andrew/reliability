@@ -4021,3 +4021,191 @@ body[data-theme="black"] .guide-step-pill.active {
     padding: 0.9rem;
   }
 }
+
+/* ═══ v3.10.0 A안 1단계 — 퀵 계산기 확장 · 추천 팝오버 · 1줄 복사 ═══ */
+.insight-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.param-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.param-preset-pop {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.param-preset-btn {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  line-height: 1;
+}
+
+.param-preset-btn::-webkit-details-marker {
+  display: none;
+}
+
+.param-preset-btn:hover {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+
+.param-preset-menu {
+  min-width: 220px;
+  padding: 0.3rem;
+  z-index: 60;
+}
+
+.param-preset-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.42rem 0.55rem;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: 6px;
+  font-size: 0.76rem;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-sans);
+}
+
+.param-preset-item:hover {
+  background: var(--bg-hover);
+}
+
+.param-preset-item strong {
+  color: var(--accent-color);
+  white-space: nowrap;
+}
+
+.param-preset-item span {
+  color: var(--text-muted);
+  font-size: 0.71rem;
+  text-align: right;
+}
+
+.guide-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.guide-bound-sub {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  margin-top: 0.18rem;
+}
+
+.guide-tradeoff-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.guide-tradeoff-chip {
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 0.24rem 0.6rem;
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+  font-family: var(--font-sans);
+}
+
+.guide-tradeoff-chip:hover {
+  border-color: var(--border-color-hover);
+  color: var(--accent-color);
+}
+
+.guide-tradeoff-chip.active {
+  border-color: var(--accent-color);
+  background: var(--accent-subtle);
+  color: var(--accent-color);
+}
+
+.guide-pin-delta {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--accent-color);
+  margin-top: 0.22rem;
+}
+
+.guide-pin-btn.active {
+  border-color: var(--accent-color);
+  background: var(--accent-subtle);
+  color: var(--accent-color);
+}
+
+.guide-quick-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--border-color);
+}
+
+.guide-quick-paste-lbl {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+  margin: 0;
+}
+
+.guide-quick-paste-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.guide-quick-paste-row input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8rem;
+  padding: 0.38rem 0.6rem;
+  min-height: 36px;
+}
+
+.guide-quick-paste-err {
+  font-size: 0.72rem;
+  color: var(--danger);
+}
+
+@media (max-width: 768px) {
+  .guide-tradeoff-chip {
+    min-height: 34px;
+  }
+  .guide-quick-paste-row input {
+    font-size: 16px;
+  }
+}

@@ -460,3 +460,60 @@ export function normalizeNevadaPasteRows(rawRows) {
     detectedStartYearMonth: strippedLabelCol ? firstDateYM : null,
   };
 }
+
+/**
+ * 빠른 고장 시간 문자열 파서 (예: "120, 340, 510, 800+" 또는 "120 340 800* 900 C")
+ * - 숫자 뒤 +, *, C, S → 우측 관측중단(C)
+ * - 숫자 뒤 F → 고장(F)
+ * - 숫자 다음 토큰이 비숫자 이벤트 코드(C/S/F/중단/고장 등)이면 다음 토큰 소비
+ * - 반환 rows는 analysis-view standard 4열 [time, event, 1, false] 형식
+ */
+export function parseQuickLifeInput(text) {
+  const rows = [];
+  const invalidTokens = [];
+  let nFailures = 0;
+  let nCensored = 0;
+  const raw = String(text ?? '').trim();
+  if (!raw) return { rows, nFailures, nCensored, invalidTokens };
+
+  const chunks = raw.split(/[,;\n\r\t]+/).map(s => s.trim()).filter(Boolean);
+  for (const chunk of chunks) {
+    const tokens = chunk.split(/\s+/).filter(Boolean);
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const suffixMatch = tok.match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([+*csfCSF])$/);
+      if (suffixMatch) {
+        const t = Number(suffixMatch[1]);
+        const suf = suffixMatch[2].toLowerCase();
+        if (Number.isFinite(t) && t > 0) {
+          const ev = suf === 'f' ? 'F' : 'C';
+          rows.push([t, ev, 1, false]);
+          if (ev === 'F') nFailures++; else nCensored++;
+        } else {
+          invalidTokens.push(tok);
+        }
+        continue;
+      }
+
+      const num = parseNumericCell(tok);
+      if (Number.isFinite(num) && num > 0) {
+        let ev = 'F';
+        const nextTok = tokens[i + 1];
+        if (nextTok !== undefined) {
+          const nextLower = nextTok.toLowerCase();
+          if (FAIL_TERMS.has(nextLower) || CENSOR_TERMS.has(nextLower)) {
+            if (nextTok !== '0' && nextTok !== '1') {
+              ev = normalizeEventCode(nextTok);
+              i++;
+            }
+          }
+        }
+        rows.push([num, ev, 1, false]);
+        if (ev === 'F') nFailures++; else nCensored++;
+      } else {
+        invalidTokens.push(tok);
+      }
+    }
+  }
+  return { rows, nFailures, nCensored, invalidTokens };
+}

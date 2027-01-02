@@ -2172,8 +2172,44 @@ check('v3.9.6 guide hero visual polish (mini SVG previews, step flow, line icons
   cssSrc.includes('#0d1117') &&
   cssSrc.includes('#60a5fa') &&
   chartsSrc.includes('#60a5fa') &&
-  indexHtml.includes('css/main.css?v=29') &&
-  indexHtml.includes('js/ui/main.js?v=397')
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+// v3.10.0 A안 1단계: R 역산, 빠른 파서, 1,000대 상한 환산, 1줄 복사, 퀵 계산기 확장
+import { calculateBinomialReliability as calcBinomRelV310 } from '../js/engines/sample-planning.js';
+import { parseQuickLifeInput as parseQuickV310 } from '../js/core/parser.js';
+import { formatPer1000Bound as fmtBoundV310, renderInsightCard as renderInsV310 } from '../js/ui/components.js';
+
+const rRev0 = calcBinomRelV310(0.90, 22, 0);
+const rRev1 = calcBinomRelV310(0.90, 38, 1);
+const rRevEdge = calcBinomRelV310(0.90, 5, 5);
+const qlParsed = parseQuickV310('120, 340, 510, 800+, 900*, 1000 C');
+const boundStr = fmtBoundV310(0.10, 90);
+const insCardHtml = renderInsV310({ headline: '테스트 결론', reportText: '전체 요약' });
+const srRevIns = explainSamplePlan('success_run_rev', { confidence: 90, n: 22, allowedFailures: 0 }, rRev0, '시간');
+check('v3.10.0 A-plan step 1: R inverse, quick life parser, per-1000 bound wording, 1-line copy, guide/planning/analysis wiring',
+  Math.abs(rRev0.reliability - Math.pow(0.10, 1 / 22)) < 1e-12 &&
+  rRev1.reliability >= 0.899 && rRev1.reliability <= 0.905 &&
+  rRevEdge.reliability === 0 &&
+  qlParsed.rows.length === 6 && qlParsed.nFailures === 3 && qlParsed.nCensored === 3 && qlParsed.invalidTokens.length === 0 &&
+  boundStr.includes('최대 100대 이하') && !boundStr.includes('예상 고장') &&
+  insCardHtml.includes('js-copy-oneline') && insCardHtml.includes('js-copy-report') &&
+  srRevIns.headline.includes('보증할 수 있습니다') &&
+  guideSrc.includes('calculateBinomialReliability') &&
+  guideSrc.includes('compareTwoProportions') &&
+  guideSrc.includes('data-stab="ab"') &&
+  guideSrc.includes('data-srmode="reliability"') &&
+  guideSrc.includes('guide-quick-life-input') &&
+  guideSrc.includes('gq-acc-pin') &&
+  guideSrc.includes('guide-tradeoff-chip') &&
+  planViewSrc.includes('data-srmode="reliability"') &&
+  planViewSrc.includes("g.mode === 'ab_prop'") &&
+  anaViewSrc.includes('fromGuideQuickLife') &&
+  cssSrc.includes('.param-preset-pop') &&
+  indexHtml.includes('css/main.css?v=30') &&
+  indexHtml.includes('js/ui/main.js?v=398'),
+  JSON.stringify({ r0: rRev0.reliabilityPct, r1: rRev1.reliabilityPct, ql: qlParsed })
 );
 
 console.log('\n==========================================');

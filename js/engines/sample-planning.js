@@ -109,6 +109,39 @@ export function findLTPDForNC(n, c, beta = 0.10) {
 }
 
 /**
+ * 주어진 시료수(n), 허용 고장수(c), 신뢰수준(C)에서 보증 가능한 최소 신뢰도(R) 역산
+ * Clopper-Pearson 단측 하한과 동일: P(X <= c | n, p = 1 - R) = 1 - C
+ * c = 0: R = (1 - C)^(1/n), c > 0: Brent 근 탐색(findLTPDForNC)
+ */
+export function calculateBinomialReliability(confidence, n, allowedFailures = 0) {
+  assertUnitOpen(confidence, '신뢰수준(C)');
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new Error(`시료수(n)는 1 이상의 정수여야 합니다 (입력값: ${n}).`);
+  }
+  assertNonNegInt(allowedFailures, '허용 고장수(c)');
+  if (allowedFailures >= n) {
+    return { reliability: 0, reliabilityPct: 0, maxDefectRate: 1, maxDefectPct: 100, n, allowedFailures, confidence };
+  }
+  let reliability;
+  if (allowedFailures === 0) {
+    reliability = Math.exp(Math.log1p(-confidence) / n);
+  } else {
+    const ltpdPct = findLTPDForNC(n, allowedFailures, 1 - confidence);
+    reliability = Number.isFinite(ltpdPct) ? Math.max(0, Math.min(1, 1 - ltpdPct / 100)) : NaN;
+  }
+  const maxDefectRate = Number.isFinite(reliability) ? Math.max(0, Math.min(1, 1 - reliability)) : NaN;
+  return {
+    reliability,
+    reliabilityPct: reliability * 100,
+    maxDefectRate,
+    maxDefectPct: maxDefectRate * 100,
+    n,
+    allowedFailures,
+    confidence,
+  };
+}
+
+/**
  * Weibull Bx 수명 보증 시료수 계산
  * - Type-I (비복원 고정시간 시험, 기본): Exact Binomial — 정밀
  * - Type-II / 복원 시험: χ² 근사 — 참고 및 비교용

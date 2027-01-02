@@ -905,6 +905,28 @@ export function mountAnalysisView(container, ctx, subTab = null, payload = null)
       : null;
     setTimeout(() => showToast(`${handoff.sourceLabel || '열화 분석'}에서 추정 수명 ${handoff.rows.length}건을 불러왔습니다.`), 80);
   }
+  if (payload?.fromGuideQuickLife && Array.isArray(payload.fromGuideQuickLife.rows) && payload.fromGuideQuickLife.rows.length > 0) {
+    syncInputType('standard');
+    const copied = payload.fromGuideQuickLife.rows.map(r => r.slice());
+    localState.rowsByType.standard = copied;
+    localState.rawRows = copied;
+    localState.lastFittedRows = null;
+    localState.sampleKey = '';
+    localState.selectedDist = 'weibull';
+    localState.subTab = 'input';
+    localState.handoffNote = null;
+    try {
+      recomputeFromState();
+    } catch {
+      // 경계/데이터 부족 시 입력 화면 유지
+    }
+    const nF = copied.filter(r => r[1] === 'F').length;
+    const nC = copied.length - nF;
+    const invCnt = payload.fromGuideQuickLife.invalidCount || 0;
+    setTimeout(() => showToast(
+      `빠른 입력 ${copied.length}건(고장 ${nF} · 중단 ${nC})으로 Weibull 2P 적합을 완료했습니다.${invCnt > 0 ? ` (무시된 토큰 ${invCnt}건)` : ''}`
+    ), 80);
+  }
   renderShell(container, ctx);
 }
 

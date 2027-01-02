@@ -82,6 +82,44 @@ export function explainSamplePlan(mode, inputs, result, unit = '시간') {
       { label: '허용 고장수(c)', value: `${allowedFailures}개` },
       { label: '필요 시료수(n)', value: n > 0 ? `${n.toLocaleString('ko-KR')}개` : '100,000개 초과' },
     ];
+  } else if (mode === 'success_run_rev') {
+    const { confidence, n, allowedFailures } = inputs;
+    const { reliabilityPct, maxDefectPct } = result;
+    title = '무고장 보증 신뢰도(R) 역산';
+    if (allowedFailures >= n) {
+      headline = `허용 고장수(c=${allowedFailures})가 시료수(n=${n}) 이상이므로 신뢰도를 보증할 수 없습니다.`;
+      risks.push({
+        level: 'danger',
+        title: '보증 불가 조건',
+        detail: '허용 고장수는 시험 시료수보다 작아야 합니다.',
+      });
+    } else {
+      const per1k = (maxDefectPct / 100) * 1000;
+      const per1kTxt = per1k < 0.1 ? '0.1대 미만' : (per1k < 10 ? `${per1k.toFixed(1)}대 이하` : `${Math.round(per1k).toLocaleString('ko-KR')}대 이하`);
+      headline = `시료 ${n.toLocaleString('ko-KR')}개 시험에서 고장이 ${allowedFailures}개 이하이면, 신뢰수준 ${confidence}%로 신뢰도 ${reliabilityPct.toFixed(2)}% 이상(상한 불량률 ${maxDefectPct.toFixed(2)}% 이하)을 보증할 수 있습니다.`;
+      implications.push(`신뢰수준 ${confidence}% 기준 출하 1,000대당 최대 ${per1kTxt} 수준을 통계적으로 보증합니다(단측 신뢰하한, 기대 평균이 아님).`);
+      implications.push(allowedFailures === 0
+        ? '무고장(c=0) 조건은 R = (1 - C)^(1/n) 정밀 공식으로 산출되며 단 1건이라도 고장나면 보증에 실패합니다.'
+        : `허용 고장(c=${allowedFailures}) 조건은 Exact Binomial(Clopper-Pearson 단측 하한)로 보증 신뢰도를 산출합니다.`);
+      if (reliabilityPct < 80) {
+        risks.push({
+          level: 'warning',
+          title: '보증 신뢰도 낮음 (< 80%)',
+          detail: `현재 시료수(${n.toLocaleString('ko-KR')}개)로는 충분한 신뢰도를 보증하기 어렵습니다. 시료수를 늘리거나 가속 수명 시험을 검토하세요.`,
+        });
+      } else {
+        risks.push({
+          level: 'ok',
+          title: 'Clopper-Pearson 정밀 역산',
+          detail: '포아송 근사 오차 없이 Exact Binomial 기준으로 단측 신뢰하한을 계산했습니다.',
+        });
+      }
+    }
+    metrics = [
+      { label: '시험 조건 (n / c / C)', value: `${n.toLocaleString('ko-KR')}개 / ${allowedFailures}개 / ${confidence}%` },
+      { label: '보증 신뢰도 하한 (R)', value: `${reliabilityPct.toFixed(2)}%` },
+      { label: '상한 불량률 (1 - R)', value: `${maxDefectPct.toFixed(2)}%` },
+    ];
   } else if (mode === 'ltpd') {
     const { ltpdPercent, betaPercent, allowedFailures } = inputs;
     const { n, nPoisson } = result;
