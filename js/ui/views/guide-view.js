@@ -73,7 +73,7 @@ const guideState = {
   accNSample: 10,
   accTestTime: 500,
   accAdvOpen: true,
-  accPin: null,         // { val, unit, label, goal, model }
+  accPin: null,         // { val, unit, label, goal, model, globalUnit }
   quickLifeText: '',
 };
 
@@ -232,21 +232,57 @@ function buildAccCopyText(model, sp, dp, af, resObj, effUnit, boundTxt) {
   return `[REA 가속 설계] ${mLabel} · AF=${fmtAF(af)} · ${bxPart} · β=${dp.beta} · C=${dp.confidence}% · c=0 → ${cond}${boundTxt ? ` (${boundTxt})` : ''}`;
 }
 
-function formatPinDelta(pin, curVal, curUnit) {
-  if (!pin || !Number.isFinite(pin.val) || pin.val <= 0 || !Number.isFinite(curVal) || curVal <= 0) return '';
-  const diff = curVal - pin.val;
-  const pct = (diff / pin.val) * 100;
-  if (Math.abs(diff) < 1e-6) {
-    return `기준(${fmtNum(pin.val, pin.val >= 100 ? 0 : 1)}${pin.unit})과 동일`;
+function formatAccAFTranslation(af, effUnit) {
+  if (!Number.isFinite(af) || af <= 1) return '';
+  if (effUnit === '일') return formatAFTranslation(af, false);
+  if (effUnit === '월') {
+    return af >= 12
+      ? `시험 1개월 ≈ 실사용 ${(af / 12).toFixed(1)}년`
+      : `시험 1개월 ≈ 실사용 ${Number(af.toFixed(2))}개월`;
   }
-  const sign = diff > 0 ? '+' : '';
-  const diffStr = `${sign}${fmtNum(diff, Math.abs(diff) >= 100 ? 0 : 1)}${curUnit}`;
-  const pctStr = `${sign}${pct.toFixed(1)}%`;
-  return `기준(${fmtNum(pin.val, pin.val >= 100 ? 0 : 1)}${pin.unit}) 대비 ${diffStr} (${pctStr})`;
+  const afTxt = af >= 100 ? fmtNum(af, 1) : String(Number(af.toFixed(2)));
+  return `시험 1${effUnit} ≈ 실사용 ${afTxt}${effUnit}`;
 }
 
-function isAccPinMatch(pin, model, goal, expectedUnit) {
-  return Boolean(pin && pin.model === model && pin.goal === goal && pin.unit === expectedUnit);
+function formatPinDelta(pin, curVal, curUnit) {
+  if (!pin || !Number.isFinite(pin.val) || pin.val <= 0 || !Number.isFinite(curVal) || curVal <= 0) return '';
+  const isIntUnit = curUnit === '대' || pin.unit === '대' || pin.goal === 'sample_size';
+  const baseVal = isIntUnit ? Math.round(pin.val) : pin.val;
+  const nowVal = isIntUnit ? Math.round(curVal) : curVal;
+  const diff = nowVal - baseVal;
+  const pct = baseVal > 0 ? (diff / baseVal) * 100 : 0;
+  const baseStr = isIntUnit ? fmtInt(baseVal) : fmtNum(baseVal, baseVal >= 100 ? 0 : 1);
+  if (Math.abs(diff) < 1e-6) {
+    return `기준(${baseStr}${pin.unit})과 동일`;
+  }
+  const sign = diff > 0 ? '+' : '';
+  const diffNumStr = isIntUnit ? fmtInt(diff) : fmtNum(diff, Math.abs(diff) >= 100 ? 0 : 1);
+  const diffStr = `${sign}${diffNumStr}${curUnit}`;
+  const pctStr = `${sign}${pct.toFixed(1)}%`;
+  return `기준(${baseStr}${pin.unit}) 대비 ${diffStr} (${pctStr})`;
+}
+
+function getPinDeltaTone(pin, curVal) {
+  if (!pin || !Number.isFinite(pin.val) || pin.val <= 0 || !Number.isFinite(curVal) || curVal <= 0) return '';
+  const isIntUnit = pin.unit === '대' || pin.goal === 'sample_size';
+  const baseVal = isIntUnit ? Math.round(pin.val) : pin.val;
+  const nowVal = isIntUnit ? Math.round(curVal) : curVal;
+  const diff = nowVal - baseVal;
+  if (Math.abs(diff) < 1e-6) return '';
+  if (pin.goal === 'life') {
+    return diff > 0 ? 'is-better' : 'is-worse';
+  }
+  return diff < 0 ? 'is-better' : 'is-worse';
+}
+
+function isAccPinMatch(pin, model, goal, expectedUnit, globalUnit) {
+  return Boolean(
+    pin &&
+    pin.model === model &&
+    pin.goal === goal &&
+    pin.unit === expectedUnit &&
+    pin.globalUnit === globalUnit
+  );
 }
 
 function buildAccTradeoffHtml(model, stressParams, designParams, effUnit) {
@@ -594,7 +630,6 @@ function renderSampleCalcBody(unit = '시간') {
 }
 
 function computeAccQuickResult(model, stressParams, designParams, effUnit) {
-  const isCycle = model === 'coffin_manson';
   const af = computeAF(model, stressParams);
   const dRes = designTest({
     af,
@@ -624,7 +659,7 @@ function computeAccQuickResult(model, stressParams, designParams, effUnit) {
     primaryUnit = effUnit;
     outText = `보증 B${designParams.bxPercent} ${fmtInt(dRes.certifiedBxLife)} ${effUnit}`;
   }
-  const tr = formatAFTranslation(af, isCycle);
+  const tr = formatAccAFTranslation(af, effUnit);
   const subText = `AF ${fmtAF(af)}${tr ? ` (${tr})` : ''} · c=0${af > 100 ? ' · 과가속 주의' : ''}`;
   return { af, dRes, outText, subText, primaryVal, primaryUnit, ok: !(designParams.goal === 'sample_size' && dRes.requiredSampleSize <= 0) };
 }
@@ -773,10 +808,11 @@ function renderAccCalcBody(unit = '시간') {
   let boundTxt = '';
   let copyTxt = '';
   let pinDeltaTxt = '';
+  let pinDeltaTone = '';
   let canGo = false;
   let tradeoffHtml = '';
   const expectedUnit = goal === 'sample_size' ? '대' : effUnit;
-  if (guideState.accPin && !isAccPinMatch(guideState.accPin, model, goal, expectedUnit)) {
+  if (guideState.accPin && !isAccPinMatch(guideState.accPin, model, goal, expectedUnit, unit)) {
     guideState.accPin = null;
   }
   try {
@@ -787,15 +823,16 @@ function renderAccCalcBody(unit = '시간') {
     if (r.ok) {
       boundTxt = formatPer1000Bound(guideState.accBx / 100, guideState.accConf);
       copyTxt = buildAccCopyText(model, stressParams, designParamsNow, r.af, r, effUnit, boundTxt);
-      if (isAccPinMatch(guideState.accPin, model, goal, expectedUnit)) {
+      if (isAccPinMatch(guideState.accPin, model, goal, expectedUnit, unit)) {
         pinDeltaTxt = formatPinDelta(guideState.accPin, r.primaryVal, r.primaryUnit);
+        pinDeltaTone = getPinDeltaTone(guideState.accPin, r.primaryVal);
       }
     }
     tradeoffHtml = buildAccTradeoffHtml(model, stressParams, designParamsNow, effUnit);
   } catch (err) {
     subText = err.message;
   }
-  const isPinned = isAccPinMatch(guideState.accPin, model, goal, expectedUnit);
+  const isPinned = isAccPinMatch(guideState.accPin, model, goal, expectedUnit, unit);
 
   return `
     ${stressInputsHtml}
@@ -834,7 +871,7 @@ function renderAccCalcBody(unit = '시간') {
         <div class="guide-quick-val" id="gq-acc-out">${escHtml(outText)}</div>
         <div class="guide-quick-sub" id="gq-acc-sub">${escHtml(subText)}</div>
         <div class="guide-bound-sub" id="gq-acc-bound">${escHtml(boundTxt)}</div>
-        <div class="guide-pin-delta" id="gq-acc-pin-delta"${pinDeltaTxt ? '' : ' style="display:none"'}>${escHtml(pinDeltaTxt)}</div>
+        <div class="guide-pin-delta${pinDeltaTone ? ` ${pinDeltaTone}` : ''}" id="gq-acc-pin-delta"${pinDeltaTxt ? '' : ' style="display:none"'}>${escHtml(pinDeltaTxt)}</div>
       </div>
       <div class="guide-quick-actions">
         <button type="button" class="btn btn-secondary btn-xs guide-pin-btn${isPinned ? ' active' : ''}" id="gq-acc-pin"${canGo ? '' : ' disabled'}>${isPinned ? '기준 해제' : '기준 고정'}</button>
@@ -1317,7 +1354,7 @@ export function mountGuideView(container, ctx) {
         subEl.textContent = msg;
         lastValidResult = null;
         if (boundEl) boundEl.textContent = '';
-        if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.style.display = 'none'; }
+        if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.classList.remove('is-better', 'is-worse'); pinDeltaEl.style.display = 'none'; }
         if (tradeoffEl) tradeoffEl.innerHTML = '';
         if (pinBtn) pinBtn.disabled = true;
         if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
@@ -1388,20 +1425,22 @@ export function mountGuideView(container, ctx) {
           if (pinBtn) pinBtn.disabled = false;
           if (pinDeltaEl) {
             const expectedUnit = goal === 'sample_size' ? '대' : effUnit;
-            if (guideState.accPin && !isAccPinMatch(guideState.accPin, model, goal, expectedUnit)) {
+            if (guideState.accPin && !isAccPinMatch(guideState.accPin, model, goal, expectedUnit, unit)) {
               guideState.accPin = null;
               if (pinBtn) { pinBtn.classList.remove('active'); pinBtn.textContent = '기준 고정'; }
             }
-            const delta = isAccPinMatch(guideState.accPin, model, goal, expectedUnit)
-              ? formatPinDelta(guideState.accPin, res.primaryVal, res.primaryUnit)
-              : '';
+            const matched = isAccPinMatch(guideState.accPin, model, goal, expectedUnit, unit);
+            const delta = matched ? formatPinDelta(guideState.accPin, res.primaryVal, res.primaryUnit) : '';
+            const tone = matched ? getPinDeltaTone(guideState.accPin, res.primaryVal) : '';
             pinDeltaEl.textContent = delta;
+            pinDeltaEl.classList.remove('is-better', 'is-worse');
+            if (tone) pinDeltaEl.classList.add(tone);
             pinDeltaEl.style.display = delta ? 'block' : 'none';
           }
         } else {
           lastValidResult = null;
           if (boundEl) boundEl.textContent = '';
-          if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.style.display = 'none'; }
+          if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.classList.remove('is-better', 'is-worse'); pinDeltaEl.style.display = 'none'; }
           if (pinBtn) pinBtn.disabled = true;
           if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
         }
@@ -1419,11 +1458,11 @@ export function mountGuideView(container, ctx) {
     pinBtn?.addEventListener('click', () => {
       const goal = guideState.accGoal;
       const expectedUnit = goal === 'sample_size' ? '대' : effUnit;
-      if (isAccPinMatch(guideState.accPin, model, goal, expectedUnit)) {
+      if (isAccPinMatch(guideState.accPin, model, goal, expectedUnit, unit)) {
         guideState.accPin = null;
         pinBtn.classList.remove('active');
         pinBtn.textContent = '기준 고정';
-        if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.style.display = 'none'; }
+        if (pinDeltaEl) { pinDeltaEl.textContent = ''; pinDeltaEl.classList.remove('is-better', 'is-worse'); pinDeltaEl.style.display = 'none'; }
         return;
       }
       if (!lastValidResult) {
@@ -1454,11 +1493,13 @@ export function mountGuideView(container, ctx) {
           label: lastValidResult.outText,
           goal,
           model,
+          globalUnit: unit,
         };
         pinBtn.classList.add('active');
         pinBtn.textContent = '기준 해제';
         if (pinDeltaEl) {
           pinDeltaEl.textContent = formatPinDelta(guideState.accPin, lastValidResult.primaryVal, lastValidResult.primaryUnit);
+          pinDeltaEl.classList.remove('is-better', 'is-worse');
           pinDeltaEl.style.display = 'block';
         }
       }

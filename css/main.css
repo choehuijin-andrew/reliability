@@ -4221,6 +4221,14 @@ body[data-theme="black"] .guide-step-pill.active {
   margin-top: 0.22rem;
 }
 
+.guide-pin-delta.is-better {
+  color: var(--success);
+}
+
+.guide-pin-delta.is-worse {
+  color: var(--danger);
+}
+
 .guide-pin-btn.active {
   border-color: var(--accent-color);
   background: var(--accent-subtle);
@@ -4420,6 +4428,7 @@ select {
   .radio-option,
   .mobile-jump-bar button,
   .param-preset-item,
+  #guide-quick-life-input,
   .guide-quick-paste-row input {
     min-height: 40px;
   }

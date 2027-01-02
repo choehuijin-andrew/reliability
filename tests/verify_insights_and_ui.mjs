@@ -2591,8 +2591,25 @@ check('v3.11.2 mobile UX B-plan 20 fixes: Bp conf-inline-bar, 40px touch specifi
   chartsSrc.includes('boxWidth: 12, boxHeight: 8, padding: 6') &&
   guideSrc.includes('class="guide-ab-grid"') &&
   guideSrc.includes('style="width:104px"') &&
-  indexHtml.includes('css/main.css?v=35') &&
-  indexHtml.includes('js/ui/main.js?v=407')
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml)
+);
+
+// v3.11.3 가속 퀵 계산기 단위 환산·기준 고정 해제·정수 포맷·시맨틱 색상·터치 타깃 마감 회귀 잠금
+check('v3.11.3 guide acc quick calc: unit-aware AF translation, globalUnit pin invalidation, integer sample delta, semantic delta colors, explicit quick-life 40px, v36/v408',
+  guideSrc.includes('function formatAccAFTranslation(af, effUnit)') &&
+  guideSrc.includes('formatAccAFTranslation(af, effUnit)') &&
+  !guideSrc.includes('formatAFTranslation(af, isCycle)') &&
+  guideSrc.includes('pin.globalUnit === globalUnit') &&
+  guideSrc.includes('globalUnit: unit,') &&
+  guideSrc.includes("const isIntUnit = curUnit === '대' || pin.unit === '대' || pin.goal === 'sample_size';") &&
+  guideSrc.includes('function getPinDeltaTone(pin, curVal)') &&
+  guideSrc.includes("pinDeltaEl.classList.remove('is-better', 'is-worse');") &&
+  cssSrc.includes('.guide-pin-delta.is-better {') &&
+  cssSrc.includes('.guide-pin-delta.is-worse {') &&
+  cssSrc.includes('#guide-quick-life-input,') &&
+  indexHtml.includes('css/main.css?v=36') &&
+  indexHtml.includes('js/ui/main.js?v=408')
 );
 
 console.log('\n==========================================');
