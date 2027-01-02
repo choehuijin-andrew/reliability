@@ -45,7 +45,7 @@ const localState = {
   lastGrowthLink: null,
   sr: { mode: 'sample_size', conf: 90, rel: 90, n: 22, c: 0 },
   ltpd: { p: 2, beta: 5, c: 0 },
-  wbx: { beta: 2, life: 20000, bx: 10, time: 10000, conf: 90, c: 0, type: 'type1_binomial' },
+  wbx: { beta: 1.5, life: 20000, bx: 10, time: 10000, conf: 90, c: 0, type: 'type1_binomial' },
   ltfr: { fr: 1, unit: 'pct1kh', time: 1000, conf: 90, c: 0 },
   aql: {
     lot: 1500,

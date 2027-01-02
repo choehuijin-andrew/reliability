@@ -306,7 +306,7 @@ const localState = {
   estimationMethod: 'mle',
   selectedDist: 'auto',
   targetB10: '',
-  weibayesBeta: 2.0,
+  weibayesBeta: 1.5,
   showProbCI: true,
   probViewMode: 'single',
   showKM: true,

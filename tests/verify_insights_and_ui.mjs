@@ -2247,8 +2247,26 @@ check('v3.10.1 A/B Fisher unification, confidence input, and max-allowed-B inver
   planViewSrc.includes('findMaxImprovedFailureCount') &&
   planViewSrc.includes('g.conf') &&
   indexHtml.includes('css/main.css?v=31') &&
-  indexHtml.includes('js/ui/main.js?v=399'),
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ maxDef12, maxDefLow, maxFail14 })
+);
+
+// v3.10.2 보수적 기본 파라미터 통일 (Ea=0.6, m=1.5, n=1.5, β=1.5)
+check('v3.10.2 conservative default parameters unified across guide, acceleration, planning, and analysis',
+  guideSrc.includes('wbxBeta: 1.5') &&
+  guideSrc.includes('afEa: 0.6') &&
+  guideSrc.includes('pkEa: 0.6') &&
+  guideSrc.includes('pkN: 1.5') &&
+  guideSrc.includes('cmM: 1.5') &&
+  guideSrc.includes('accBeta: 1.5') &&
+  accViewSrc.includes('ea: 0.6') &&
+  accViewSrc.includes('nPeck: 1.5') &&
+  accViewSrc.includes('m: 1.5') &&
+  accViewSrc.includes('nPower: 1.5') &&
+  accViewSrc.includes('beta: 1.5') &&
+  planViewSrc.includes('wbx: { beta: 1.5') &&
+  anaViewSrc.includes('weibayesBeta: 1.5') &&
+  indexHtml.includes('js/ui/main.js?v=400')
 );
 
 console.log('\n==========================================');

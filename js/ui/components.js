@@ -28,12 +28,14 @@ const PARAM_PRESETS = {
     { val: 3.0, label: 'β = 3.0', desc: '피로·베어링·기계 마모' },
   ],
   m: [
+    { val: 1.5, label: 'm = 1.5', desc: '보수적 설계 기본값' },
     { val: 1.9, label: 'm = 1.9', desc: '유연 솔더 (SnPb)' },
     { val: 2.2, label: 'm = 2.2', desc: '무연 솔더 (SAC305)' },
     { val: 2.5, label: 'm = 2.5', desc: '고신뢰 무연 솔더' },
     { val: 3.5, label: 'm = 3.5', desc: '와이어 본딩·금속 피로' },
   ],
   n_peck: [
+    { val: 1.5, label: 'n = 1.5', desc: '보수적 설계 기본값' },
     { val: 2.7, label: 'n = 2.7', desc: '표준 습도 가속 (보수)' },
     { val: 3.0, label: 'n = 3.0', desc: '에폭시 패키지 표준 (Peck)' },
     { val: 4.0, label: 'n = 4.0', desc: '고습 민감 센서/보호막' },

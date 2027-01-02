@@ -3,26 +3,26 @@
  */
 
 import { Charts } from './charts.js';
-import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=398';
-import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=399';
+import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=400';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=400';
 import {
   mountPlanningView,
   unmountPlanningView,
   getSessionSnapshot as getPlanningSnap,
   restoreSessionSnapshot as restorePlanningSnap,
-} from './views/planning-view.js?v=399';
+} from './views/planning-view.js?v=400';
 import {
   mountAccelerationView,
   unmountAccelerationView,
   getSessionSnapshot as getAccelerationSnap,
   restoreSessionSnapshot as restoreAccelerationSnap,
-} from './views/acceleration-view.js';
+} from './views/acceleration-view.js?v=400';
 import {
   mountAnalysisView,
   unmountAnalysisView,
   getSessionSnapshot as getAnalysisSnap,
   restoreSessionSnapshot as restoreAnalysisSnap,
-} from './views/analysis-view.js?v=398';
+} from './views/analysis-view.js?v=400';
 import {
   mountWarrantyView,
   unmountWarrantyView,
