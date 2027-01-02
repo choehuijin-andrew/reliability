@@ -143,6 +143,7 @@ export function getSessionSnapshot() {
     unitCost: localState.unitCost,
     futureMonthly: localState.futureMonthly,
     chartMode: localState.chartMode,
+    fcPane: localState.fcPane,
     intervalType: localState.intervalType,
     usePoissonApprox: localState.usePoissonApprox,
     applySeasonality: localState.applySeasonality,
@@ -157,11 +158,22 @@ export function getSessionSnapshot() {
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { matrix, ...rest } = snap;
+  const { matrix, isDirty, sales, returnsMatrix, ...rest } = snap;
   Object.assign(localState, rest);
   if (Array.isArray(matrix) && matrix.length > 0) {
-    localState.matrix = matrix.map(r => r.slice());
+    const clean = matrix.filter(Array.isArray).map(r => r.slice());
+    if (clean.length > 0) localState.matrix = clean;
   }
+  const conf = Number(localState.confidence);
+  localState.confidence = Number.isFinite(conf) && conf >= 50 && conf <= 99.9 ? conf : 95;
+  const lag = Number(localState.salesLagMonths);
+  localState.salesLagMonths = Number.isFinite(lag) ? Math.max(0, Math.min(24, Math.round(lag))) : 0;
+  if (!['overview', 'seasonality', 'heatmap', 'sensitivity'].includes(localState.fcPane)) {
+    localState.fcPane = 'overview';
+  }
+  localState.isDirty = false;
+  localState.sales = [];
+  localState.returnsMatrix = [];
   localState.preprocessed = null;
   localState.fits = [];
   localState.selectedFit = null;
@@ -374,6 +386,9 @@ function renderInputStep(body, shellContainer, ctx) {
     const b = body.querySelector('#war-sample-badge');
     if (b) b.style.display = localState.isSampleData ? 'inline-flex' : 'none';
   };
+  const markDirtyIfFitted = () => {
+    if (localState.fits && localState.fits.length > 0) localState.isDirty = true;
+  };
   initGrid(localState.matrix);
 
   body.querySelector('#war-paste-top')?.addEventListener('click', () => {
@@ -382,11 +397,12 @@ function renderInputStep(body, shellContainer, ctx) {
   body.querySelector('#war-clear-sheet')?.addEventListener('click', () => {
     localState.matrix = Array.from({ length: 5 }, () => Array(6).fill(''));
     setSampleBadge(false);
+    markDirtyIfFitted();
     initGrid(localState.matrix);
     notifyDraftDirty();
     showToast('Nevada 시트를 비웠습니다. 데이터를 직접 입력하거나 붙여넣으세요.');
   });
-  body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); setSampleBadge(true); initGrid(localState.matrix); notifyDraftDirty(); });
+  body.querySelector('#war-sample').addEventListener('click', () => { localState.matrix = makeSampleNevada(); setSampleBadge(true); markDirtyIfFitted(); initGrid(localState.matrix); notifyDraftDirty(); });
   body.querySelector('#war-csv-tpl').addEventListener('click', () => {
     const sample = makeSampleNevada();
     const cols = ['출하량', ...Array.from({ length: sample[0].length - 1 }, (_, i) => `M${i + 1}`)];
@@ -395,6 +411,7 @@ function renderInputStep(body, shellContainer, ctx) {
   });
   body.querySelector('#war-ym').addEventListener('change', (e) => {
     localState.startYearMonth = (e.target.value || '').trim();
+    markDirtyIfFitted();
     if (_hot) {
       localState.matrix = _hot.getData().map(r => r.slice());
       initGrid(localState.matrix);
@@ -437,13 +454,14 @@ function renderInputStep(body, shellContainer, ctx) {
     if (Number.isFinite(cVal) && cVal >= 50 && cVal <= 99.9) localState.confidence = cVal;
     syncWarAdvSummary();
   });
-  body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); setSampleBadge(true); initGrid(localState.matrix); notifyDraftDirty(); });
+  body.querySelector('#war-sample-big').addEventListener('click', () => { localState.matrix = makeBigSampleNevada(); setSampleBadge(true); markDirtyIfFitted(); initGrid(localState.matrix); notifyDraftDirty(); });
   body.querySelector('#war-sample-seasonal').addEventListener('click', () => {
     localState.matrix = makeSeasonalSampleNevada();
     localState.startYearMonth = '2024-01';
     const ymEl = body.querySelector('#war-ym');
     if (ymEl) ymEl.value = '2024-01';
     setSampleBadge(true);
+    markDirtyIfFitted();
     initGrid(localState.matrix);
     notifyDraftDirty();
     showToast('15개월 계절성 샘플(2024-01 시작)을 불러왔습니다.');
@@ -453,23 +471,27 @@ function renderInputStep(body, shellContainer, ctx) {
     const lastIdx = Math.max(0, _hot.countRows() - 1);
     _hot.alter('insert_row_below', lastIdx, 1);
     localState.matrix = _hot.getData().map(r => r.slice());
+    markDirtyIfFitted();
     notifyDraftDirty();
   });
   body.querySelector('#war-del-row').addEventListener('click', () => {
     if (!_hot || _hot.countRows() <= 2) return;
     _hot.alter('remove_row', _hot.countRows() - 1, 1);
     localState.matrix = _hot.getData().map(r => r.slice());
+    markDirtyIfFitted();
     notifyDraftDirty();
   });
   body.querySelector('#war-add-col').addEventListener('click', () => {
     if (!_hot) return;
     localState.matrix = _hot.getData().map(r => [...r, '']);
+    markDirtyIfFitted();
     initGrid(localState.matrix);
     notifyDraftDirty();
   });
   body.querySelector('#war-del-col').addEventListener('click', () => {
     if (!_hot || _hot.countCols() <= 3) return;
     localState.matrix = _hot.getData().map(r => r.slice(0, -1));
+    markDirtyIfFitted();
     initGrid(localState.matrix);
     notifyDraftDirty();
   });
@@ -554,6 +576,7 @@ function renderInputStep(body, shellContainer, ctx) {
         localState.startYearMonth = res.startYearMonth;
         localState.matrix = res.matrix.map(r => r.map(v => v === null ? '' : v));
         setSampleBadge(false);
+        markDirtyIfFitted();
         const ymInput = body.querySelector('#war-ym');
         if (ymInput) ymInput.value = res.startYearMonth;
         initGrid(localState.matrix);
@@ -577,6 +600,7 @@ function renderInputStep(body, shellContainer, ctx) {
         if (norm.rows.length > 0) {
           localState.matrix = norm.rows;
           setSampleBadge(false);
+          markDirtyIfFitted();
           if (norm.detectedStartYearMonth) {
             localState.startYearMonth = norm.detectedStartYearMonth;
             const ymEl = body.querySelector('#war-ym');
@@ -602,6 +626,7 @@ function renderInputStep(body, shellContainer, ctx) {
     if (norm.rows.length > 0) {
       localState.matrix = norm.rows;
       setSampleBadge(false);
+      markDirtyIfFitted();
       if (norm.detectedStartYearMonth) {
         localState.startYearMonth = norm.detectedStartYearMonth;
         const ymEl = body.querySelector('#war-ym');

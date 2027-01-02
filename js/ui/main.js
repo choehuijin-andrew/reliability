@@ -28,19 +28,19 @@ import {
   unmountWarrantyView,
   getSessionSnapshot as getWarrantySnap,
   restoreSessionSnapshot as restoreWarrantySnap,
-} from './views/warranty-view.js?v=402';
+} from './views/warranty-view.js?v=403';
 import {
   mountDegradationView,
   unmountDegradationView,
   getSessionSnapshot as getDegradationSnap,
   restoreSessionSnapshot as restoreDegradationSnap,
-} from './views/degradation-view.js?v=402';
+} from './views/degradation-view.js?v=403';
 import {
   mountSystemView,
   unmountSystemView,
   getSessionSnapshot as getSystemSnap,
   restoreSessionSnapshot as restoreSystemSnap,
-} from './views/system-view.js?v=402';
+} from './views/system-view.js?v=403';
 
 const VIEWS = {
   guide: { mount: mountGuideView, unmount: unmountGuideView },

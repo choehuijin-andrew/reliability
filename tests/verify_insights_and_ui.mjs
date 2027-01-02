@@ -2356,9 +2356,41 @@ check('v3.10.4 QA fixes: quick parser (commas/tabs/units/+), charts palette sync
   guideSrc.includes('parsed.nFailures > 0 && parsed.rows.length < 3') &&
   anaViewSrc.includes('localState.lastFittedRows = null;') &&
   anaViewSrc.includes('무고장 Weibayes') &&
-  indexHtml.includes('css/main.css?v=33') &&
-  indexHtml.includes('js/ui/main.js?v=402'),
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ qComma, qTab, qUnitPlus, qPlainCsv })
+);
+
+// v3.10.5 10축 QA B안 2차 — Warranty/열화/시스템 세션 복원 가드, 파괴 열화 메타 복원, 빈 임계값/RBD 검증, 신뢰수준 안내 동기화
+import { restoreSessionSnapshot as restoreWarV3105, getSessionSnapshot as getWarV3105 } from '../js/ui/views/warranty-view.js';
+import { restoreSessionSnapshot as restoreDegV3105, getSessionSnapshot as getDegV3105 } from '../js/ui/views/degradation-view.js';
+import { restoreSessionSnapshot as restoreSysV3105, getSessionSnapshot as getSysV3105 } from '../js/ui/views/system-view.js';
+
+restoreWarV3105({ confidence: 999, salesLagMonths: -5, fcPane: 'bad', matrix: ['bad', [1000, 1, 2]] });
+const warSnap5 = getWarV3105();
+restoreDegV3105({ subTab: 'bad', destRowsByMode: null, sampleKey: 'unknown', confidence: 200, adtConfidence: null, adtStresses: null, useTemp: '' });
+const degSnap5 = getDegV3105();
+restoreSysV3105({ subTab: 'bad', missionTime: 0, targetSysR: 120, allocationMethod: 'bad', growthTermType: 'bad', growthConf: null, stages: [null] });
+const sysSnap5 = getSysV3105();
+
+check('v3.10.5 QA B-plan step 2: Warranty/Degradation/System snapshot guards, dirty tracking, dest mode meta, empty thr/RBD validation, conf-note sync',
+  warSnap5.confidence === 95 && warSnap5.salesLagMonths === 0 && warSnap5.fcPane === 'overview' &&
+  warViewSrc.includes('markDirtyIfFitted') &&
+  degSnap5.subTab === 'general' && degSnap5.confidence === 95 && degSnap5.adtConfidence === 95 &&
+  degSnap5.destRowsByMode && typeof degSnap5.destRowsByMode === 'object' &&
+  degSrc.includes("if (!Number.isFinite(thrV)) throw new Error") &&
+  degSrc.includes("if (!Number.isFinite(adtThrV)) throw new Error") &&
+  degSrc.includes("if (!Number.isFinite(dtV)) throw new Error") &&
+  degSrc.includes('id="deg-conf-note"') &&
+  degSrc.includes('id="adt-conf-note"') &&
+  degSrc.includes('id="dest-conf-note"') &&
+  degSrc.includes('responseDist: localState.destResponseDist') &&
+  sysSnap5.subTab === 'rbd' && sysSnap5.missionTime === 10000 && sysSnap5.targetSysR === 90 &&
+  sysSnap5.allocationMethod === 'arinc' && sysSnap5.growthTermType === 'time_terminated' && sysSnap5.growthConf === 90 &&
+  sysSnap5.stages.every(s => s && typeof s.distribution === 'string') &&
+  sysViewSrc.includes('유효한 숫자를 입력하세요.') &&
+  indexHtml.includes('js/ui/main.js?v=403'),
+  JSON.stringify({ warSnap5: { c: warSnap5.confidence, l: warSnap5.salesLagMonths }, degSnap5: { t: degSnap5.subTab, c: degSnap5.confidence }, sysSnap5: { t: sysSnap5.subTab, m: sysSnap5.missionTime } })
 );
 
 console.log('\n==========================================');

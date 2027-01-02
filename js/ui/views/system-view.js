@@ -168,14 +168,48 @@ export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
   const { stages, growthRows, growthGroupedRows, ...rest } = snap;
   Object.assign(localState, rest);
+  if (!SUB_TABS.some(t => t.id === localState.subTab)) localState.subTab = 'rbd';
+  if (!['arinc', 'equal', 'weighted'].includes(localState.allocationMethod)) localState.allocationMethod = 'arinc';
+  if (!['exact', 'grouped'].includes(localState.growthMode)) localState.growthMode = 'exact';
+  if (!['time_terminated', 'failure_terminated'].includes(localState.growthTermType)) localState.growthTermType = 'time_terminated';
+  const mt = Number(localState.missionTime);
+  localState.missionTime = Number.isFinite(mt) && mt > 0 ? mt : 10000;
+  const tr = Number(localState.targetSysR);
+  localState.targetSysR = Number.isFinite(tr) && tr > 0 && tr < 100 ? tr : 90;
+  const gc = Number(localState.growthConf);
+  localState.growthConf = Number.isFinite(gc) && gc >= 50 && gc <= 99.9 ? gc : 90;
+  const gt = Number(localState.growthTotalTime);
+  localState.growthTotalTime = Number.isFinite(gt) && gt > 0 ? gt : 5000;
+  const nid = Number(localState.nextId);
+  localState.nextId = Number.isInteger(nid) && nid >= 1 ? nid : 10;
   if (Array.isArray(stages) && stages.length > 0) {
-    localState.stages = stages.map(s => ({ ...s }));
+    const cleanStages = stages
+      .filter(s => s && typeof s === 'object')
+      .map((s, idx) => ({
+        ...s,
+        id: s.id !== undefined && s.id !== null && String(s.id).trim() !== '' ? s.id : `s${idx + 1}`,
+        name: String(s.name || `블록 ${idx + 1}`),
+        config: ['series', 'parallel', 'k_of_n'].includes(s.config) ? s.config : 'series',
+        distribution: ['weibull', 'exponential', 'lognormal'].includes(s.distribution) ? s.distribution : 'weibull',
+        n: Number.isInteger(Number(s.n)) && Number(s.n) >= 1 ? Number(s.n) : 1,
+        k: Number.isInteger(Number(s.k)) && Number(s.k) >= 1 ? Number(s.k) : 1,
+        eta: Number.isFinite(Number(s.eta)) && Number(s.eta) > 0 ? Number(s.eta) : 100000,
+        beta: Number.isFinite(Number(s.beta)) && Number(s.beta) > 0 ? Number(s.beta) : 1.5,
+        mttf: Number.isFinite(Number(s.mttf)) && Number(s.mttf) > 0 ? Number(s.mttf) : 100000,
+        mu: Number.isFinite(Number(s.mu)) ? Number(s.mu) : 11,
+        sigma: Number.isFinite(Number(s.sigma)) && Number(s.sigma) > 0 ? Number(s.sigma) : 0.6,
+        weight: Number.isFinite(Number(s.weight)) && Number(s.weight) > 0 ? Number(s.weight) : 1,
+        ccfBeta: Number.isFinite(Number(s.ccfBeta)) ? Math.max(0, Math.min(0.5, Number(s.ccfBeta))) : 0,
+      }));
+    if (cleanStages.length > 0) localState.stages = cleanStages;
   }
   if (Array.isArray(growthRows) && growthRows.length > 0) {
-    localState.growthRows = growthRows.map(r => r.slice());
+    const clean = growthRows.filter(Array.isArray).map(r => r.slice());
+    if (clean.length > 0) localState.growthRows = clean;
   }
   if (Array.isArray(growthGroupedRows) && growthGroupedRows.length > 0) {
-    localState.growthGroupedRows = growthGroupedRows.map(r => r.slice());
+    const clean = growthGroupedRows.filter(Array.isArray).map(r => r.slice());
+    if (clean.length > 0) localState.growthGroupedRows = clean;
   }
 }
 
@@ -1121,8 +1155,14 @@ function renderRbdTab(body, shellContainer, ctx) {
           localState.stages[i].ccfBeta = clamped;
           el.value = String(roundedPct);
         } else {
-          const fv = parseFloat(el.value);
-          if (Number.isFinite(fv)) localState.stages[i][f] = fv;
+          const rawStr = String(el.value ?? '').trim();
+          const fv = rawStr === '' ? NaN : parseFloat(rawStr);
+          if (!Number.isFinite(fv)) {
+            const errBox = body.querySelector('#rbd-err');
+            renderInlineError(errBox, `${localState.stages[i].name} 블록의 '${f}' 값에 유효한 숫자를 입력하세요.`);
+            return;
+          }
+          localState.stages[i][f] = fv;
         }
         run();
       });

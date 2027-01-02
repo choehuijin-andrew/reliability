@@ -388,8 +388,22 @@ function flushGrid() {
 
 export function getSessionSnapshot() {
   flushGrid();
+  const copiedDestMap = {};
+  if (localState.destRowsByMode && typeof localState.destRowsByMode === 'object') {
+    for (const [k, v] of Object.entries(localState.destRowsByMode)) {
+      if (Array.isArray(v)) copiedDestMap[k] = v.filter(Array.isArray).map(r => r.slice());
+      else if (v && typeof v === 'object') {
+        copiedDestMap[k] = {
+          ...v,
+          rows: Array.isArray(v.rows) ? v.rows.filter(Array.isArray).map(r => r.slice()) : [],
+          stresses: Array.isArray(v.stresses) ? v.stresses.map(s => ({ ...s })) : undefined,
+        };
+      }
+    }
+  }
   return {
     ...localState,
+    destRowsByMode: copiedDestMap,
     adtStresses: (localState.adtStresses || []).map(s => ({ ...s })),
     destStresses: (localState.destStresses || []).map(s => ({ ...s })),
     generalRows: localState.generalRows.map(r => r.slice()),
@@ -400,24 +414,63 @@ export function getSessionSnapshot() {
 
 export function restoreSessionSnapshot(snap) {
   if (!snap || typeof snap !== 'object') return;
-  const { generalRows, adtRows, destRows, adtStresses, destStresses, ...rest } = snap;
+  const { generalRows, adtRows, destRows, adtStresses, destStresses, destRowsByMode, ...rest } = snap;
   Object.assign(localState, rest);
+  const clampConf = (v, fb = 95) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 50 && n <= 99.9 ? n : fb;
+  };
+  if (!['general', 'adt', 'destructive'].includes(localState.subTab)) localState.subTab = 'general';
+  if (!GENERAL_SAMPLES[localState.sampleKey]) localState.sampleKey = Object.keys(GENERAL_SAMPLES)[0];
+  if (!['increasing', 'decreasing'].includes(localState.direction)) localState.direction = 'increasing';
+  if (!['increasing', 'decreasing'].includes(localState.adtDirection)) localState.adtDirection = 'increasing';
+  if (!['increasing', 'decreasing'].includes(localState.destDirection)) localState.destDirection = 'decreasing';
+  if (!['weibull', 'lognormal', 'normal', 'exponential'].includes(localState.dist)) localState.dist = 'weibull';
+  if (!['weibull', 'lognormal', 'normal', 'exponential', 'weibull3p'].includes(localState.adtDist)) localState.adtDist = 'weibull';
+  if (!['normal', 'lognormal'].includes(localState.destResponseDist)) localState.destResponseDist = 'normal';
+  if (!ADT_PRESETS[localState.adtPreset]) localState.adtPreset = 'arrhenius';
+  if (!DEST_PRESETS[localState.destPreset]) localState.destPreset = 'shear_arrhenius';
+  localState.confidence = clampConf(localState.confidence, 95);
+  localState.adtConfidence = clampConf(localState.adtConfidence, 95);
+  localState.destConfidence = clampConf(localState.destConfidence, 95);
+  if (!Number.isFinite(Number(localState.threshold))) localState.threshold = GENERAL_SAMPLES[localState.sampleKey].threshold;
+  if (!Number.isFinite(Number(localState.adtThreshold))) localState.adtThreshold = ADT_PRESETS[localState.adtPreset].threshold;
+  if (!Number.isFinite(Number(localState.destThreshold))) localState.destThreshold = DEST_PRESETS[localState.destPreset].threshold;
+  if (destRowsByMode && typeof destRowsByMode === 'object' && !Array.isArray(destRowsByMode)) {
+    const cleanMap = {};
+    for (const [k, v] of Object.entries(destRowsByMode)) {
+      if (Array.isArray(v)) cleanMap[k] = v.filter(Array.isArray).map(r => r.slice());
+      else if (v && typeof v === 'object' && Array.isArray(v.rows)) {
+        cleanMap[k] = {
+          ...v,
+          rows: v.rows.filter(Array.isArray).map(r => r.slice()),
+          stresses: Array.isArray(v.stresses) ? v.stresses.map(s => ({ ...s })) : undefined,
+        };
+      }
+    }
+    localState.destRowsByMode = cleanMap;
+  } else {
+    localState.destRowsByMode = {};
+  }
   if (Array.isArray(adtStresses) && adtStresses.length > 0) {
-    localState.adtStresses = adtStresses.map(s => ({ ...s }));
-  } else if (Number.isFinite(Number(snap.useTemp))) {
+    localState.adtStresses = adtStresses.filter(s => s && typeof s === 'object').map(s => ({ ...s }));
+  } else if (snap.useTemp !== null && snap.useTemp !== '' && Number.isFinite(Number(snap.useTemp))) {
     localState.adtStresses = [{ name: '온도(°C)', type: 'reciprocal_k', useVal: Number(snap.useTemp) }];
   }
   if (Array.isArray(destStresses)) {
-    localState.destStresses = destStresses.map(s => ({ ...s }));
+    localState.destStresses = destStresses.filter(s => s && typeof s === 'object').map(s => ({ ...s }));
   }
   if (Array.isArray(generalRows) && generalRows.length > 0) {
-    localState.generalRows = generalRows.map(r => r.slice());
+    const clean = generalRows.filter(Array.isArray).map(r => r.slice());
+    if (clean.length > 0) localState.generalRows = clean;
   }
   if (Array.isArray(adtRows) && adtRows.length > 0) {
-    localState.adtRows = adtRows.map(r => r.slice());
+    const clean = adtRows.filter(Array.isArray).map(r => r.slice());
+    if (clean.length > 0) localState.adtRows = clean;
   }
   if (Array.isArray(destRows) && destRows.length > 0) {
-    localState.destRows = destRows.map(r => r.slice());
+    const clean = destRows.filter(Array.isArray).map(r => r.slice());
+    if (clean.length > 0) localState.destRows = clean;
   }
 }
 
@@ -529,7 +582,7 @@ function renderGeneral(body, ctx) {
               </select>
             </div>
           </div>
-          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.confidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 <span id="deg-conf-note">${localState.confidence}</span>%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
         </div>
       </details>
 
@@ -633,12 +686,15 @@ function renderGeneral(body, ctx) {
     clearInlineError(errEl);
     try {
       const thrV = parseFloat(body.querySelector('#deg-thr').value);
-      if (Number.isFinite(thrV)) localState.threshold = thrV;
+      if (!Number.isFinite(thrV)) throw new Error('유효한 고장 임계값(Threshold)을 입력하세요.');
+      localState.threshold = thrV;
       localState.direction = body.querySelector('#deg-dir').value;
       localState.model = body.querySelector('#deg-mod').value;
       localState.dist = body.querySelector('#deg-dist').value;
       const degAdvPre = body.querySelector('#deg-adv-sum');
       if (degAdvPre) degAdvPre.textContent = `${localState.model} · ${localState.dist} · ${localState.confidence}%`;
+      const degConfNote = body.querySelector('#deg-conf-note');
+      if (degConfNote) degConfNote.textContent = String(localState.confidence);
       flushGrid();
 
       let excludedCount = 0;
@@ -1025,7 +1081,7 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
               <option value="weibull3p"${localState.adtDist === 'weibull3p' ? ' selected' : ''}>Weibull 3P</option>
             </select>
           </div>
-          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 ${localState.adtConfidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
+          <div class="muted-text" style="font-size:0.74rem;margin-top:0.45rem">※ 신뢰수준(현재 <span id="adt-conf-note">${localState.adtConfidence}</span>%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
           <div style="margin-top:0.65rem">
             <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;cursor:pointer;margin:0">
               <input type="checkbox" id="adt-boot"${localState.adtBootstrap ? ' checked' : ''} style="width:auto">
@@ -1160,13 +1216,16 @@ function renderADT(body, ctx, { skipAutoRun = false } = {}) {
     try {
       syncSpecs();
       const adtThrV = parseFloat(body.querySelector('#adt-thr').value);
-      if (Number.isFinite(adtThrV)) localState.adtThreshold = adtThrV;
+      if (!Number.isFinite(adtThrV)) throw new Error('유효한 고장 임계값(Threshold)을 입력하세요.');
+      localState.adtThreshold = adtThrV;
       localState.adtPath = body.querySelector('#adt-path').value;
       localState.adtDist = body.querySelector('#adt-dist').value;
       localState.adtDirection = body.querySelector('#adt-dir').value;
       localState.adtBootstrap = Boolean(body.querySelector('#adt-boot')?.checked);
       const adtAdvPre = body.querySelector('#adt-adv-sum');
       if (adtAdvPre) adtAdvPre.textContent = `${localState.adtPath} · ${localState.adtDist} · ${localState.adtConfidence}%${localState.adtBootstrap ? ' · Bootstrap' : ''}`;
+      const adtConfNote = body.querySelector('#adt-conf-note');
+      if (adtConfNote) adtConfNote.textContent = String(localState.adtConfidence);
       flushGrid();
 
       const p = localState.adtStresses.length;
@@ -1771,7 +1830,7 @@ function renderDestructive(body, ctx) {
                 <option value="peck"${curStressMode === 'peck' ? ' selected' : ''}>온도 + 습도 (Peck)</option>
               </select>
             </div>
-            <div class="muted-text" style="font-size:0.74rem;margin:-0.15rem 0 0.55rem">※ 신뢰수준(현재 ${localState.destConfidence}%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
+            <div class="muted-text" style="font-size:0.74rem;margin:-0.15rem 0 0.55rem">※ 신뢰수준(현재 <span id="dest-conf-note">${localState.destConfidence}</span>%)은 우측 결과 상단 바에서 변경할 수 있습니다.</div>
             ${stressConfigHtml}
           </div>
         </details>
@@ -1895,7 +1954,8 @@ function renderDestructive(body, ctx) {
     clearInlineError(errEl);
     try {
       const dtV = parseFloat(body.querySelector('#dest-thr').value);
-      if (Number.isFinite(dtV)) localState.destThreshold = dtV;
+      if (!Number.isFinite(dtV)) throw new Error('유효한 고장 임계값(Threshold)을 입력하세요.');
+      localState.destThreshold = dtV;
       localState.destDirection = body.querySelector('#dest-dir').value;
       localState.destPath = body.querySelector('#dest-path').value;
       localState.destResponseDist = body.querySelector('#dest-rdist')?.value || 'normal';
@@ -1910,6 +1970,8 @@ function renderDestructive(body, ctx) {
 
       const advSum = body.querySelector('#dest-adv-sum');
       if (advSum) advSum.textContent = `${pathLabelMap[localState.destPath] || localState.destPath} · ${localState.destResponseDist === 'lognormal' ? 'Lognormal' : 'Normal'} · ${localState.destConfidence}%`;
+      const destConfNote = body.querySelector('#dest-conf-note');
+      if (destConfNote) destConfNote.textContent = String(localState.destConfidence);
 
       const curP = localState.destStresses.length;
       const exCol = curP + 2;
@@ -2403,12 +2465,32 @@ function renderDestructive(body, ctx) {
   });
   body.querySelector('#dest-stress-mode')?.addEventListener('change', (e) => {
     const prevKey = localState.destPreset;
+    const thrVal = parseFloat(body.querySelector('#dest-thr')?.value);
+    if (Number.isFinite(thrVal)) localState.destThreshold = thrVal;
+    const curDir = body.querySelector('#dest-dir')?.value;
+    if (curDir === 'increasing' || curDir === 'decreasing') localState.destDirection = curDir;
+    const curPath = body.querySelector('#dest-path')?.value;
+    if (curPath) localState.destPath = curPath;
+    const curRDist = body.querySelector('#dest-rdist')?.value;
+    if (curRDist === 'normal' || curRDist === 'lognormal') localState.destResponseDist = curRDist;
+    body.querySelectorAll('.js-dest-sname').forEach(el => {
+      const i = parseInt(el.dataset.idx, 10);
+      if (localState.destStresses[i]) localState.destStresses[i].name = el.value.trim() || `S${i + 1}`;
+    });
+    body.querySelectorAll('.js-dest-suse').forEach(el => {
+      const i = parseInt(el.dataset.idx, 10);
+      const uv = parseFloat(el.value);
+      if (localState.destStresses[i] && Number.isFinite(uv)) localState.destStresses[i].useVal = uv;
+    });
     if (_hot) {
       localState.destRowsByMode[prevKey] = {
         rows: _hot.getData().map(r => r.slice()),
         threshold: localState.destThreshold,
         direction: localState.destDirection,
         path: localState.destPath,
+        responseDist: localState.destResponseDist,
+        stresses: localState.destStresses.map(s => ({ ...s })),
+        isSample: Boolean(localState.isDestSample),
       };
     }
     const mode = e.target.value;
@@ -2422,23 +2504,30 @@ function renderDestructive(body, ctx) {
     const pr = DEST_PRESETS[prKey];
     const saved = localState.destRowsByMode[prKey];
     localState.destPreset = prKey;
-    localState.destStresses = pr.stresses.map(s => ({ ...s }));
     if (saved && !Array.isArray(saved) && Array.isArray(saved.rows)) {
+      localState.destStresses = (Array.isArray(saved.stresses) && saved.stresses.length === pr.stresses.length)
+        ? saved.stresses.map(s => ({ ...s }))
+        : pr.stresses.map(s => ({ ...s }));
       localState.destThreshold = Number.isFinite(saved.threshold) ? saved.threshold : pr.threshold;
       localState.destDirection = saved.direction || pr.direction;
       localState.destPath = saved.path || pr.pathModel;
+      localState.destResponseDist = (saved.responseDist === 'normal' || saved.responseDist === 'lognormal') ? saved.responseDist : 'normal';
       localState.destRows = saved.rows.map(r => r.slice());
-      localState.isDestSample = false;
+      localState.isDestSample = Boolean(saved.isSample);
     } else if (Array.isArray(saved)) {
+      localState.destStresses = pr.stresses.map(s => ({ ...s }));
       localState.destThreshold = pr.threshold;
       localState.destDirection = pr.direction;
       localState.destPath = pr.pathModel;
+      localState.destResponseDist = 'normal';
       localState.destRows = saved.map(r => r.slice());
       localState.isDestSample = false;
     } else {
+      localState.destStresses = pr.stresses.map(s => ({ ...s }));
       localState.destThreshold = pr.threshold;
       localState.destDirection = pr.direction;
       localState.destPath = pr.pathModel;
+      localState.destResponseDist = 'normal';
       localState.destRows = pr.makeRows();
       localState.isDestSample = true;
     }
