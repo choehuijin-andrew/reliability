@@ -11,12 +11,14 @@ import {
   calculateLTFR,
   compareTwoProportions,
   compareTwoPoissonRates,
+  findMaxImprovedDefectCount,
+  findMaxImprovedFailureCount,
   generateOCCurve,
   calculateAOQCurve,
   generateNCMatrix,
   generateBxTradeoff,
   AQLStandards,
-} from '../../engines/sample-planning.js';
+} from '../../engines/sample-planning.js?v=399';
 import { explainSamplePlan } from '../../insights/explainer.js';
 import {
   escHtml,
@@ -176,8 +178,9 @@ export function mountPlanningView(container, ctx, subTab = null, payload = null)
       if (Number.isInteger(g.n1) && g.n1 >= 1) localState.ab.n1 = g.n1;
       if (Number.isInteger(g.x2) && g.x2 >= 0) localState.ab.x2 = g.x2;
       if (Number.isInteger(g.n2) && g.n2 >= 1) localState.ab.n2 = g.n2;
+      if (Number.isFinite(g.conf) && g.conf >= 50 && g.conf < 100) localState.ab.conf = g.conf;
       localState.subTab = 'ab_test';
-      setTimeout(() => showToast(`가이드 조건(기존 ${localState.ab.x1}/${localState.ab.n1} vs 개선 ${localState.ab.x2}/${localState.ab.n2})을 A/B 검정에 적용했습니다.`), 80);
+      setTimeout(() => showToast(`가이드 조건(C=${localState.ab.conf}%, 기존 ${localState.ab.x1}/${localState.ab.n1} vs 개선 ${localState.ab.x2}/${localState.ab.n2})을 A/B 검정에 적용했습니다.`), 80);
     } else if (g.mode === 'wbx') {
       if (Number.isFinite(g.beta) && g.beta > 0) localState.wbx.beta = g.beta;
       if (Number.isFinite(g.life) && g.life > 0) localState.wbx.life = g.life;
@@ -1366,8 +1369,14 @@ function renderABTest(body, ctx) {
         `}
         <div style="margin-top:0.75rem">
           ${labelWithHelp('신뢰수준 (C)', '양측 유의수준 α = 1 - C 기준으로 판정합니다.', 'ab-conf')}
-          <div class="input-with-unit"><input type="number" id="ab-conf" value="${s.conf}" min="50" max="99.9" step="1" inputmode="decimal"><span class="input-unit">%</span></div>
+          <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap">
+            <div class="input-with-unit" style="flex:1;min-width:110px"><input type="number" id="ab-conf" value="${s.conf}" min="50" max="99.9" step="1" inputmode="decimal"><span class="input-unit">%</span></div>
+            <div class="guide-conf-chips">
+              ${[90, 95, 99].map(cv => `<button type="button" class="guide-conf-chip js-ab-conf-chip${s.conf === cv ? ' active' : ''}" data-abconf="${cv}">${cv}%</button>`).join('')}
+            </div>
+          </div>
         </div>
+        <div id="ab-threshold-hint" class="ab-threshold-hint"></div>
         <div id="ab-error" style="display:none;margin-top:0.75rem"></div>
         <button type="button" id="ab-run" class="btn btn-primary" style="width:100%;margin-top:1rem">유의성 검정 실행</button>
       </div>
@@ -1389,6 +1398,77 @@ function renderABTest(body, ctx) {
   const fmtPEq = (p, prefix = 'p') => (!Number.isFinite(p) ? `${prefix} = —` : (p < 0.0001 ? `${prefix} < 0.0001` : `${prefix} = ${p.toFixed(4)}`));
   const fmtRatio = (v) => (!Number.isFinite(v) ? (v === Infinity ? '∞' : '—') : `${v.toFixed(3)}배`);
 
+  const hintEl = body.querySelector('#ab-threshold-hint');
+  const updateThresholdHint = () => {
+    if (!hintEl) return;
+    const confPct = parseFloat(body.querySelector('#ab-conf')?.value);
+    body.querySelectorAll('.js-ab-conf-chip').forEach(ch => {
+      ch.classList.toggle('active', Number(ch.dataset.abconf) === confPct);
+    });
+    if (!Number.isFinite(confPct) || confPct < 50 || confPct >= 100) {
+      hintEl.textContent = '신뢰수준(C)은 50% 이상 100% 미만으로 입력하세요.';
+      hintEl.classList.add('is-warn');
+      return;
+    }
+    const confidence = confPct / 100;
+    try {
+      if (localState.ab.mode !== 'poisson') {
+        const x1 = Number(body.querySelector('#ab-x1')?.value);
+        const n1 = Number(body.querySelector('#ab-n1')?.value);
+        const n2 = Number(body.querySelector('#ab-n2')?.value);
+        if (!Number.isInteger(x1) || !Number.isInteger(n1) || !Number.isInteger(n2) || n1 < 1 || n2 < 1 || x1 < 0 || x1 > n1) {
+          hintEl.textContent = '기존(A) 및 개선 표본 수(n₂)를 입력하면 유의 합격선을 미리 보여줍니다.';
+          hintEl.classList.remove('is-warn');
+          return;
+        }
+        const m = findMaxImprovedDefectCount({ x1, n1, n2, confidence });
+        if (m.achievable) {
+          hintEl.innerHTML = `개선 유의 합격선 (C=${confPct}%): <strong>B 불량 ≤ ${fmtInt(m.maxX2)}개 (≤ ${(m.maxRate * 100).toFixed(2)}%)</strong><br><span class="muted-text" style="font-size:0.72rem">Fisher's Exact 양측 기준 (B가 ${fmtInt(m.maxX2)}개 이하일 때 개선 입증)</span>`;
+          hintEl.classList.remove('is-warn');
+        } else if (m.reason === 'insufficient_sample') {
+          hintEl.innerHTML = `⚠ 현재 표본(n₂=${fmtInt(n2)})으로는 <strong>불량 0개여도 개선 입증 불가</strong> (${fmtPEq(m.pAtZero)}) — 시료수를 늘려 주세요.`;
+          hintEl.classList.add('is-warn');
+        } else {
+          hintEl.textContent = '기존(A) 불량이 0개이므로 불량률 감소 입증이 불가능합니다.';
+          hintEl.classList.add('is-warn');
+        }
+      } else {
+        const k1 = Number(body.querySelector('#ab-k1')?.value);
+        const T1 = Number(body.querySelector('#ab-T1')?.value);
+        const T2 = Number(body.querySelector('#ab-T2')?.value);
+        if (!Number.isInteger(k1) || k1 < 0 || !Number.isFinite(T1) || T1 <= 0 || !Number.isFinite(T2) || T2 <= 0) {
+          hintEl.textContent = '기존(A) 및 개선 누적 시간(T₂)을 입력하면 유의 합격선을 미리 보여줍니다.';
+          hintEl.classList.remove('is-warn');
+          return;
+        }
+        const m = findMaxImprovedFailureCount({ k1, T1, T2, confidence });
+        if (m.achievable) {
+          const mtbfStr = Number.isFinite(m.minMtbf) ? `${fmtInt(m.minMtbf)} ${unitShort}` : '∞';
+          hintEl.innerHTML = `MTBF 개선 유의 합격선 (C=${confPct}%): <strong>B 고장 ≤ ${fmtInt(m.maxK2)}건</strong> (MTBF ≥ ${mtbfStr})`;
+          hintEl.classList.remove('is-warn');
+        } else if (m.reason === 'insufficient_exposure') {
+          hintEl.innerHTML = `⚠ 현재 누적 시간(T₂=${fmtInt(T2)}${unitShort})으로는 <strong>고장 0건여도 개선 입증 불가</strong> (${fmtPEq(m.pAtZero)}) — 시험시간·시료를 늘려 주세요.`;
+          hintEl.classList.add('is-warn');
+        } else {
+          hintEl.textContent = '기존(A) 고장이 0건이므로 고장률 감소 입증이 불가능합니다.';
+          hintEl.classList.add('is-warn');
+        }
+      }
+    } catch {
+      hintEl.textContent = '';
+      hintEl.classList.remove('is-warn');
+    }
+  };
+  body.querySelectorAll('.js-ab-conf-chip').forEach(ch => {
+    ch.addEventListener('click', () => {
+      const confEl = body.querySelector('#ab-conf');
+      if (confEl) {
+        confEl.value = ch.dataset.abconf;
+        confEl.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+  });
+
   const run = (autoScroll = false) => {
     const errEl = body.querySelector('#ab-error');
     const resEl = body.querySelector('#ab-result');
@@ -1409,13 +1489,19 @@ function renderABTest(body, ctx) {
         const x2 = readReqInt('#ab-x2', '개선(B) 불량 수');
         const n2 = readReqInt('#ab-n2', '개선(B) 표본 수');
         const r = compareTwoProportions({ x1, n1, x2, n2, confidence });
+        const maxInfo = findMaxImprovedDefectCount({ x1, n1, n2, confidence });
         Object.assign(localState.ab, { conf: confPct, x1, n1, x2, n2 });
         const verdictBadge = r.verdict === 'improved'
-          ? '<span class="goal-badge goal-pass">통계적 개선 유의 (B &lt; A)</span>'
+          ? '<span class="goal-badge goal-pass">✓ 개선 입증 (B &lt; A)</span>'
           : r.verdict === 'worsened'
-          ? '<span class="goal-badge goal-fail">통계적 악화 유의 (B &gt; A)</span>'
-          : '<span class="goal-badge goal-warn">유의차 미확정 (우연 범위)</span>';
-        const mainMethod = r.methodUsed === 'fisher_exact' ? "Fisher's Exact (소표본 자동)" : 'Wald Z-검정 (대표본)';
+          ? '<span class="goal-badge goal-fail">✕ 오히려 악화 (B &gt; A)</span>'
+          : '<span class="goal-badge goal-warn">△ 차이 미입증 (우연 범위)</span>';
+        const mainMethod = r.methodUsed === 'fisher_exact' ? "Fisher's Exact (양측 정확)" : 'Wald Z (초대형 표본 폴백)';
+        const verdictBanner = r.verdict === 'improved'
+          ? `<div class="info-box ok" style="margin-bottom:0.75rem"><div><strong>✓ 통계적 개선 입증</strong> — 개선(B) 불량 <strong>${fmtInt(x2)}개</strong>가 유의 합격선(≤ ${fmtInt(maxInfo.maxX2)}개, ≤ ${(maxInfo.maxRate * 100).toFixed(2)}%) 이하입니다.${maxInfo.maxX2 - x2 > 0 ? ` (여유 ${fmtInt(maxInfo.maxX2 - x2)}개)` : ''}</div></div>`
+          : r.verdict === 'worsened'
+          ? `<div class="info-box danger" style="margin-bottom:0.75rem"><div><strong>✕ 통계적 악화 유의</strong> — 개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%)보다 유의하게 높습니다.</div></div>`
+          : `<div class="info-box warning" style="margin-bottom:0.75rem"><div><strong>△ 아직 판단 보류</strong> — ${maxInfo.achievable ? `개선으로 인정받으려면 B 불량 <strong>≤ ${fmtInt(maxInfo.maxX2)}개 (≤ ${(maxInfo.maxRate * 100).toFixed(2)}%)</strong> 이하여야 합니다 (현재 ${fmtInt(x2)}개, +${fmtInt(x2 - maxInfo.maxX2)}개 초과).` : maxInfo.reason === 'insufficient_sample' ? `현재 표본(n₂=${fmtInt(n2)})으로는 <strong>불량 0개여도 유의 입증 불가</strong> (${fmtPEq(maxInfo.pAtZero)})하므로 시료수를 늘려 주세요.` : '기존(A) 불량이 0개여서 감소 입증이 불가능합니다.'}</div></div>`;
         const headline = r.verdict === 'improved'
           ? `개선(B) 불량률(${(r.p2 * 100).toFixed(2)}%)이 기존(A)(${(r.p1 * 100).toFixed(2)}%) 대비 ${Math.abs(r.reductionPct ?? 0).toFixed(1)}% 유의하게 감소했습니다 (${fmtPEq(r.pValue)}).`
           : r.verdict === 'worsened'
@@ -1425,9 +1511,13 @@ function renderABTest(body, ctx) {
         const powerLine = (!r.significant && Number.isFinite(r.observedPower))
           ? `현재 표본의 검정력(차이를 잡아낼 힘)은 약 ${(r.observedPower * 100).toFixed(0)}%입니다.${r.nPerGroupFor80 ? ` 이 정도 차이를 확실히 입증(80% 검정력)하려면 그룹당 약 ${fmtInt(r.nPerGroupFor80)}개 이상이 필요합니다.` : ''}`
           : '';
-        const abRisks = [r.methodUsed === 'fisher_exact'
-          ? { level: 'info', title: '소표본 정확 검정 적용', detail: `최소 기대빈도(${r.minExpected.toFixed(2)})가 5 미만이므로 대표본 근사 대신 Fisher's Exact p-value를 주 판정 기준으로 사용했습니다.` }
-          : { level: 'ok', title: '대표본 근사 조건 충족', detail: `최소 기대빈도(${r.minExpected.toFixed(2)}) ≥ 5로 Wald Z와 Fisher's Exact 결과가 일관됩니다.` }];
+        const abRisks = [{
+          level: 'ok',
+          title: r.methodUsed === 'fisher_exact' ? "Fisher's Exact 정확 검정 주 판정" : '초대형 표본 Wald Z 폴백',
+          detail: r.methodUsed === 'fisher_exact'
+            ? `상용(Minitab/JMP) 보수적 기준에 따라 표본 크기와 무관하게 양측 Fisher's Exact를 주 판정으로 사용했습니다 (참고 Wald ${fmtPEq(r.pWald, 'p')}).`
+            : `초기하 지지집합이 50,000을 초과하여 대표본 Wald Z로 자동 폴백했습니다.`,
+        }];
         if (!r.significant && Number.isFinite(r.observedPower) && r.observedPower < 0.8) {
           abRisks.push({
             level: 'warning',
@@ -1438,6 +1528,7 @@ function renderABTest(body, ctx) {
           });
         }
         const abImplications = [
+          ...(maxInfo.achievable ? [`개선 유의 합격선(C=${confPct}%): B 불량 ≤ ${fmtInt(maxInfo.maxX2)}개 (≤ ${(maxInfo.maxRate * 100).toFixed(2)}%, 경계 ${fmtPEq(maxInfo.pAtMax)}).`] : []),
           `차이(B−A) = ${(r.diff * 100).toFixed(2)}%p (Newcombe-Wilson ${confPct}% Score CI: ${(r.diffCI[0] * 100).toFixed(2)}%p ~ ${(r.diffCI[1] * 100).toFixed(2)}%p).`,
           `Fisher's Exact 양측 ${fmtPEq(r.pFisher)} / Wald Z = ${r.zStat.toFixed(3)} (${fmtPEq(r.pWald)}). 최소 기대빈도 = ${r.minExpected.toFixed(2)}.`,
           ...(powerLine ? [powerLine] : []),
@@ -1447,9 +1538,10 @@ function renderABTest(body, ctx) {
               <h3 class="section-title" style="margin:0">2-표본 불량률 검정 결과</h3>
               ${verdictBadge}
             </div>
+            ${verdictBanner}
             ${renderMetricStrip([
               { label: '기존(A) 불량률', value: `${(r.p1 * 100).toFixed(2)}%`, sub: `${r.x1} / ${r.n1}` },
-              { label: '개선(B) 불량률', value: `${(r.p2 * 100).toFixed(2)}%`, sub: `${r.x2} / ${r.n2}`, tone: r.verdict === 'improved' ? 'success' : (r.verdict === 'worsened' ? 'danger' : undefined) },
+              { label: '개선(B) 불량률', value: `${(r.p2 * 100).toFixed(2)}%`, sub: `${r.x2} / ${r.n2}${maxInfo.achievable ? ` (기준 ≤${maxInfo.maxX2})` : ''}`, tone: r.verdict === 'improved' ? 'success' : (r.verdict === 'worsened' ? 'danger' : undefined) },
               { label: `주 판정 p-value`, value: fmtP(r.pValue), sub: mainMethod, tone: r.significant ? 'accent' : 'warning' },
               { label: '상대 위험 (p₂/p₁)', value: r.relRisk !== null ? `${r.relRisk.toFixed(2)}배` : '—', sub: r.reductionPct !== null ? `감소율 ${r.reductionPct.toFixed(1)}%` : '' },
             ])}
@@ -1487,15 +1579,21 @@ function renderABTest(body, ctx) {
         const k2 = readReqNum('#ab-k2', '개선(B) 고장 수');
         const T2 = readReqNum('#ab-T2', '개선(B) 누적 시간');
         const r = compareTwoPoissonRates({ k1, T1, k2, T2, confidence });
+        const maxP = findMaxImprovedFailureCount({ k1, T1, T2, confidence });
         Object.assign(localState.ab, { conf: confPct, k1, T1, k2, T2 });
         const verdictBadge = r.verdict === 'improved'
-          ? '<span class="goal-badge goal-pass">MTBF 개선 유의 (λ₂ &lt; λ₁)</span>'
+          ? '<span class="goal-badge goal-pass">✓ MTBF 개선 입증 (λ₂ &lt; λ₁)</span>'
           : r.verdict === 'worsened'
-          ? '<span class="goal-badge goal-fail">고장률 악화 유의 (λ₂ &gt; λ₁)</span>'
-          : '<span class="goal-badge goal-warn">유의차 미확정 (우연 범위)</span>';
+          ? '<span class="goal-badge goal-fail">✕ 고장률 악화 유의 (λ₂ &gt; λ₁)</span>'
+          : '<span class="goal-badge goal-warn">△ 차이 미입증 (우연 범위)</span>';
         const fmtMtbf = (v) => (Number.isFinite(v) ? `${fmtInt(v)} ${unitShort}` : `∞ (0건)`);
         const isHourUnit = unit === '시간';
         const fmtRate = (lambda) => isHourUnit ? `${(lambda * 1e9).toFixed(0)} FIT` : `${(lambda * 1e6).toFixed(2)}건/10⁶${unitShort}`;
+        const pVerdictBanner = r.verdict === 'improved'
+          ? `<div class="info-box ok" style="margin-bottom:0.75rem"><div><strong>✓ MTBF 개선 입증</strong> — 개선(B) 고장 <strong>${fmtInt(k2)}건</strong>이 유의 합격선(≤ ${fmtInt(maxP.maxK2)}건) 이하입니다.${maxP.maxK2 - k2 > 0 ? ` (여유 ${fmtInt(maxP.maxK2 - k2)}건)` : ''}</div></div>`
+          : r.verdict === 'worsened'
+          ? `<div class="info-box danger" style="margin-bottom:0.75rem"><div><strong>✕ 고장률 악화 유의</strong> — 개선(B) 고장률이 기존(A)보다 유의하게 높습니다.</div></div>`
+          : `<div class="info-box warning" style="margin-bottom:0.75rem"><div><strong>△ 아직 판단 보류</strong> — ${maxP.achievable ? `개선으로 인정받으려면 B 고장 <strong>≤ ${fmtInt(maxP.maxK2)}건</strong> 이하(MTBF ≥ ${fmtMtbf(maxP.minMtbf)})여야 합니다 (현재 ${fmtInt(k2)}건, +${fmtInt(k2 - maxP.maxK2)}건 초과).` : maxP.reason === 'insufficient_exposure' ? `현재 누적 시간(T₂=${fmtInt(T2)}${unitShort})으로는 <strong>고장 0건이어도 유의 입증 불가</strong> (${fmtPEq(maxP.pAtZero)})하므로 시험시간·시료를 늘려 주세요.` : '기존(A) 고장이 0건이어서 감소 입증이 불가능합니다.'}</div></div>`;
         const headline = r.verdict === 'improved'
           ? `개선(B) 고장률(${fmtRate(r.rate2)})이 기존(A)(${fmtRate(r.rate1)}) 대비 유의하게 낮습니다 (${fmtPEq(r.pExact, 'Exact p')}).`
           : r.verdict === 'worsened'
@@ -1507,15 +1605,17 @@ function renderABTest(body, ctx) {
               <h3 class="section-title" style="margin:0">2-표본 고장률 / MTBF 검정 결과</h3>
               ${verdictBadge}
             </div>
+            ${pVerdictBanner}
             ${renderMetricStrip([
               { label: '기존(A) MTBF', value: fmtMtbf(r.mtbf1), sub: `${r.k1}건 / ${fmtInt(r.T1)}${unitShort}` },
-              { label: '개선(B) MTBF', value: fmtMtbf(r.mtbf2), sub: `${r.k2}건 / ${fmtInt(r.T2)}${unitShort}`, tone: r.verdict === 'improved' ? 'success' : (r.verdict === 'worsened' ? 'danger' : undefined) },
+              { label: '개선(B) MTBF', value: fmtMtbf(r.mtbf2), sub: `${r.k2}건 / ${fmtInt(r.T2)}${unitShort}${maxP.achievable ? ` (기준 ≤${maxP.maxK2})` : ''}`, tone: r.verdict === 'improved' ? 'success' : (r.verdict === 'worsened' ? 'danger' : undefined) },
               { label: '조건부 정확 p-value', value: fmtP(r.pExact), sub: fmtPEq(r.pWald, 'Wald p'), tone: r.significant ? 'accent' : 'warning' },
               { label: 'MTBF 배수 (B/A)', value: fmtRatio(r.mtbfRatio), sub: `${confPct}% CI: ${fmtRatio(r.mtbfRatioCI[0])} ~ ${fmtRatio(r.mtbfRatioCI[1])}` },
             ])}
             ${renderInsightCard({
               headline,
               implications: [
+                ...(maxP.achievable ? [`MTBF 개선 유의 합격선(C=${confPct}%): B 고장 ≤ ${fmtInt(maxP.maxK2)}건 (MTBF ≥ ${fmtMtbf(maxP.minMtbf)}, 경계 ${fmtPEq(maxP.pAtMax)}).`] : []),
                 `고장률 비(λ₂/λ₁) = ${fmtRatio(r.rateRatio)} (정확 Clopper-Pearson ${confPct}% CI: ${fmtRatio(r.rateRatioCI[0])} ~ ${fmtRatio(r.rateRatioCI[1])}).`,
                 `지수분포(형상모수 β=1, 일정 고장률) 가정 기반이므로 마모고장형(β>1) 데이터는 수명 분석의 '다중 그룹 비교(Log-Rank/LRT)'를 사용하세요.`,
               ],
@@ -1553,6 +1653,7 @@ function renderABTest(body, ctx) {
   abRunBtn.addEventListener('click', () => run(true));
   bindStaleResultGuard(body, '#ab-run', '#ab-result');
   body.querySelectorAll('input, select').forEach(el => {
+    el.addEventListener('input', updateThresholdHint);
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -1561,5 +1662,6 @@ function renderABTest(body, ctx) {
     });
   });
   bindCommonInteractions(body);
+  updateThresholdHint();
   run(false);
 }

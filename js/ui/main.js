@@ -4,13 +4,13 @@
 
 import { Charts } from './charts.js';
 import { downloadJSON, readJSONFile, showToast, openReportMetaModal, openConfirmModal, getReportMeta, setReportMeta, escHtml } from './components.js?v=398';
-import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=398';
+import { mountGuideView, unmountGuideView } from './views/guide-view.js?v=399';
 import {
   mountPlanningView,
   unmountPlanningView,
   getSessionSnapshot as getPlanningSnap,
   restoreSessionSnapshot as restorePlanningSnap,
-} from './views/planning-view.js?v=398';
+} from './views/planning-view.js?v=399';
 import {
   mountAccelerationView,
   unmountAccelerationView,

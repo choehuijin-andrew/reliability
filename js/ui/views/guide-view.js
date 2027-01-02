@@ -8,7 +8,8 @@ import {
   calculateBinomialReliability,
   calculateWeibullBxSampleSize,
   compareTwoProportions,
-} from '../../engines/sample-planning.js';
+  findMaxImprovedDefectCount,
+} from '../../engines/sample-planning.js?v=399';
 import { computeAF, designTest } from '../../engines/acceleration.js';
 import { parseQuickLifeInput } from '../../core/parser.js';
 import {
@@ -45,6 +46,7 @@ const guideState = {
   abR1: 12,
   abN2: 500,
   abR2: 4,
+  abConf: 95,
   wbxBeta: 2,
   wbxLife: 20000,
   wbxTime: 10000,
@@ -164,9 +166,50 @@ function fmtPFisher(p) {
   return p < 0.0001 ? 'p < 0.0001' : `p = ${p.toFixed(4)}`;
 }
 
-function buildABCopyText(n1, r1, n2, r2, p1, p2, pFisher) {
-  const verdict = pFisher < 0.05 ? '통계적 유의' : '유의 차이 없음';
-  return `[REA A/B 판정] 기존 ${r1}/${n1}(${(p1 * 100).toFixed(2)}%) vs 개선 ${r2}/${n2}(${(p2 * 100).toFixed(2)}%) → 양측 Fisher ${fmtPFisher(pFisher)} (${verdict})`;
+function formatABVerdictUi(res, maxInfo, confPct) {
+  const alphaPct = (100 - confPct).toFixed(confPct % 1 === 0 ? 0 : 1);
+  const alphaVal = (1 - confPct / 100).toFixed(confPct === 99.9 ? 3 : (confPct % 1 === 0 ? 2 : 3));
+  let pillHtml = '';
+  let mainTxt = '';
+  if (res.verdict === 'improved') {
+    pillHtml = '<span class="ab-verdict-pill is-pass">✓ 개선 입증</span>';
+    mainTxt = `불량률 ${Math.abs(res.reductionPct ?? 0).toFixed(1)}% 감소 (${fmtPFisher(res.pValue)})`;
+  } else if (res.verdict === 'worsened') {
+    pillHtml = '<span class="ab-verdict-pill is-fail">✕ 오히려 악화</span>';
+    mainTxt = `불량률 유의 증가 (${fmtPFisher(res.pValue)})`;
+  } else {
+    pillHtml = '<span class="ab-verdict-pill is-warn">△ 차이 미입증</span>';
+    mainTxt = `우연 범위 내 (${fmtPFisher(res.pValue)})`;
+  }
+  const subTxt = `기존 ${(res.p1 * 100).toFixed(2)}% vs 개선 ${(res.p2 * 100).toFixed(2)}% · Fisher 양측 (C=${confPct}%, α=${alphaVal})`;
+  let boundTxt = '';
+  let isWarnBound = false;
+  if (maxInfo?.achievable) {
+    const rateTxt = (maxInfo.maxRate * 100).toFixed(2);
+    if (res.x2 <= maxInfo.maxX2) {
+      const margin = maxInfo.maxX2 - res.x2;
+      boundTxt = `개선 인정 기준(C=${confPct}%): B 불량 ≤ ${fmtInt(maxInfo.maxX2)}개 (≤ ${rateTxt}%) — 충족${margin > 0 ? ` (여유 ${fmtInt(margin)}개)` : ''}`;
+    } else {
+      const over = res.x2 - maxInfo.maxX2;
+      boundTxt = `개선 인정 기준(C=${confPct}%): B 불량 ≤ ${fmtInt(maxInfo.maxX2)}개 (≤ ${rateTxt}%) 필요 — 현재 +${fmtInt(over)}개 초과`;
+      isWarnBound = true;
+    }
+  } else if (maxInfo?.reason === 'insufficient_sample') {
+    boundTxt = `⚠ 현재 n₂=${fmtInt(res.n2)}대면 불량 0개여도 유의 입증 불가 (${fmtPFisher(maxInfo.pAtZero)}) — 시료수 확대 필요`;
+    isWarnBound = true;
+  } else if (maxInfo?.reason === 'zero_baseline') {
+    boundTxt = '기존 불량이 0개이므로 불량률 감소 입증 불가';
+    isWarnBound = true;
+  }
+  return { pillHtml, mainTxt, subTxt, boundTxt, isWarnBound, alphaPct };
+}
+
+function buildABCopyText(n1, r1, n2, r2, confPct, res, maxInfo) {
+  const verdict = res.verdict === 'improved' ? '개선 입증' : (res.verdict === 'worsened' ? '악화 유의' : '차이 미입증');
+  const limitTxt = maxInfo?.achievable
+    ? ` · 개선 인정 기준 B ≤ ${fmtInt(maxInfo.maxX2)}개`
+    : (maxInfo?.reason === 'insufficient_sample' ? ' · 0개여도 입증 불가' : '');
+  return `[REA A/B 판정] C=${confPct}% · 기존 ${r1}/${n1}(${(res.p1 * 100).toFixed(2)}%) vs 개선 ${r2}/${n2}(${(res.p2 * 100).toFixed(2)}%) → 양측 Fisher ${fmtPFisher(res.pValue)} (${verdict})${limitTxt}`;
 }
 
 function buildAccCopyText(model, sp, dp, af, resObj, effUnit, boundTxt) {
@@ -296,24 +339,29 @@ function renderRxCardHtml(choice) {
 function renderSampleCalcBody(unit = '시간') {
   const unitShort = unit === '시간' ? 'h' : unit;
   if (guideState.sampleTab === 'ab') {
-    const { abN1: n1, abR1: r1, abN2: n2, abR2: r2 } = guideState;
-    let outTxt = '—';
+    const { abN1: n1, abR1: r1, abN2: n2, abR2: r2, abConf } = guideState;
+    let outHtml = '—';
     let subTxt = '';
+    let boundTxt = '';
+    let isWarnBound = false;
     let copyTxt = '';
     let ok = false;
-    if (Number.isInteger(n1) && Number.isInteger(n2) && Number.isInteger(r1) && Number.isInteger(r2) && n1 >= 1 && n2 >= 1 && r1 >= 0 && r2 >= 0 && r1 <= n1 && r2 <= n2) {
+    if (Number.isInteger(n1) && Number.isInteger(n2) && Number.isInteger(r1) && Number.isInteger(r2) && n1 >= 1 && n2 >= 1 && r1 >= 0 && r2 >= 0 && r1 <= n1 && r2 <= n2 && Number.isFinite(abConf) && abConf >= 50 && abConf < 100) {
       try {
-        const res = compareTwoProportions({ x1: r1, n1, x2: r2, n2, confidence: 0.95 });
-        const pf = res.pFisher;
-        outTxt = `${fmtPFisher(pf)} (${pf < 0.05 ? '통계적 유의' : '유의 차이 없음'})`;
-        subTxt = `기존 ${(res.p1 * 100).toFixed(2)}% vs 개선 ${(res.p2 * 100).toFixed(2)}% · 양측 Fisher's Exact (α=0.05)`;
-        copyTxt = buildABCopyText(n1, r1, n2, r2, res.p1, res.p2, pf);
+        const res = compareTwoProportions({ x1: r1, n1, x2: r2, n2, confidence: abConf / 100 });
+        const maxInfo = findMaxImprovedDefectCount({ x1: r1, n1, n2, confidence: abConf / 100 });
+        const ui = formatABVerdictUi(res, maxInfo, abConf);
+        outHtml = `${ui.pillHtml}<span class="ab-verdict-text">${escHtml(ui.mainTxt)}</span>`;
+        subTxt = ui.subTxt;
+        boundTxt = ui.boundTxt;
+        isWarnBound = ui.isWarnBound;
+        copyTxt = buildABCopyText(n1, r1, n2, r2, abConf, res, maxInfo);
         ok = true;
       } catch (err) {
         subTxt = err.message;
       }
     } else {
-      subTxt = 'n ≥ 1, 0 ≤ r ≤ n 정수를 입력하세요';
+      subTxt = 'n ≥ 1, 0 ≤ r ≤ n 정수, 신뢰수준 50~99.9% 입력';
     }
     return `
       <div class="grid-2">
@@ -336,10 +384,20 @@ function renderSampleCalcBody(unit = '시간') {
           <div class="input-with-unit"><input type="number" inputmode="numeric" id="gq-ab-r2" value="${r2}" min="0" step="1"><span class="input-unit">개</span></div>
         </div>
       </div>
+      <div class="guide-ab-conf-row">
+        <label for="gq-ab-conf" style="font-size:0.78rem;margin:0;white-space:nowrap">신뢰수준 (C)</label>
+        <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap">
+          <div class="input-with-unit" style="width:88px"><input type="number" inputmode="decimal" id="gq-ab-conf" value="${abConf}" min="50" max="99.9" step="1"><span class="input-unit">%</span></div>
+          <div class="guide-conf-chips">
+            ${[90, 95, 99].map(cv => `<button type="button" class="guide-conf-chip${abConf === cv ? ' active' : ''}" data-abconf="${cv}">${cv}%</button>`).join('')}
+          </div>
+        </div>
+      </div>
       <div class="guide-quick-result">
         <div>
-          <div class="guide-quick-val" id="gq-ab-out" style="font-size:1.05rem">${escHtml(outTxt)}</div>
+          <div class="guide-quick-val" id="gq-ab-out" style="font-size:0.98rem;display:flex;align-items:center;flex-wrap:wrap;gap:0.2rem 0.35rem">${outHtml}</div>
           <div class="guide-quick-sub" id="gq-ab-sub">${escHtml(subTxt)}</div>
+          <div class="guide-bound-sub${isWarnBound ? ' is-warn' : ''}" id="gq-ab-bound">${escHtml(boundTxt)}</div>
         </div>
         <div class="guide-quick-actions">
           <button type="button" class="btn btn-secondary btn-xs" id="gq-ab-copy" data-copy-txt="${escHtml(copyTxt)}"${ok ? '' : ' disabled'}>1줄 복사</button>
@@ -893,8 +951,10 @@ export function mountGuideView(container, ctx) {
       const r1El = sBody.querySelector('#gq-ab-r1');
       const n2El = sBody.querySelector('#gq-ab-n2');
       const r2El = sBody.querySelector('#gq-ab-r2');
+      const confEl = sBody.querySelector('#gq-ab-conf');
       const outEl = sBody.querySelector('#gq-ab-out');
       const subEl = sBody.querySelector('#gq-ab-sub');
+      const boundEl = sBody.querySelector('#gq-ab-bound');
       const copyBtn = sBody.querySelector('#gq-ab-copy');
       const goBtn = sBody.querySelector('#gq-ab-go');
 
@@ -903,36 +963,54 @@ export function mountGuideView(container, ctx) {
         const r1 = Number(r1El.value);
         const n2 = Number(n2El.value);
         const r2 = Number(r2El.value);
-        if (!Number.isInteger(n1) || !Number.isInteger(n2) || !Number.isInteger(r1) || !Number.isInteger(r2) || n1 < 1 || n2 < 1 || r1 < 0 || r2 < 0 || r1 > n1 || r2 > n2) {
+        const confPct = parseFloat(confEl.value);
+        sBody.querySelectorAll('[data-abconf]').forEach(ch => {
+          ch.classList.toggle('active', Number(ch.dataset.abconf) === confPct);
+        });
+        if (!Number.isInteger(n1) || !Number.isInteger(n2) || !Number.isInteger(r1) || !Number.isInteger(r2) || n1 < 1 || n2 < 1 || r1 < 0 || r2 < 0 || r1 > n1 || r2 > n2 || !Number.isFinite(confPct) || confPct < 50 || confPct >= 100) {
           outEl.textContent = '—';
-          subEl.textContent = 'n ≥ 1, 0 ≤ r ≤ n 정수를 입력하세요';
+          subEl.textContent = 'n ≥ 1, 0 ≤ r ≤ n 정수, 신뢰수준 50~99.9% 입력';
+          if (boundEl) { boundEl.textContent = ''; boundEl.classList.remove('is-warn'); }
           if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
           if (goBtn) goBtn.disabled = true;
           return;
         }
         try {
-          const res = compareTwoProportions({ x1: r1, n1, x2: r2, n2, confidence: 0.95 });
+          const res = compareTwoProportions({ x1: r1, n1, x2: r2, n2, confidence: confPct / 100 });
+          const maxInfo = findMaxImprovedDefectCount({ x1: r1, n1, n2, confidence: confPct / 100 });
+          const ui = formatABVerdictUi(res, maxInfo, confPct);
           guideState.abN1 = n1;
           guideState.abR1 = r1;
           guideState.abN2 = n2;
           guideState.abR2 = r2;
-          const pf = res.pFisher;
-          outEl.textContent = `${fmtPFisher(pf)} (${pf < 0.05 ? '통계적 유의' : '유의 차이 없음'})`;
-          subEl.textContent = `기존 ${(res.p1 * 100).toFixed(2)}% vs 개선 ${(res.p2 * 100).toFixed(2)}% · 양측 Fisher's Exact (α=0.05)`;
-          if (copyBtn) { copyBtn.disabled = false; copyBtn.dataset.copyTxt = buildABCopyText(n1, r1, n2, r2, res.p1, res.p2, pf); }
+          guideState.abConf = confPct;
+          outEl.innerHTML = `${ui.pillHtml}<span class="ab-verdict-text">${escHtml(ui.mainTxt)}</span>`;
+          subEl.textContent = ui.subTxt;
+          if (boundEl) {
+            boundEl.textContent = ui.boundTxt;
+            boundEl.classList.toggle('is-warn', ui.isWarnBound);
+          }
+          if (copyBtn) { copyBtn.disabled = false; copyBtn.dataset.copyTxt = buildABCopyText(n1, r1, n2, r2, confPct, res, maxInfo); }
           if (goBtn) goBtn.disabled = false;
         } catch (err) {
           outEl.textContent = '—';
           subEl.textContent = err.message;
+          if (boundEl) { boundEl.textContent = ''; boundEl.classList.remove('is-warn'); }
           if (copyBtn) { copyBtn.disabled = true; copyBtn.dataset.copyTxt = ''; }
           if (goBtn) goBtn.disabled = true;
         }
       };
-      [n1El, r1El, n2El, r2El].forEach(el => el?.addEventListener('input', upd));
+      sBody.querySelectorAll('[data-abconf]').forEach(ch => {
+        ch.addEventListener('click', () => {
+          confEl.value = ch.dataset.abconf;
+          upd();
+        });
+      });
+      [n1El, r1El, n2El, r2El, confEl].forEach(el => el?.addEventListener('input', upd));
       copyBtn?.addEventListener('click', () => copyTextToClipboard(copyBtn.dataset.copyTxt || ''));
       goBtn?.addEventListener('click', () => {
         ctx.navigateTo('planning', 'ab_test', {
-          fromGuide: { mode: 'ab_prop', x1: guideState.abR1, n1: guideState.abN1, x2: guideState.abR2, n2: guideState.abN2 },
+          fromGuide: { mode: 'ab_prop', x1: guideState.abR1, n1: guideState.abN1, x2: guideState.abR2, n2: guideState.abN2, conf: guideState.abConf },
         });
       });
       return;

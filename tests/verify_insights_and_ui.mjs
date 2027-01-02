@@ -2207,9 +2207,48 @@ check('v3.10.0 A-plan step 1: R inverse, quick life parser, per-1000 bound wordi
   planViewSrc.includes("g.mode === 'ab_prop'") &&
   anaViewSrc.includes('fromGuideQuickLife') &&
   cssSrc.includes('.param-preset-pop') &&
-  indexHtml.includes('css/main.css?v=30') &&
-  indexHtml.includes('js/ui/main.js?v=398'),
+  /css\/main\.css\?v=\d+/.test(indexHtml) &&
+  /js\/ui\/main\.js\?v=\d+/.test(indexHtml),
   JSON.stringify({ r0: rRev0.reliabilityPct, r1: rRev1.reliabilityPct, ql: qlParsed })
+);
+
+// v3.10.1 A/B 판정 신뢰수준 입력 · Fisher 정확검정 일원화 · 개선 유의 합격선(r₂,max / k₂,max)
+import {
+  findMaxImprovedDefectCount as findMaxDefV3101,
+  findMaxImprovedFailureCount as findMaxFailV3101,
+  compareTwoPoissonRates as cmpPoisV3101,
+} from '../js/engines/sample-planning.js';
+
+const ab12v4 = compareTwoProportions({ x1: 12, n1: 500, x2: 4, n2: 500, confidence: 0.95 });
+const ab12v3 = compareTwoProportions({ x1: 12, n1: 500, x2: 3, n2: 500, confidence: 0.95 });
+const maxDef12 = findMaxDefV3101({ x1: 12, n1: 500, n2: 500, confidence: 0.95 });
+const maxDefLow = findMaxDefV3101({ x1: 2, n1: 500, n2: 500, confidence: 0.95 });
+const maxDefZero = findMaxDefV3101({ x1: 0, n1: 100, n2: 100, confidence: 0.95 });
+const maxFail14 = findMaxFailV3101({ k1: 14, T1: 50000, T2: 60000, confidence: 0.95 });
+const poisAtMax = maxFail14.achievable ? cmpPoisV3101({ k1: 14, T1: 50000, T2: 60000, confidence: 0.95, k2: maxFail14.maxK2 }) : null;
+const poisOver = maxFail14.achievable ? cmpPoisV3101({ k1: 14, T1: 50000, T2: 60000, confidence: 0.95, k2: maxFail14.maxK2 + 1 }) : null;
+
+check('v3.10.1 A/B Fisher unification, confidence input, and max-allowed-B inverse thresholds',
+  ab12v4.methodUsed === 'fisher_exact' &&
+  ab12v4.verdict === 'no_diff' &&
+  Math.abs(ab12v4.pValue - ab12v4.pFisher) < 1e-12 &&
+  ab12v3.verdict === 'improved' &&
+  maxDef12.achievable === true && maxDef12.maxX2 === 3 &&
+  maxDefLow.achievable === false && maxDefLow.reason === 'insufficient_sample' &&
+  maxDefZero.achievable === false && maxDefZero.reason === 'zero_baseline' &&
+  maxFail14.achievable === true &&
+  poisAtMax?.verdict === 'improved' &&
+  poisOver?.verdict === 'no_diff' &&
+  guideSrc.includes('gq-ab-conf') &&
+  guideSrc.includes('ab-verdict-pill') &&
+  guideSrc.includes('findMaxImprovedDefectCount') &&
+  planViewSrc.includes('ab-threshold-hint') &&
+  planViewSrc.includes('findMaxImprovedDefectCount') &&
+  planViewSrc.includes('findMaxImprovedFailureCount') &&
+  planViewSrc.includes('g.conf') &&
+  indexHtml.includes('css/main.css?v=31') &&
+  indexHtml.includes('js/ui/main.js?v=399'),
+  JSON.stringify({ maxDef12, maxDefLow, maxFail14 })
 );
 
 console.log('\n==========================================');

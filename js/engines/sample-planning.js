@@ -695,8 +695,8 @@ export const AQLStandards = {
 
 /**
  * 2-표본 불량률 유의성 검정 (A vs B)
- * - Wald Z-검정 (대표본 근사) + 양측 Fisher's Exact Test (초기하분포 정확 검정)
- * - 소표본(기대빈도 < 5)에서는 Fisher's Exact를 주 판정으로 사용
+ * - 상용(Minitab/JMP) 보수적 표준에 맞춰 양측 Fisher's Exact Test를 기본 주 판정으로 사용
+ * - 초대형 표본(초기하 지지집합 > 50,000)에서만 Wald Z로 자동 폴백하며, 참고용 Wald Z p-value도 항상 병기
  */
 export function compareTwoProportions({ x1, n1, x2, n2, confidence = 0.95 }) {
   const c1 = Math.round(Number(x1));
@@ -730,6 +730,7 @@ export function compareTwoProportions({ x1, n1, x2, n2, confidence = 0.95 }) {
   const kMin = Math.max(0, K - m2);
   const kMax = Math.min(m1, K);
   let pFisher = 1;
+  let fisherComputed = false;
   if (kMax - kMin <= 50000) {
     const pObs = Math.exp(logHyperPMF(c1));
     let sumP = 0;
@@ -738,12 +739,13 @@ export function compareTwoProportions({ x1, n1, x2, n2, confidence = 0.95 }) {
       if (pk <= pObs * (1 + 1e-12)) sumP += pk;
     }
     pFisher = Math.max(0, Math.min(1, sumP));
+    fisherComputed = true;
   } else {
     pFisher = pWald;
   }
 
   const minExpected = Math.min(m1 * pPool, m1 * (1 - pPool), m2 * pPool, m2 * (1 - pPool));
-  const useFisher = minExpected < 5;
+  const useFisher = fisherComputed;
   const pValue = useFisher ? pFisher : pWald;
   const zCrit = normalPPF((1 + confidence) / 2);
   // Newcombe-Wilson (1998, Method 10) Score CI — 무불량(0/n vs 0/n)에서도 [0,0] 붕괴 방지
@@ -796,6 +798,87 @@ export function compareTwoProportions({ x1, n1, x2, n2, confidence = 0.95 }) {
     pValue, methodUsed: useFisher ? 'fisher_exact' : 'wald_z',
     minExpected,
     significant, verdict, confidence,
+  };
+}
+
+/**
+ * 2-표본 불량률 검정에서 통계적 개선 유의(verdict === 'improved')를 만족하는 최대 허용 불량 수(x₂,max) 역산
+ */
+export function findMaxImprovedDefectCount({ x1, n1, n2, confidence = 0.95 }) {
+  const c1 = Math.round(Number(x1));
+  const m1 = Math.round(Number(n1));
+  const m2 = Math.round(Number(n2));
+  if (!Number.isFinite(m1) || m1 < 1 || !Number.isFinite(m2) || m2 < 1) {
+    throw new Error('표본 수(n₁, n₂)는 1 이상의 정수여야 합니다.');
+  }
+  if (!Number.isFinite(c1) || c1 < 0 || c1 > m1) {
+    throw new Error('기존 불량 수(x₁)는 0 이상 표본 수 이하의 정수여야 합니다.');
+  }
+  assertUnitOpen(confidence, '신뢰수준(C)');
+  if (c1 === 0) {
+    return { achievable: false, reason: 'zero_baseline', maxX2: null, maxRate: null, pAtZero: 1, pAtMax: null, methodUsed: 'fisher_exact' };
+  }
+  const r0 = compareTwoProportions({ x1: c1, n1: m1, x2: 0, n2: m2, confidence });
+  if (r0.verdict !== 'improved') {
+    return { achievable: false, reason: 'insufficient_sample', maxX2: null, maxRate: null, pAtZero: r0.pValue, pAtMax: null, methodUsed: r0.methodUsed };
+  }
+  let lo = 0;
+  let hi = Math.min(m2, Math.floor((c1 / m1) * m2));
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const rm = compareTwoProportions({ x1: c1, n1: m1, x2: mid, n2: m2, confidence });
+    if (rm.verdict === 'improved') lo = mid;
+    else hi = mid - 1;
+  }
+  const rAtMax = compareTwoProportions({ x1: c1, n1: m1, x2: lo, n2: m2, confidence });
+  return {
+    achievable: true,
+    reason: null,
+    maxX2: lo,
+    maxRate: lo / m2,
+    pAtZero: r0.pValue,
+    pAtMax: rAtMax.pValue,
+    methodUsed: rAtMax.methodUsed,
+  };
+}
+
+/**
+ * 2-표본 포아송 고장률(MTBF) 검정에서 통계적 개선 유의(verdict === 'improved')를 만족하는 최대 허용 고장 수(k₂,max) 역산
+ */
+export function findMaxImprovedFailureCount({ k1, T1, T2, confidence = 0.95 }) {
+  const f1 = Math.round(Number(k1));
+  const t1 = Number(T1);
+  const t2 = Number(T2);
+  if (!Number.isFinite(t1) || t1 <= 0 || !Number.isFinite(t2) || t2 <= 0) {
+    throw new Error('총 누적 시험시간(T₁, T₂)은 0보다 커야 합니다.');
+  }
+  if (!Number.isFinite(f1) || f1 < 0) {
+    throw new Error('기존 고장 건수(k₁)는 0 이상의 정수여야 합니다.');
+  }
+  assertUnitOpen(confidence, '신뢰수준(C)');
+  if (f1 === 0) {
+    return { achievable: false, reason: 'zero_baseline', maxK2: null, minMtbf: null, pAtZero: 1, pAtMax: null };
+  }
+  const r0 = compareTwoPoissonRates({ k1: f1, T1: t1, k2: 0, T2: t2, confidence });
+  if (r0.verdict !== 'improved') {
+    return { achievable: false, reason: 'insufficient_exposure', maxK2: null, minMtbf: null, pAtZero: r0.pExact, pAtMax: null };
+  }
+  let lo = 0;
+  let hi = Math.max(0, Math.floor((f1 / t1) * t2));
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const rm = compareTwoPoissonRates({ k1: f1, T1: t1, k2: mid, T2: t2, confidence });
+    if (rm.verdict === 'improved') lo = mid;
+    else hi = mid - 1;
+  }
+  const rAtMax = compareTwoPoissonRates({ k1: f1, T1: t1, k2: lo, T2: t2, confidence });
+  return {
+    achievable: true,
+    reason: null,
+    maxK2: lo,
+    minMtbf: lo > 0 ? t2 / lo : Infinity,
+    pAtZero: r0.pExact,
+    pAtMax: rAtMax.pExact,
   };
 }
 

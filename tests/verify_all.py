@@ -1379,8 +1379,8 @@ def main():
 
     _, py_fish_large = stats.fisher_exact([[45, 455], [20, 480]], alternative="two-sided")
     pl = p2["propLarge"]
-    check("Fisher's Exact (large sample 45/500 vs 20/500) matches SciPy (< 1e-8) & selects wald_z",
-          abs(pl["pFisher"] - py_fish_large) < 1e-8 and pl["methodUsed"] == "wald_z",
+    check("Fisher's Exact (large sample 45/500 vs 20/500) matches SciPy (< 1e-8) & selects fisher_exact",
+          abs(pl["pFisher"] - py_fish_large) < 1e-8 and pl["methodUsed"] == "fisher_exact",
           f"js={pl['pFisher']:.10f}, py={py_fish_large:.10f}, method={pl['methodUsed']}")
 
     pr = p2["pois"]
